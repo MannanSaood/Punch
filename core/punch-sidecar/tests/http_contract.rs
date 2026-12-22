@@ -43,7 +43,7 @@ async fn health_session_listing_lookup_invalid_state_and_delete_contract() {
 
     let create = json!({
         "name":"contract",
-        "code":"4829",
+        "code":"7421-K7M-Q2X",
         "token_type":"T-No",
         "operation":"connect",
         "metadata":{"source":"test"}

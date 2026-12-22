@@ -35,23 +35,25 @@ impl SessionLog {
     }
 }
 
-/// Returns the path to the local log file.
-pub fn log_path() -> PathBuf {
-    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    home.join(".punch").join("logs").join("sessions.json")
-}
-
 /// Appends a session log entry to the local log file.
 /// The log file is a JSON array of session entries.
 pub async fn write_log(mut entry: SessionLog) -> anyhow::Result<()> {
     // Session codes are short-lived bearer secrets. Keep the field for log format
     // compatibility, but never persist the credential itself.
     entry.token_code = "<redacted>".to_string();
-    append_json(log_path(), entry).await
+    append_log("sessions.json", entry).await
+}
+
+/// Append to one of the logs in the private state folder.
+pub(crate) async fn append_log<T>(name: &str, entry: T) -> anyhow::Result<()>
+where
+    T: Serialize + DeserializeOwned,
+{
+    append_json(private_fs::state_directory(true)?.join(name), entry).await
 }
 
 /// Append to a JSON-array log using one serialized, flushed replacement write.
-pub(crate) async fn append_json<T>(path: PathBuf, entry: T) -> anyhow::Result<()>
+async fn append_json<T>(path: PathBuf, entry: T) -> anyhow::Result<()>
 where
     T: Serialize + DeserializeOwned,
 {
@@ -59,15 +61,6 @@ where
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
         .await;
-    if let Some(parent) = path.parent() {
-        if let Some(root) = parent
-            .parent()
-            .filter(|root| root.file_name().is_some_and(|name| name == ".punch"))
-        {
-            private_fs::ensure_directory(root)?;
-        }
-        private_fs::ensure_directory(parent)?;
-    }
     let _file_lock = private_fs::lock(&path.with_extension("lock")).await?;
     let mut logs: Vec<T> = match private_fs::read(&path, MAX_LOG_BYTES).await {
         Ok(bytes) => serde_json::from_slice(&bytes)?,

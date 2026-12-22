@@ -6,32 +6,32 @@ JSON errors have the stable shape `{"error":{"code":"...","message":"..."}}`. In
 
 Every client must present the per-process capability printed at startup. HTTP clients send `Authorization: Bearer <token>`. WebSocket clients use the `punch-token.<token>` subprotocol so the credential is not placed in a URL. Browser requests additionally require an HTTP(S) loopback origin (`localhost`, `127.0.0.1`, or `::1`); precise CORS preflights permit the authorization header only for those origins. Active sessions are capped at 256 and WebSocket subscribers at 32.
 
-## Token options
+## Codes and uses
 
-Generating operations accept `uses: null | positive integer` and `permanent: boolean`. The default is T-No; `uses` selects Q-No; `permanent: true` selects P-No. Supplying both, or `uses: 0`, returns `400`.
+Every code looks like `7421-K7M-Q2X`. Operations that make a code accept `uses: null | positive integer`: the number of sessions, one after another. The default is one (`T-No`); more than one is reported as `Q-No`. A session that breaks off because the connection was lost does not use the code up. A pipe has exactly one receiver. `uses: 0` and unknown fields return `400`.
 
-Files and pipes use codes such as `7421-K7M-Q2X`. For `send`, `uses` is the number of receivers; an interrupted transfer does not use the code up. A pipe has exactly one receiver. Permanent codes are not available for either and return `400`. The other operations still use four-digit codes.
+A code works while its operation is running. `generate` hosts a chat session: it returns once the server has assigned the code and keeps waiting for the other device until it is cancelled.
 
 ## JSON operations
 
 ```text
 POST /session/{name}/generate
-{"uses":null,"permanent":false}
+{"uses":null}
 
 POST /session/{name}/connect
-{"code":"4829","log":false}
+{"code":"7421-K7M-Q2X","log":false}
 
 POST /session/{name}/send
-{"path":"C:/data/video.mp4","uses":null,"permanent":false}
+{"path":"C:/data/video.mp4","uses":null}
 
 POST /session/{name}/receive
 {"code":"7421-K7M-Q2X","destination":"C:/data/downloads"}
 
 POST /session/{name}/forward
-{"port":8096,"protocol":"tcp","uses":null,"permanent":false}
+{"port":8096,"protocol":"tcp","uses":null}
 
 POST /session/{name}/forward-connect
-{"code":"4829","local_port":8097}
+{"code":"7421-K7M-Q2X","local_port":8097}
 
 POST /session/{name}/consent
 {"decision":"accept"} or {"decision":"reject"}
@@ -40,12 +40,12 @@ POST /session/{name}/cancel
 {}
 ```
 
-`protocol` is `tcp`, `udp`, or `both`; `local_port` may be omitted to let the core choose a loopback port. Receive, forward, and forward-connect enter `waiting_for_consent`; only an accepted consent request starts the core operation. Rejection is terminal. Pipe receive carries its explicit consent decision in its initial request.
+`protocol` is `tcp`, `udp`, or `both`; `local_port` may be omitted to let the core choose a loopback port, which is then reported as `local_port` in the session metadata and in a `session_state_changed` event. Receive, forward, and forward-connect enter `waiting_for_consent`; only an accepted consent request starts the core operation. Rejection is terminal. Pipe receive carries its explicit consent decision in its initial request.
 
 Operation responses have this stable shape (the code is omitted until known):
 
 ```json
-{"name":"homeserver","code":"4829","token_type":"T-No","state":"waiting"}
+{"name":"homeserver","code":"7421-K7M-Q2X","token_type":"T-No","state":"waiting"}
 ```
 
 ## Streaming pipes
@@ -69,7 +69,7 @@ The request-body adapter and response-body adapter use bounded buffers, preserve
 
 ## Events
 
-WebSocket events use `{sequence,event,name,timestamp,data}`. Supported operation events include `session_connected`, `transfer_progress`, `forward_stream`, `session_failed`, `session_cancelled`, and state changes. Transfer progress data contains only percentage and byte counts. Session events omit codes, payloads, local paths, clipboard/shell content, and arbitrary metadata.
+WebSocket events use `{sequence,event,name,timestamp,data}`. Supported operation events include `session_connected`, `transfer_progress`, `forward_stream`, `session_failed`, `session_cancelled`, and state changes. Transfer progress data contains only percentage and byte counts. Session events omit codes, payloads, local paths, clipboard content, and arbitrary metadata.
 
 Live events are deliberately lossy under backpressure. Each subscriber has a 256-event buffer. A lagging subscriber receives `resync_required` with the number of dropped events and a current, non-sensitive session summary. Clients can always resynchronize with `GET /session/{name}` or `GET /sessions`. Events are serialized in process-local `sequence` order. A socket that cannot accept an event within five seconds is closed; ping frames receive pong frames.
 

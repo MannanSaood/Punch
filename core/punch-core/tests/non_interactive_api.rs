@@ -54,13 +54,13 @@ async fn asynchronous_consent_requests_receive_caller_decisions() {
         let context = context.clone();
         tokio::spawn(async move {
             context
-                .request_consent("shell_command", "Allow command?")
+                .request_consent("receive_file", "Accept the file?")
                 .await
         })
     };
 
     let request = requests.recv().await.unwrap();
-    assert_eq!(request.operation, "shell_command");
+    assert_eq!(request.operation, "receive_file");
     assert!(context.provide_consent(&request.request_id, ConsentDecision::Reject));
     assert_eq!(operation.await.unwrap().unwrap(), ConsentDecision::Reject);
 }

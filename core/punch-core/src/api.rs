@@ -86,10 +86,17 @@ pub enum SessionEvent {
         code: String,
         token_type: String,
     },
+    /// Sent again when a relayed connection becomes direct, or the reverse.
     ConnectionEstablished {
         connection: ConnectionKind,
     },
     TransferProgress(TransferProgress),
+    /// A forwarded port can be used now, at `local_port` of this device.
+    ForwardReady {
+        local_port: u16,
+        remote_port: u16,
+        protocol: crate::ForwardProtocol,
+    },
     ForwardStream {
         count: u32,
     },

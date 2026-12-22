@@ -1,31 +1,39 @@
-//! punch-core — public API for Punch
+//! punch-core — connect two devices with a short code.
 //!
-//! The library never owns terminal I/O. Callers provide streams, consent, and
+//! The library never owns terminal I/O. Callers provide streams, consent and
 //! cancellation, and subscribe to structured [`SessionEvent`] values.
 //!
-//! Function-based, minimal surface:
+//! One device makes a code, and a person tells it to the other device. The code
+//! exists only while the operation that made it is running, so it arrives as an
+//! event rather than as a return value:
 //!
 //! ```rust,no_run
-//! use punch_core as punch;
+//! use punch_core::{ConsentDecision, PunchClient, SessionEvent};
 //!
 //! # async fn example() -> anyhow::Result<()> {
-//! punch::set_server("wss://your-server.com");
+//! // On the first device:
+//! let sender = PunchClient::new("wss://your-server.com");
+//! let mut events = sender.subscribe();
+//! tokio::spawn(async move {
+//!     while let Ok(event) = events.recv().await {
+//!         if let SessionEvent::TokenGenerated { code, .. } = event {
+//!             println!("On the other device, enter: {code}");
+//!         }
+//!     }
+//! });
+//! sender.send_file("video.mp4", 1).await?;
 //!
-//! let _code = punch::generate().await?;
-//! punch::connect("4829", false).await?;
-//! let _transfer_code = punch::send_file("video.mp4").await?;
-//! let _saved_path = punch::receive_file(
-//!     "7421-K7M-Q2X",
-//!     "./downloads",
-//!     punch::ConsentDecision::Accept,
-//! ).await?;
-//! let _forward_code = punch::forward(8096, false).await?;
-//! let _local_port = punch::forward_connect("4829", None).await?;
-//! let (_pipe_code, _) = punch::pipe_send(tokio::io::empty()).await?;
-//! punch::pipe_recv("7421-K7M-Q2X", tokio::io::sink()).await?;
+//! // On the second device:
+//! let receiver = PunchClient::new("wss://your-server.com");
+//! receiver
+//!     .receive_file("7421-K7M-Q2X", "./downloads", ConsentDecision::Accept)
+//!     .await?;
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! To look at what is offered before deciding, use [`transfer::FileReceiver`]
+//! or [`forward::ForwardGuest`].
 
 mod api;
 mod internal;
@@ -36,259 +44,82 @@ pub use api::{
     PunchClient, SessionEvent, TransferProgress, TransferResult,
 };
 
-// Intentional compatibility exports used by punch-cli. This replaces the former
-// blanket `pub use internal::*` while the high-level client API is adopted.
-pub(crate) use internal::{active_state, crypto, logger, stun};
+pub(crate) use internal::{active_state, logger};
 pub use internal::{
-    code, dashboard_server, forward, pairing, peer, pipe, punch, rendezvous, safety, shell,
-    shell_config, signaling, telemetry, token, token_store, transfer,
+    chat, code, dashboard_server, forward, pairing, peer, pipe, rendezvous, safety, transfer,
 };
 
-#[doc(hidden)]
-pub use crossterm as cli_terminal;
-
-// ── Public types consumers need ──────────────────────────────────────────────
-pub use forward::{ForwardHandshake, ForwardProtocol};
-pub use shell::ShellHandshake;
-pub use token::TokenType;
+pub use forward::{ForwardOffer, ForwardProtocol};
 pub use transfer::TransferMeta;
 
-// ── Global server config ──────────────────────────────────────────────────────
-use std::sync::OnceLock;
-use std::sync::RwLock;
+use tokio::io::{AsyncBufRead, AsyncRead, AsyncWrite};
 
-static SERVER: OnceLock<RwLock<String>> = OnceLock::new();
-
-fn server_url() -> String {
-    SERVER
-        .get_or_init(|| RwLock::new("wss://129.159.21.6.nip.io".to_string()))
-        .read()
-        .map(|s| s.clone())
-        .unwrap_or_else(|_| "wss://129.159.21.6.nip.io".to_string())
-}
-
-/// Override the default signalling server.
-/// Call once before any other function.
-pub fn set_server(url: &str) {
-    let lock = SERVER.get_or_init(|| RwLock::new(url.to_string()));
-    if let Ok(mut w) = lock.write() {
-        *w = url.to_string();
+/// How codes are labelled: T-No works once, Q-No a limited number of times.
+pub fn code_type(reusable: bool) -> &'static str {
+    if reusable {
+        "Q-No"
+    } else {
+        "T-No"
     }
-}
-
-// ── Connection ────────────────────────────────────────────────────────────────
-
-/// Generate a T-No (single-use) code and wait for a peer.
-/// Returns the generated code.
-pub async fn generate() -> anyhow::Result<String> {
-    let t = token::Token::generate(None, false);
-    token_store::store_token(&t).await?;
-    tracing::debug!(token_type = "T-No", "Generated token");
-    Ok(t.code)
-}
-
-/// Generate a Q-No (N-use) code and wait for a peer.
-pub async fn generate_uses(n: u32) -> anyhow::Result<String> {
-    let t = token::Token::generate(Some(n), false);
-    token_store::store_token(&t).await?;
-    tracing::debug!(uses = n, token_type = "Q-No", "Generated token");
-    Ok(t.code)
-}
-
-/// Generate a P-No (permanent) code.
-/// Caller must call verify_token() before first use.
-pub async fn generate_permanent() -> anyhow::Result<String> {
-    let t = token::Token::generate(None, true);
-    token_store::store_token(&t).await?;
-    tracing::debug!(token_type = "P-No", "Generated permanent token");
-    Ok(t.code)
-}
-
-/// Connect to a peer using their code.
-pub async fn connect(code: &str, log: bool) -> anyhow::Result<()> {
-    tracing::debug!("Connecting to peer");
-    let mut client = signaling::SignalingClient::connect(&server_url(), code).await?;
-    let engine = punch::PunchEngine::new();
-    let mut reader = tokio::io::BufReader::new(tokio::io::empty());
-    let mut writer = tokio::io::sink();
-    engine
-        .run_as_peer(
-            &mut client,
-            code,
-            log,
-            &mut reader,
-            &mut writer,
-            OperationContext::default(),
-        )
-        .await?;
-    Ok(())
-}
-
-// ── Token management ──────────────────────────────────────────────────────────
-
-/// Verify a P-No token, enabling it for use.
-pub async fn verify_token(code: &str) -> anyhow::Result<()> {
-    token_store::verify_pno_token(code).await?;
-    tracing::debug!("Token verified");
-    Ok(())
-}
-
-/// Revoke a token immediately.
-pub async fn revoke_token(code: &str) -> anyhow::Result<()> {
-    token_store::revoke_token(code).await?;
-    tracing::debug!("Token revoked");
-    Ok(())
-}
-
-/// List all active stored tokens.
-pub async fn list_tokens() -> Vec<token_store::StoredToken> {
-    token_store::list_tokens().await
-}
-
-// ── File transfer ─────────────────────────────────────────────────────────────
-
-/// Send a file to a peer identified by code.
-pub async fn send_file(file_path: &str) -> anyhow::Result<String> {
-    let (code, _) = PunchClient::new(server_url()).send_file(file_path).await?;
-    Ok(code)
-}
-
-/// Receive a file from a sender using their code.
-/// Saves to dest_dir. Returns path of saved file.
-pub async fn receive_file(
-    code: &str,
-    dest_dir: &str,
-    decision: ConsentDecision,
-) -> anyhow::Result<ConsentOutcome<TransferResult>> {
-    PunchClient::new(server_url())
-        .receive_file(code, dest_dir, decision)
-        .await
 }
 
 impl PunchClient {
-    pub async fn forward_expose(
-        &self,
-        port: u16,
-        protocol: ForwardProtocol,
-        uses: Option<u32>,
-        permanent: bool,
-    ) -> anyhow::Result<(String, ForwardResult)> {
-        use std::sync::{atomic::AtomicU32, Arc};
-
-        let token = token::Token::generate(uses, permanent);
-        token_store::store_token(&token).await?;
+    /// Hand the code to the caller, who shows it to the person sharing it.
+    fn announce(&self, code: &code::PairingCode, uses: u32) -> String {
+        let code = code.reveal().to_string();
         self.context().emit(SessionEvent::TokenGenerated {
-            code: token.code.clone(),
-            token_type: token.display_label().to_string(),
+            code: code.clone(),
+            token_type: code_type(uses > 1).to_string(),
         });
-        let (handshake, endpoint) = forward::prepare_exposer_with_context(
-            port,
-            protocol.clone(),
-            token.display_label(),
-            self.context(),
-        )
-        .await?;
-        let mut signaling = self
-            .context()
-            .cancellable(signaling::SignalingClient::connect(
-                self.server(),
-                &token.code,
-            ))
-            .await?;
-        let cancellation = self.cancellation_token();
-        tokio::select! {
-            _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
-            result = signaling.wait_for_peer() => result?,
-        }
-        token_store::check_and_consume(&token.code).await?;
-        signaling.send_forward_handshake(&handshake).await?;
-        forward::run_exposer(
-            endpoint,
-            &handshake,
-            Arc::new(AtomicU32::new(0)),
-            self.context(),
-        )
-        .await?;
-        Ok((
-            token.code,
-            ForwardResult {
-                local_port: port,
-                remote_port: port,
-                protocol,
-            },
-        ))
+        code
     }
 
-    pub async fn forward_connect(
+    /// Make a code and chat with `uses` guests, one after another.
+    pub async fn host_chat<R, W>(
+        &self,
+        uses: u32,
+        log: bool,
+        reader: R,
+        writer: W,
+    ) -> anyhow::Result<(String, ConnectionResult)>
+    where
+        R: AsyncBufRead + Unpin,
+        W: AsyncWrite + Unpin,
+    {
+        let host = chat::ChatHost::open(self.server(), self.context()).await?;
+        let code = self.announce(host.code(), uses);
+        Ok((code, host.run(uses, log, reader, writer).await?))
+    }
+
+    /// Chat with the device that made the code. The end of `reader` means that
+    /// this side leaves.
+    pub async fn connect<R, W>(
         &self,
         code: &str,
-        local_port: Option<u16>,
-        decision: ConsentDecision,
-    ) -> anyhow::Result<ConsentOutcome<ForwardResult>> {
-        let mut signaling = self
-            .context()
-            .cancellable(signaling::SignalingClient::connect(self.server(), code))
-            .await?;
-        let cancellation = self.cancellation_token();
-        let handshake = tokio::select! {
-            _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
-            result = signaling.wait_for_forward_handshake() => result?,
-        };
-        self.context().resolve_consent(decision);
-        let local = match local_port {
-            Some(port) => port,
-            None => {
-                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-                listener.local_addr()?.port()
-            }
-        };
-        if !decision.is_accepted() {
-            forward::write_forward_log(forward::ForwardAuditEntry {
-                timestamp: chrono::Utc::now(),
-                role: "connector".to_string(),
-                port: handshake.allowed_port,
-                protocol: handshake.protocol.to_string(),
-                token_type: handshake.token_type.clone(),
-                fingerprint: handshake.session_fingerprint.clone(),
-                streams_opened: 0,
-                bytes_forwarded: 0,
-                ended_at: chrono::Utc::now(),
-            })
-            .await?;
-            return Ok(ConsentOutcome::Rejected);
-        }
-        forward::run_connector(&handshake, local, self.context()).await?;
-        Ok(ConsentOutcome::Accepted(ForwardResult {
-            local_port: local,
-            remote_port: handshake.allowed_port,
-            protocol: handshake.protocol,
-        }))
+        log: bool,
+        reader: R,
+        writer: W,
+    ) -> anyhow::Result<ConnectionResult>
+    where
+        R: AsyncBufRead + Unpin,
+        W: AsyncWrite + Unpin,
+    {
+        chat::join(self.server(), code, log, reader, writer, self.context()).await
     }
 
+    /// Send a file to `uses` receivers with the same code. An interrupted
+    /// transfer does not use the code up.
     pub async fn send_file(
         &self,
         file_path: impl AsRef<std::path::Path>,
-    ) -> anyhow::Result<(String, TransferResult)> {
-        self.send_file_with_options(file_path, None, false).await
-    }
-
-    /// Send a file to `uses` receivers (one by default) with the same code. An
-    /// interrupted transfer does not use the code up. Permanent codes are refused.
-    pub async fn send_file_with_options(
-        &self,
-        file_path: impl AsRef<std::path::Path>,
-        uses: Option<u32>,
-        permanent: bool,
+        uses: u32,
     ) -> anyhow::Result<(String, TransferResult)> {
         let path = file_path.as_ref();
         anyhow::ensure!(path.exists(), "File not found: {}", path.display());
-        let copies = uses.unwrap_or(1);
-        anyhow::ensure!(copies > 0, "uses must be greater than zero");
-        let sender =
-            transfer::FileSender::open(self.server(), path, permanent, self.context()).await?;
-        let code = self.announce(sender.code(), copies);
+        let sender = transfer::FileSender::open(self.server(), path, self.context()).await?;
+        let code = self.announce(sender.code(), uses);
         let total_size = sender.meta().total_size;
-        sender.send(copies).await?;
+        sender.send(uses).await?;
         Ok((
             code,
             TransferResult {
@@ -298,44 +129,6 @@ impl PunchClient {
                 checksum_verified: true,
             },
         ))
-    }
-
-    /// Hand the code to the caller, who shows it to the person sharing it.
-    fn announce(&self, code: &code::PairingCode, uses: u32) -> String {
-        let code = code.reveal().to_string();
-        self.context().emit(SessionEvent::TokenGenerated {
-            code: code.clone(),
-            token_type: if uses > 1 { "Q-No" } else { "T-No" }.to_string(),
-        });
-        code
-    }
-
-    pub async fn connect<R, W>(
-        &self,
-        code: &str,
-        log: bool,
-        mut reader: R,
-        mut writer: W,
-    ) -> anyhow::Result<ConnectionResult>
-    where
-        R: tokio::io::AsyncBufRead + Unpin,
-        W: tokio::io::AsyncWrite + Unpin,
-    {
-        self.context().cancellation_token().check()?;
-        let mut signaling = self
-            .context()
-            .cancellable(signaling::SignalingClient::connect(self.server(), code))
-            .await?;
-        punch::PunchEngine::new()
-            .run_as_peer(
-                &mut signaling,
-                code,
-                log,
-                &mut reader,
-                &mut writer,
-                self.context(),
-            )
-            .await
     }
 
     pub async fn receive_file(
@@ -381,25 +174,59 @@ impl PunchClient {
         }))
     }
 
-    pub async fn pipe_send<R>(&self, reader: R) -> anyhow::Result<(String, u64)>
-    where
-        R: tokio::io::AsyncRead + Unpin,
-    {
-        self.pipe_send_with_options(reader, None, false).await
+    /// Let `uses` sessions, one after another, use a port of this device.
+    pub async fn forward_expose(
+        &self,
+        port: u16,
+        protocol: ForwardProtocol,
+        uses: u32,
+    ) -> anyhow::Result<(String, ForwardResult)> {
+        let host =
+            forward::ForwardHost::open(self.server(), port, protocol, uses, self.context()).await?;
+        let code = self.announce(host.code(), uses);
+        host.run().await?;
+        Ok((
+            code,
+            ForwardResult {
+                local_port: port,
+                remote_port: port,
+                protocol,
+            },
+        ))
     }
 
-    /// Stream input to one receiver. Input can be read only once, so asking for
-    /// more than one use, or for a permanent code, is an error.
-    pub async fn pipe_send_with_options<R>(
+    /// Use the other device's port until either side stops. The local port is
+    /// announced by [`SessionEvent::ForwardReady`].
+    pub async fn forward_connect(
         &self,
-        reader: R,
-        uses: Option<u32>,
-        permanent: bool,
-    ) -> anyhow::Result<(String, u64)>
+        code: &str,
+        local_port: Option<u16>,
+        decision: ConsentDecision,
+    ) -> anyhow::Result<ConsentOutcome<ForwardResult>> {
+        let guest = forward::ForwardGuest::open(self.server(), code, self.context()).await?;
+        let offer = *guest.offer();
+        if !self.context().resolve_consent(decision) {
+            if let Err(error) = guest.decline().await {
+                tracing::debug!(%error, "could not tell the other device");
+            }
+            return Ok(ConsentOutcome::Rejected);
+        }
+        let bound = guest.bind(local_port).await?;
+        let local_port = bound.local_port();
+        bound.run().await?;
+        Ok(ConsentOutcome::Accepted(ForwardResult {
+            local_port,
+            remote_port: offer.port,
+            protocol: offer.protocol,
+        }))
+    }
+
+    /// Stream input to one receiver.
+    pub async fn pipe_send<R>(&self, reader: R) -> anyhow::Result<(String, u64)>
     where
-        R: tokio::io::AsyncRead + Unpin,
+        R: AsyncRead + Unpin,
     {
-        let sender = pipe::PipeSender::open(self.server(), uses, permanent, self.context()).await?;
+        let sender = pipe::PipeSender::open(self.server(), self.context()).await?;
         let code = self.announce(sender.code(), 1);
         let copied = sender.send(reader).await?;
         Ok((code, copied))
@@ -407,84 +234,8 @@ impl PunchClient {
 
     pub async fn pipe_receive<W>(&self, code: &str, writer: W) -> anyhow::Result<u64>
     where
-        W: tokio::io::AsyncWrite + Unpin,
+        W: AsyncWrite + Unpin,
     {
         pipe::receive(self.server(), code, writer, self.context()).await
     }
-}
-
-// ── Port forwarding ───────────────────────────────────────────────────────────
-
-/// Expose a local TCP port to a peer.
-/// Returns the generated code to share with the connector.
-pub async fn forward(port: u16, udp: bool) -> anyhow::Result<String> {
-    use std::sync::atomic::AtomicU32;
-    use std::sync::Arc;
-
-    let protocol = if udp {
-        forward::ForwardProtocol::Both
-    } else {
-        forward::ForwardProtocol::Tcp
-    };
-
-    let t = token::Token::generate(None, false);
-    token_store::store_token(&t).await?;
-
-    let (handshake, endpoint) = forward::prepare_exposer(port, protocol, t.display_label()).await?;
-
-    tracing::debug!(port, "Exposing port");
-
-    let mut client = signaling::SignalingClient::connect(&server_url(), &t.code).await?;
-    client.wait_for_peer().await?;
-    token_store::check_and_consume(&t.code).await?;
-    client.send_forward_handshake(&handshake).await?;
-
-    let streams = Arc::new(AtomicU32::new(0));
-    forward::run_exposer(endpoint, &handshake, streams, OperationContext::default()).await?;
-
-    Ok(t.code)
-}
-
-/// Connect to a peer's forwarded port.
-/// Returns the local port assigned.
-pub async fn forward_connect(code: &str, local_port: Option<u16>) -> anyhow::Result<u16> {
-    let mut client = signaling::SignalingClient::connect(&server_url(), code).await?;
-    let handshake = client.wait_for_forward_handshake().await?;
-
-    let local = match local_port {
-        Some(p) => p,
-        None => {
-            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-            l.local_addr()?.port()
-        }
-    };
-
-    tracing::debug!(
-        remote_port = handshake.allowed_port,
-        local_port = local,
-        "Connecting to forwarded port"
-    );
-
-    forward::run_connector(&handshake, local, OperationContext::default()).await?;
-    Ok(local)
-}
-
-// ── Pipe ──────────────────────────────────────────────────────────────────────
-
-/// Stream a caller-provided async reader to a peer.
-pub async fn pipe_send<R>(reader: R) -> anyhow::Result<(String, u64)>
-where
-    R: tokio::io::AsyncRead + Unpin,
-{
-    PunchClient::new(server_url()).pipe_send(reader).await
-}
-
-/// Receive piped data from a peer into a caller-provided async writer.
-pub async fn pipe_recv<W>(code: &str, writer: W) -> anyhow::Result<u64>
-where
-    W: tokio::io::AsyncWrite + Unpin,
-{
-    PunchClient::new(server_url())
-        .pipe_receive(code, writer)
-        .await
 }

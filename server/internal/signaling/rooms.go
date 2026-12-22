@@ -8,6 +8,7 @@ import (
 	"log"
 	"math/big"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -32,11 +33,23 @@ const (
 	defaultPongTimeout   = 70 * time.Second
 	defaultHelloTimeout  = 10 * time.Second
 	closeGracePeriod     = time.Second
+	writeTimeout         = 10 * time.Second
 
 	clientBurst         = 20
 	clientPerMinute     = 20
 	clientMaxConcurrent = 32
 )
+
+var upgrader = websocket.Upgrader{
+	CheckOrigin: func(r *http.Request) bool {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			return true // Native Punch clients do not send a browser Origin.
+		}
+		parsed, err := url.Parse(origin)
+		return err == nil && parsed.Host == r.Host
+	},
+}
 
 type roomMessage struct {
 	Type    string `json:"type"`
@@ -58,6 +71,18 @@ const (
 	reasonGuestExpiry = "guest_timeout"
 	reasonHostExpiry  = "host_timeout"
 )
+
+func validCode(code string) bool {
+	if len(code) != 4 {
+		return false
+	}
+	for _, b := range []byte(code) {
+		if b < '0' || b > '9' {
+			return false
+		}
+	}
+	return true
+}
 
 // RoomOptions configures resource limits. Zero values select the defaults.
 type RoomOptions struct {

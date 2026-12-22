@@ -1,6 +1,6 @@
 # Deploy Punch server on Oracle VM (with WSS)
 
-Clients use the signalling URL **without** a path: `wss://your-domain.example` (the CLI appends `/ws`).
+Clients use the signalling URL **without** a path: `wss://your-domain.example` (the CLI appends `/v2/ws`).
 
 ## 1. Domain and DNS
 
@@ -62,14 +62,14 @@ curl -fsS "https://punch.example.com/health"
 # {"status":"ok","service":"punch-signalling"}
 
 # Optional: websocket check (needs websocat or similar)
-# websocat -v "wss://punch.example.com/ws"
+# websocat -v "wss://punch.example.com/v2/ws"
 ```
 
 CLI:
 
 ```bash
 punch generate --server wss://punch.example.com
-punch connect 1234 --server wss://punch.example.com
+punch connect <code> --server wss://punch.example.com
 ```
 
 ## 6. Manual deploy on the VM (without Actions)
@@ -89,5 +89,5 @@ docker compose up -d
 ## Troubleshooting
 
 - **Certificate errors:** DNS must point at this VM before the first deploy; retry `docker compose up -d` after DNS propagates.
-- **502 on /ws:** `docker logs punch-server` and `docker logs punch-caddy`.
+- **502 on /v2/ws:** `docker logs punch-server` and `docker logs punch-caddy`.
 - **Firewall:** confirm 443 is open in Oracle console, not only on the VM.

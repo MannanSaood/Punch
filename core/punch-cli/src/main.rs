@@ -1,10 +1,5 @@
 mod cli;
 
-use punch_core::{
-    dashboard_server, forward, punch, safety, shell, shell_config, signaling, token, token_store,
-    transfer,
-};
-
 use clap::{Parser, Subcommand};
 use punch_sidecar::{BoundSidecar, SidecarConfig, DEFAULT_PORT, DEFAULT_SERVER};
 
@@ -34,38 +29,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Generate a new connection code and wait for a peer
+    /// Make a code and chat with the device that enters it
     Generate {
-        /// Number of uses before token expires (Q-No mode)
-        #[arg(long)]
-        uses: Option<u32>,
-
-        /// Create a permanent access token (P-No mode)
-        #[arg(long)]
-        permanent: bool,
+        /// How many devices can use the code, one after another
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+        uses: u32,
     },
 
-    /// Wait for a peer on an existing token code (no use consumed until peer connects)
-    Listen {
-        /// Existing token code to listen on
-        code: String,
-    },
-
-    /// Connect to a waiting peer using their code
+    /// Chat with the device that made the code
     Connect {
-        /// The connection code from the other device
-        code: String,
-    },
-
-    /// Verify a permanent (P-No) token before first use
-    Verify {
-        /// The token code to verify
-        code: String,
-    },
-
-    /// Revoke a token so it can no longer be used
-    Revoke {
-        /// The token code to revoke
+        /// The code shown on the other device
         code: String,
     },
 
@@ -73,12 +46,6 @@ enum Commands {
     Forward {
         #[command(subcommand)]
         action: ForwardAction,
-    },
-
-    /// Remote terminal access
-    Shell {
-        #[command(subcommand)]
-        action: ShellAction,
     },
 
     /// Stream stdin to a remote peer, or receive stdout
@@ -105,9 +72,6 @@ enum Commands {
         dest: String,
     },
 
-    /// List all active tokens and their status
-    Tokens,
-
     /// Open the local session dashboard
     Dashboard,
 
@@ -128,12 +92,9 @@ enum ForwardAction {
         /// Enable UDP forwarding in addition to TCP
         #[arg(long)]
         udp: bool,
-        /// Number of uses before token expires (Q-No)
-        #[arg(long)]
-        uses: Option<u32>,
-        /// Create a permanent access token (P-No)
-        #[arg(long)]
-        permanent: bool,
+        /// How many sessions the code allows, one after another
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+        uses: u32,
     },
     /// Connect to a peer's forwarded port (run on the client machine)
     Connect {
@@ -142,27 +103,6 @@ enum ForwardAction {
         /// Local port to listen on (auto-assigned if omitted)
         #[arg(long, short)]
         local: Option<u16>,
-        /// Enable UDP (must match exposer)
-        #[arg(long)]
-        udp: bool,
-    },
-}
-
-#[derive(Subcommand)]
-enum ShellAction {
-    /// Allow a remote client to access a shell on this machine (run on Device B)
-    Host {
-        /// Number of uses before token expires (Q-No)
-        #[arg(long)]
-        uses: Option<u32>,
-        /// Create a permanent access token (P-No)
-        #[arg(long)]
-        permanent: bool,
-    },
-    /// Connect to a remote shell (run on Device A)
-    Connect {
-        /// Connection code from the host
-        code: String,
     },
 }
 
@@ -203,52 +143,27 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         .init();
 
     match &cli.command {
-        Commands::Generate { .. } | Commands::Connect { .. } | Commands::Listen { .. } => {
+        Commands::Generate { .. } | Commands::Connect { .. } => {
             eprintln!("\n{}\n", STARTUP_NOTE);
         }
         _ => {}
     }
 
     match cli.command {
-        Commands::Generate { uses, permanent } => {
-            cli::generate(cli.server, uses, permanent, cli.log).await?;
-        }
-        Commands::Listen { code } => {
-            cli::listen(cli.server, code, cli.log).await?;
+        Commands::Generate { uses } => {
+            cli::generate(cli.server, uses, cli.log).await?;
         }
         Commands::Connect { code } => {
             cli::connect(cli.server, code, cli.log).await?;
         }
-        Commands::Verify { code } => {
-            cli::verify(code).await?;
-        }
-        Commands::Revoke { code } => {
-            cli::revoke(code).await?;
-        }
         Commands::Forward { action } => {
             eprintln!("\n{}\n", STARTUP_NOTE);
             match action {
-                ForwardAction::Expose {
-                    port,
-                    udp,
-                    uses,
-                    permanent,
-                } => {
-                    cli::forward_expose(cli.server, port, udp, uses, permanent).await?;
+                ForwardAction::Expose { port, udp, uses } => {
+                    cli::forward_expose(cli.server, port, udp, uses).await?;
                 }
-                ForwardAction::Connect { code, local, udp } => {
-                    cli::forward_connect(cli.server, code.clone(), local, udp).await?;
-                }
-            }
-        }
-        Commands::Shell { action } => {
-            eprintln!("\n{}\n", STARTUP_NOTE);
-            match action {
-                ShellAction::Host { uses, permanent } => {
-                    cli::shell_host(cli.server, uses, permanent).await?;
-                }
-                ShellAction::Connect { code } => {
-                    cli::shell_connect(cli.server, code.clone()).await?;
+                ForwardAction::Connect { code, local } => {
+                    cli::forward_connect(cli.server, code, local).await?;
                 }
             }
         }
@@ -270,9 +185,6 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Commands::Receive { code, dest } => {
             eprintln!("\n{}\n", STARTUP_NOTE);
             cli::receive(cli.server, code.clone(), dest.clone()).await?;
-        }
-        Commands::Tokens => {
-            cli::tokens().await?;
         }
         Commands::Dashboard => {
             cli::dashboard().await?;
@@ -326,25 +238,20 @@ mod tests {
     }
 
     #[test]
-    fn parses_every_pre_existing_command() {
+    fn parses_every_command() {
         let commands: &[&[&str]] = &[
             &["punch", "generate"],
             &["punch", "generate", "--uses", "2"],
-            &["punch", "generate", "--permanent"],
-            &["punch", "listen", "4829"],
-            &["punch", "connect", "4829"],
-            &["punch", "verify", "4829"],
-            &["punch", "revoke", "4829"],
+            &["punch", "connect", "7421-K7M-Q2X"],
             &["punch", "forward", "expose", "8080"],
-            &["punch", "forward", "connect", "4829"],
-            &["punch", "shell", "host"],
-            &["punch", "shell", "connect", "4829"],
+            &["punch", "forward", "expose", "8080", "--udp", "--uses", "5"],
+            &["punch", "forward", "connect", "7421-K7M-Q2X"],
+            &["punch", "forward", "connect", "7421-K7M-Q2X", "-l", "9000"],
             &["punch", "pipe", "send"],
             &["punch", "pipe", "receive", "7421-K7M-Q2X"],
             &["punch", "send", "file.txt"],
             &["punch", "send", "file.txt", "--uses", "3"],
             &["punch", "receive", "7421-K7M-Q2X"],
-            &["punch", "tokens"],
             &["punch", "dashboard"],
         ];
 

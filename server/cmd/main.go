@@ -13,9 +13,6 @@ import (
 func main() {
 	cfg := config.Load()
 
-	hub := signaling.NewHubWithOptions(cfg.MaxSessions, cfg.RelayEnabled)
-	go hub.Run()
-
 	rooms := signaling.NewRooms(signaling.RoomOptions{
 		MaxRooms:   cfg.MaxSessions,
 		TrustProxy: cfg.TrustProxy,
@@ -23,13 +20,11 @@ func main() {
 	go rooms.Run()
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/ws", hub.HandleWebSocket) // old protocol, until every feature uses /v2/ws
 	mux.HandleFunc("/v2/ws", rooms.HandleWebSocket)
 	mux.HandleFunc("/health", handleHealth)
 
 	addr := fmt.Sprintf(":%s", cfg.Port)
 	log.Printf("Punch signalling server running on %s", addr)
-	log.Printf("Relay enabled: %v", cfg.RelayEnabled)
 	log.Printf("Max sessions: %d", cfg.MaxSessions)
 
 	if err := newServer(addr, mux).ListenAndServe(); err != nil {

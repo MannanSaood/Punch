@@ -310,3 +310,27 @@ func TestClientKey(t *testing.T) {
 		}
 	}
 }
+
+func TestOtherWebsitesCannotConnect(t *testing.T) {
+	url := roomServer(t, nil)
+	host := strings.TrimPrefix(url, "ws://")
+	host, _, _ = strings.Cut(host, "/")
+	for origin, allowed := range map[string]bool{
+		"":                     true,
+		"http://" + host:       true,
+		"https://evil.example": false,
+		"null":                 false,
+	} {
+		header := http.Header{}
+		if origin != "" {
+			header.Set("Origin", origin)
+		}
+		conn, _, err := websocket.DefaultDialer.Dial(url, header)
+		if (err == nil) != allowed {
+			t.Errorf("origin %q: allowed = %v, want %v", origin, err == nil, allowed)
+		}
+		if conn != nil {
+			conn.Close()
+		}
+	}
+}

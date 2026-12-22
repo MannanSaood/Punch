@@ -1,4 +1,4 @@
-# TLS + reverse proxy for Punch signalling (WebSocket at /ws).
+# TLS + reverse proxy for Punch signalling (WebSocket at /v2/ws).
 # Set PUNCH_DOMAIN when starting Caddy (see deploy/docker-compose.yml).
 
 {$PUNCH_DOMAIN} {

@@ -71,7 +71,7 @@ async fn one_code_serves_several_receivers_and_survives_an_interruption() {
     let source = folder.0.join("movie.bin");
     std::fs::write(&source, &content).unwrap();
     within(async {
-        let sender = FileSender::open(&url, &source, false, OperationContext::default())
+        let sender = FileSender::open(&url, &source, OperationContext::default())
             .await
             .unwrap();
         let code = sender.code().reveal().to_string();
@@ -111,7 +111,7 @@ async fn a_declined_file_is_reported_to_the_sender() {
     let source = folder.0.join("note.txt");
     std::fs::write(&source, "hello").unwrap();
     within(async {
-        let sender = FileSender::open(&url, &source, false, OperationContext::default())
+        let sender = FileSender::open(&url, &source, OperationContext::default())
             .await
             .unwrap();
         let code = sender.code().reveal().to_string();

@@ -3,10 +3,8 @@
   import { loadAll, connectWS, wsStatus, lastUpdated, stats, active } from './lib/store.js'
   import OverviewView   from './lib/OverviewView.svelte'
   import SessionsView   from './lib/SessionsView.svelte'
-  import TokensView     from './lib/TokensView.svelte'
   import TransfersView  from './lib/TransfersView.svelte'
   import ForwardsView   from './lib/ForwardsView.svelte'
-  import ShellView      from './lib/ShellView.svelte'
   import './app.css'
 
   let activeTab = 'overview'
@@ -16,10 +14,8 @@
   const tabs = [
     { id: 'overview',   label: 'Overview'  },
     { id: 'sessions',   label: 'Sessions'  },
-    { id: 'tokens',     label: 'Tokens'    },
     { id: 'transfers',  label: 'Transfers' },
     { id: 'forwards',   label: 'Forwards'  },
-    { id: 'shell',      label: 'Shell'     },
   ]
 
   onMount(() => {
@@ -38,7 +34,7 @@
     return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
   }
 
-  $: hasLive = $stats.activeForwards > 0 || $stats.activeShells > 0
+  $: hasLive = $stats.activeForwards > 0
 </script>
 
 <!-- ── HEADER ── -->
@@ -57,9 +53,6 @@
       >
         {tab.label}
         {#if tab.id === 'forwards' && $stats.activeForwards > 0}
-          <span class="nav-dot"></span>
-        {/if}
-        {#if tab.id === 'shell' && $stats.activeShells > 0}
           <span class="nav-dot"></span>
         {/if}
       </button>
@@ -83,14 +76,10 @@
     <OverviewView />
   {:else if activeTab === 'sessions'}
     <SessionsView />
-  {:else if activeTab === 'tokens'}
-    <TokensView />
   {:else if activeTab === 'transfers'}
     <TransfersView />
   {:else if activeTab === 'forwards'}
     <ForwardsView />
-  {:else if activeTab === 'shell'}
-    <ShellView />
   {/if}
 </main>
 
@@ -99,8 +88,7 @@
   <div class="footer-left">PUNCH · Local Dashboard · localhost:7777</div>
   <div class="footer-right">
     {$stats.totalSessions} sessions ·
-    {$stats.totalTransfers} transfers ·
-    {$stats.totalTokens} tokens
+    {$stats.totalTransfers} transfers
   </div>
 </footer>
 

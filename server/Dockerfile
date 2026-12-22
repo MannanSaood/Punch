@@ -16,7 +16,6 @@ COPY --from=builder /app/punch-server .
 EXPOSE 8080
 
 ENV PUNCH_PORT=8080
-ENV PUNCH_RELAY_ENABLED=true
 ENV PUNCH_MAX_SESSIONS=1000
 
 CMD ["./punch-server"]

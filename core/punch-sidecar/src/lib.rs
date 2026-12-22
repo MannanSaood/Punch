@@ -86,7 +86,6 @@ impl BoundSidecar {
         let local_address = listener
             .local_addr()
             .map_err(|source| SidecarStartError { address, source })?;
-        punch_core::set_server(&config.server);
         Ok(Self {
             listener,
             state: AppState::new(config.server),

@@ -133,11 +133,6 @@ pub struct AcceptanceRecord {
     pub dest_path: String,
 }
 
-fn acceptance_log_path() -> std::path::PathBuf {
-    let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
-    home.join(".punch").join("logs").join("transfers.json")
-}
-
 /// Log a transfer acceptance decision locally.
 /// Always called regardless of --log flag — this is a safety record.
 pub async fn log_acceptance(
@@ -174,5 +169,5 @@ async fn write_acceptance_record(record: AcceptanceRecord) -> anyhow::Result<()>
         }),
     );
 
-    crate::logger::append_json(acceptance_log_path(), record).await
+    crate::logger::append_log("transfers.json", record).await
 }

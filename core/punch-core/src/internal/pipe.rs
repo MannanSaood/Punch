@@ -1,6 +1,6 @@
 //! punch pipe — stream one device's input to another device's output.
 
-use super::peer::{single_use_only, Hosting, Joined, Purpose, CLOSE_DONE, CLOSE_FAILED};
+use super::peer::{Hosting, Joined, Purpose, CLOSE_DONE, CLOSE_FAILED};
 use crate::code::PairingCode;
 use crate::{OperationContext, SessionEvent};
 use anyhow::Context;
@@ -18,13 +18,8 @@ pub struct PipeSender {
 }
 
 impl PipeSender {
-    pub async fn open(
-        server: &str,
-        uses: Option<u32>,
-        permanent: bool,
-        context: OperationContext,
-    ) -> anyhow::Result<Self> {
-        single_use_only(uses, permanent)?;
+    /// A pipe can be read only once, so its code works for one receiver.
+    pub async fn open(server: &str, context: OperationContext) -> anyhow::Result<Self> {
         Ok(Self {
             hosting: Hosting::open(server, Purpose::Pipe, &context).await?,
             context,

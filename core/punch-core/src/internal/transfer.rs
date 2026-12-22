@@ -20,9 +20,7 @@ use tokio::io::AsyncSeekExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
-use super::peer::{
-    refuse_permanent, Hosting, Joined, Purpose, CLOSE_DECLINED, CLOSE_DONE, CLOSE_FAILED,
-};
+use super::peer::{check_uses, Hosting, Joined, Purpose, CLOSE_DECLINED, CLOSE_DONE, CLOSE_FAILED};
 use crate::code::PairingCode;
 use crate::{OperationContext, SessionEvent, TransferProgress};
 
@@ -283,10 +281,8 @@ impl FileSender {
     pub async fn open(
         server: &str,
         path: &Path,
-        permanent: bool,
         context: OperationContext,
     ) -> anyhow::Result<Self> {
-        refuse_permanent(permanent)?;
         let meta = describe(path, &context).await?;
         Ok(Self {
             hosting: Hosting::open(server, Purpose::File, &context).await?,
@@ -307,6 +303,7 @@ impl FileSender {
     /// Serve the file until `copies` receivers have all of it. A transfer that
     /// breaks off does not count, so its receiver can resume with the same code.
     pub async fn send(mut self, copies: u32) -> anyhow::Result<()> {
+        check_uses(copies)?;
         let result = self.serve(copies).await;
         self.hosting.close().await;
         result
@@ -560,10 +557,7 @@ impl FileReceiver {
 
     /// Tell the sender, so that it does not keep waiting.
     pub async fn decline(self) -> anyhow::Result<()> {
-        let connection = self.joined.connect(&self.context).await?;
-        connection.close(CLOSE_DECLINED.into(), b"declined");
-        self.joined.close().await;
-        Ok(())
+        self.joined.decline(&self.context).await
     }
 }
 

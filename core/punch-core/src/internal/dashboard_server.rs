@@ -65,10 +65,8 @@ pub async fn serve() -> anyhow::Result<()> {
 
     let app = Router::new()
         .route("/api/sessions", get(api_sessions))
-        .route("/api/tokens", get(api_tokens))
         .route("/api/transfers", get(api_transfers))
         .route("/api/forwards", get(api_forwards))
-        .route("/api/shells", get(api_shells))
         .route("/api/active", get(api_active))
         .route(
             "/ws",
@@ -162,29 +160,11 @@ async fn api_sessions() -> Json<serde_json::Value> {
     }
     Json(sessions)
 }
-async fn api_tokens() -> Json<serde_json::Value> {
-    let tokens: Vec<_> = crate::token_store::list_tokens()
-        .await
-        .into_iter()
-        .map(|token| {
-            serde_json::json!({
-                "code": "••••",
-                "token_type": token.token_type,
-                "created_at": token.created_at,
-                "last_used": token.last_used,
-            })
-        })
-        .collect();
-    Json(serde_json::json!(tokens))
-}
 async fn api_transfers() -> Json<serde_json::Value> {
     read_log("transfers.json").await
 }
 async fn api_forwards() -> Json<serde_json::Value> {
     read_log("forward.json").await
-}
-async fn api_shells() -> Json<serde_json::Value> {
-    read_log("shell_sessions.json").await
 }
 async fn api_active() -> Json<serde_json::Value> {
     read_log("active.json").await

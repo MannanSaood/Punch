@@ -51,9 +51,16 @@ pub(crate) fn ensure_directory(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// A folder to use instead of `~/.punch`. Punch makes it private to this user.
+pub(crate) const HOME_VARIABLE: &str = "PUNCH_HOME";
+
 pub(crate) fn state_directory(logs: bool) -> anyhow::Result<PathBuf> {
-    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("home directory is unavailable"))?;
-    let root = home.join(".punch");
+    let root = match std::env::var_os(HOME_VARIABLE).filter(|value| !value.is_empty()) {
+        Some(path) => PathBuf::from(path),
+        None => dirs::home_dir()
+            .ok_or_else(|| anyhow::anyhow!("home directory is unavailable"))?
+            .join(".punch"),
+    };
     ensure_directory(&root)?;
     if logs {
         let logs = root.join("logs");

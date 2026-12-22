@@ -4,18 +4,12 @@ use punch_core::{
     ForwardResult, PunchClient, TransferResult,
 };
 use std::{path::PathBuf, pin::Pin};
-use tokio::io::{AsyncBufRead, AsyncRead, AsyncWrite, BufReader};
+use tokio::io::{AsyncRead, AsyncWrite, BufReader};
 use tokio::sync::mpsc;
 
 pub type BoxReader = Pin<Box<dyn AsyncRead + Send>>;
 pub type BoxWriter = Pin<Box<dyn AsyncWrite + Send>>;
 pub type CoreEventSender = mpsc::Sender<punch_core::SessionEvent>;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TokenOptions {
-    pub uses: Option<u32>,
-    pub permanent: bool,
-}
 
 #[async_trait]
 /// Backend contract for sidecar operations.
@@ -25,7 +19,13 @@ pub struct TokenOptions {
 /// resources must remain owned by the returned future so dropping that future
 /// after the cancellation deadline releases them synchronously through RAII.
 pub trait CoreAdapter: Send + Sync + 'static {
-    async fn generate(&self, options: TokenOptions) -> anyhow::Result<String>;
+    /// Make a code, announce it as an event and chat with the devices using it.
+    async fn generate(
+        &self,
+        uses: u32,
+        events: CoreEventSender,
+        cancellation: CancellationToken,
+    ) -> anyhow::Result<(String, ConnectionResult)>;
     async fn connect(
         &self,
         code: String,
@@ -36,7 +36,7 @@ pub trait CoreAdapter: Send + Sync + 'static {
     async fn send_file(
         &self,
         path: PathBuf,
-        options: TokenOptions,
+        uses: u32,
         events: CoreEventSender,
         cancellation: CancellationToken,
     ) -> anyhow::Result<(String, TransferResult)>;
@@ -52,7 +52,7 @@ pub trait CoreAdapter: Send + Sync + 'static {
         &self,
         port: u16,
         protocol: ForwardProtocol,
-        options: TokenOptions,
+        uses: u32,
         events: CoreEventSender,
         cancellation: CancellationToken,
     ) -> anyhow::Result<(String, ForwardResult)>;
@@ -67,7 +67,6 @@ pub trait CoreAdapter: Send + Sync + 'static {
     async fn pipe_send(
         &self,
         reader: BoxReader,
-        options: TokenOptions,
         events: CoreEventSender,
         cancellation: CancellationToken,
     ) -> anyhow::Result<(String, u64)>;
@@ -120,13 +119,17 @@ impl PunchCoreAdapter {
 
 #[async_trait]
 impl CoreAdapter for PunchCoreAdapter {
-    async fn generate(&self, options: TokenOptions) -> anyhow::Result<String> {
-        match (options.uses, options.permanent) {
-            (Some(uses), false) => punch_core::generate_uses(uses).await,
-            (None, true) => punch_core::generate_permanent().await,
-            (None, false) => punch_core::generate().await,
-            (Some(_), true) => anyhow::bail!("uses and permanent are incompatible"),
-        }
+    async fn generate(
+        &self,
+        uses: u32,
+        events: CoreEventSender,
+        cancellation: CancellationToken,
+    ) -> anyhow::Result<(String, ConnectionResult)> {
+        // The end of the input means leaving, so keep it open.
+        let (_open, silence) = tokio::io::duplex(1);
+        self.client_with_events(events, cancellation)
+            .host_chat(uses, false, BufReader::new(silence), tokio::io::sink())
+            .await
     }
 
     async fn connect(
@@ -136,22 +139,21 @@ impl CoreAdapter for PunchCoreAdapter {
         events: CoreEventSender,
         cancellation: CancellationToken,
     ) -> anyhow::Result<ConnectionResult> {
-        let reader: Pin<Box<dyn AsyncBufRead + Send>> =
-            Box::pin(BufReader::new(tokio::io::empty()));
+        let (_open, silence) = tokio::io::duplex(1);
         self.client_with_events(events, cancellation)
-            .connect(&code, log, reader, tokio::io::sink())
+            .connect(&code, log, BufReader::new(silence), tokio::io::sink())
             .await
     }
 
     async fn send_file(
         &self,
         path: PathBuf,
-        options: TokenOptions,
+        uses: u32,
         events: CoreEventSender,
         cancellation: CancellationToken,
     ) -> anyhow::Result<(String, TransferResult)> {
         self.client_with_events(events, cancellation)
-            .send_file_with_options(path, options.uses, options.permanent)
+            .send_file(path, uses)
             .await
     }
 
@@ -172,12 +174,12 @@ impl CoreAdapter for PunchCoreAdapter {
         &self,
         port: u16,
         protocol: ForwardProtocol,
-        options: TokenOptions,
+        uses: u32,
         events: CoreEventSender,
         cancellation: CancellationToken,
     ) -> anyhow::Result<(String, ForwardResult)> {
         self.client_with_events(events, cancellation)
-            .forward_expose(port, protocol, options.uses, options.permanent)
+            .forward_expose(port, protocol, uses)
             .await
     }
 
@@ -197,12 +199,11 @@ impl CoreAdapter for PunchCoreAdapter {
     async fn pipe_send(
         &self,
         reader: BoxReader,
-        options: TokenOptions,
         events: CoreEventSender,
         cancellation: CancellationToken,
     ) -> anyhow::Result<(String, u64)> {
         self.client_with_events(events, cancellation)
-            .pipe_send_with_options(reader, options.uses, options.permanent)
+            .pipe_send(reader)
             .await
     }
 

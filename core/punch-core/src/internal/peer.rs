@@ -6,13 +6,15 @@
 
 use super::code::PairingCode;
 use super::rendezvous::{self, Host};
-use crate::OperationContext;
+use crate::{ConnectionKind, OperationContext, SessionEvent};
 use anyhow::Context;
 use futures_util::stream::{FuturesUnordered, StreamExt};
-use iroh::endpoint::{Connection, Endpoint, RelayMode};
+use iroh::endpoint::{Connection, ConnectionError, Endpoint, RelayMode};
 use iroh::{EndpointAddr, EndpointId, RelayUrl, Watcher};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::convert::Infallible;
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// `disabled`, or the URL of the relay to use instead of Iroh's public ones.
@@ -35,21 +37,27 @@ pub(crate) const CLOSE_FAILED: u32 = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Purpose {
+    Chat,
     File,
+    Forward,
     Pipe,
 }
 
 impl Purpose {
     fn alpn(self) -> &'static [u8] {
         match self {
+            Self::Chat => b"punch/chat/2",
             Self::File => b"punch/file/2",
+            Self::Forward => b"punch/forward/2",
             Self::Pipe => b"punch/pipe/2",
         }
     }
 
     fn mismatch_hint(self) -> &'static str {
         match self {
+            Self::Chat => "that code is for a chat; use: punch connect <code>",
             Self::File => "that code is for a file; use: punch receive <code>",
+            Self::Forward => "that code is for a forwarded port; use: punch forward connect <code>",
             Self::Pipe => "that code is for a pipe; use: punch pipe receive <code>",
         }
     }
@@ -130,6 +138,11 @@ impl Hosting {
 
     pub fn code(&self) -> &PairingCode {
         self.host.code()
+    }
+
+    /// This device's public key, for the local logs.
+    pub fn id(&self) -> String {
+        self.endpoint.id().to_string()
     }
 
     /// Wait for the next paired device, tell it `details` and let it connect.
@@ -287,25 +300,91 @@ impl<T> Joined<T> {
             .await
     }
 
+    /// Tell the host no, so that it does not keep waiting.
+    pub async fn decline(self, context: &OperationContext) -> anyhow::Result<()> {
+        let connection = self.connect(context).await?;
+        connection.close(CLOSE_DECLINED.into(), b"declined");
+        self.close().await;
+        Ok(())
+    }
+
     pub async fn close(self) {
         self.endpoint.close().await;
     }
 }
 
-pub(crate) fn single_use_only(uses: Option<u32>, permanent: bool) -> anyhow::Result<()> {
-    refuse_permanent(permanent)?;
-    anyhow::ensure!(
-        uses.unwrap_or(1) == 1,
-        "a pipe can be read only once, so its code works for one receiver"
-    );
-    Ok(())
+/// Why a connection between paired devices is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ending {
+    /// One of the two ended it on purpose.
+    Finished,
+    Declined,
+    /// The other device gave up because of an error.
+    Failed,
+    /// The network or the other device went away without a word.
+    Lost,
 }
 
-pub(crate) fn refuse_permanent(permanent: bool) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        !permanent,
-        "permanent codes are not available for files and pipes"
-    );
+impl Ending {
+    pub fn of(reason: &ConnectionError) -> Self {
+        match reason {
+            ConnectionError::LocallyClosed => Self::Finished,
+            ConnectionError::ApplicationClosed(close) => {
+                if close.error_code == CLOSE_DONE.into() {
+                    Self::Finished
+                } else if close.error_code == CLOSE_DECLINED.into() {
+                    Self::Declined
+                } else {
+                    Self::Failed
+                }
+            }
+            _ => Self::Lost,
+        }
+    }
+}
+
+/// Announce whether the connection is direct or relayed, now and whenever that
+/// changes. A connection often starts on a relay and becomes direct.
+pub(crate) async fn report_path(
+    connection: &Connection,
+    context: &OperationContext,
+    relayed: &AtomicBool,
+) -> Infallible {
+    let mut paths = connection.paths();
+    let mut last = None;
+    loop {
+        let current = paths
+            .get()
+            .iter()
+            .find(|path| path.is_selected())
+            .map(|path| {
+                if path.is_relay() {
+                    ConnectionKind::Relay
+                } else {
+                    ConnectionKind::Direct
+                }
+            });
+        if let Some(kind) = current.filter(|_| current != last) {
+            relayed.store(kind == ConnectionKind::Relay, Ordering::Relaxed);
+            context.emit(SessionEvent::ConnectionEstablished { connection: kind });
+            last = current;
+        }
+        if paths.updated().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+pub(crate) fn kind(relayed: &AtomicBool) -> ConnectionKind {
+    if relayed.load(Ordering::Relaxed) {
+        ConnectionKind::Relay
+    } else {
+        ConnectionKind::Direct
+    }
+}
+
+pub(crate) fn check_uses(uses: u32) -> anyhow::Result<()> {
+    anyhow::ensure!(uses > 0, "uses must be greater than zero");
     Ok(())
 }
 

@@ -16,8 +16,6 @@ pub enum TokenKind {
     TNo,
     #[serde(rename = "Q-No")]
     QNo,
-    #[serde(rename = "P-No")]
-    PNo,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,7 +102,6 @@ pub enum OperationType {
     ForwardConnect,
     PipeSend,
     PipeReceive,
-    Shell,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -284,6 +281,20 @@ impl SessionStore {
         session.snapshot.code = Some(code);
         session.snapshot.updated_at = Utc::now();
         Ok(session.snapshot.clone())
+    }
+
+    /// Record where a forwarded port can be reached on this device.
+    pub async fn set_local_port(&self, name: &str, port: u16) -> Result<(), ApiError> {
+        let mut sessions = self.sessions.write().await;
+        let session = sessions
+            .get_mut(name)
+            .ok_or_else(|| ApiError::SessionNotFound(name.to_string()))?;
+        session
+            .snapshot
+            .metadata
+            .insert("local_port".into(), port.into());
+        session.snapshot.updated_at = Utc::now();
+        Ok(())
     }
 
     pub async fn cancellation_token(&self, name: &str) -> Option<CancellationToken> {

@@ -8,7 +8,5 @@ services:
     envVars:
       - key: PUNCH_PORT
         value: 8080
-      - key: PUNCH_RELAY_ENABLED
-        value: true
       - key: PUNCH_MAX_SESSIONS
         value: 1000

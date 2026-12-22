@@ -5,7 +5,7 @@
 
 use super::code::PairingCode;
 use super::pairing::{GuestPairing, HostPairing, SecureChannel};
-use super::signaling::{base64_decode, base64_encode};
+use data_encoding::BASE64;
 use futures_util::{SinkExt, StreamExt};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::time::Duration;
@@ -291,17 +291,20 @@ impl Host {
         let attempt = HostPairing::start(&self.code);
         self.room
             .send_peer(&PeerMessage::Hello {
-                share: base64_encode(attempt.share()),
+                share: BASE64.encode(attempt.share()),
             })
             .await?;
         let PeerMessage::Reply { share, confirm } = self.room.recv_peer().await? else {
             anyhow::bail!("unexpected pairing message");
         };
-        match attempt.finish(&base64_decode(&share)?, &base64_decode(&confirm)?) {
+        match attempt.finish(
+            &BASE64.decode(share.as_bytes())?,
+            &BASE64.decode(confirm.as_bytes())?,
+        ) {
             Ok((confirm, channel)) => {
                 self.room
                     .send_peer(&PeerMessage::Accept {
-                        confirm: base64_encode(&confirm),
+                        confirm: BASE64.encode(&confirm),
                     })
                     .await?;
                 Ok(Some(channel))
@@ -327,17 +330,17 @@ pub async fn join(server: &str, code: &PairingCode) -> anyhow::Result<Paired<'st
     let PeerMessage::Hello { share } = room.recv_peer().await? else {
         anyhow::bail!("unexpected pairing message");
     };
-    let attempt = GuestPairing::respond(code, &base64_decode(&share)?)
+    let attempt = GuestPairing::respond(code, &BASE64.decode(share.as_bytes())?)
         .map_err(|_| RendezvousError::WrongCode)?;
     room.send_peer(&PeerMessage::Reply {
-        share: base64_encode(attempt.share()),
-        confirm: base64_encode(&attempt.confirmation()),
+        share: BASE64.encode(attempt.share()),
+        confirm: BASE64.encode(&attempt.confirmation()),
     })
     .await?;
     match room.recv_peer().await? {
         PeerMessage::Accept { confirm } => Ok(Paired {
             channel: attempt
-                .finish(&base64_decode(&confirm)?)
+                .finish(&BASE64.decode(confirm.as_bytes())?)
                 .map_err(|_| RendezvousError::WrongCode)?,
             room: RoomRef::Guest(Box::new(room)),
         }),
@@ -376,7 +379,7 @@ impl Paired<'_> {
         let sealed = self.channel.seal(&serde_json::to_vec(value)?)?;
         self.room()
             .send_peer(&PeerMessage::Sealed {
-                data: base64_encode(&sealed),
+                data: BASE64.encode(&sealed),
             })
             .await
     }
@@ -385,7 +388,7 @@ impl Paired<'_> {
         let PeerMessage::Sealed { data } = self.room().recv_peer().await? else {
             anyhow::bail!("unexpected message after pairing");
         };
-        let plain = self.channel.open(&base64_decode(&data)?)?;
+        let plain = self.channel.open(&BASE64.decode(data.as_bytes())?)?;
         Ok(serde_json::from_slice(&plain)?)
     }
 }

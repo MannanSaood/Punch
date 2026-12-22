@@ -1,227 +1,74 @@
-use crate::punch::PunchEngine;
-use crate::signaling::SignalingClient;
-use crate::token::{Token, TokenType};
-use crate::token_store::{self, StoredTokenType};
+use punch_core::chat::{self, ChatHost};
+use punch_core::forward::{ForwardGuest, ForwardHost};
+use punch_core::{ConnectionKind, ForwardProtocol, OperationContext, SessionEvent};
+use tokio::io::BufReader;
+use tokio::task::JoinHandle;
+
+const KEEP_RUNNING: &str = "The code works while this command is running.";
 
 /// Handle `punch generate`
-pub async fn generate(
-    server: String,
-    uses: Option<u32>,
-    permanent: bool,
-    log_enabled: bool,
-) -> anyhow::Result<()> {
-    let token = Token::generate(uses, permanent);
-
-    if token.token_type == TokenType::PNo {
-        println!("⚠️  You are creating a PERMANENT access token.");
-        println!("   Anyone with this code will always be able to connect.");
-        println!("   You will need to verify it before first use.");
-        println!("\n   Are you sure? (yes/no): ");
-        let mut input = String::new();
-        std::io::stdin().read_line(&mut input)?;
-        if input.trim().to_lowercase() != "yes" {
-            println!("Cancelled.");
-            return Ok(());
-        }
-    }
-
-    token_store::store_token(&token).await?;
-
-    println!("\n{}: {}", token.display_label(), token.code);
-    println!("Type: {}", token.token_type);
-
-    if token.token_type == TokenType::PNo {
-        println!("\n⚠️  Run this to verify before first use:");
-        println!("   punch verify {}", token.code);
-    }
-
-    println!("\nWaiting for peer...\n");
-
-    let (context, events) = session_context();
-    let mut client = context
-        .cancellable(SignalingClient::connect(&server, &token.code))
-        .await?;
-    context.cancellable(client.wait_for_peer()).await?;
-
-    match token_store::check_and_consume(&token.code).await {
-        Ok(_) => {}
-        Err(e) => {
-            println!("❌ Connection rejected: {}", e);
-            return Ok(());
-        }
-    }
-
-    let engine = PunchEngine::new();
-    let mut reader = tokio::io::BufReader::new(tokio::io::stdin());
-    let mut writer = tokio::io::stdout();
-    engine
-        .run_as_host(
-            &mut client,
-            &token,
-            log_enabled,
-            &mut reader,
-            &mut writer,
-            context.clone(),
+pub async fn generate(server: String, uses: u32, log: bool) -> anyhow::Result<()> {
+    let (context, messages) = session_context();
+    let host = ChatHost::open(&server, context.clone()).await?;
+    show_code(&host.code().reveal(), "punch connect", uses);
+    println!("Waiting for the other device...\n");
+    let result = host
+        .run(
+            uses,
+            log,
+            BufReader::new(tokio::io::stdin()),
+            tokio::io::stdout(),
         )
-        .await?;
-    drop(context);
-    let _ = events.await;
-
-    Ok(())
-}
-
-/// Handle `punch listen <code>` — reconnect on existing token without generating a new one
-pub async fn listen(server: String, code: String, log_enabled: bool) -> anyhow::Result<()> {
-    let tokens = token_store::list_tokens().await;
-    let stored = tokens.iter().find(|t| t.code == code).ok_or_else(|| {
-        anyhow::anyhow!(
-            "Token {} not found. Generate one first with: punch generate --uses N",
-            code
-        )
-    })?;
-
-    if !stored.is_valid() {
-        anyhow::bail!("Token {} has expired and can no longer be used.", code);
-    }
-
-    let type_label = match &stored.token_type {
-        StoredTokenType::TNo => "T-No",
-        StoredTokenType::QNo { .. } => "Q-No",
-        StoredTokenType::PNo { .. } => "P-No",
-    };
-
-    println!("{}: {}", type_label, code);
-    println!("Status: {}\n", stored.status());
-    println!("Waiting for peer...\n");
-
-    let (context, events) = session_context();
-    let mut client = context
-        .cancellable(SignalingClient::connect(&server, &code))
-        .await?;
-    context.cancellable(client.wait_for_peer()).await?;
-
-    // Only consume the token after peer actually connects
-    match token_store::check_and_consume(&code).await {
-        Ok(_) => {}
-        Err(e) => {
-            println!("❌ Connection rejected: {}", e);
-            return Ok(());
-        }
-    }
-
-    let engine = PunchEngine::new();
-    let token = Token {
-        code: code.clone(),
-        token_type: TokenType::TNo,
-    };
-    let mut reader = tokio::io::BufReader::new(tokio::io::stdin());
-    let mut writer = tokio::io::stdout();
-    engine
-        .run_as_host(
-            &mut client,
-            &token,
-            log_enabled,
-            &mut reader,
-            &mut writer,
-            context.clone(),
-        )
-        .await?;
-    drop(context);
-    let _ = events.await;
-
-    Ok(())
+        .await;
+    finish(context, messages, result.map(drop)).await
 }
 
 /// Handle `punch connect <code>`
-pub async fn connect(server: String, code: String, log_enabled: bool) -> anyhow::Result<()> {
-    println!("Connecting with code: {}\n", code);
+pub async fn connect(server: String, code: String, log: bool) -> anyhow::Result<()> {
+    println!("Connecting...\n");
+    let (context, messages) = session_context();
+    let result = chat::join(
+        &server,
+        &code,
+        log,
+        BufReader::new(tokio::io::stdin()),
+        tokio::io::stdout(),
+        context.clone(),
+    )
+    .await;
+    finish(context, messages, result.map(drop)).await
+}
 
-    let (context, events) = session_context();
-    let mut client = context
-        .cancellable(SignalingClient::connect(&server, &code))
-        .await?;
+fn show_code(code: &str, command: &str, uses: u32) {
+    println!("\nCode: {code}");
+    println!("On the other device, run: {command} <code>\n");
+    if uses > 1 {
+        println!("The code works for {uses} sessions, one after another.");
+    }
+    println!("{KEEP_RUNNING} Press Ctrl+C to stop.");
+}
 
-    let engine = PunchEngine::new();
-    let mut reader = tokio::io::BufReader::new(tokio::io::stdin());
-    let mut writer = tokio::io::stdout();
-    engine
-        .run_as_peer(
-            &mut client,
-            &code,
-            log_enabled,
-            &mut reader,
-            &mut writer,
-            context.clone(),
-        )
-        .await?;
+/// Stopping with Ctrl+C is how these sessions normally end.
+async fn finish(
+    context: OperationContext,
+    messages: JoinHandle<()>,
+    result: anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let stopped = context.cancellation_token().is_cancelled();
     drop(context);
-    let _ = events.await;
-
-    Ok(())
-}
-
-/// Handle `punch verify <code>`
-pub async fn verify(code: String) -> anyhow::Result<()> {
-    println!("Verifying permanent token: {}", code);
-    println!("This will allow permanent access to your device.");
-    println!("Confirm? (yes/no): ");
-
-    let mut input = String::new();
-    std::io::stdin().read_line(&mut input)?;
-
-    if input.trim().to_lowercase() != "yes" {
-        println!("Cancelled.");
+    let _ = messages.await;
+    if stopped {
+        println!("Stopped.");
         return Ok(());
     }
-
-    token_store::verify_pno_token(&code).await?;
-    println!("✅ Token {} verified. Permanent access enabled.", code);
-    Ok(())
-}
-
-/// Handle `punch revoke <code>`
-pub async fn revoke(code: String) -> anyhow::Result<()> {
-    token_store::revoke_token(&code).await?;
-    println!("🗑️  Token {} revoked.", code);
-    Ok(())
-}
-
-/// Handle `punch tokens`
-pub async fn tokens() -> anyhow::Result<()> {
-    let tokens = token_store::list_tokens().await;
-
-    if tokens.is_empty() {
-        println!("No active tokens. Generate one with: punch generate");
-        return Ok(());
-    }
-
-    println!("\nActive tokens:\n");
-    println!("{:<8} {:<12} {:<30} Created", "Code", "Type", "Status");
-    println!("{}", "─".repeat(72));
-
-    for t in tokens {
-        let type_label = match &t.token_type {
-            StoredTokenType::TNo => "T-No".to_string(),
-            StoredTokenType::QNo { .. } => "Q-No".to_string(),
-            StoredTokenType::PNo { .. } => "P-No".to_string(),
-        };
-        println!(
-            "{:<8} {:<12} {:<30} {}",
-            t.code,
-            type_label,
-            t.status(),
-            t.created_at.format("%Y-%m-%d %H:%M")
-        );
-    }
-    println!();
-    Ok(())
+    result
 }
 
 /// Handle `punch dashboard`
 pub async fn dashboard() -> anyhow::Result<()> {
     // Open browser automatically
     open_browser("http://localhost:7777");
-    crate::dashboard_server::serve().await
+    punch_core::dashboard_server::serve().await
 }
 
 fn open_browser(url: &str) {
@@ -243,7 +90,7 @@ pub async fn send(server: String, file_path: String, uses: u32) -> anyhow::Resul
     }
 
     let (context, progress) = progress_context();
-    let sender = crate::transfer::FileSender::open(&server, &path, false, context.clone()).await?;
+    let sender = punch_core::transfer::FileSender::open(&server, &path, context.clone()).await?;
     let meta = sender.meta();
     display_sender_info(&meta.filename, meta.total_size, &meta.file_checksum);
     println!("Code: {}", *sender.code().reveal());
@@ -267,16 +114,17 @@ pub async fn receive(server: String, code: String, dest: String) -> anyhow::Resu
     let (context, progress) = progress_context();
     println!("Connecting...\n");
 
-    let receiver = crate::transfer::FileReceiver::open(&server, &code, context.clone()).await?;
+    let receiver =
+        punch_core::transfer::FileReceiver::open(&server, &code, context.clone()).await?;
     let meta = receiver.meta().clone();
-    let consent = crate::safety::TransferConsent::build(
+    let consent = punch_core::safety::TransferConsent::build(
         &meta.filename,
         meta.total_size,
         &meta.file_checksum,
         &receiver.sender_id(),
     );
     let accepted = prompt_transfer_consent(&consent).await?;
-    crate::safety::log_acceptance(
+    punch_core::safety::log_acceptance(
         &consent,
         meta.total_size,
         accepted,
@@ -300,8 +148,8 @@ pub async fn receive(server: String, code: String, dest: String) -> anyhow::Resu
 }
 
 fn display_sender_info(filename: &str, total_size: u64, checksum: &str) {
-    let risk = crate::safety::classify(filename);
-    let fingerprint = crate::safety::session_fingerprint(checksum);
+    let risk = punch_core::safety::classify(filename);
+    let fingerprint = punch_core::safety::session_fingerprint(checksum);
     let size_mb = total_size as f64 / (1024.0 * 1024.0);
     println!("\n{}", "─".repeat(50));
     println!("  📤 Sending file");
@@ -312,14 +160,16 @@ fn display_sender_info(filename: &str, total_size: u64, checksum: &str) {
     println!("  Fingerprint: {}", fingerprint);
     println!("{}", "─".repeat(50));
     println!("  Share fingerprint with receiver for verification.");
-    if risk == crate::safety::RiskLevel::High {
+    if risk == punch_core::safety::RiskLevel::High {
         println!("\n  ⚠️  You are sending a HIGH RISK file type.");
         println!("  The receiver will see a strong warning before accepting.");
     }
     println!();
 }
 
-async fn prompt_transfer_consent(consent: &crate::safety::TransferConsent) -> anyhow::Result<bool> {
+async fn prompt_transfer_consent(
+    consent: &punch_core::safety::TransferConsent,
+) -> anyhow::Result<bool> {
     use std::io::Write;
     println!("\n{}", "─".repeat(50));
     println!("  📦 Incoming file transfer request");
@@ -342,11 +192,11 @@ async fn prompt_transfer_consent(consent: &crate::safety::TransferConsent) -> an
         consent.fingerprint
     );
     println!("{}", "─".repeat(50));
-    if consent.risk == crate::safety::RiskLevel::High {
+    if consent.risk == punch_core::safety::RiskLevel::High {
         println!("\n  ⚠️  WARNING: This file type can execute code on your system.");
         println!("  Only accept from people you fully trust.");
         println!("  Punch cannot verify the contents of this file.");
-    } else if consent.risk == crate::safety::RiskLevel::Medium {
+    } else if consent.risk == punch_core::safety::RiskLevel::Medium {
         println!("\n  ⚠️  Note: Archives may contain executable files.");
         println!("  Scan with antivirus after receiving.");
     }
@@ -375,70 +225,19 @@ async fn prompt_transfer_consent(consent: &crate::safety::TransferConsent) -> an
 }
 
 /// Handle `punch forward expose <port>`
-pub async fn forward_expose(
-    server: String,
-    port: u16,
-    udp: bool,
-    token_uses: Option<u32>,
-    permanent: bool,
-) -> anyhow::Result<()> {
-    use crate::forward::{run_exposer, ForwardProtocol};
-    use std::sync::atomic::AtomicU32;
-    use std::sync::Arc;
-
+pub async fn forward_expose(server: String, port: u16, udp: bool, uses: u32) -> anyhow::Result<()> {
     let protocol = if udp {
         ForwardProtocol::Both
     } else {
         ForwardProtocol::Tcp
     };
-    let context = ctrl_c_context();
-
-    // Generate token
-    let token = crate::token::Token::generate(token_uses, permanent);
-    crate::token_store::store_token(&token).await?;
-
-    println!("\n{}: {}", token.display_label(), token.code);
-    println!("Type:      {}", token.token_type);
-    println!("Protocol:  {}", protocol);
-    println!("Port:      {}\n", port);
-
-    if token.token_type == crate::token::TokenType::PNo {
-        println!("⚠️  Run: punch verify {} before first use\n", token.code);
-    }
-
-    // Prepare Iroh endpoint — handles STUN, hole punch, relay automatically
-    let (handshake, iroh_endpoint) = crate::forward::prepare_exposer_with_context(
-        port,
-        protocol,
-        token.display_label(),
-        context.clone(),
-    )
-    .await?;
-
-    println!("\nWaiting for connector...\n");
-
-    // Signal via server — send full handshake including EndpointAddr
-    let mut client = context
-        .cancellable(SignalingClient::connect(&server, &token.code))
-        .await?;
-    context.cancellable(client.wait_for_peer()).await?;
-
-    // Enforce token policy
-    match crate::token_store::check_and_consume(&token.code).await {
-        Ok(_) => {}
-        Err(e) => {
-            println!("❌ Connection rejected: {}", e);
-            return Ok(());
-        }
-    }
-
-    // Send full handshake — includes EndpointAddr, no separate quinn_addr needed
-    client.send_forward_handshake(&handshake).await?;
-
-    let active_streams = Arc::new(AtomicU32::new(0));
-    run_exposer(iroh_endpoint, &handshake, active_streams, context).await?;
-
-    Ok(())
+    let (context, messages) = session_context();
+    let host = ForwardHost::open(&server, port, protocol, uses, context.clone()).await?;
+    show_code(&host.code().reveal(), "punch forward connect", uses);
+    println!("Sharing port {port} ({protocol}) of this device, and nothing else.");
+    println!("Waiting for the other device...\n");
+    let result = host.run().await;
+    finish(context, messages, result).await
 }
 
 /// Handle `punch forward connect <code>`
@@ -446,74 +245,44 @@ pub async fn forward_connect(
     server: String,
     code: String,
     local_port: Option<u16>,
-    _udp: bool,
 ) -> anyhow::Result<()> {
-    use crate::forward::run_connector;
     use std::io::Write;
 
-    let context = ctrl_c_context();
-    println!("Connecting with code: {}\n", code);
-
-    let mut client = context
-        .cancellable(SignalingClient::connect(&server, &code))
-        .await?;
-
-    // Get full handshake from exposer — contains EndpointAddr
-    let handshake = context
-        .cancellable(client.wait_for_forward_handshake())
-        .await?;
-
-    // Show consent prompt
-    println!("─────────────────────────────────────────");
-    println!("  🔀 Incoming port forward request");
-    println!("─────────────────────────────────────────");
+    println!("Connecting...\n");
+    let (context, messages) = session_context();
+    let guest = ForwardGuest::open(&server, &code, context.clone()).await?;
+    let offer = *guest.offer();
     println!(
-        "  Remote port:  {} ({})",
-        handshake.allowed_port, handshake.protocol
+        "The other device offers its port {} ({}).",
+        offer.port, offer.protocol
     );
-    println!("  Token type:   {}", handshake.token_type);
-    println!("  Fingerprint:  {}", handshake.session_fingerprint);
-    println!("─────────────────────────────────────────");
-    println!();
-    println!("  Verify fingerprint with exposer before accepting.");
-    print!("  Connect? (yes/no): ");
+    println!("Programs on this device will be able to use it.");
+    print!("Connect? (yes/no): ");
     std::io::stdout().flush()?;
-
-    let mut input = String::new();
-    std::io::stdin().read_line(&mut input)?;
-    if input.trim().to_lowercase() != "yes" {
-        crate::forward::write_forward_log(crate::forward::ForwardAuditEntry {
-            timestamp: chrono::Utc::now(),
-            role: "connector_rejected".to_string(),
-            port: handshake.allowed_port,
-            protocol: handshake.protocol.to_string(),
-            token_type: handshake.token_type.clone(),
-            fingerprint: handshake.session_fingerprint.clone(),
-            streams_opened: 0,
-            bytes_forwarded: 0,
-            ended_at: chrono::Utc::now(),
+    let answer = context
+        .cancellable(async {
+            tokio::task::spawn_blocking(|| {
+                let mut answer = String::new();
+                std::io::stdin().read_line(&mut answer)?;
+                anyhow::Ok(answer)
+            })
+            .await?
         })
-        .await?;
-        println!("Cancelled.");
+        .await;
+    let accepted = matches!(&answer, Ok(answer) if answer.trim().eq_ignore_ascii_case("yes"));
+    if !accepted {
+        if answer.is_ok() {
+            guest.decline().await?;
+        }
+        println!("Not connected.");
         return Ok(());
     }
-
-    // Auto-assign local port if not specified
-    let local = match local_port {
-        Some(p) => p,
-        None => find_free_port().await?,
-    };
-
-    println!();
-
-    // Connect via Iroh — direct or relay, automatic, no STUN needed
-    run_connector(&handshake, local, context).await?;
-
-    Ok(())
+    let result = guest.bind(local_port).await?.run().await;
+    finish(context, messages, result).await
 }
 
-fn ctrl_c_context() -> punch_core::OperationContext {
-    let context = punch_core::OperationContext::default();
+fn ctrl_c_context() -> OperationContext {
+    let context = OperationContext::default();
     let cancellation = context.cancellation_token();
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_ok() {
@@ -523,8 +292,8 @@ fn ctrl_c_context() -> punch_core::OperationContext {
     context
 }
 
-fn progress_context() -> (punch_core::OperationContext, tokio::task::JoinHandle<()>) {
-    let context = punch_core::OperationContext::default();
+fn progress_context() -> (OperationContext, JoinHandle<()>) {
+    let context = OperationContext::default();
     let mut events = context.subscribe();
     let cancellation = context.cancellation_token();
     tokio::spawn(async move {
@@ -559,232 +328,51 @@ fn progress_context() -> (punch_core::OperationContext, tokio::task::JoinHandle<
     (context, task)
 }
 
-fn session_context() -> (punch_core::OperationContext, tokio::task::JoinHandle<()>) {
+/// Ctrl+C ends the session, and what happens to the connection is printed.
+fn session_context() -> (OperationContext, JoinHandle<()>) {
     let context = ctrl_c_context();
     let mut events = context.subscribe();
-    let mut consent_requests = context.subscribe_consent();
-    let consent_responder = context.consent_responder();
-    let task = tokio::spawn(async move {
+    let messages = tokio::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
         loop {
-            tokio::select! {
-                event = events.recv() => match event {
-                    Ok(punch_core::SessionEvent::ConnectionEstablished { connection }) => match connection {
-                        punch_core::ConnectionKind::Direct => {
-                            println!("Punched! Direct connection established.\n");
-                        }
-                        punch_core::ConnectionKind::Relay => {
-                            println!("Connected via encrypted relay.\n");
-                        }
-                    },
-                    Ok(punch_core::SessionEvent::PeerMessage { direction, text })
-                        if direction == "sent" =>
-                    {
-                        println!("> {}", text);
+            match events.recv().await {
+                Ok(SessionEvent::ConnectionEstablished { connection }) => {
+                    println!("{}", describe(connection));
+                }
+                Ok(SessionEvent::ForwardReady {
+                    local_port,
+                    remote_port,
+                    protocol,
+                }) => {
+                    println!("Ready: 127.0.0.1:{local_port} is the other device's port {remote_port} ({protocol}).");
+                    if protocol != ForwardProtocol::Udp {
+                        println!("For a website, open http://127.0.0.1:{local_port}");
                     }
-                    Ok(punch_core::SessionEvent::Warning { message }) => eprintln!("{}", message),
-                    Ok(_) => {}
-                    Err(_) => break,
-                },
-                request = consent_requests.recv() => match request {
-                    Ok(request) => {
-                        let summary = request.summary.clone();
-                        let decision = tokio::task::spawn_blocking(move || {
-                            use std::io::Write;
-                            println!("\n⚠️  {}", summary);
-                            print!("Allow? (yes/no): ");
-                            let _ = std::io::stdout().flush();
-                            let mut input = String::new();
-                            if std::io::stdin().read_line(&mut input).is_ok()
-                                && input.trim().eq_ignore_ascii_case("yes")
-                            {
-                                punch_core::ConsentDecision::Accept
-                            } else {
-                                punch_core::ConsentDecision::Reject
-                            }
-                        })
-                        .await
-                        .unwrap_or(punch_core::ConsentDecision::Reject);
-                        let _ = consent_responder.provide(&request.request_id, decision);
-                    }
-                    Err(_) => break,
-                },
+                    println!("Press Ctrl+C to stop.\n");
+                }
+                Ok(SessionEvent::State { state }) if state == "peer_left" => {
+                    println!("The other device left.");
+                }
+                Ok(SessionEvent::Warning { message }) => eprintln!("{message}"),
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => break,
             }
         }
     });
-    (context, task)
+    (context, messages)
 }
 
-/// Find a free local port for auto-assignment.
-async fn find_free_port() -> anyhow::Result<u16> {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    Ok(listener.local_addr()?.port())
-}
-
-/// Handle `punch shell` — host side (Device B)
-pub async fn shell_host(
-    server: String,
-    token_uses: Option<u32>,
-    permanent: bool,
-) -> anyhow::Result<()> {
-    use crate::shell::run_host;
-
-    let token = crate::token::Token::generate(token_uses, permanent);
-    crate::token_store::store_token(&token).await?;
-
-    println!("\n{}: {}", token.display_label(), token.code);
-    println!("Type: {}", token.token_type);
-    println!("Share this code with the client.\n");
-
-    if token.token_type == crate::token::TokenType::PNo {
-        println!("⚠️  Run: punch verify {} before first use\n", token.code);
+fn describe(connection: ConnectionKind) -> &'static str {
+    match connection {
+        ConnectionKind::Direct => "Connected directly.",
+        ConnectionKind::Relay => "Connected through an encrypted relay.",
     }
-
-    let (context, events) = session_context();
-    let (handshake, endpoint) =
-        crate::shell::prepare_host_with_context(token.display_label(), context.clone()).await?;
-
-    println!("\nWaiting for client...\n");
-
-    let mut client = context
-        .cancellable(SignalingClient::connect(&server, &token.code))
-        .await?;
-    context.cancellable(client.wait_for_peer()).await?;
-
-    match crate::token_store::check_and_consume(&token.code).await {
-        Ok(_) => {}
-        Err(e) => {
-            println!("❌ Connection rejected: {}", e);
-            drop(context);
-            let _ = events.await;
-            return Ok(());
-        }
-    }
-
-    client.send_shell_handshake(&handshake).await?;
-    use std::io::Write;
-    print!("   Allow shell access? (yes/no): ");
-    std::io::stdout().flush()?;
-    let mut input = String::new();
-    std::io::stdin().read_line(&mut input)?;
-    let consent = if input.trim().eq_ignore_ascii_case("yes") {
-        punch_core::ConsentDecision::Accept
-    } else {
-        punch_core::ConsentDecision::Reject
-    };
-    let default_persist = crate::shell_config::ShellConfig::load()
-        .await
-        .persist_on_disconnect;
-    print!(
-        "   Keep shell alive if client disconnects? (yes/no) [default: {}]: ",
-        if default_persist { "yes" } else { "no" }
-    );
-    std::io::stdout().flush()?;
-    let mut persist = String::new();
-    std::io::stdin().read_line(&mut persist)?;
-    let persist = match persist.trim().to_ascii_lowercase().as_str() {
-        "yes" | "y" => true,
-        "no" | "n" => false,
-        _ => default_persist,
-    };
-    run_host(endpoint, &handshake, consent, persist, context.clone()).await?;
-    drop(context);
-    let _ = events.await;
-
-    Ok(())
-}
-
-/// Handle `punch shell connect <code>` — client side (Device A)
-pub async fn shell_connect(server: String, code: String) -> anyhow::Result<()> {
-    use crate::shell::run_client;
-
-    println!("Connecting with code: {}\n", code);
-
-    let (context, events) = session_context();
-    let mut client = context
-        .cancellable(SignalingClient::connect(&server, &code))
-        .await?;
-    let handshake = context
-        .cancellable(client.wait_for_shell_handshake())
-        .await?;
-
-    println!("🔐 Fingerprint: {}", handshake.session_fingerprint);
-    println!("   Verify this with the host before proceeding.\n");
-
-    punch_core::cli_terminal::terminal::enable_raw_mode()?;
-    let raw_mode = RawModeGuard;
-    let result = run_client(&handshake, shell_stdin(), shell_stdout(), context.clone()).await;
-    drop(context);
-    let _ = events.await;
-    drop(raw_mode);
-    result?;
-
-    Ok(())
-}
-
-struct RawModeGuard;
-
-impl Drop for RawModeGuard {
-    fn drop(&mut self) {
-        let _ = punch_core::cli_terminal::terminal::disable_raw_mode();
-    }
-}
-
-fn shell_stdin() -> tokio::io::DuplexStream {
-    use std::io::Read;
-    use tokio::io::AsyncWriteExt;
-
-    let (mut writer, reader) = tokio::io::duplex(64 * 1024);
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
-    std::thread::spawn(move || {
-        let mut stdin = std::io::stdin();
-        let mut buffer = vec![0; 4096];
-        while let Ok(size) = stdin.read(&mut buffer) {
-            if size == 0 || tx.send(buffer[..size].to_vec()).is_err() {
-                break;
-            }
-        }
-    });
-    tokio::spawn(async move {
-        while let Some(chunk) = rx.recv().await {
-            if writer.write_all(&chunk).await.is_err() {
-                break;
-            }
-        }
-    });
-    reader
-}
-
-fn shell_stdout() -> tokio::io::DuplexStream {
-    use std::io::Write;
-    use tokio::io::AsyncReadExt;
-
-    let (writer, mut reader) = tokio::io::duplex(64 * 1024);
-    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
-    std::thread::spawn(move || {
-        let mut stdout = std::io::stdout();
-        while let Ok(chunk) = rx.recv() {
-            if stdout.write_all(&chunk).is_err() || stdout.flush().is_err() {
-                break;
-            }
-        }
-    });
-    tokio::spawn(async move {
-        let mut buffer = vec![0; 4096];
-        loop {
-            match reader.read(&mut buffer).await {
-                Ok(0) | Err(_) => break,
-                Ok(size) if tx.send(buffer[..size].to_vec()).is_err() => break,
-                Ok(_) => {}
-            }
-        }
-    });
-    writer
 }
 
 /// Handle `punch pipe send` — sender side (reads from stdin)
 pub async fn pipe_send(server: String) -> anyhow::Result<()> {
     let context = ctrl_c_context();
-    let sender = punch_core::pipe::PipeSender::open(&server, None, false, context).await?;
+    let sender = punch_core::pipe::PipeSender::open(&server, context).await?;
     println!("\nCode: {}", *sender.code().reveal());
     println!("On the other device, run: punch pipe receive <code>\n");
     let copied = sender.send(tokio::io::stdin()).await?;

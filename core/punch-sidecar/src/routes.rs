@@ -1,9 +1,7 @@
 use crate::{
     error::ApiError,
     events::{Event, EventHub, EventKind},
-    operations::{
-        BoxReader, BoxWriter, CoreAdapter, CoreEventSender, PunchCoreAdapter, TokenOptions,
-    },
+    operations::{BoxReader, BoxWriter, CoreAdapter, CoreEventSender, PunchCoreAdapter},
     session::{LifecycleState, OperationType, Progress, SessionSnapshot, SessionStore, TokenKind},
 };
 use axum::{
@@ -45,6 +43,7 @@ const OPERATION_CANCEL_GRACE: Duration = Duration::from_secs(2);
 const DELETE_GRACE: Duration = Duration::from_secs(3);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 const WEBSOCKET_SEND_TIMEOUT: Duration = Duration::from_secs(5);
+const CODE_POLL_INTERVAL: Duration = Duration::from_millis(20);
 const MAX_WEBSOCKET_CLIENTS: usize = 32;
 
 #[derive(Clone)]
@@ -287,8 +286,6 @@ pub struct CreateSessionRequest {
 pub struct GenerateRequest {
     #[serde(default)]
     pub uses: Option<u32>,
-    #[serde(default)]
-    pub permanent: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -303,8 +300,8 @@ pub struct ConnectRequest {
 #[serde(deny_unknown_fields)]
 pub struct SendRequest {
     pub path: PathBuf,
-    #[serde(flatten)]
-    pub token: GenerateRequest,
+    #[serde(default)]
+    pub uses: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -319,8 +316,8 @@ pub struct ReceiveRequest {
 pub struct ForwardRequest {
     pub port: u16,
     pub protocol: ForwardProtocol,
-    #[serde(flatten)]
-    pub token: GenerateRequest,
+    #[serde(default)]
+    pub uses: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -336,8 +333,6 @@ pub struct ForwardConnectRequest {
 pub struct PipeSendQuery {
     #[serde(default)]
     pub uses: Option<u32>,
-    #[serde(default)]
-    pub permanent: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -517,62 +512,35 @@ async fn generate(
     request: Result<Json<GenerateRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<OperationResponse>), ApiError> {
     let Json(request) = json_request(request)?;
-    let options = token_options(&request)?;
+    let uses = checked_uses(request.uses)?;
     let gate = state.lifecycle_gate.lock().await;
-    create_operation(&state, &name, token_kind(options), OperationType::Generate).await?;
-    let cancellation = state
-        .store
-        .cancellation_token(&name)
-        .await
-        .ok_or(ApiError::ShuttingDown)?;
+    start_waiting(&state, &name, token_kind(uses), OperationType::Generate).await?;
     let core = Arc::clone(&state.core);
-    let (sender, receiver) = tokio::sync::oneshot::channel();
-    let task_cancellation = cancellation.clone();
-    let task = tokio::spawn(async move {
-        let result = tokio::select! {
-            result = core.generate(options) => result,
-            _ = task_cancellation.cancelled() => anyhow::bail!("operation cancelled"),
-        };
-        let _ = sender.send(result);
-        Ok::<(), anyhow::Error>(())
-    });
-    let abort = task.abort_handle();
-    state.tasks.tasks.lock().await.insert(name.clone(), abort);
-    let registry = state.clone();
-    let task_name = name.clone();
-    tokio::spawn(async move {
-        let _ = task.await;
-        task_finished(&registry, &task_name).await;
-    });
+    schedule(
+        &state,
+        name.clone(),
+        move |events, cancellation| async move { core.generate(uses, events, cancellation).await },
+    )
+    .await;
     drop(gate);
-    let result = receiver.await;
-    let _gate = state.lifecycle_gate.lock().await;
-    if cancellation.is_cancelled() {
-        return Err(ApiError::OperationConflict("operation cancelled".into()));
+    // The server assigns part of the code, so it takes a moment to exist.
+    loop {
+        let snapshot = state.store.get(&name).await?;
+        if snapshot.code.is_some() {
+            return Ok((StatusCode::OK, Json(snapshot.into())));
+        }
+        match snapshot.state {
+            LifecycleState::Failed => {
+                return Err(ApiError::CoreOperation(
+                    snapshot.last_error.unwrap_or_default(),
+                ))
+            }
+            state if state.is_terminal() => {
+                return Err(ApiError::OperationConflict("operation cancelled".into()))
+            }
+            _ => tokio::time::sleep(CODE_POLL_INTERVAL).await,
+        }
     }
-    let generated = match result {
-        Ok(Ok(code)) => code,
-        Ok(Err(error)) => {
-            let message = public_error(&error);
-            state
-                .transition_session(&name, LifecycleState::Failed, Some(message.clone()))
-                .await?;
-            return Err(ApiError::CoreOperation(message));
-        }
-        Err(error) => {
-            let _ = error;
-            let message = "operation task panicked".to_string();
-            state
-                .transition_session(&name, LifecycleState::Failed, Some(message.clone()))
-                .await?;
-            return Err(ApiError::CoreOperation(message));
-        }
-    };
-    state.store.set_code(&name, generated).await?;
-    let snapshot = state
-        .transition_session(&name, LifecycleState::Waiting, None)
-        .await?;
-    Ok((StatusCode::OK, Json(snapshot.into())))
 }
 
 async fn connect(
@@ -604,7 +572,7 @@ async fn send_file(
 ) -> Result<(StatusCode, Json<OperationResponse>), ApiError> {
     let _gate = state.lifecycle_gate.lock().await;
     let Json(request) = json_request(request)?;
-    let options = token_options(&request.token)?;
+    let uses = checked_uses(request.uses)?;
     if request.path.as_os_str().is_empty()
         || request.path.as_os_str().to_string_lossy().len() > 4096
         || !request.path.is_file()
@@ -613,14 +581,13 @@ async fn send_file(
             "source file does not exist or is not a regular file".into(),
         ));
     }
-    refuse_permanent(options)?;
-    start_waiting(&state, &name, token_kind(options), OperationType::SendFile).await?;
+    start_waiting(&state, &name, token_kind(uses), OperationType::SendFile).await?;
     let core = Arc::clone(&state.core);
     schedule(
         &state,
         name.clone(),
         move |events, cancellation| async move {
-            core.send_file(request.path, options, events, cancellation)
+            core.send_file(request.path, uses, events, cancellation)
                 .await
         },
     )
@@ -635,7 +602,7 @@ async fn receive_file(
 ) -> Result<(StatusCode, Json<OperationResponse>), ApiError> {
     let _gate = state.lifecycle_gate.lock().await;
     let Json(request) = json_request(request)?;
-    validate_pairing_code(&request.code)?;
+    validate_code(&request.code)?;
     validate_destination(&request.destination)?;
     consent_gate(
         &state,
@@ -655,11 +622,11 @@ async fn forward(
     let _gate = state.lifecycle_gate.lock().await;
     let Json(request) = json_request(request)?;
     validate_port(request.port, "port")?;
-    let options = token_options(&request.token)?;
+    let uses = checked_uses(request.uses)?;
     consent_gate(
         &state,
         &name,
-        token_kind(options),
+        token_kind(uses),
         OperationType::Forward,
         PendingOperation::Forward(request),
     )
@@ -705,17 +672,12 @@ async fn pipe_send(
     {
         return Err(ApiError::PayloadTooLarge);
     }
-    let options = token_options(&GenerateRequest {
-        uses: query.uses,
-        permanent: query.permanent,
-    })?;
-    refuse_permanent(options)?;
-    if options.uses.is_some_and(|uses| uses > 1) {
+    if checked_uses(query.uses)? > 1 {
         return Err(ApiError::InvalidRequest(
             "a pipe can have only one receiver".into(),
         ));
     }
-    start_waiting(&state, &name, token_kind(options), OperationType::PipeSend).await?;
+    start_waiting(&state, &name, TokenKind::TNo, OperationType::PipeSend).await?;
     let stream: BodyDataStream = body.into_data_stream();
     let stream =
         futures_util::stream::try_unfold((stream, 0usize), |(mut stream, received)| async move {
@@ -737,7 +699,7 @@ async fn pipe_send(
         &state,
         name.clone(),
         move |events, cancellation| async move {
-            core.pipe_send(reader, options, events, cancellation).await
+            core.pipe_send(reader, events, cancellation).await
         },
     )
     .await;
@@ -751,7 +713,7 @@ async fn pipe_receive(
 ) -> Result<Response, ApiError> {
     let _gate = state.lifecycle_gate.lock().await;
     let Json(request) = json_request(request)?;
-    validate_pairing_code(&request.code)?;
+    validate_code(&request.code)?;
     create_operation(&state, &name, TokenKind::TNo, OperationType::PipeReceive).await?;
     state
         .transition_session(&name, LifecycleState::WaitingForConsent, None)
@@ -834,19 +796,13 @@ async fn consent(
             .await
         }
         PendingOperation::Forward(request) => {
-            let options = token_options(&request.token)?;
+            let uses = checked_uses(request.uses)?;
             schedule(
                 &state,
                 name.clone(),
                 move |events, cancellation| async move {
-                    core.forward(
-                        request.port,
-                        request.protocol,
-                        options,
-                        events,
-                        cancellation,
-                    )
-                    .await
+                    core.forward(request.port, request.protocol, uses, events, cancellation)
+                        .await
                 },
             )
             .await;
@@ -930,36 +886,17 @@ async fn create_operation(
         .await
 }
 
-fn token_options(request: &GenerateRequest) -> Result<TokenOptions, ApiError> {
-    if request.permanent && request.uses.is_some() {
-        return Err(ApiError::InvalidRequest(
-            "uses and permanent cannot be combined".into(),
-        ));
-    }
-    if request.uses == Some(0) {
-        return Err(ApiError::InvalidRequest(
+fn checked_uses(uses: Option<u32>) -> Result<u32, ApiError> {
+    match uses.unwrap_or(1) {
+        0 => Err(ApiError::InvalidRequest(
             "uses must be greater than zero".into(),
-        ));
+        )),
+        uses => Ok(uses),
     }
-    Ok(TokenOptions {
-        uses: request.uses,
-        permanent: request.permanent,
-    })
 }
 
-fn refuse_permanent(options: TokenOptions) -> Result<(), ApiError> {
-    if options.permanent {
-        return Err(ApiError::InvalidRequest(
-            "permanent codes are not available for files and pipes".into(),
-        ));
-    }
-    Ok(())
-}
-
-fn token_kind(options: TokenOptions) -> TokenKind {
-    if options.permanent {
-        TokenKind::PNo
-    } else if options.uses.is_some() {
+fn token_kind(uses: u32) -> TokenKind {
+    if uses > 1 {
         TokenKind::QNo
     } else {
         TokenKind::TNo
@@ -967,16 +904,6 @@ fn token_kind(options: TokenOptions) -> TokenKind {
 }
 
 fn validate_code(code: &str) -> Result<(), ApiError> {
-    if code.len() == 4 && code.bytes().all(|byte| byte.is_ascii_digit()) {
-        Ok(())
-    } else {
-        Err(ApiError::InvalidRequest(
-            "code must contain exactly four digits".into(),
-        ))
-    }
-}
-
-fn validate_pairing_code(code: &str) -> Result<(), ApiError> {
     punch_core::code::PairingCode::parse(code)
         .map(drop)
         .map_err(|error| ApiError::InvalidRequest(error.to_string()))
@@ -1153,6 +1080,15 @@ async fn apply_core_event(state: &AppState, name: &str, event: SessionEvent) {
             }
             let percent = progress_percent(progress.transferred, progress.total);
             state.events.publish(Event::new(EventKind::TransferProgress, Some(name.to_string()), json!({"percent":percent,"bytes_completed":progress.transferred,"bytes_total":progress.total})));
+        }
+        SessionEvent::ForwardReady { local_port, .. } => {
+            if state.store.set_local_port(name, local_port).await.is_ok() {
+                state.events.publish(Event::new(
+                    EventKind::SessionStateChanged,
+                    Some(name.to_string()),
+                    json!({"state": "forwarding", "local_port": local_port}),
+                ));
+            }
         }
         SessionEvent::ForwardStream { count } => {
             if state
@@ -1370,36 +1306,10 @@ mod tests {
     }
 
     #[test]
-    fn token_options_validate_combinations_and_kind() {
-        assert!(token_options(&GenerateRequest {
-            uses: Some(0),
-            permanent: false
-        })
-        .is_err());
-        assert!(token_options(&GenerateRequest {
-            uses: Some(1),
-            permanent: true
-        })
-        .is_err());
-        assert_eq!(
-            token_kind(
-                token_options(&GenerateRequest {
-                    uses: Some(2),
-                    permanent: false
-                })
-                .unwrap()
-            ),
-            TokenKind::QNo
-        );
-        assert_eq!(
-            token_kind(
-                token_options(&GenerateRequest {
-                    uses: None,
-                    permanent: true
-                })
-                .unwrap()
-            ),
-            TokenKind::PNo
-        );
+    fn uses_are_checked_and_decide_the_kind() {
+        assert!(checked_uses(Some(0)).is_err());
+        assert_eq!(token_kind(checked_uses(None).unwrap()), TokenKind::TNo);
+        assert_eq!(token_kind(checked_uses(Some(1)).unwrap()), TokenKind::TNo);
+        assert_eq!(token_kind(checked_uses(Some(2)).unwrap()), TokenKind::QNo);
     }
 }

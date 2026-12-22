@@ -11,7 +11,7 @@ use punch_core::{
 };
 use punch_sidecar::{
     app,
-    operations::{BoxReader, BoxWriter, CoreAdapter, CoreEventSender, TokenOptions},
+    operations::{BoxReader, BoxWriter, CoreAdapter, CoreEventSender},
     AppState, LifecycleState,
 };
 use serde_json::{json, Value};
@@ -25,6 +25,8 @@ use std::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tower::ServiceExt;
+
+const CODE: &str = "7421-K7M-Q2X";
 
 #[derive(Debug, Default)]
 struct MockCore {
@@ -43,14 +45,26 @@ impl Drop for DropSignal {
 
 #[async_trait]
 impl CoreAdapter for MockCore {
-    async fn generate(&self, options: TokenOptions) -> anyhow::Result<String> {
-        if options.uses == Some(98) {
+    async fn generate(
+        &self,
+        uses: u32,
+        events: CoreEventSender,
+        cancellation: punch_core::CancellationToken,
+    ) -> anyhow::Result<(String, ConnectionResult)> {
+        if uses == 98 {
             anyhow::bail!("generation failed")
         }
-        if options.uses == Some(97) {
+        if uses == 97 {
             panic!("generation panic")
         }
-        Ok("4829".into())
+        let _ = events
+            .send(SessionEvent::TokenGenerated {
+                code: CODE.into(),
+                token_type: "T-No".into(),
+            })
+            .await;
+        cancellation.cancelled().await;
+        anyhow::bail!("operation cancelled")
     }
 
     async fn connect(
@@ -69,7 +83,7 @@ impl CoreAdapter for MockCore {
             }
             return std::future::pending().await;
         }
-        match code.as_str() {
+        match &code[..4] {
             "9998" => anyhow::bail!("connection timed out"),
             "9997" => panic!("mock panic"),
             "9996" => std::future::pending().await,
@@ -94,7 +108,7 @@ impl CoreAdapter for MockCore {
     async fn send_file(
         &self,
         path: PathBuf,
-        _options: TokenOptions,
+        _uses: u32,
         events: CoreEventSender,
         cancellation: punch_core::CancellationToken,
     ) -> anyhow::Result<(String, TransferResult)> {
@@ -105,7 +119,7 @@ impl CoreAdapter for MockCore {
         let total = std::fs::metadata(&path)?.len();
         let _ = events
             .send(SessionEvent::TokenGenerated {
-                code: "4829".into(),
+                code: CODE.into(),
                 token_type: "T-No".into(),
             })
             .await;
@@ -117,7 +131,7 @@ impl CoreAdapter for MockCore {
             }))
             .await;
         Ok((
-            "4829".into(),
+            CODE.into(),
             TransferResult {
                 path,
                 bytes_transferred: total,
@@ -157,7 +171,7 @@ impl CoreAdapter for MockCore {
         &self,
         port: u16,
         protocol: ForwardProtocol,
-        _options: TokenOptions,
+        _uses: u32,
         events: CoreEventSender,
         _cancellation: punch_core::CancellationToken,
     ) -> anyhow::Result<(String, ForwardResult)> {
@@ -166,7 +180,7 @@ impl CoreAdapter for MockCore {
         }
         let _ = events.send(SessionEvent::ForwardStream { count: 3 }).await;
         Ok((
-            "4829".into(),
+            CODE.into(),
             ForwardResult {
                 local_port: port,
                 remote_port: port,
@@ -180,12 +194,19 @@ impl CoreAdapter for MockCore {
         _code: String,
         local_port: Option<u16>,
         decision: ConsentDecision,
-        _events: CoreEventSender,
+        events: CoreEventSender,
         _cancellation: punch_core::CancellationToken,
     ) -> anyhow::Result<ConsentOutcome<ForwardResult>> {
         if !decision.is_accepted() {
             return Ok(ConsentOutcome::Rejected);
         }
+        let _ = events
+            .send(SessionEvent::ForwardReady {
+                local_port: local_port.unwrap_or(50123),
+                remote_port: 8096,
+                protocol: ForwardProtocol::Tcp,
+            })
+            .await;
         Ok(ConsentOutcome::Accepted(ForwardResult {
             local_port: local_port.unwrap_or(8096),
             remote_port: 8096,
@@ -195,13 +216,12 @@ impl CoreAdapter for MockCore {
     async fn pipe_send(
         &self,
         mut reader: BoxReader,
-        _options: TokenOptions,
         _events: CoreEventSender,
         _cancellation: punch_core::CancellationToken,
     ) -> anyhow::Result<(String, u64)> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
-        Ok(("4829".into(), bytes.len() as u64))
+        Ok((CODE.into(), bytes.len() as u64))
     }
 
     async fn pipe_receive(
@@ -254,13 +274,13 @@ async fn wait_state(state: &AppState, name: &str, wanted: LifecycleState) {
 }
 
 #[tokio::test]
-async fn generate_schema_preserves_all_token_kinds_and_rejects_invalid_options() {
+async fn generate_returns_a_live_code_and_rejects_invalid_options() {
     for (name, body, kind) in [
-        ("temporary", json!({"uses":null,"permanent":false}), "T-No"),
-        ("limited", json!({"uses":3,"permanent":false}), "Q-No"),
-        ("permanent", json!({"uses":null,"permanent":true}), "P-No"),
+        ("temporary", json!({"uses":null}), "T-No"),
+        ("limited", json!({"uses":3}), "Q-No"),
     ] {
-        let response = app(state())
+        let state = state();
+        let response = app(state.clone())
             .oneshot(json_request(
                 "POST",
                 &format!("/session/{name}/generate"),
@@ -272,13 +292,14 @@ async fn generate_schema_preserves_all_token_kinds_and_rejects_invalid_options()
         let body = value(response).await;
         assert_eq!(
             body,
-            json!({"name":name,"code":"4829","token_type":kind,"state":"waiting"})
+            json!({"name":name,"code":CODE,"token_type":kind,"state":"waiting"})
         );
+        // The code works only while something is waiting for the other device.
+        assert_eq!(state.active_task_count().await, 1);
+        state.shutdown().await;
+        assert_eq!(state.active_task_count().await, 0);
     }
-    for body in [
-        json!({"uses":2,"permanent":true}),
-        json!({"uses":0,"permanent":false}),
-    ] {
+    for body in [json!({"permanent":true}), json!({"uses":0})] {
         let response = app(state())
             .oneshot(json_request("POST", "/session/bad/generate", body))
             .await
@@ -296,7 +317,7 @@ async fn schedules_connect_send_and_both_pipe_transports() {
         .oneshot(json_request(
             "POST",
             "/session/connect/connect",
-            json!({"code":"4829","log":false}),
+            json!({"code":"4829-K7M-Q2X","log":false}),
         ))
         .await
         .unwrap();
@@ -310,7 +331,7 @@ async fn schedules_connect_send_and_both_pipe_transports() {
         .oneshot(json_request(
             "POST",
             "/session/upload/send",
-            json!({"path":path,"uses":2,"permanent":false}),
+            json!({"path":path,"uses":2}),
         ))
         .await
         .unwrap();
@@ -392,7 +413,7 @@ async fn consent_acceptance_rejection_and_forward_port_failure_are_explicit() {
         .oneshot(json_request(
             "POST",
             "/session/rejected/forward-connect",
-            json!({"code":"4829","local_port":8096}),
+            json!({"code":"4829-K7M-Q2X","local_port":8096}),
         ))
         .await
         .unwrap();
@@ -412,7 +433,7 @@ async fn consent_acceptance_rejection_and_forward_port_failure_are_explicit() {
         .oneshot(json_request(
             "POST",
             "/session/conflict/forward",
-            json!({"port":65535,"protocol":"tcp","uses":null,"permanent":false}),
+            json!({"port":65535,"protocol":"tcp","uses":null}),
         ))
         .await
         .unwrap();
@@ -444,7 +465,7 @@ async fn failures_panics_duplicates_missing_files_and_cancellation_are_contained
         .oneshot(json_request(
             "POST",
             "/session/failure/connect",
-            json!({"code":"9998"}),
+            json!({"code":"9998-K7M-Q2X"}),
         ))
         .await
         .unwrap();
@@ -454,7 +475,7 @@ async fn failures_panics_duplicates_missing_files_and_cancellation_are_contained
         .oneshot(json_request(
             "POST",
             "/session/panic/connect",
-            json!({"code":"9997"}),
+            json!({"code":"9997-K7M-Q2X"}),
         ))
         .await
         .unwrap();
@@ -473,7 +494,7 @@ async fn failures_panics_duplicates_missing_files_and_cancellation_are_contained
         .oneshot(json_request(
             "POST",
             "/session/live/connect",
-            json!({"code":"9996"}),
+            json!({"code":"9996-K7M-Q2X"}),
         ))
         .await
         .unwrap();
@@ -483,7 +504,7 @@ async fn failures_panics_duplicates_missing_files_and_cancellation_are_contained
         .oneshot(json_request(
             "POST",
             "/session/live/connect",
-            json!({"code":"4829"}),
+            json!({"code":"4829-K7M-Q2X"}),
         ))
         .await
         .unwrap();
@@ -500,7 +521,7 @@ async fn failures_panics_duplicates_missing_files_and_cancellation_are_contained
         .oneshot(json_request(
             "POST",
             "/session/missing/send",
-            json!({"path":"definitely-missing.file","uses":null,"permanent":false}),
+            json!({"path":"definitely-missing.file","uses":null}),
         ))
         .await
         .unwrap();
@@ -582,7 +603,7 @@ async fn independent_sessions_complete_and_release_task_handles() {
         starts.push(router.clone().oneshot(json_request(
             "POST",
             &format!("/session/independent-{index}/connect"),
-            json!({"code":"4829"}),
+            json!({"code":"4829-K7M-Q2X"}),
         )));
     }
     for start in starts {
@@ -614,7 +635,7 @@ async fn delete_during_connect_and_transfer_cleans_up_before_returning() {
         .oneshot(json_request(
             "POST",
             "/session/delete-connect/connect",
-            json!({"code":"9995"}),
+            json!({"code":"9995-K7M-Q2X"}),
         ))
         .await
         .unwrap();
@@ -669,7 +690,7 @@ async fn deletion_racing_with_completion_is_contained() {
             .oneshot(json_request(
                 "POST",
                 &format!("/session/{name}/connect"),
-                json!({"code":"4829"}),
+                json!({"code":"4829-K7M-Q2X"}),
             ))
             .await
             .unwrap();
@@ -698,7 +719,7 @@ async fn shutdown_aborts_an_operation_after_the_cancellation_timeout() {
         .oneshot(json_request(
             "POST",
             "/session/stubborn/connect",
-            json!({"code":"9996"}),
+            json!({"code":"9996-K7M-Q2X"}),
         ))
         .await
         .unwrap();
@@ -740,7 +761,7 @@ async fn forced_abort_drops_transport_resources_and_releases_the_port() {
         .oneshot(json_request(
             "POST",
             "/session/transport/connect",
-            json!({"code":"9996"}),
+            json!({"code":"9996-K7M-Q2X"}),
         ))
         .await
         .unwrap();
@@ -767,7 +788,7 @@ async fn graceful_shutdown_with_active_session_releases_listener_and_tasks() {
         .oneshot(json_request(
             "POST",
             "/session/shutdown-active/connect",
-            json!({"code":"9995"}),
+            json!({"code":"9995-K7M-Q2X"}),
         ))
         .await
         .unwrap();
@@ -806,8 +827,9 @@ async fn shutdown_closes_a_real_local_signalling_websocket() {
         let mut websocket = tokio_tungstenite::accept_async(stream).await.unwrap();
         let message = websocket.next().await.unwrap().unwrap();
         let payload: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
-        assert_eq!(payload["type"], "register");
-        assert_eq!(payload["code"], "4829");
+        assert_eq!(payload["type"], "join");
+        assert_eq!(payload["slot"], "4829");
+        assert!(!payload.to_string().contains("K7M"));
         let _ = registered.send(());
         while websocket.next().await.is_some() {}
     });
@@ -818,7 +840,7 @@ async fn shutdown_closes_a_real_local_signalling_websocket() {
         .oneshot(json_request(
             "POST",
             "/session/real-signal/connect",
-            json!({"code":"4829"}),
+            json!({"code":"4829-K7M-Q2X"}),
         ))
         .await
         .unwrap();
@@ -883,4 +905,25 @@ async fn invalid_ports_and_oversized_json_have_stable_status_codes() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn a_chosen_local_port_is_reported() {
+    let state = state();
+    let router = app(state.clone());
+    for (path, body) in [
+        ("forward-connect", json!({"code":CODE})),
+        ("consent", json!({"decision":"accept"})),
+    ] {
+        let uri = format!("/session/auto/{path}");
+        let response = router
+            .clone()
+            .oneshot(json_request("POST", &uri, body))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+    }
+    wait_state(&state, "auto", LifecycleState::Closed).await;
+    let snapshot = state.store.get("auto").await.unwrap();
+    assert_eq!(snapshot.metadata["local_port"], 50123);
 }

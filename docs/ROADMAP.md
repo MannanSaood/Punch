@@ -136,14 +136,26 @@ Headless background service for complex integrations.
 
 ---
 
+## Next — One secure pairing for everything
+
+Replaces parts of v0.1, v0.2, v0.3 and v0.6 above.
+
+- Codes with a secret part that the server never sees (`7421-K7M-Q2X`)
+- Files, ports, pipes and chat over one encrypted connection that accepts only the paired device
+- Removed: 4-digit codes, stored tokens (`listen`, `tokens`, `verify`, `revoke`, `--permanent`), and the old relay
+- Remote shell is left out of v1. It returns for paired devices only
+- Planned: pairing two devices for permanent access
+
+---
+
 ## v1.0 — Public Launch (planned)
 Production ready. Real world tested. Properly distributed.
 
 ---
 
 **Hardening:**
-- Security audit of relay encryption
-- Fuzz testing on STUN and protocol parsing
+- Outside review of the pairing
+- Fuzz testing of protocol parsing
 - Load test: 1000 concurrent sessions
 - Symmetric NAT comprehensive testing
 - Windows full test suite

@@ -2,30 +2,26 @@ import { writable, derived } from 'svelte/store'
 
 // ── RAW DATA ─────────────────────────────────────────────────────────────────
 export const sessions  = writable([])
-export const tokens    = writable([])
 export const transfers = writable([])
 export const forwards  = writable([])
-export const shells    = writable([])
-export const active    = writable({ forwards: [], shells: [] })
+export const active    = writable({ forwards: [] })
 export const lastUpdated = writable(null)
 export const wsStatus  = writable('connecting') // 'connecting' | 'live' | 'offline'
 export const liveEvents = writable([])
 
 // ── DERIVED STATS ────────────────────────────────────────────────────────────
 export const stats = derived(
-  [sessions, transfers, forwards, tokens, active, shells],
-  ([$sessions, $transfers, $forwards, $tokens, $active, $shells]) => ({
+  [sessions, transfers, forwards, active],
+  ([$sessions, $transfers, $forwards, $active]) => ({
     totalSessions:   $sessions.length,
-    directSessions:  $sessions.filter(s => s.connection_type === 'Direct').length,
-    relaySessions:   $sessions.filter(s => s.connection_type === 'Relay').length,
+    directSessions:  $sessions.filter(s => s.connection_type === 'direct').length,
+    relaySessions:   $sessions.filter(s => s.connection_type === 'relay').length,
     totalTransfers:  $transfers.length,
     acceptedTransfers: $transfers.filter(t => t.decision === 'accepted').length,
     totalForwards:   $forwards.length,
     activeForwards:  $active.forwards?.length ?? 0,
-    activeShells:    $active.shells?.length ?? 0,
-    totalTokens:     $tokens.length,
-    totalShells:     $shells.length,
-    bytesTransferred: $sessions.reduce((a, s) => a + (s.bytes_sent ?? 0) + (s.bytes_received ?? 0), 0),
+    bytesTransferred: $sessions.reduce((a, s) => a + (s.bytes_sent ?? 0) + (s.bytes_received ?? 0), 0)
+      + $forwards.reduce((a, f) => a + (f.bytes_forwarded ?? 0), 0),
   })
 )
 
@@ -38,19 +34,15 @@ async function safeFetch(url) {
 }
 
 export async function loadAll() {
-  const [s, t, tr, fw, sh, ac] = await Promise.all([
+  const [s, tr, fw, ac] = await Promise.all([
     safeFetch('/api/sessions'),
-    safeFetch('/api/tokens'),
     safeFetch('/api/transfers'),
     safeFetch('/api/forwards'),
-    safeFetch('/api/shells'),
     safeFetch('/api/active'),
   ])
   sessions.set(s)
-  tokens.set(t)
   transfers.set(tr)
   forwards.set(fw)
-  shells.set(sh)
   active.set(ac)
   lastUpdated.set(new Date())
 }
@@ -87,23 +79,6 @@ export function connectWS() {
             forwards: (a.forwards ?? []).filter(f => f.id !== event.data.id)
           }))
           loadAll()
-          break
-        case 'shell_start':
-          active.update(a => ({ ...a, shells: [...(a.shells ?? []), event.data] }))
-          break
-        case 'shell_end':
-          active.update(a => ({
-            ...a,
-            shells: (a.shells ?? []).filter(s => s.id !== event.data.id)
-          }))
-          loadAll()
-          break
-        case 'shell_command':
-          shells.update(sh => sh.map(s =>
-            s.session_id === event.data.session_id
-              ? { ...s, commands: [...(s.commands ?? []), event.data.command] }
-              : s
-          ))
           break
       }
     } catch {}
@@ -142,11 +117,4 @@ export function fmtDuration(start, end) {
   if (secs < 60) return secs + 's'
   if (secs < 3600) return Math.floor(secs / 60) + 'm ' + (secs % 60) + 's'
   return Math.floor(secs / 3600) + 'h ' + Math.floor((secs % 3600) / 60) + 'm'
-}
-
-export function tokenLabel(type) {
-  if (!type) return 'T-No'
-  if (type.QNo !== undefined) return 'Q-No'
-  if (type.PNo !== undefined) return 'P-No'
-  return 'T-No'
 }
