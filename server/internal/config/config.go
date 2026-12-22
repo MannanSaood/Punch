@@ -10,6 +10,9 @@ type Config struct {
 	Port         string
 	RelayEnabled bool
 	MaxSessions  int
+	// TrustProxy makes rate limits use X-Forwarded-For. Enable it only when a
+	// reverse proxy that sets the header is the sole way to reach the server.
+	TrustProxy bool
 }
 
 // Load reads configuration from environment variables with sensible defaults.
@@ -18,6 +21,7 @@ func Load() *Config {
 		Port:         getEnv("PUNCH_PORT", "8080"),
 		RelayEnabled: getEnvBool("PUNCH_RELAY_ENABLED", true),
 		MaxSessions:  getEnvInt("PUNCH_MAX_SESSIONS", 1000),
+		TrustProxy:   getEnvBool("PUNCH_TRUST_PROXY", false),
 	}
 }
 

@@ -1,0 +1,312 @@
+package signaling
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+func roomServer(t *testing.T, configure func(*Rooms)) string {
+	t.Helper()
+	rooms := NewRooms(RoomOptions{})
+	rooms.limiter = newClientLimiter(10000, 10000, 10000)
+	if configure != nil {
+		configure(rooms)
+	}
+	server := httptest.NewServer(http.HandlerFunc(rooms.HandleWebSocket))
+	t.Cleanup(server.Close)
+	return "ws" + strings.TrimPrefix(server.URL, "http")
+}
+
+func dialRoom(t *testing.T, url string, hello roomMessage) *websocket.Conn {
+	t.Helper()
+	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	sendRoom(t, conn, hello)
+	return conn
+}
+
+func sendRoom(t *testing.T, conn *websocket.Conn, msg roomMessage) {
+	t.Helper()
+	if err := conn.WriteJSON(msg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func expectRoom(t *testing.T, conn *websocket.Conn, kind string) roomMessage {
+	t.Helper()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var msg roomMessage
+	if err := conn.ReadJSON(&msg); err != nil {
+		t.Fatalf("waiting for %q: %v", kind, err)
+	}
+	if msg.Type != kind {
+		t.Fatalf("got %+v, want %q", msg, kind)
+	}
+	return msg
+}
+
+func expectClosed(t *testing.T, conn *websocket.Conn) {
+	t.Helper()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, data, err := conn.ReadMessage()
+	if err == nil {
+		t.Fatalf("connection still open, got %s", data)
+	}
+	if strings.Contains(err.Error(), "timeout") {
+		t.Fatal("connection was not closed")
+	}
+}
+
+func openHost(t *testing.T, url string) (*websocket.Conn, string) {
+	t.Helper()
+	host := dialRoom(t, url, roomMessage{Type: "host"})
+	slot := expectRoom(t, host, "hosting").Slot
+	if !validCode(slot) {
+		t.Fatalf("bad slot %q", slot)
+	}
+	return host, slot
+}
+
+func expectRefused(t *testing.T, url, slot, reason string) {
+	t.Helper()
+	guest := dialRoom(t, url, roomMessage{Type: "join", Slot: slot})
+	if got := expectRoom(t, guest, "error").Reason; got != reason {
+		t.Fatalf("got reason %q, want %q", got, reason)
+	}
+	expectClosed(t, guest)
+}
+
+func TestRoomRelaysAndHostOutlivesGuests(t *testing.T) {
+	url := roomServer(t, nil)
+	host, slot := openHost(t, url)
+
+	for want := uint64(1); want <= 3; want++ {
+		guest := dialRoom(t, url, roomMessage{Type: "join", Slot: slot})
+		expectRoom(t, guest, "joined")
+		if got := expectRoom(t, host, "guest").Guest; got != want {
+			t.Fatalf("guest number %d, want %d", got, want)
+		}
+		expectRefused(t, url, slot, reasonBusy)
+
+		sendRoom(t, host, roomMessage{Type: "data", Payload: "a", Guest: want})
+		if got := expectRoom(t, guest, "data").Payload; got != "a" {
+			t.Fatalf("guest got %q", got)
+		}
+		sendRoom(t, guest, roomMessage{Type: "data", Payload: "b"})
+		if got := expectRoom(t, host, "data").Payload; got != "b" {
+			t.Fatalf("host got %q", got)
+		}
+		if want%2 == 1 {
+			sendRoom(t, host, roomMessage{Type: "next", Guest: want})
+			expectRoom(t, guest, "peer_left")
+			expectClosed(t, guest)
+		} else {
+			guest.Close()
+			expectRoom(t, host, "peer_left")
+		}
+	}
+}
+
+func TestJoinWithoutHostFailsImmediately(t *testing.T) {
+	url := roomServer(t, nil)
+	expectRefused(t, url, "7421", reasonNoHost)
+	for _, slot := range []string{"", "123", "12345", "12a4", "7421-K7M-Q2X"} {
+		expectRefused(t, url, slot, reasonBadRequest)
+	}
+}
+
+func TestHostMessagesNeverReachTheWrongGuest(t *testing.T) {
+	url := roomServer(t, nil)
+	host, slot := openHost(t, url)
+	first := dialRoom(t, url, roomMessage{Type: "join", Slot: slot})
+	expectRoom(t, host, "guest")
+	first.Close()
+	expectRoom(t, host, "peer_left")
+
+	second := dialRoom(t, url, roomMessage{Type: "join", Slot: slot})
+	expectRoom(t, second, "joined")
+	expectRoom(t, host, "guest")
+	sendRoom(t, host, roomMessage{Type: "data", Payload: "stale", Guest: 1})
+	sendRoom(t, host, roomMessage{Type: "next", Guest: 1})
+	sendRoom(t, host, roomMessage{Type: "data", Payload: "current", Guest: 2})
+	if got := expectRoom(t, second, "data").Payload; got != "current" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestHostLeavingClosesTheRoom(t *testing.T) {
+	url := roomServer(t, nil)
+	host, slot := openHost(t, url)
+	guest := dialRoom(t, url, roomMessage{Type: "join", Slot: slot})
+	expectRoom(t, guest, "joined")
+	host.Close()
+	expectRoom(t, guest, "peer_left")
+	expectClosed(t, guest)
+	expectRefused(t, url, slot, reasonNoHost)
+}
+
+func TestIdleHostStaysWhileGuestsExpire(t *testing.T) {
+	const pongTimeout = time.Second
+	url := roomServer(t, func(s *Rooms) {
+		s.guestLifetime = pongTimeout * 3 / 2
+		s.pingInterval = pongTimeout / 10
+		s.pongTimeout = pongTimeout
+	})
+	host, slot := openHost(t, url)
+	// Like a real client, the host reads all the time, which answers pings.
+	events := make(chan string, 10)
+	_ = host.SetReadDeadline(time.Now().Add(10 * time.Second))
+	go func() {
+		defer close(events)
+		for {
+			var msg roomMessage
+			if host.ReadJSON(&msg) != nil {
+				return
+			}
+			events <- msg.Type
+		}
+	}()
+
+	for range 2 {
+		guest := dialRoom(t, url, roomMessage{Type: "join", Slot: slot})
+		expectRoom(t, guest, "joined")
+		if got := expectRoom(t, guest, "error").Reason; got != reasonGuestExpiry {
+			t.Fatalf("got %q", got)
+		}
+		for _, want := range []string{"guest", "peer_left"} {
+			if got := <-events; got != want {
+				t.Fatalf("host saw %q, want %q", got, want)
+			}
+		}
+		time.Sleep(pongTimeout * 3 / 2)
+	}
+}
+
+func TestUnresponsivePeersAreDropped(t *testing.T) {
+	url := roomServer(t, func(s *Rooms) {
+		s.pingInterval = 50 * time.Millisecond
+		s.pongTimeout = 200 * time.Millisecond
+		s.helloTimeout = 200 * time.Millisecond
+	})
+	host, slot := openHost(t, url)
+	host.SetPingHandler(func(string) error { return nil }) // never answers
+	time.Sleep(500 * time.Millisecond)
+	expectRefused(t, url, slot, reasonNoHost)
+
+	silent, _, err := websocket.DefaultDialer.Dial(url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	expectClosed(t, silent)
+}
+
+func TestRoomLimits(t *testing.T) {
+	url := roomServer(t, func(s *Rooms) { s.maxRooms = 1 })
+	host, slot := openHost(t, url)
+	extra := dialRoom(t, url, roomMessage{Type: "host"})
+	if got := expectRoom(t, extra, "error").Reason; got != reasonFull {
+		t.Fatalf("got %q", got)
+	}
+
+	guest := dialRoom(t, url, roomMessage{Type: "join", Slot: slot})
+	expectRoom(t, guest, "joined")
+	expectRoom(t, host, "guest")
+	for i := 0; i <= maxMessagesPerGuest; i++ {
+		sendRoom(t, guest, roomMessage{Type: "data", Payload: "x"})
+		if i < maxMessagesPerGuest {
+			expectRoom(t, host, "data")
+		}
+	}
+	if got := expectRoom(t, guest, "error").Reason; got != reasonMessageCap {
+		t.Fatalf("got %q", got)
+	}
+	expectRoom(t, host, "peer_left")
+
+	oversized := dialRoom(t, url, roomMessage{Type: "join", Slot: slot})
+	expectRoom(t, oversized, "joined")
+	_ = oversized.WriteJSON(roomMessage{Type: "data", Payload: strings.Repeat("x", maxRoomMessageBytes)})
+	expectClosed(t, oversized)
+}
+
+func TestGuessingIsRateLimited(t *testing.T) {
+	url := roomServer(t, func(s *Rooms) {
+		s.limiter = newClientLimiter(clientBurst, clientPerMinute, clientMaxConcurrent)
+	})
+	accepted := 0
+	for i := 0; i < clientBurst*3; i++ {
+		conn, response, err := websocket.DefaultDialer.Dial(url, nil)
+		if err == nil {
+			accepted++
+			conn.Close()
+		} else if response == nil || response.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("unexpected failure: %v", err)
+		}
+	}
+	if accepted < clientBurst || accepted > clientBurst+5 {
+		t.Fatalf("%d connections accepted, want about %d", accepted, clientBurst)
+	}
+}
+
+func TestClientLimiterRefillsAndPrunes(t *testing.T) {
+	now := time.Unix(0, 0)
+	limiter := newClientLimiter(2, 60, 2)
+	limiter.now = func() time.Time { return now }
+	if !limiter.acquire("a") || !limiter.acquire("a") || limiter.acquire("a") {
+		t.Fatal("burst not enforced")
+	}
+	if !limiter.acquire("b") {
+		t.Fatal("clients must not share an allowance")
+	}
+	now = now.Add(10 * time.Second)
+	if limiter.acquire("a") {
+		t.Fatal("concurrency limit not enforced")
+	}
+	limiter.release("a")
+	if !limiter.acquire("a") {
+		t.Fatal("allowance did not refill")
+	}
+	limiter.release("a")
+	limiter.release("a")
+	limiter.release("b")
+	now = now.Add(time.Minute)
+	limiter.prune()
+	if len(limiter.clients) != 0 {
+		t.Fatal("idle clients were not forgotten")
+	}
+}
+
+func TestClientKey(t *testing.T) {
+	for _, test := range []struct {
+		remote    string
+		forwarded []string
+		trust     bool
+		want      string
+	}{
+		{"192.0.2.1:99", []string{"203.0.113.9"}, false, "192.0.2.1"},
+		{"10.0.0.1:99", []string{"203.0.113.9"}, true, "203.0.113.9"},
+		{"10.0.0.1:99", []string{"1.1.1.1, 203.0.113.9"}, true, "203.0.113.9"},
+		{"10.0.0.1:99", []string{"1.1.1.1", "203.0.113.9"}, true, "203.0.113.9"},
+		{"10.0.0.1:99", []string{"nonsense"}, true, "10.0.0.1"},
+		{"10.0.0.1:99", nil, true, "10.0.0.1"},
+		{"[2001:db8:1:2:3:4:5:6]:99", nil, false, "2001:db8:1:2::"},
+		{"[::ffff:192.0.2.1]:99", nil, false, "192.0.2.1"},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request.RemoteAddr = test.remote
+		for _, value := range test.forwarded {
+			request.Header.Add("X-Forwarded-For", value)
+		}
+		if got := clientKey(request, test.trust); got != test.want {
+			t.Errorf("%+v: got %q", test, got)
+		}
+	}
+}

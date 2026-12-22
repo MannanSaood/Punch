@@ -539,7 +539,7 @@ impl SignalingClient {
 }
 
 // Minimal base64 helpers to avoid adding another dependency
-fn base64_encode(data: &[u8]) -> String {
+pub(crate) fn base64_encode(data: &[u8]) -> String {
     use std::fmt::Write;
     const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
@@ -578,7 +578,7 @@ fn base64_encode(data: &[u8]) -> String {
     out
 }
 
-fn base64_decode(s: &str) -> anyhow::Result<Vec<u8>> {
+pub(crate) fn base64_decode(s: &str) -> anyhow::Result<Vec<u8>> {
     anyhow::ensure!(
         !s.is_empty() && s.len().is_multiple_of(4),
         "invalid base64 length"

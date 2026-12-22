@@ -426,6 +426,7 @@ punch pipe receive <code>
 | `PUNCH_PORT` | `8080` | Listening port |
 | `PUNCH_RELAY_ENABLED` | `true` | Enable encrypted relay fallback |
 | `PUNCH_MAX_SESSIONS` | `1000` | Max concurrent sessions |
+| `PUNCH_TRUST_PROXY` | `false` | Take client addresses for rate limiting from `X-Forwarded-For`. Turn this on when a reverse proxy is the only way to reach the server; otherwise all its users share one limit |
 
 **Public server:** `wss://129.159.21.6.nip.io` (Oracle VM; default for the CLI — override with --server)
 

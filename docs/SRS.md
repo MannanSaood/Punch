@@ -110,6 +110,7 @@ The server SHALL be configurable via environment variables:
 - `PUNCH_PORT` — listening port (default: 8080)
 - `PUNCH_RELAY_ENABLED` — enable/disable relay fallback (default: true)
 - `PUNCH_MAX_SESSIONS` — max concurrent sessions (default: 1000)
+- `PUNCH_TRUST_PROXY` — rate-limit by `X-Forwarded-For`; only behind a reverse proxy (default: false)
 
 ---
 

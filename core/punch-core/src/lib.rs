@@ -40,8 +40,8 @@ pub use api::{
 // blanket `pub use internal::*` while the high-level client API is adopted.
 pub(crate) use internal::{active_state, crypto, logger, stun};
 pub use internal::{
-    dashboard_server, forward, pipe, punch, safety, shell, shell_config, signaling, telemetry,
-    token, token_store, transfer,
+    code, dashboard_server, forward, pairing, pipe, punch, rendezvous, safety, shell, shell_config,
+    signaling, telemetry, token, token_store, transfer,
 };
 
 #[doc(hidden)]

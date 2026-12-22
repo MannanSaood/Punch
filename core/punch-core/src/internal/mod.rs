@@ -1,11 +1,14 @@
 pub mod active_state;
+pub mod code;
 pub mod crypto;
 pub mod dashboard_server;
 pub mod forward;
 pub mod logger;
+pub mod pairing;
 pub mod pipe;
 pub(crate) mod private_fs;
 pub mod punch;
+pub mod rendezvous;
 pub mod safety;
 pub mod shell;
 pub mod shell_config;

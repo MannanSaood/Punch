@@ -6,10 +6,14 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("PUNCH_PORT", "")
 	t.Setenv("PUNCH_RELAY_ENABLED", "")
 	t.Setenv("PUNCH_MAX_SESSIONS", "")
+	t.Setenv("PUNCH_TRUST_PROXY", "")
 
 	cfg := Load()
 	if cfg.Port != "8080" {
 		t.Fatalf("Port = %q, want 8080", cfg.Port)
+	}
+	if cfg.TrustProxy {
+		t.Fatal("TrustProxy must be opt-in")
 	}
 	if !cfg.RelayEnabled {
 		t.Fatal("RelayEnabled = false, want true")
@@ -23,10 +27,14 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("PUNCH_PORT", "9090")
 	t.Setenv("PUNCH_RELAY_ENABLED", "false")
 	t.Setenv("PUNCH_MAX_SESSIONS", "25")
+	t.Setenv("PUNCH_TRUST_PROXY", "true")
 
 	cfg := Load()
 	if cfg.Port != "9090" {
 		t.Fatalf("Port = %q, want 9090", cfg.Port)
+	}
+	if !cfg.TrustProxy {
+		t.Fatal("TrustProxy = false, want true")
 	}
 	if cfg.RelayEnabled {
 		t.Fatal("RelayEnabled = true, want false")

@@ -1,0 +1,365 @@
+//! Introduces two devices through the server and pairs them.
+//!
+//! The server sees a slot number and opaque messages. It is not trusted: the
+//! worst it can do is refuse service.
+
+use super::code::PairingCode;
+use super::pairing::{GuestPairing, HostPairing, SecureChannel};
+use super::signaling::{base64_decode, base64_encode};
+use futures_util::{SinkExt, StreamExt};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::time::Duration;
+use tokio::net::TcpStream;
+use tokio_tungstenite::{
+    connect_async_with_config,
+    tungstenite::{protocol::WebSocketConfig, Message},
+    MaybeTlsStream, WebSocketStream,
+};
+
+/// Wrong codes a host tolerates before the code is destroyed. An attacker, the
+/// server included, therefore has at most this many tries at 32^6 secrets.
+pub const MAX_WRONG_CODES: u32 = 5;
+const STEP_TIMEOUT: Duration = Duration::from_secs(20);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_MESSAGE_BYTES: usize = 32 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RendezvousError {
+    /// Nobody is hosting this code: mistyped, already used, or not started yet.
+    NoHost,
+    Busy,
+    WrongCode,
+    TooManyWrongCodes,
+    /// The other device left or stopped answering.
+    PeerLeft,
+    Server(String),
+}
+
+impl std::fmt::Display for RendezvousError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoHost => {
+                f.write_str("nobody is waiting on that code; check it, or ask for a new one")
+            }
+            Self::Busy => {
+                f.write_str("another device is using that code right now; try again shortly")
+            }
+            Self::WrongCode => {
+                f.write_str("that code is not correct; check the letters and try again")
+            }
+            Self::TooManyWrongCodes => f.write_str(
+                "too many wrong attempts, so this code was cancelled; generate a new one",
+            ),
+            Self::PeerLeft => f.write_str("the other device disconnected"),
+            Self::Server(reason) => write!(f, "the server refused the request: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for RendezvousError {}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct RoomMessage {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    slot: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    payload: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    reason: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    guest: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+/// What the two devices say to each other. Fields are base64.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+enum PeerMessage {
+    Hello { share: String },
+    Reply { share: String, confirm: String },
+    Accept { confirm: String },
+    Reject,
+    Sealed { data: String },
+}
+
+struct Room {
+    ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    /// The current guest's number. Always zero on the guest's side.
+    guest: u64,
+}
+
+impl Room {
+    async fn open(server: &str) -> anyhow::Result<Self> {
+        let config = WebSocketConfig {
+            max_message_size: Some(MAX_MESSAGE_BYTES),
+            max_frame_size: Some(MAX_MESSAGE_BYTES),
+            ..Default::default()
+        };
+        let url = format!("{}/v2/ws", server.trim_end_matches('/'));
+        let connecting = connect_async_with_config(&url, Some(config), false);
+        let (ws, _) = tokio::time::timeout(CONNECT_TIMEOUT, connecting)
+            .await
+            .map_err(|_| anyhow::anyhow!("the server did not answer in time"))?
+            .map_err(|error| anyhow::anyhow!("could not reach the server: {error}"))?;
+        Ok(Self { ws, guest: 0 })
+    }
+
+    async fn send(&mut self, message: &RoomMessage) -> anyhow::Result<()> {
+        let text = serde_json::to_string(message)?;
+        self.ws.send(Message::Text(text)).await?;
+        Ok(())
+    }
+
+    async fn recv(&mut self) -> anyhow::Result<RoomMessage> {
+        loop {
+            match self.ws.next().await {
+                Some(Ok(Message::Text(text))) => return Ok(serde_json::from_str(&text)?),
+                Some(Ok(Message::Close(_))) | None => {
+                    anyhow::bail!("the server closed the connection")
+                }
+                Some(Ok(_)) => continue, // pings are answered by the library
+                Some(Err(error)) => anyhow::bail!("lost the server connection: {error}"),
+            }
+        }
+    }
+
+    async fn send_peer(&mut self, message: &PeerMessage) -> anyhow::Result<()> {
+        let guest = self.guest;
+        self.send(&RoomMessage {
+            kind: "data".into(),
+            payload: serde_json::to_string(message)?,
+            guest,
+            ..Default::default()
+        })
+        .await
+    }
+
+    async fn recv_peer(&mut self) -> anyhow::Result<PeerMessage> {
+        tokio::time::timeout(STEP_TIMEOUT, async {
+            loop {
+                let message = self.recv().await?;
+                match message.kind.as_str() {
+                    // On the host, skip leftovers from an earlier guest.
+                    "data" if self.guest == 0 || message.guest == self.guest => {
+                        return Ok(serde_json::from_str(&message.payload)?)
+                    }
+                    "peer_left" if self.guest == 0 || message.guest == self.guest => {
+                        return Err(RendezvousError::PeerLeft.into())
+                    }
+                    "error" => return Err(server_error(message.reason).into()),
+                    _ => continue,
+                }
+            }
+        })
+        .await
+        .map_err(|_| RendezvousError::PeerLeft)?
+    }
+}
+
+fn server_error(reason: String) -> RendezvousError {
+    match reason.as_str() {
+        "no_host" => RendezvousError::NoHost,
+        "busy" => RendezvousError::Busy,
+        "guest_timeout" => RendezvousError::PeerLeft,
+        _ => RendezvousError::Server(reason),
+    }
+}
+
+/// A device waiting for others to use its code.
+pub struct Host {
+    room: Room,
+    code: PairingCode,
+    wrong_codes: u32,
+}
+
+impl Host {
+    pub async fn open(server: &str) -> anyhow::Result<Self> {
+        let mut room = Room::open(server).await?;
+        room.send(&RoomMessage {
+            kind: "host".into(),
+            ..Default::default()
+        })
+        .await?;
+        let message = tokio::time::timeout(STEP_TIMEOUT, room.recv())
+            .await
+            .map_err(|_| anyhow::anyhow!("the server did not answer in time"))??;
+        match message.kind.as_str() {
+            "hosting" => Ok(Self {
+                room,
+                code: PairingCode::generate(&message.slot)?,
+                wrong_codes: 0,
+            }),
+            "error" => Err(server_error(message.reason).into()),
+            other => anyhow::bail!("unexpected server message {other:?}"),
+        }
+    }
+
+    pub fn code(&self) -> &PairingCode {
+        &self.code
+    }
+
+    /// Wait for a device that knows the code. Devices that do not are turned
+    /// away; after [`MAX_WRONG_CODES`] of them the code stops working for good.
+    ///
+    /// Call this again to serve another device with the same code.
+    pub async fn accept(&mut self) -> anyhow::Result<Paired<'_>> {
+        loop {
+            if self.wrong_codes >= MAX_WRONG_CODES {
+                return Err(RendezvousError::TooManyWrongCodes.into());
+            }
+            self.dismiss().await?;
+            self.next_guest().await?;
+            match self.pair().await {
+                Ok(Some(channel)) => {
+                    return Ok(Paired {
+                        room: RoomRef::Host(&mut self.room),
+                        channel,
+                    })
+                }
+                Ok(None) => {
+                    self.wrong_codes += 1;
+                    tracing::warn!(attempts = self.wrong_codes, "a device used a wrong code");
+                }
+                // A guest that leaves or talks nonsense must not stop the host.
+                // If the server itself is gone, dismissing it above fails.
+                Err(error) => tracing::debug!(%error, "pairing attempt abandoned"),
+            }
+        }
+    }
+
+    async fn dismiss(&mut self) -> anyhow::Result<()> {
+        if self.room.guest == 0 {
+            return Ok(());
+        }
+        let guest = std::mem::take(&mut self.room.guest);
+        self.room
+            .send(&RoomMessage {
+                kind: "next".into(),
+                guest,
+                ..Default::default()
+            })
+            .await
+    }
+
+    async fn next_guest(&mut self) -> anyhow::Result<()> {
+        loop {
+            let message = self.room.recv().await?;
+            match message.kind.as_str() {
+                "guest" if message.guest != 0 => {
+                    self.room.guest = message.guest;
+                    return Ok(());
+                }
+                "error" => return Err(server_error(message.reason).into()),
+                _ => continue,
+            }
+        }
+    }
+
+    /// `None` means the guest answered but does not know the code.
+    async fn pair(&mut self) -> anyhow::Result<Option<SecureChannel>> {
+        let attempt = HostPairing::start(&self.code);
+        self.room
+            .send_peer(&PeerMessage::Hello {
+                share: base64_encode(attempt.share()),
+            })
+            .await?;
+        let PeerMessage::Reply { share, confirm } = self.room.recv_peer().await? else {
+            anyhow::bail!("unexpected pairing message");
+        };
+        match attempt.finish(&base64_decode(&share)?, &base64_decode(&confirm)?) {
+            Ok((confirm, channel)) => {
+                self.room
+                    .send_peer(&PeerMessage::Accept {
+                        confirm: base64_encode(&confirm),
+                    })
+                    .await?;
+                Ok(Some(channel))
+            }
+            Err(_) => {
+                // The attempt counts even if the guest cannot be told.
+                let _ = self.room.send_peer(&PeerMessage::Reject).await;
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// Join the device that is hosting `code`.
+pub async fn join(server: &str, code: &PairingCode) -> anyhow::Result<Paired<'static>> {
+    let mut room = Room::open(server).await?;
+    room.send(&RoomMessage {
+        kind: "join".into(),
+        slot: code.slot().into(), // only the slot: never the secret
+        ..Default::default()
+    })
+    .await?;
+    let PeerMessage::Hello { share } = room.recv_peer().await? else {
+        anyhow::bail!("unexpected pairing message");
+    };
+    let attempt = GuestPairing::respond(code, &base64_decode(&share)?)
+        .map_err(|_| RendezvousError::WrongCode)?;
+    room.send_peer(&PeerMessage::Reply {
+        share: base64_encode(attempt.share()),
+        confirm: base64_encode(&attempt.confirmation()),
+    })
+    .await?;
+    match room.recv_peer().await? {
+        PeerMessage::Accept { confirm } => Ok(Paired {
+            channel: attempt
+                .finish(&base64_decode(&confirm)?)
+                .map_err(|_| RendezvousError::WrongCode)?,
+            room: RoomRef::Guest(Box::new(room)),
+        }),
+        PeerMessage::Reject => Err(RendezvousError::WrongCode.into()),
+        _ => anyhow::bail!("unexpected pairing message"),
+    }
+}
+
+enum RoomRef<'a> {
+    Host(&'a mut Room),
+    Guest(Box<Room>),
+}
+
+/// Both devices have proved that they know the code. Meant for the few messages
+/// needed to set up a direct connection; the server limits how many it carries.
+pub struct Paired<'a> {
+    room: RoomRef<'a>,
+    channel: SecureChannel,
+}
+
+impl std::fmt::Debug for Paired<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Paired")
+    }
+}
+
+impl Paired<'_> {
+    fn room(&mut self) -> &mut Room {
+        match &mut self.room {
+            RoomRef::Host(room) => room,
+            RoomRef::Guest(room) => room,
+        }
+    }
+
+    pub async fn send<T: Serialize>(&mut self, value: &T) -> anyhow::Result<()> {
+        let sealed = self.channel.seal(&serde_json::to_vec(value)?)?;
+        self.room()
+            .send_peer(&PeerMessage::Sealed {
+                data: base64_encode(&sealed),
+            })
+            .await
+    }
+
+    pub async fn recv<T: DeserializeOwned>(&mut self) -> anyhow::Result<T> {
+        let PeerMessage::Sealed { data } = self.room().recv_peer().await? else {
+            anyhow::bail!("unexpected message after pairing");
+        };
+        let plain = self.channel.open(&base64_decode(&data)?)?;
+        Ok(serde_json::from_slice(&plain)?)
+    }
+}
