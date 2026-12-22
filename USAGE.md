@@ -176,7 +176,7 @@ punch dashboard
 # Opens http://localhost:7777
 ```
 
-Svelte UI with live WebSocket updates: sessions, transfers and forwarded ports. Reads local `~/.punch` data only — no external requests. Build the UI once with `cd dashboard && npm install && npm run build` (or let `cargo build` run it when npm is available).
+Svelte UI with live WebSocket updates: sessions, transfers and forwarded ports. Reads local `~/.punch` data only — no external requests. Release downloads include it. When building from source, run `npm ci` in `dashboard` first; `cargo build` then builds and includes it.
 
 ---
 

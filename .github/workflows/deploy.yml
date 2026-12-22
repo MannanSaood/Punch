@@ -1,8 +1,5 @@
-# Build punch-server, push to GHCR, deploy to Oracle VM with Caddy (wss://).
-#
-# Secrets: ORACLE_HOST, ORACLE_USER, ORACLE_SSH_KEY, PUNCH_DOMAIN
-#   PUNCH_DOMAIN = e.g. punch.example.com (A record → VM IP)
-
+# Tests, builds and deploys the signalling server. See deploy/README.md for the
+# secrets this needs.
 name: Build and Deploy Punch Server
 
 on:
@@ -10,102 +7,107 @@ on:
     branches: [main]
     paths:
       - 'server/**'
-      - 'Dockerfile'
       - 'deploy/**'
       - '.github/workflows/deploy.yml'
   workflow_dispatch:
 
+# A deployment that has started is finished before the next one begins.
 concurrency:
   group: punch-server-deploy
-  cancel-in-progress: true
+  cancel-in-progress: false
 
-env:
-  REGISTRY: ghcr.io
-  DEPLOY_DIR: /opt/punch
+permissions:
+  contents: read
 
 jobs:
-  build-and-push:
-    name: Build and push image
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  image:
+    name: Build and push the image
+    needs: ci
+    # A manual run from another branch only tests.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     outputs:
-      image: ${{ steps.image.outputs.name }}
+      image: ${{ steps.name.outputs.name }}@${{ steps.build.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Image name (GHCR requires lowercase)
-        id: image
-        run: echo "name=${REGISTRY}/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+        id: name
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          password: ${{ github.token }}
 
-      - name: Build and push
-        uses: docker/build-push-action@v5
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: build
         with:
-          context: .
+          context: server
           push: true
           tags: |
-            ${{ steps.image.outputs.name }}:latest
-            ${{ steps.image.outputs.name }}:${{ github.sha }}
+            ${{ steps.name.outputs.name }}:latest
+            ${{ steps.name.outputs.name }}:${{ github.sha }}
 
   deploy:
-    name: Deploy to Oracle VM
-    needs: build-and-push
+    name: Deploy
+    needs: image
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: read
+    env:
+      HOST: ${{ secrets.ORACLE_HOST }}
+      SSH_USER: ${{ secrets.ORACLE_USER }}
+      DOMAIN: ${{ secrets.PUNCH_DOMAIN }}
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Ensure deploy directory on VM
-        uses: appleboy/ssh-action@v1.2.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          host: ${{ secrets.ORACLE_HOST }}
-          username: ${{ secrets.ORACLE_USER }}
-          key: ${{ secrets.ORACLE_SSH_KEY }}
-          script: mkdir -p ${{ env.DEPLOY_DIR }}
+          persist-credentials: false
 
-      - name: Copy compose files to VM
-        uses: appleboy/scp-action@v0.1.7
-        with:
-          host: ${{ secrets.ORACLE_HOST }}
-          username: ${{ secrets.ORACLE_USER }}
-          key: ${{ secrets.ORACLE_SSH_KEY }}
-          source: deploy/Caddyfile,deploy/docker-compose.yml
-          target: ${{ env.DEPLOY_DIR }}
-          strip_components: 1
-
-      - name: Deploy with Docker Compose + TLS
-        uses: appleboy/ssh-action@v1.2.0
+      - name: Set up SSH
         env:
-          IMAGE: ${{ needs.build-and-push.outputs.image }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_ACTOR: ${{ github.actor }}
-          PUNCH_DOMAIN: ${{ secrets.PUNCH_DOMAIN }}
-        with:
-          host: ${{ secrets.ORACLE_HOST }}
-          username: ${{ secrets.ORACLE_USER }}
-          key: ${{ secrets.ORACLE_SSH_KEY }}
-          envs: IMAGE,GHCR_TOKEN,GITHUB_ACTOR,PUNCH_DOMAIN
-          script: |
-            set -euo pipefail
-            mkdir -p ${{ env.DEPLOY_DIR }}
-            cd ${{ env.DEPLOY_DIR }}
-            cat > .env <<EOF
-            PUNCH_IMAGE=${IMAGE}:latest
-            PUNCH_DOMAIN=${PUNCH_DOMAIN}
-            EOF
-            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-            docker compose pull
-            docker compose up -d --remove-orphans
-            docker image prune -f
-            docker logout ghcr.io
-            curl -fsS "https://${PUNCH_DOMAIN}/health"
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          HOST_KEY: ${{ secrets.ORACLE_HOST_KEY }}
+        run: |
+          if [ -z "$HOST_KEY" ]; then
+            echo "::error::Add the ORACLE_HOST_KEY secret first; see deploy/README.md"
+            exit 1
+          fi
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key)
+          # Only the key type and the key: the host name is added here.
+          printf '%s %s\n' "$HOST" "$HOST_KEY" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host vm
+            HostName $HOST
+            User $SSH_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+          EOF
+
+      - name: Deploy
+        env:
+          IMAGE: ${{ needs.image.outputs.image }}
+          TOKEN: ${{ github.token }}
+        run: |
+          printf 'PUNCH_IMAGE=%s\nPUNCH_DOMAIN=%s\n' "$IMAGE" "$DOMAIN" > deploy/.env
+          ssh vm 'mkdir -p /opt/punch'
+          scp deploy/.env deploy/Caddyfile deploy/docker-compose.yml vm:/opt/punch/
+          printf '%s' "$TOKEN" | ssh vm "docker login ghcr.io -u '$GITHUB_ACTOR' --password-stdin"
+          ssh vm 'cd /opt/punch && docker compose pull; result=$?; docker logout ghcr.io; exit $result'
+          ssh vm 'cd /opt/punch && docker compose up -d --remove-orphans && docker image prune -f'
+
+      - name: Check that it answers
+        run: curl --retry 12 --retry-all-errors --retry-delay 5 -fsS "https://$DOMAIN/health"

@@ -103,13 +103,27 @@ chmod +x punch-linux-x86_64
 sudo mv punch-linux-x86_64 /usr/local/bin/punch
 ```
 
+**Check the download.** From v0.10.0 on, each release has a `SHA256SUMS` file, and the
+[GitHub CLI](https://cli.github.com) can prove that a file was built from this repository:
+```bash
+gh attestation verify punch-linux-x86_64 --repo MannanSaood/Punch
+```
+
 ### Build from Source
+
+You need [Rust](https://rustup.rs), and [Node.js](https://nodejs.org) 22.12 or newer for the dashboard.
+Without Node.js everything except `punch dashboard` works.
+
 ```bash
 git clone https://github.com/MannanSaood/Punch.git
-cd Punch/core
-cargo build --locked --release -p punch-cli -p punch-sidecar
-# Binaries: target/release/punch and target/release/punch-sidecar
+cd Punch
+./install.sh        # Linux and macOS
 ```
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1   # Windows
+```
+
+This installs the `punch` command, which includes the sidecar (`punch sidecar`).
 
 > **Note:** Mobile and corporate networks often block direct connections. Punch then uses an encrypted relay automatically.
 

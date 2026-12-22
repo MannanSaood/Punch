@@ -1,0 +1,5 @@
+# rustup installs and uses this version automatically. CI and releases use it too.
+[toolchain]
+channel = "1.98.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

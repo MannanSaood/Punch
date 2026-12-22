@@ -16,7 +16,7 @@ use tokio::sync::broadcast;
 
 // This macro embeds the frontend files directly into your .exe at compile time!
 #[derive(RustEmbed)]
-#[folder = "../../dashboard/dist/"]
+#[folder = "$OUT_DIR/dashboard/"]
 struct Assets;
 
 #[derive(Clone)]

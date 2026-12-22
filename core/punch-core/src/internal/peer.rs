@@ -9,8 +9,8 @@ use super::rendezvous::{self, Host};
 use crate::{ConnectionKind, OperationContext, SessionEvent};
 use anyhow::Context;
 use futures_util::stream::{FuturesUnordered, StreamExt};
-use iroh::endpoint::{Connection, ConnectionError, Endpoint, RelayMode};
-use iroh::{EndpointAddr, EndpointId, RelayUrl, Watcher};
+use iroh::endpoint::{presets, Connection, ConnectionError, Endpoint, RelayMode};
+use iroh::{EndpointAddr, EndpointId, RelayUrl};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::convert::Infallible;
 use std::future::Future;
@@ -90,16 +90,16 @@ fn relay_mode() -> anyhow::Result<RelayMode> {
     }
 }
 
-/// The empty builder leaves out Iroh's address lookup, which would publish this
-/// device's address. Paired devices send each other their address privately.
 async fn bind(purpose: Purpose) -> anyhow::Result<Endpoint> {
+    open_endpoint(purpose, relay_mode()?).await
+}
+
+/// The host sends its address to the guest, which has to include a relay if the
+/// guest cannot reach it directly. The guest itself has no need to wait.
+async fn bind_reachable(purpose: Purpose) -> anyhow::Result<Endpoint> {
     let mode = relay_mode()?;
     let relayed = !matches!(mode, RelayMode::Disabled);
-    let endpoint = Endpoint::empty_builder(mode)
-        .alpns(vec![purpose.alpn().to_vec()])
-        .bind()
-        .await
-        .context("could not open a network endpoint")?;
+    let endpoint = open_endpoint(purpose, mode).await?;
     if relayed
         && tokio::time::timeout(RELAY_TIMEOUT, endpoint.online())
             .await
@@ -109,6 +109,20 @@ async fn bind(purpose: Purpose) -> anyhow::Result<Endpoint> {
         tracing::warn!("no relay is reachable; only direct connections will work");
     }
     Ok(endpoint)
+}
+
+/// The minimal preset leaves out Iroh's address lookup, which would publish this
+/// device's address. Paired devices send each other their address privately.
+async fn open_endpoint(purpose: Purpose, mode: RelayMode) -> anyhow::Result<Endpoint> {
+    let binding = Endpoint::builder(presets::Minimal)
+        .relay_mode(mode)
+        .alpns(vec![purpose.alpn().to_vec()])
+        .bind();
+    // Iroh's future is large, and a program's main thread has a stack of only
+    // 1 MiB on Windows. Keeping it on the heap leaves room for the caller.
+    Box::pin(binding)
+        .await
+        .context("could not open a network endpoint")
 }
 
 /// The side that made the code.
@@ -126,7 +140,8 @@ impl Hosting {
     ) -> anyhow::Result<Self> {
         context
             .cancellable(async {
-                let (endpoint, host) = tokio::try_join!(bind(purpose), Host::open(server))?;
+                let (endpoint, host) =
+                    tokio::try_join!(bind_reachable(purpose), Host::open(server))?;
                 Ok(Self {
                     host,
                     endpoint,
@@ -171,7 +186,7 @@ impl Hosting {
     async fn invite(&mut self, details: serde_json::Value) -> anyhow::Result<Option<EndpointId>> {
         let invitation = Invitation {
             purpose: self.purpose,
-            address: self.endpoint.watch_addr().get(),
+            address: self.endpoint.addr(),
             details,
         };
         let mut paired = self.host.accept().await?;
@@ -350,29 +365,23 @@ pub(crate) async fn report_path(
     context: &OperationContext,
     relayed: &AtomicBool,
 ) -> Infallible {
-    let mut paths = connection.paths();
+    let mut snapshots = connection.paths_stream();
     let mut last = None;
-    loop {
-        let current = paths
-            .get()
-            .iter()
-            .find(|path| path.is_selected())
-            .map(|path| {
-                if path.is_relay() {
-                    ConnectionKind::Relay
-                } else {
-                    ConnectionKind::Direct
-                }
-            });
+    while let Some(paths) = snapshots.next().await {
+        let current = paths.iter().find(|path| path.is_selected()).map(|path| {
+            if path.is_relay() {
+                ConnectionKind::Relay
+            } else {
+                ConnectionKind::Direct
+            }
+        });
         if let Some(kind) = current.filter(|_| current != last) {
             relayed.store(kind == ConnectionKind::Relay, Ordering::Relaxed);
             context.emit(SessionEvent::ConnectionEstablished { connection: kind });
             last = current;
         }
-        if paths.updated().await.is_err() {
-            std::future::pending::<()>().await;
-        }
     }
+    std::future::pending().await
 }
 
 pub(crate) fn kind(relayed: &AtomicBool) -> ConnectionKind {
@@ -393,7 +402,8 @@ pub(crate) mod testing {
     use super::*;
 
     pub async fn endpoint(purpose: Purpose) -> Endpoint {
-        Endpoint::empty_builder(RelayMode::Disabled)
+        Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
             .clear_ip_transports()
             .bind_addr("127.0.0.1:0")
             .unwrap()
@@ -409,9 +419,54 @@ pub(crate) mod testing {
         let guest = endpoint(purpose).await;
         let (accepted, connected) = tokio::join!(
             accept_from(&host, guest.id()),
-            guest.connect(host.watch_addr().get(), purpose.alpn())
+            guest.connect(host.addr(), purpose.alpn())
         );
         (host, accepted.unwrap(), guest, connected.unwrap())
+    }
+
+    /// The main thread of a Windows program has a 1 MiB stack. Half of it must
+    /// do, because the program itself needs some too.
+    #[test]
+    fn opening_an_endpoint_fits_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                tokio::runtime::Runtime::new().unwrap().block_on(async {
+                    let endpoint = open_endpoint(Purpose::File, RelayMode::Disabled).await;
+                    endpoint.unwrap().close().await;
+                });
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// Iroh's public relays stop serving old versions of Iroh. Run this after
+    /// updating it: cargo test -p punch-core --lib public_relays -- --ignored
+    #[tokio::test]
+    #[ignore = "uses Iroh's public relays"]
+    async fn devices_without_a_direct_path_meet_on_the_public_relays() {
+        let relay_only = || {
+            Endpoint::builder(presets::Minimal)
+                .relay_mode(RelayMode::Default)
+                .clear_ip_transports()
+                .alpns(vec![Purpose::File.alpn().to_vec()])
+                .bind()
+        };
+        let host = relay_only().await.unwrap();
+        let guest = relay_only().await.unwrap();
+        tokio::time::timeout(RELAY_TIMEOUT, host.online())
+            .await
+            .expect("no public relay accepted this version of Iroh");
+        let (accepted, connected) = tokio::join!(
+            tokio::time::timeout(CONNECT_TIMEOUT, accept_from(&host, guest.id())),
+            tokio::time::timeout(
+                CONNECT_TIMEOUT,
+                guest.connect(host.addr(), Purpose::File.alpn())
+            )
+        );
+        let (_accepted, connected) = (accepted.unwrap().unwrap(), connected.unwrap().unwrap());
+        assert!(connected.paths().iter().all(|path| path.is_relay()));
     }
 
     #[tokio::test]
@@ -419,7 +474,7 @@ pub(crate) mod testing {
         let host = endpoint(Purpose::File).await;
         let paired = endpoint(Purpose::File).await;
         let stranger = endpoint(Purpose::File).await;
-        let address = host.watch_addr().get();
+        let address = host.addr();
         let expected = paired.id();
         let accepting = tokio::spawn(async move {
             let connection = accept_from(&host, expected).await.unwrap();

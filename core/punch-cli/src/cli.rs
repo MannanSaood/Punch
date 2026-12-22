@@ -309,11 +309,11 @@ fn progress_context() -> (OperationContext, JoinHandle<()>) {
                 eprintln!("\n{message}");
             }
             if let punch_core::SessionEvent::TransferProgress(progress) = event {
-                let percent = if progress.total == 0 {
-                    100
-                } else {
-                    progress.transferred.saturating_mul(100) / progress.total
-                };
+                let percent = progress
+                    .transferred
+                    .saturating_mul(100)
+                    .checked_div(progress.total)
+                    .unwrap_or(100);
                 if last_percent != Some(percent) {
                     eprint!("\rProgress: {:>3}%", percent);
                     let _ = std::io::stderr().flush();

@@ -1,21 +1,14 @@
-FROM golang:1.22-alpine AS builder
-
+FROM golang:1.27-alpine AS builder
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
-
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -o punch-server ./cmd/main.go
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /punch-server ./cmd
 
-FROM alpine:3.19
-RUN apk --no-cache add ca-certificates
-
-WORKDIR /app
-COPY --from=builder /app/punch-server .
-
+# The server is one static file that needs nothing else, so the image holds
+# nothing else: no shell, no packages to patch, and no root user.
+FROM scratch
+COPY --from=builder /punch-server /punch-server
+USER 65532:65532
 EXPOSE 8080
-
-ENV PUNCH_PORT=8080
-ENV PUNCH_MAX_SESSIONS=1000
-
-CMD ["./punch-server"]
+ENTRYPOINT ["/punch-server"]

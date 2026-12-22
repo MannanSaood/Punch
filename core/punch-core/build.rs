@@ -1,118 +1,135 @@
-use std::path::PathBuf;
-use std::process::Command;
+//! Puts the dashboard where the library can embed it.
+//!
+//! The dashboard is optional: without Node.js, Punch still builds and shows a
+//! page that explains how to add it. Releases set PUNCH_REQUIRE_DASHBOARD so
+//! that they can never ship without it.
 
-fn newest_modified(path: &std::path::Path) -> Option<std::time::SystemTime> {
-    let metadata = std::fs::metadata(path).ok()?;
-    if metadata.is_file() {
-        return metadata.modified().ok();
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::SystemTime;
+use std::{env, fs, io};
+
+const REQUIRE_VARIABLE: &str = "PUNCH_REQUIRE_DASHBOARD";
+const SOURCES: [&str; 6] = [
+    "src",
+    "public",
+    "package.json",
+    "package-lock.json",
+    "vite.config.js",
+    "index.html",
+];
+const MISSING_PAGE: &str = "<!DOCTYPE html>
+<html lang=\"en\">
+<head><meta charset=\"UTF-8\"><title>PUNCH</title></head>
+<body>
+<h1>This copy of Punch was built without its dashboard</h1>
+<p>Install Node.js, run <code>npm ci</code> in the <code>dashboard</code> folder, then build Punch again.</p>
+</body>
+</html>
+";
+
+fn main() {
+    let dashboard = Path::new(&variable("CARGO_MANIFEST_DIR")).join("../../dashboard");
+    let embedded = PathBuf::from(variable("OUT_DIR")).join("dashboard");
+
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed={REQUIRE_VARIABLE}");
+    // Cargo reruns this script on every build if a path here does not exist.
+    for path in SOURCES.map(|name| dashboard.join(name)) {
+        if path.exists() {
+            println!("cargo:rerun-if-changed={}", path.display());
+        }
     }
-    std::fs::read_dir(path)
+
+    let result = built(&dashboard).and_then(|dist| {
+        embed(&embedded, |folder| copy_folder(&dist, folder))
+            .map_err(|error| format!("could not copy the dashboard: {error}"))
+    });
+    if let Err(reason) = result {
+        assert!(
+            env::var_os(REQUIRE_VARIABLE).is_none(),
+            "{REQUIRE_VARIABLE} is set, but {reason}"
+        );
+        println!("cargo:warning=building without the dashboard: {reason}");
+        embed(&embedded, |folder| {
+            fs::write(folder.join("index.html"), MISSING_PAGE)
+        })
+        .expect("OUT_DIR should be writable");
+    }
+}
+
+fn variable(name: &str) -> std::ffi::OsString {
+    env::var_os(name).unwrap_or_else(|| panic!("Cargo sets {name}"))
+}
+
+/// The folder with the finished dashboard, built first if it is out of date.
+fn built(dashboard: &Path) -> Result<PathBuf, String> {
+    let dist = dashboard.join("dist");
+    let finished = fs::metadata(dist.join("index.html")).and_then(|file| file.modified());
+    let changed = SOURCES
+        .iter()
+        .filter_map(|name| newest_change(&dashboard.join(name)))
+        .max()
+        .ok_or("its source code is not here")?;
+    if finished.is_ok_and(|finished| finished >= changed) {
+        return Ok(dist);
+    }
+
+    // Installing packages from the internet is left to the person building.
+    let vite = dashboard.join("node_modules/vite/bin/vite.js");
+    if !vite.exists() {
+        return Err("its packages are not installed (run `npm ci` in dashboard)".into());
+    }
+    // Starting Vite directly avoids npm, which is a batch file on Windows.
+    let output = Command::new("node")
+        .args(["node_modules/vite/bin/vite.js", "build"])
+        .current_dir(dashboard)
+        .output()
+        .map_err(|error| format!("Node.js could not be started: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "its build failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+                .trim()
+                .replace('\n', " ")
+        ));
+    }
+    Ok(dist)
+}
+
+fn newest_change(path: &Path) -> Option<SystemTime> {
+    let metadata = fs::metadata(path).ok()?;
+    let own = metadata.modified().ok();
+    if metadata.is_file() {
+        return own;
+    }
+    // A folder's own time changes when something in it is deleted.
+    fs::read_dir(path)
         .ok()?
-        .filter_map(Result::ok)
-        .filter_map(|entry| newest_modified(&entry.path()))
+        .flatten()
+        .filter_map(|entry| newest_change(&entry.path()))
+        .chain(own)
         .max()
 }
 
-fn main() {
-    // Tell Cargo to re-run if dashboard source changes
-    println!("cargo:rerun-if-changed=../../dashboard/src");
-    println!("cargo:rerun-if-changed=../../dashboard/package.json");
-    println!("cargo:rerun-if-changed=../../dashboard/vite.config.js");
-    println!("cargo:rerun-if-changed=../../dashboard/index.html");
-    println!("cargo:rerun-if-changed=../../dashboard/package-lock.json");
-
-    let dashboard_dir = PathBuf::from(
-        std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo must provide CARGO_MANIFEST_DIR"),
-    )
-    .join("../../dashboard");
-
-    // Only build if dashboard source exists
-    if !dashboard_dir.join("package.json").exists() {
-        return;
+fn embed(folder: &Path, fill: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+    if folder.exists() {
+        fs::remove_dir_all(folder)?;
     }
+    fs::create_dir_all(folder)?;
+    fill(folder)
+}
 
-    let dashboard_dir = dashboard_dir
-        .canonicalize()
-        .expect("dashboard directory should be readable");
-    // `cmd.exe` treats Windows' verbatim `\\?\C:\...` paths as UNC paths and
-    // silently changes its working directory to C:\Windows. npm then cannot
-    // find package.json. Convert only that prefix back to a normal drive path.
-    #[cfg(windows)]
-    let dashboard_dir = {
-        let path = dashboard_dir.to_string_lossy().into_owned();
-        PathBuf::from(path.strip_prefix(r"\\?\").unwrap_or(&path))
-    };
-
-    let output = dashboard_dir.join("dist/index.html");
-    let newest_input = [
-        dashboard_dir.join("src"),
-        dashboard_dir.join("public"),
-        dashboard_dir.join("package.json"),
-        dashboard_dir.join("vite.config.js"),
-        dashboard_dir.join("index.html"),
-        dashboard_dir.join("package-lock.json"),
-    ]
-    .iter()
-    .filter_map(|path| newest_modified(path))
-    .max();
-    if output.exists()
-        && newest_input.is_some_and(|input| {
-            output
-                .metadata()
-                .and_then(|metadata| metadata.modified())
-                .is_ok_and(|built| built >= input)
-        })
-    {
-        return;
-    }
-
-    // Check if Node is available
-    let node_check = Command::new("node").arg("--version").output();
-    if node_check.is_err() {
-        println!("cargo:warning=Node.js not found — dashboard will not be built.");
-        println!(
-            "cargo:warning=Install Node.js and run: cd dashboard && npm install && npm run build"
-        );
-        return;
-    }
-
-    // Dependency installation is intentionally not a Cargo build side effect.
-    if !dashboard_dir.join("node_modules").exists() {
-        println!("cargo:warning=Dashboard dependencies are missing; run npm install in dashboard");
-        return;
-    }
-
-    // Cargo may give build scripts a verbatim Windows cwd (`\\?\C:\...`).
-    // cmd.exe rejects that as a UNC working directory, so explicitly change to
-    // the normalized drive path before invoking npm.
-    #[cfg(windows)]
-    let status = {
-        use std::os::windows::process::CommandExt;
-        Command::new("cmd.exe")
-            .raw_arg(r#"/d /s /c "cd /d "%PUNCH_DASHBOARD_DIR%" && npm.cmd run build""#)
-            .env("PUNCH_DASHBOARD_DIR", &dashboard_dir)
-            .output()
-    };
-    #[cfg(not(windows))]
-    let status = Command::new("npm")
-        .args(["run", "build"])
-        .current_dir(&dashboard_dir)
-        .output();
-
-    match status {
-        Ok(output) if output.status.success() => {}
-        Ok(output) => {
-            println!(
-                "cargo:warning=Dashboard build exited with {}: {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr).trim()
-            );
-        }
-        Err(error) => {
-            println!(
-                "cargo:warning=Could not start dashboard build: {}. Run manually: cd dashboard && npm run build",
-                error
-            );
+fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
         }
     }
+    Ok(())
 }

@@ -27,8 +27,11 @@ cd Punch
 # Server (Go)
 cd server && go mod download
 
-# Core CLI (Rust)
-cd core && cargo build
+# Dashboard (Node.js 22.12 or newer; optional)
+cd dashboard && npm ci
+
+# Core CLI (Rust; rustup picks the version in core/rust-toolchain.toml)
+cd core && cargo build --locked
 ```
 
 ## Running Locally

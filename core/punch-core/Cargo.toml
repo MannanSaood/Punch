@@ -1,6 +1,7 @@
 [package]
 name    = "punch-core"
 version.workspace = true
+rust-version.workspace = true
 edition = "2021"
 authors = ["Syed Mannan Saood <syed.mannan@outlook.com>"]
 description = "Core library for Punch — p2p networking, file transfer, port forwarding"
@@ -27,9 +28,9 @@ chrono            = { version = "0.4", features = ["serde"] }
 futures-util      = "0.3"
 axum              = { version = "0.7", features = ["ws"] }
 sha2              = "0.10"
-iroh              = "0.96"
+iroh              = "1.7"
 bytes             = "1"
-rust-embed        = "8.0"
+rust-embed        = { version = "8", features = ["interpolate-folder-path"] }
 mime_guess        = "2.0"
 spake2            = "0.4"
 hkdf              = "0.12"

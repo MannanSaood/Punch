@@ -1,0 +1,44 @@
+name: Known vulnerabilities
+
+# Kept apart from CI: a newly published advisory should be noticed, but should
+# not stop unrelated work.
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  push:
+    branches: [main]
+    paths: ['**/Cargo.lock', '**/go.sum', '**/package-lock.json']
+  pull_request:
+    paths: ['**/Cargo.lock', '**/go.sum', '**/package-lock.json', '.github/workflows/audit.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          cache-dependency-path: server/go.sum
+
+      - name: Dashboard
+        working-directory: dashboard
+        run: npm audit
+
+      - name: Server
+        if: always()
+        working-directory: server
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+      - name: Rust
+        if: always()
+        working-directory: core
+        run: cargo install --locked cargo-audit && cargo audit

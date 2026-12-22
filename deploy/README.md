@@ -51,7 +51,18 @@ Add your SSH **public** key to `~/.ssh/authorized_keys` (GitHub Actions uses the
 | `ORACLE_HOST` | VM public IP (for SSH) |
 | `ORACLE_USER` | `ubuntu` |
 | `ORACLE_SSH_KEY` | Private key PEM |
+| `ORACLE_HOST_KEY` | `ssh-ed25519 AAAA...` (see below) |
 | `PUNCH_DOMAIN` | `punch.example.com` (no `https://`, no trailing slash) |
+
+`ORACLE_HOST_KEY` lets the workflow recognise your VM, so that it never hands the
+deployment to another machine. Log in to the VM the way you normally do and copy the
+first two words this prints:
+
+```bash
+cat /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+Every deployment runs the full test suite first and stops if anything fails.
 
 Push to `main` (with `server/` or `deploy/` changes) or run **Build and Deploy Punch Server** manually.
 

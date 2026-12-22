@@ -1,6 +1,7 @@
 [package]
 name = "punch-sidecar"
 version.workspace = true
+rust-version.workspace = true
 edition = "2021"
 authors = ["Syed Mannan Saood <syed.mannan@outlook.com>"]
 description = "Local HTTP sidecar for Punch"

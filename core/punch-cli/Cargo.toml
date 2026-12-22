@@ -1,6 +1,7 @@
 [package]
 name        = "punch-cli"
 version.workspace = true
+rust-version.workspace = true
 edition     = "2021"
 authors     = ["Syed Mannan Saood <syed.mannan@outlook.com>"]
 description = "Punches through networks to connect two devices directly"

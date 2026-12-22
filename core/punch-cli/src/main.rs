@@ -4,7 +4,7 @@ use clap::{Parser, Subcommand};
 use punch_sidecar::{BoundSidecar, SidecarConfig, DEFAULT_PORT, DEFAULT_SERVER};
 
 const STARTUP_NOTE: &str =
-    "Note: Punch works best on WiFi. Mobile/corporate networks may fall back to relay.";
+    "Note: some mobile and corporate networks need the slower, encrypted relay.";
 
 #[derive(Parser)]
 #[command(
