@@ -2,7 +2,7 @@ use punch_core::{
     safety::{classify, RiskLevel},
     token::Token,
     transfer::chunk_size_for,
-    ForwardHandshake, ForwardProtocol, PipeHandshake, ShellHandshake, TokenType, TransferMeta,
+    ForwardHandshake, ForwardProtocol, ShellHandshake, TokenType, TransferMeta,
 };
 use serde_json::json;
 
@@ -100,7 +100,6 @@ fn public_data_structures_have_stable_json_shapes() {
         chunk_count: 1,
         chunk_size: MB,
         file_checksum: "abc123".to_string(),
-        node_addr: "{\"id\":\"node\"}".to_string(),
         parallel_streams: 8,
     };
     let transfer_json = serde_json::to_value(&transfer).unwrap();
@@ -123,14 +122,6 @@ fn public_data_structures_have_stable_json_shapes() {
     assert_eq!(forward_json["protocol"], "both");
     let decoded_forward: ForwardHandshake = serde_json::from_value(forward_json).unwrap();
     assert_eq!(decoded_forward.allowed_port, 8096);
-
-    let pipe = PipeHandshake {
-        endpoint_addr: "pipe-endpoint".to_string(),
-    };
-    assert_eq!(
-        serde_json::to_value(&pipe).unwrap(),
-        json!({"endpoint_addr": "pipe-endpoint"})
-    );
 
     let shell = ShellHandshake {
         endpoint_addr: "shell-endpoint".to_string(),

@@ -150,10 +150,10 @@ punch connect 4829
 ```bash
 # Device A
 punch send invoice.pdf
-# T-No: 6241 — share this with Device B
+# Code: 7421-K7M-Q2X — share this with Device B
 
 # Device B
-punch receive 6241 --dest ~/Downloads
+punch receive 7421-K7M-Q2X --dest ~/Downloads
 # Shows: filename, size, risk level, fingerprint
 # Accept? (yes/no): yes
 # Verified. Saved to ~/Downloads/invoice.pdf
@@ -161,17 +161,13 @@ punch receive 6241 --dest ~/Downloads
 
 ### Send a large file (resumable)
 ```bash
-# Device A — generate a reusable token
-punch generate --uses 5
-# Q-No: 7731
-
+# Device A
 punch send movie.mkv
-# 310 chunks × 4MB | 8 parallel Iroh QUIC streams
+# Code: 7421-K7M-Q2X — keep this running until the transfer is done
 
 # Device B
-punch receive 1234 --dest ~/Downloads
-# Drop mid-transfer? Just run the same command again.
-# Resuming: 187/310 chunks already verified
+punch receive 7421-K7M-Q2X --dest ~/Downloads
+# Drop mid-transfer? Just run the same command again to continue.
 ```
 
 ### Forward a port (Jellyfin, dev server, anything)
@@ -278,9 +274,11 @@ Files go **directly peer to peer via Iroh QUIC**. The signalling server never se
 punch send video.mp4
 punch send setup.exe              # receiver sees HIGH RISK warning
 
-punch receive 1234                # saves to current directory
-punch receive 1234 --dest ~/Downloads
-punch receive 1234 -d "C:\Users\UserName\Downloads"
+punch send video.mp4 --uses 3     # three receivers can use the code
+
+punch receive <code>              # saves to current directory
+punch receive <code> --dest ~/Downloads
+punch receive <code> -d "C:\Users\UserName\Downloads"
 ```
 
 ---
@@ -315,10 +313,10 @@ Stream logs, database dumps, or raw text directly between terminals.
 ```bash
 # Device A — stream a local file or command output
 cat database.sql | punch pipe send
-# T-No: 8492 — share this with Device B
+# Code: 7421-K7M-Q2X — share this with Device B
 
 # Device B — receive the stream and save/pipe it
-punch pipe receive 8492 > backup.sql
+punch pipe receive 7421-K7M-Q2X > backup.sql
 ```
 
 **Security per session:**
@@ -428,6 +426,10 @@ punch pipe receive <code>
 | `PUNCH_MAX_SESSIONS` | `1000` | Max concurrent sessions |
 | `PUNCH_TRUST_PROXY` | `false` | Take client addresses for rate limiting from `X-Forwarded-For`. Turn this on when a reverse proxy is the only way to reach the server; otherwise all its users share one limit |
 
+The CLI reads one variable. `PUNCH_RELAY` replaces Iroh's public relays, which
+carry encrypted file and pipe data when no direct path exists, with your own
+relay URL. `PUNCH_RELAY=disabled` allows only direct connections.
+
 **Public server:** `wss://129.159.21.6.nip.io` (Oracle VM; default for the CLI — override with --server)
 
 ---
@@ -463,6 +465,7 @@ punch revoke <code>                    # kill token immediately
 
 # File transfer
 punch send <file>                      # send to peer
+punch send <file> --uses N             # N receivers with one code
 punch receive <code>                   # receive to current dir
 punch receive <code> --dest <path>     # receive to specific path
 punch receive <code> -d <path>         # short flag

@@ -88,10 +88,11 @@ punch send setup.exe                 # receiver sees HIGH RISK warning
 **What happens:**
 1. File checksummed (SHA256)
 2. Split into dynamic chunks (1MB → 64MB based on file size)
-3. T-No code generated and displayed
+3. Code such as `7421-K7M-Q2X` displayed; only a device with that code can connect
 4. Receiver sees full consent prompt before anything transfers
 5. File streams peer-to-peer over 8 parallel Iroh QUIC streams
 6. SHA256 verified per chunk and whole file
+7. The sender reports success once the receiver confirms the verified file
 
 **Chunk sizing:**
 
@@ -102,14 +103,15 @@ punch send setup.exe                 # receiver sees HIGH RISK warning
 | 1 GB – 10 GB | 16 MB |
 | > 10 GB | 64 MB |
 
-**Resume by token type:**
+**If the transfer drops:** leave `punch send` running and run the same
+`punch receive` command again. It continues where it stopped, and an interrupted
+transfer does not use the code up. If the sender has stopped, send the file again
+and use the new code; the receiver still keeps what it already has.
 
-| Token | If transfer drops |
-|-------|-----------------|
-| T-No | Cannot resume — generate new code |
-| Q-No (1 use left) | Cannot resume — warned before sending |
-| Q-No (2+ uses) | Resume costs 1 additional use |
-| P-No | Always resumable |
+**Several receivers:** `punch send <file> --uses 3` lets three receivers use the
+code, one after another. Permanent codes are not available for files.
+
+After five wrong attempts the code is cancelled.
 
 ---
 
@@ -117,19 +119,19 @@ punch send setup.exe                 # receiver sees HIGH RISK warning
 
 ### Save to current directory
 ```bash
-punch receive 6241
+punch receive 7421-K7M-Q2X
 # Check where you are first: pwd (Linux/macOS) or cd (Windows)
 ```
 
 ### Save to specific location
 ```bash
 # Windows
-punch receive 6241 --dest "C:\Users\DELL\Downloads"
-punch receive 6241 -d "D:\Projects"
+punch receive 7421-K7M-Q2X --dest "C:\Users\DELL\Downloads"
+punch receive 7421-K7M-Q2X -d "D:\Projects"
 
 # Linux / macOS
-punch receive 6241 --dest ~/Downloads
-punch receive 6241 -d /tmp
+punch receive 7421-K7M-Q2X --dest ~/Downloads
+punch receive 7421-K7M-Q2X -d /tmp
 ```
 
 **Consent prompt (always shown):**
@@ -355,12 +357,8 @@ punch forward connect <code>
 
 ### Send a large file reliably
 ```bash
-# Generate a reusable token
-punch generate --uses 5
-# Q-No: 4829
-
 punch send bigfile.iso
-# If it drops: run exact same command, it resumes
+# If it drops: leave this running and repeat the receive command; it resumes
 ```
 
 ### Access Jellyfin from anywhere

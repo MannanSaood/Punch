@@ -1,6 +1,5 @@
 use crate::crypto::{SessionCipher, SessionKeypair};
 use crate::logger::ConnectionType;
-use crate::transfer::TransferMeta;
 use crate::{ConnectionKind, ConnectionResult, OperationContext, SessionEvent};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -23,10 +22,8 @@ pub enum MsgType {
     Handshake,
     Error,
     PublicKey, // new: for key exchange
-    Transfer,  // file transfer metadata
     Forward,   // port forward handshake
     Shell,     // shell session handshake
-    Pipe,      // pipe session handshake
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -49,6 +46,13 @@ pub struct SignalingClient {
 
 impl SignalingClient {
     pub async fn connect(server: &str, code: &str) -> anyhow::Result<Self> {
+        // This older protocol shows the whole code to the server, so a code with
+        // a secret part must never get here.
+        anyhow::ensure!(
+            code.len() == 4 && code.bytes().all(|byte| byte.is_ascii_digit()),
+            "this command needs a 4-digit code; for files use: punch receive <code>, \
+             and for pipes: punch pipe receive <code>"
+        );
         let url = format!("{}/ws", server);
         let config = WebSocketConfig {
             max_message_size: Some(64 * 1024),
@@ -421,36 +425,6 @@ impl SignalingClient {
         }
     }
 
-    /// Send pipe handshake to connector.
-    pub async fn send_pipe_handshake(
-        &mut self,
-        handshake: &crate::pipe::PipeHandshake,
-    ) -> anyhow::Result<()> {
-        let payload = serde_json::to_value(handshake)?;
-        self.send(SignalMessage {
-            msg_type: MsgType::Pipe,
-            code: Some(self.code.clone()),
-            payload: Some(payload),
-        })
-        .await
-    }
-
-    /// Wait to receive pipe handshake from exposer.
-    pub async fn wait_for_pipe_handshake(&mut self) -> anyhow::Result<crate::pipe::PipeHandshake> {
-        loop {
-            match self.recv().await? {
-                SignalMessage {
-                    msg_type: MsgType::Pipe,
-                    payload: Some(p),
-                    ..
-                } => {
-                    return Ok(serde_json::from_value(p)?);
-                }
-                _ => continue,
-            }
-        }
-    }
-
     /// Send Quinn address to connector so they know where to connect.
     #[allow(dead_code)]
     pub async fn send_quinn_addr(&mut self, addr: &str) -> anyhow::Result<()> {
@@ -476,35 +450,6 @@ impl SignalingClient {
                     if let Some(addr) = p["quinn_addr"].as_str() {
                         return Ok(addr.to_string());
                     }
-                }
-                _ => continue,
-            }
-        }
-    }
-
-    /// Send file transfer metadata to the receiver via signalling server.
-    pub async fn send_transfer_meta(&mut self, meta: &TransferMeta) -> anyhow::Result<()> {
-        let payload = serde_json::to_value(meta)?;
-        self.send(SignalMessage {
-            msg_type: MsgType::Transfer,
-            code: Some(self.code.clone()),
-            payload: Some(payload),
-        })
-        .await
-    }
-
-    /// Wait to receive file transfer metadata from the sender.
-    pub async fn wait_for_transfer_meta(&mut self) -> anyhow::Result<TransferMeta> {
-        loop {
-            match self.recv().await? {
-                SignalMessage {
-                    msg_type: MsgType::Transfer,
-                    payload: Some(p),
-                    ..
-                } => {
-                    let meta: TransferMeta = serde_json::from_value(p)?;
-                    meta.validate()?;
-                    return Ok(meta);
                 }
                 _ => continue,
             }

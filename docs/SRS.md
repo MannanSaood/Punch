@@ -215,7 +215,7 @@ The library SHALL expose the core hole punching and relay logic as a Rust crate 
 punch::set_server("wss://your-server.com");
 punch::connect("4829", false).await?;
 let transfer_code = punch::send_file("video.mp4").await?;
-let saved_path = punch::receive_file("4829", "./downloads").await?;
+let saved_path = punch::receive_file("7421-K7M-Q2X", "./downloads").await?;
 ```
 
 #### FR-L3: Async First

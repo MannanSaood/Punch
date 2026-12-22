@@ -175,6 +175,8 @@ pub struct Host {
     room: Room,
     code: PairingCode,
     wrong_codes: u32,
+    /// A guest arrived during `idle` and has not been answered yet.
+    guest_waiting: bool,
 }
 
 impl Host {
@@ -193,6 +195,7 @@ impl Host {
                 room,
                 code: PairingCode::generate(&message.slot)?,
                 wrong_codes: 0,
+                guest_waiting: false,
             }),
             "error" => Err(server_error(message.reason).into()),
             other => anyhow::bail!("unexpected server message {other:?}"),
@@ -212,8 +215,10 @@ impl Host {
             if self.wrong_codes >= MAX_WRONG_CODES {
                 return Err(RendezvousError::TooManyWrongCodes.into());
             }
-            self.dismiss().await?;
-            self.next_guest().await?;
+            if !std::mem::take(&mut self.guest_waiting) {
+                self.dismiss().await?;
+                self.next_guest().await?;
+            }
             match self.pair().await {
                 Ok(Some(channel)) => {
                     return Ok(Paired {
@@ -228,6 +233,27 @@ impl Host {
                 // A guest that leaves or talks nonsense must not stop the host.
                 // If the server itself is gone, dismissing it above fails.
                 Err(error) => tracing::debug!(%error, "pairing attempt abandoned"),
+            }
+        }
+    }
+
+    /// Keep the code alive while the caller is busy with a paired device. Runs
+    /// until the server is lost, and is safe to drop at any time.
+    pub async fn idle(&mut self) -> anyhow::Error {
+        loop {
+            match self.room.recv().await {
+                Ok(message) if message.kind == "error" => {
+                    return server_error(message.reason).into()
+                }
+                Ok(message) if message.kind == "guest" => {
+                    self.room.guest = message.guest;
+                    self.guest_waiting = true;
+                }
+                Ok(message) if message.kind == "peer_left" && message.guest == self.room.guest => {
+                    self.guest_waiting = false;
+                }
+                Ok(_) => {}
+                Err(error) => return error,
             }
         }
     }

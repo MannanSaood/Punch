@@ -15,14 +15,14 @@
 //! punch::connect("4829", false).await?;
 //! let _transfer_code = punch::send_file("video.mp4").await?;
 //! let _saved_path = punch::receive_file(
-//!     "4829",
+//!     "7421-K7M-Q2X",
 //!     "./downloads",
 //!     punch::ConsentDecision::Accept,
 //! ).await?;
 //! let _forward_code = punch::forward(8096, false).await?;
 //! let _local_port = punch::forward_connect("4829", None).await?;
 //! let (_pipe_code, _) = punch::pipe_send(tokio::io::empty()).await?;
-//! punch::pipe_recv("4829", tokio::io::sink()).await?;
+//! punch::pipe_recv("7421-K7M-Q2X", tokio::io::sink()).await?;
 //! # Ok(())
 //! # }
 //! ```
@@ -40,8 +40,8 @@ pub use api::{
 // blanket `pub use internal::*` while the high-level client API is adopted.
 pub(crate) use internal::{active_state, crypto, logger, stun};
 pub use internal::{
-    code, dashboard_server, forward, pairing, pipe, punch, rendezvous, safety, shell, shell_config,
-    signaling, telemetry, token, token_store, transfer,
+    code, dashboard_server, forward, pairing, peer, pipe, punch, rendezvous, safety, shell,
+    shell_config, signaling, telemetry, token, token_store, transfer,
 };
 
 #[doc(hidden)]
@@ -49,7 +49,6 @@ pub use crossterm as cli_terminal;
 
 // ── Public types consumers need ──────────────────────────────────────────────
 pub use forward::{ForwardHandshake, ForwardProtocol};
-pub use pipe::PipeHandshake;
 pub use shell::ShellHandshake;
 pub use token::TokenType;
 pub use transfer::TransferMeta;
@@ -273,7 +272,8 @@ impl PunchClient {
         self.send_file_with_options(file_path, None, false).await
     }
 
-    /// Send a file with an explicitly selected T-No, Q-No, or P-No token.
+    /// Send a file to `uses` receivers (one by default) with the same code. An
+    /// interrupted transfer does not use the code up. Permanent codes are refused.
     pub async fn send_file_with_options(
         &self,
         file_path: impl AsRef<std::path::Path>,
@@ -282,37 +282,32 @@ impl PunchClient {
     ) -> anyhow::Result<(String, TransferResult)> {
         let path = file_path.as_ref();
         anyhow::ensure!(path.exists(), "File not found: {}", path.display());
-        let (meta, endpoint) = transfer::prepare_send_with_context(path, self.context()).await?;
-        let token = token::Token::generate(uses, permanent);
-        token_store::store_token(&token).await?;
-        self.context().emit(SessionEvent::TokenGenerated {
-            code: token.code.clone(),
-            token_type: token.display_label().to_string(),
-        });
-        let mut signaling = self
-            .context()
-            .cancellable(signaling::SignalingClient::connect(
-                self.server(),
-                &token.code,
-            ))
-            .await?;
-        let cancellation = self.cancellation_token();
-        tokio::select! {
-            _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
-            result = signaling.wait_for_peer() => result?,
-        }
-        token_store::check_and_consume(&token.code).await?;
-        signaling.send_transfer_meta(&meta).await?;
-        transfer::run_sender_with_context(path, endpoint, &meta, self.context()).await?;
+        let copies = uses.unwrap_or(1);
+        anyhow::ensure!(copies > 0, "uses must be greater than zero");
+        let sender =
+            transfer::FileSender::open(self.server(), path, permanent, self.context()).await?;
+        let code = self.announce(sender.code(), copies);
+        let total_size = sender.meta().total_size;
+        sender.send(copies).await?;
         Ok((
-            token.code,
+            code,
             TransferResult {
                 path: path.to_path_buf(),
-                bytes_transferred: meta.total_size,
+                bytes_transferred: total_size,
                 resumed: false,
                 checksum_verified: true,
             },
         ))
+    }
+
+    /// Hand the code to the caller, who shows it to the person sharing it.
+    fn announce(&self, code: &code::PairingCode, uses: u32) -> String {
+        let code = code.reveal().to_string();
+        self.context().emit(SessionEvent::TokenGenerated {
+            code: code.clone(),
+            token_type: if uses > 1 { "Q-No" } else { "T-No" }.to_string(),
+        });
+        code
     }
 
     pub async fn connect<R, W>(
@@ -353,20 +348,13 @@ impl PunchClient {
         if !dest.exists() {
             tokio::fs::create_dir_all(&dest).await?;
         }
-        let mut signaling = self
-            .context()
-            .cancellable(signaling::SignalingClient::connect(self.server(), code))
-            .await?;
-        let cancellation = self.cancellation_token();
-        let meta = tokio::select! {
-            _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
-            result = signaling.wait_for_transfer_meta() => result?,
-        };
+        let receiver = transfer::FileReceiver::open(self.server(), code, self.context()).await?;
+        let meta = receiver.meta().clone();
         let consent = safety::TransferConsent::build(
             &meta.filename,
             meta.total_size,
             &meta.file_checksum,
-            &meta.node_addr,
+            &receiver.sender_id(),
         );
         self.context().resolve_consent(decision);
         safety::log_acceptance(
@@ -377,11 +365,14 @@ impl PunchClient {
         )
         .await?;
         if !decision.is_accepted() {
+            if let Err(error) = receiver.decline().await {
+                tracing::debug!(%error, "could not tell the sender");
+            }
             return Ok(ConsentOutcome::Rejected);
         }
         let partial = dest.join(format!("{}.punch_partial", meta.filename));
         let resumed = partial.exists();
-        let path = transfer::run_receiver_with_context(&meta, &dest, self.context()).await?;
+        let path = receiver.accept(&dest).await?;
         Ok(ConsentOutcome::Accepted(TransferResult {
             path,
             bytes_transferred: meta.total_size,
@@ -397,7 +388,8 @@ impl PunchClient {
         self.pipe_send_with_options(reader, None, false).await
     }
 
-    /// Stream input using an explicitly selected T-No, Q-No, or P-No token.
+    /// Stream input to one receiver. Input can be read only once, so asking for
+    /// more than one use, or for a permanent code, is an error.
     pub async fn pipe_send_with_options<R>(
         &self,
         reader: R,
@@ -407,45 +399,17 @@ impl PunchClient {
     where
         R: tokio::io::AsyncRead + Unpin,
     {
-        let token = token::Token::generate(uses, permanent);
-        token_store::store_token(&token).await?;
-        self.context().emit(SessionEvent::TokenGenerated {
-            code: token.code.clone(),
-            token_type: token.display_label().to_string(),
-        });
-        let (handshake, endpoint) = pipe::prepare_pipe_with_context(self.context()).await?;
-        let mut signaling = self
-            .context()
-            .cancellable(signaling::SignalingClient::connect(
-                self.server(),
-                &token.code,
-            ))
-            .await?;
-        let cancellation = self.cancellation_token();
-        tokio::select! {
-            _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
-            result = signaling.wait_for_peer() => result?,
-        }
-        token_store::check_and_consume(&token.code).await?;
-        signaling.send_pipe_handshake(&handshake).await?;
-        let copied = pipe::run_pipe_sender(endpoint, reader, self.context()).await?;
-        Ok((token.code, copied))
+        let sender = pipe::PipeSender::open(self.server(), uses, permanent, self.context()).await?;
+        let code = self.announce(sender.code(), 1);
+        let copied = sender.send(reader).await?;
+        Ok((code, copied))
     }
 
     pub async fn pipe_receive<W>(&self, code: &str, writer: W) -> anyhow::Result<u64>
     where
         W: tokio::io::AsyncWrite + Unpin,
     {
-        let mut signaling = self
-            .context()
-            .cancellable(signaling::SignalingClient::connect(self.server(), code))
-            .await?;
-        let cancellation = self.cancellation_token();
-        let handshake = tokio::select! {
-            _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
-            result = signaling.wait_for_pipe_handshake() => result?,
-        };
-        pipe::run_pipe_receiver(&handshake, writer, self.context()).await
+        pipe::receive(self.server(), code, writer, self.context()).await
     }
 }
 

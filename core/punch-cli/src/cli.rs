@@ -235,100 +235,45 @@ fn open_browser(url: &str) {
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
-/// Handle `punch send <file> <code>`
-pub async fn send(server: String, file_path: String, _log_enabled: bool) -> anyhow::Result<()> {
+/// Handle `punch send <file>`
+pub async fn send(server: String, file_path: String, uses: u32) -> anyhow::Result<()> {
     let path = std::path::PathBuf::from(&file_path);
     if !path.exists() {
         anyhow::bail!("File not found: {}", file_path);
     }
 
     let (context, progress) = progress_context();
-
-    // Prepare file — creates Iroh endpoint, gets NodeAddr automatically
-    // Iroh handles STUN, hole punching, and relay fallback internally
-    let (meta, endpoint) =
-        crate::transfer::prepare_send_with_context(&path, context.clone()).await?;
-
-    // Show sender-side safety info + fingerprint
+    let sender = crate::transfer::FileSender::open(&server, &path, false, context.clone()).await?;
+    let meta = sender.meta();
     display_sender_info(&meta.filename, meta.total_size, &meta.file_checksum);
-
-    // Warn about resume availability based on token type
-    warn_resume_availability(&meta).await;
-
-    // Generate a T-No code for this transfer
-    let token = crate::token::Token::generate(None, false);
-    crate::token_store::store_token(&token).await?;
-    println!(
-        "
-T-No: {}",
-        token.code
-    );
-    println!(
-        "Share this code with the receiver.
-"
-    );
-    println!(
-        "Waiting for receiver...
-"
-    );
-
-    // Signal via server — share file metadata including Iroh NodeAddr
-    let mut client = context
-        .cancellable(SignalingClient::connect(&server, &token.code))
-        .await?;
-    let cancellation = context.cancellation_token();
-    tokio::select! {
-        _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
-        result = client.wait_for_peer() => result?,
+    println!("Code: {}", *sender.code().reveal());
+    println!("On the other device, run: punch receive <code>\n");
+    if uses > 1 {
+        println!("The code works for {uses} receivers.");
     }
-    crate::token_store::check_and_consume(&token.code).await?;
-    client.send_transfer_meta(&meta).await?;
+    println!("Keep this running until the transfer is done. Waiting for receiver...\n");
 
-    // Serve chunks over Iroh QUIC — direct or relay, automatic
-    crate::transfer::run_sender_with_context(&path, endpoint, &meta, context.clone()).await?;
+    let result = sender.send(uses).await;
     drop(context);
     let _ = progress.await;
-
+    result?;
+    println!("Sent. The receiver confirmed that the file arrived intact.");
     Ok(())
 }
 
 /// Handle `punch receive <code> --dest <path>`
 pub async fn receive(server: String, code: String, dest: String) -> anyhow::Result<()> {
     let dest_dir = std::path::PathBuf::from(&dest);
-    if !dest_dir.exists() {
-        tokio::fs::create_dir_all(&dest_dir).await?;
-    }
-
     let (context, progress) = progress_context();
-    println!("Connecting with code: {}\n", code);
+    println!("Connecting...\n");
 
-    // Connect and get file metadata from sender
-    let mut client = context
-        .cancellable(SignalingClient::connect(&server, &code))
-        .await?;
-    let cancellation = context.cancellation_token();
-    let meta = tokio::select! {
-        _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
-        result = client.wait_for_transfer_meta() => result?,
-    };
-
-    println!(
-        "📁 Incoming: {} ({} MB)",
-        meta.filename,
-        meta.total_size / (1024 * 1024)
-    );
-    println!(
-        "{} chunks × {}MB, {} parallel streams\n",
-        meta.chunk_count,
-        meta.chunk_size / (1024 * 1024),
-        meta.parallel_streams
-    );
-
+    let receiver = crate::transfer::FileReceiver::open(&server, &code, context.clone()).await?;
+    let meta = receiver.meta().clone();
     let consent = crate::safety::TransferConsent::build(
         &meta.filename,
         meta.total_size,
         &meta.file_checksum,
-        &meta.node_addr,
+        &receiver.sender_id(),
     );
     let accepted = prompt_transfer_consent(&consent).await?;
     crate::safety::log_acceptance(
@@ -339,16 +284,18 @@ pub async fn receive(server: String, code: String, dest: String) -> anyhow::Resu
     )
     .await?;
     if !accepted {
+        if let Err(error) = receiver.decline().await {
+            eprintln!("Could not tell the sender: {error:#}");
+        }
         println!("Transfer rejected.");
-        drop(context);
-        let _ = progress.await;
         return Ok(());
     }
 
-    crate::transfer::run_receiver_with_context(&meta, &dest_dir, context.clone()).await?;
+    tokio::fs::create_dir_all(&dest_dir).await?;
+    let result = receiver.accept(&dest_dir).await;
     drop(context);
     let _ = progress.await;
-
+    println!("Saved and verified: {}", result?.display());
     Ok(())
 }
 
@@ -423,74 +370,6 @@ async fn prompt_transfer_consent(consent: &crate::safety::TransferConsent) -> an
         Err(_) => {
             println!("\n  Timed out — transfer rejected.");
             Ok(false)
-        }
-    }
-}
-
-/// Warn the user about resume availability based on active token state.
-/// T-No = no resume possible at all.
-/// Q-No with 1 use = last chance, no resume if it drops.
-/// Q-No with 2+ uses = resume costs another use.
-/// P-No = unlimited resume, no warning needed.
-async fn warn_resume_availability(meta: &crate::transfer::TransferMeta) {
-    use crate::token_store::{list_tokens, StoredTokenType};
-
-    // Large file threshold — warn more aggressively above 500MB
-    let size_mb = meta.total_size / (1024 * 1024);
-    let is_large = size_mb > 500;
-
-    let tokens = list_tokens().await;
-
-    // T-No or no stored token
-    if tokens.is_empty() {
-        println!("⚠️  T-No token — no resume possible if transfer drops.");
-        if is_large {
-            println!(
-                "   ⚠️  File is {}MB. Consider using Q-No or P-No for large transfers:",
-                size_mb
-            );
-            println!("   punch send {} --uses 3", meta.filename);
-        }
-        println!();
-        return;
-    }
-
-    // Check Q-No remaining uses
-    for token in &tokens {
-        match &token.token_type {
-            StoredTokenType::QNo { remaining } => {
-                if *remaining == 1 {
-                    println!("⚠️  This is your LAST use of Q-No token {}.", token.code);
-                    println!("   If the transfer drops mid-way, you cannot resume.");
-                    println!("   The token will be consumed whether transfer completes or not.");
-                    if is_large {
-                        println!("   ⚠️  File is {}MB — consider generating a P-No token for reliable large transfers.", size_mb);
-                    }
-                    println!();
-                } else if *remaining <= 3 {
-                    println!("ℹ️  Q-No token: {} uses remaining.", remaining);
-                    println!("   Resume will cost 1 additional use if transfer drops.");
-                    println!();
-                }
-            }
-            StoredTokenType::PNo { verified } => {
-                if !verified {
-                    println!("⚠️  P-No token not verified — connection will be rejected.");
-                    println!("   Run: punch verify <code>");
-                    println!();
-                }
-                // Verified P-No = safest, no warning needed
-            }
-            StoredTokenType::TNo => {
-                println!("⚠️  T-No token — no resume possible if transfer drops.");
-                if is_large {
-                    println!(
-                        "   ⚠️  File is {}MB. T-No is risky for large files.",
-                        size_mb
-                    );
-                }
-                println!();
-            }
         }
     }
 }
@@ -657,6 +536,9 @@ fn progress_context() -> (punch_core::OperationContext, tokio::task::JoinHandle<
         use std::io::Write;
         let mut last_percent = None;
         while let Ok(event) = events.recv().await {
+            if let punch_core::SessionEvent::Warning { message } = &event {
+                eprintln!("\n{message}");
+            }
             if let punch_core::SessionEvent::TransferProgress(progress) = event {
                 let percent = if progress.total == 0 {
                     100
@@ -901,39 +783,17 @@ fn shell_stdout() -> tokio::io::DuplexStream {
 
 /// Handle `punch pipe send` — sender side (reads from stdin)
 pub async fn pipe_send(server: String) -> anyhow::Result<()> {
-    use crate::pipe::run_pipe_sender;
-
-    let token = crate::token::Token::generate(None, false);
-    crate::token_store::store_token(&token).await?;
-    println!("\nT-No: {}", token.code);
-    println!("Share this code with the receiver.\n");
-
     let context = ctrl_c_context();
-    let (handshake, endpoint) = crate::pipe::prepare_pipe_with_context(context.clone()).await?;
-
-    let mut client = context
-        .cancellable(SignalingClient::connect(&server, &token.code))
-        .await?;
-    context.cancellable(client.wait_for_peer()).await?;
-    crate::token_store::check_and_consume(&token.code).await?;
-    client.send_pipe_handshake(&handshake).await?;
-
-    run_pipe_sender(endpoint, tokio::io::stdin(), context).await?;
+    let sender = punch_core::pipe::PipeSender::open(&server, None, false, context).await?;
+    println!("\nCode: {}", *sender.code().reveal());
+    println!("On the other device, run: punch pipe receive <code>\n");
+    let copied = sender.send(tokio::io::stdin()).await?;
+    eprintln!("Sent {copied} bytes. The receiver confirmed all of them.");
     Ok(())
 }
 
 /// Handle `punch pipe receive <code>` — receiver side (writes to stdout)
 pub async fn pipe_recv(server: String, code: String) -> anyhow::Result<()> {
-    use crate::pipe::run_pipe_receiver;
-
-    let context = ctrl_c_context();
-    let mut client = context
-        .cancellable(SignalingClient::connect(&server, &code))
-        .await?;
-    let handshake = context
-        .cancellable(client.wait_for_pipe_handshake())
-        .await?;
-
-    run_pipe_receiver(&handshake, tokio::io::stdout(), context).await?;
+    punch_core::pipe::receive(&server, &code, tokio::io::stdout(), ctrl_c_context()).await?;
     Ok(())
 }

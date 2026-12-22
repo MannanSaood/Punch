@@ -98,7 +98,7 @@ Session detail and list routes return this full structure:
 ```json
 {
   "name": "report-send",
-  "code": "4829",
+  "code": "7421-K7M-Q2X",
   "token_type": "T-No",
   "state": "active",
   "operation": "send_file",
@@ -119,7 +119,7 @@ Session detail and list routes return this full structure:
 Operation-start, consent, and cancel routes return a smaller operation response:
 
 ```json
-{"name":"report-send","code":"4829","token_type":"T-No","state":"waiting"}
+{"name":"report-send","code":"7421-K7M-Q2X","token_type":"T-No","state":"waiting"}
 ```
 
 The `code` member is omitted when it is not known; it is not serialized as `null` in this response type.
@@ -203,6 +203,8 @@ Both fields are optional. The combinations are:
 
 ### File send and receive
 
+Files and pipes use codes such as `7421-K7M-Q2X`; the other operations still use four digits. For `send`, `uses` is the number of receivers, and an interrupted transfer does not use the code up. A pipe has exactly one receiver. Permanent codes are not available for either.
+
 Send request:
 
 ```json
@@ -212,7 +214,7 @@ Send request:
 `path` is interpreted on the sidecar host and must already be a regular file. Receive request:
 
 ```json
-{"code":"4829","destination":"C:/data/downloads"}
+{"code":"7421-K7M-Q2X","destination":"C:/data/downloads"}
 ```
 
 `destination` is interpreted on the sidecar host. It must be a nonempty directory path and must not name an existing regular file; the core is responsible for the transfer-specific directory behavior.
@@ -260,7 +262,7 @@ Pipe receive is different: its initial JSON body includes `decision`. An accepte
 Pipe send:
 
 ```http
-POST /session/stdin/pipe-send?uses=3&permanent=false
+POST /session/stdin/pipe-send
 Content-Type: application/octet-stream
 
 <bytes>
@@ -271,7 +273,7 @@ The query fields follow the token-options rules. The request returns `202`; the 
 Pipe receive:
 
 ```json
-{"code":"4829","decision":"accept"}
+{"code":"7421-K7M-Q2X","decision":"accept"}
 ```
 
 An accepted request returns `200 Content-Type: application/octet-stream` with a streaming response body. The bridge uses a bounded 64 KiB duplex buffer and does not aggregate the response. Slow HTTP consumers naturally backpressure the core writer. A disconnected receiver closes the writer and terminates the operation; cancellation propagates to the core. Pipe-send likewise adapts the HTTP body as a stream rather than collecting it first, subject to the 64 KiB total request limit.
@@ -378,7 +380,7 @@ curl -X POST -H "Authorization: Bearer $PUNCH_TOKEN" \
 curl -X POST "$PUNCH_URL/session/report/receive" \
   -H "Authorization: Bearer $PUNCH_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"code":"4829","destination":"./downloads"}'
+  -d '{"code":"7421-K7M-Q2X","destination":"./downloads"}'
 curl -X POST "$PUNCH_URL/session/report/consent" \
   -H "Authorization: Bearer $PUNCH_TOKEN" \
   -H 'Content-Type: application/json' \
@@ -386,7 +388,7 @@ curl -X POST "$PUNCH_URL/session/report/consent" \
 
 # Stream up to 64 KiB into a pipe
 curl --data-binary @small-input.bin -X POST \
-  "$PUNCH_URL/session/pipe-out/pipe-send?uses=3" \
+  "$PUNCH_URL/session/pipe-out/pipe-send" \
   -H "Authorization: Bearer $PUNCH_TOKEN" \
   -H 'Content-Type: application/octet-stream'
 
@@ -394,7 +396,7 @@ curl --data-binary @small-input.bin -X POST \
 curl --no-buffer -X POST "$PUNCH_URL/session/pipe-in/pipe-recv" \
   -H "Authorization: Bearer $PUNCH_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"code":"4829","decision":"accept"}' \
+  -d '{"code":"7421-K7M-Q2X","decision":"accept"}' \
   --output received.bin
 ```
 

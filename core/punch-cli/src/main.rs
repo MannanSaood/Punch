@@ -1,8 +1,8 @@
 mod cli;
 
 use punch_core::{
-    dashboard_server, forward, pipe, punch, safety, shell, shell_config, signaling, token,
-    token_store, transfer,
+    dashboard_server, forward, punch, safety, shell, shell_config, signaling, token, token_store,
+    transfer,
 };
 
 use clap::{Parser, Subcommand};
@@ -91,6 +91,9 @@ enum Commands {
     Send {
         /// Path to the file to send
         file: String,
+        /// How many receivers can fetch the file with this code
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
+        uses: u32,
     },
 
     /// Receive a file from a peer
@@ -175,13 +178,28 @@ enum PipeAction {
 }
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let cli = Cli::parse();
+async fn main() {
+    let result = run(Cli::parse()).await;
+    if let Err(error) = &result {
+        eprintln!("Error: {error:#}");
+    }
+    // Returning would wait for any read of standard input to finish, which can
+    // take forever: `tail -f log | punch pipe send` would hang after a failure.
+    std::process::exit(i32::from(result.is_err()));
+}
 
-    let level = if cli.verbose { "debug" } else { "info" };
+async fn run(cli: Cli) -> anyhow::Result<()> {
+    // The network library warns about conditions it handles by itself.
+    let level = if cli.verbose {
+        "debug"
+    } else {
+        "error,punch=info,punch_core=info,punch_sidecar=info"
+    };
     tracing_subscriber::fmt()
         .with_env_filter(level)
         .without_time()
+        // Standard output belongs to the data of `punch pipe receive`.
+        .with_writer(std::io::stderr)
         .init();
 
     match &cli.command {
@@ -245,9 +263,9 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
         }
-        Commands::Send { file } => {
+        Commands::Send { file, uses } => {
             eprintln!("\n{}\n", STARTUP_NOTE);
-            cli::send(cli.server, file.clone(), cli.log).await?;
+            cli::send(cli.server, file, uses).await?;
         }
         Commands::Receive { code, dest } => {
             eprintln!("\n{}\n", STARTUP_NOTE);
@@ -322,9 +340,10 @@ mod tests {
             &["punch", "shell", "host"],
             &["punch", "shell", "connect", "4829"],
             &["punch", "pipe", "send"],
-            &["punch", "pipe", "receive", "4829"],
+            &["punch", "pipe", "receive", "7421-K7M-Q2X"],
             &["punch", "send", "file.txt"],
-            &["punch", "receive", "4829"],
+            &["punch", "send", "file.txt", "--uses", "3"],
+            &["punch", "receive", "7421-K7M-Q2X"],
             &["punch", "tokens"],
             &["punch", "dashboard"],
         ];

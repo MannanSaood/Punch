@@ -1,14 +1,8 @@
-//! IDM-style chunked parallel file transfer over Iroh QUIC.
+//! Chunked, parallel and resumable file transfer between two paired devices.
 //!
-//! Iroh handles hole punching, QUIC streams, and relay fallback automatically.
-//! Their relay network (iroh.network) is used — not your Render instance.
-//!
-//! Key fixes from v1:
-//! - NodeAddr from iroh::NodeAddr
-//! - node_addr via endpoint.watch_addr().get()  
-//! - Endpoint::builder().alpns().bind() — correct API
-//! - recv.read_u32() returns Result<u32> not Result<Option<u32>>
-//! - Connection type via conn.paths() not PathType (removed in 0.96)
+//! The receiver opens streams and asks for chunks, so it alone decides what to
+//! fetch, retry or skip. The sender counts a transfer as delivered only after
+//! the receiver has verified the whole file and said so.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -19,7 +13,6 @@ use std::time::Duration;
 use anyhow::Context;
 
 use iroh::endpoint::Connection;
-use iroh::{Endpoint, EndpointAddr, Watcher};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 #[cfg(test)]
@@ -27,6 +20,10 @@ use tokio::io::AsyncSeekExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
+use super::peer::{
+    refuse_permanent, Hosting, Joined, Purpose, CLOSE_DECLINED, CLOSE_DONE, CLOSE_FAILED,
+};
+use crate::code::PairingCode;
 use crate::{OperationContext, SessionEvent, TransferProgress};
 
 #[derive(Clone)]
@@ -113,7 +110,6 @@ impl ProgressGroup {
 /// More streams help fill the pipe on high-latency or relay paths; very high values
 /// can increase disk contention—8 is a practical default.
 pub const PARALLEL_STREAMS: u64 = 8;
-pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const RETRY_ATTEMPTS: u32 = 5;
 pub const RETRY_DELAY: Duration = Duration::from_secs(3);
 pub const SAVE_INTERVAL_BYTES: u64 = 512 * 1024;
@@ -125,7 +121,10 @@ pub const MAX_TRANSFER_STREAMS: u64 = 32;
 pub const MAX_TRANSFER_CHUNKS: u64 = 1_000_000;
 const MAX_RESUME_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 
-pub const PUNCH_TRANSFER_ALPN: &[u8] = b"punch/file-transfer/1";
+/// Sent instead of a chunk number once the file is complete and verified.
+const TRANSFER_COMPLETE: u64 = u64::MAX;
+const MAX_SERVED_STREAMS: usize = 2 * MAX_TRANSFER_STREAMS as usize;
+const GOODBYE_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn chunk_size_for(file_size: u64) -> u64 {
     const MB: u64 = 1024 * 1024;
@@ -153,8 +152,6 @@ pub struct TransferMeta {
     pub chunk_count: u64,
     pub chunk_size: u64,
     pub file_checksum: String,
-    /// JSON-serialized iroh::endpoint::EndpointAddr — contains NodeId + relay URL + direct addrs
-    pub node_addr: String,
     pub parallel_streams: u64,
 }
 
@@ -187,10 +184,6 @@ impl TransferMeta {
                     .bytes()
                     .all(|byte| byte.is_ascii_hexdigit()),
             "invalid SHA-256 checksum"
-        );
-        anyhow::ensure!(
-            self.node_addr.len() <= 64 * 1024,
-            "endpoint metadata is too large"
         );
         Ok(())
     }
@@ -253,185 +246,184 @@ struct ResumeManifest {
 
 // ─── SENDER ──────────────────────────────────────────────────────────────────
 
-pub async fn prepare_send(path: &Path) -> anyhow::Result<(TransferMeta, Endpoint)> {
-    prepare_send_with_context(path, OperationContext::default()).await
-}
-
-pub async fn prepare_send_with_context(
-    path: &Path,
-    context: OperationContext,
-) -> anyhow::Result<(TransferMeta, Endpoint)> {
+/// Describe a file to the receiver. This reads all of it once.
+pub async fn describe(path: &Path, context: &OperationContext) -> anyhow::Result<TransferMeta> {
     let file = open_regular_no_follow(path, true, false, false)
         .await
         .with_context(|| format!("Could not open: {}", path.display()))?;
-
     let total_size = file.metadata().await?.len();
-    let filename = path
-        .file_name()
-        .ok_or_else(|| anyhow::anyhow!("Invalid filename"))?
-        .to_string_lossy()
-        .to_string();
-
-    tracing::debug!(
-        " File: {} ({:.1} MB)",
-        filename,
-        total_size as f64 / (1024.0 * 1024.0)
-    );
-    tracing::debug!(" Computing checksum... ");
-    let file_checksum = context.cancellable(checksum_handle(&file)).await?;
-    tracing::debug!("done");
-
     let chunk_size = chunk_size_for(total_size);
-    let chunk_count = total_size.div_ceil(chunk_size).max(1);
-    tracing::debug!(
-        " {} chunks × {} (dynamic sizing)",
-        chunk_count,
-        chunk_size_label(total_size)
-    );
-
-    tracing::debug!(" Starting Iroh endpoint... ");
-
-    // Build endpoint with our ALPN
-    let endpoint = context
-        .cancellable(async {
-            Endpoint::builder()
-                .alpns(vec![PUNCH_TRANSFER_ALPN.to_vec()])
-                .bind()
-                .await
-                .context("Failed to create Iroh endpoint")
-        })
-        .await?;
-
-    // Wait for endpoint to come online (connects to home relay)
-    context
-        .cancellable(async {
-            endpoint.online().await;
-            Ok(())
-        })
-        .await?;
-
-    // Get NodeAddr via watcher — correct API in iroh 0.96
-    let node_addr: EndpointAddr = endpoint.watch_addr().get();
-    tracing::debug!("done");
-    tracing::debug!(" Node ID: {}", node_addr.id);
-
-    let node_addr_str =
-        serde_json::to_string(&node_addr).context("Failed to serialize NodeAddr")?;
-
-    let meta = TransferMeta {
-        filename,
+    let mut meta = TransferMeta {
+        filename: path
+            .file_name()
+            .ok_or_else(|| anyhow::anyhow!("Invalid filename"))?
+            .to_string_lossy()
+            .to_string(),
         total_size,
-        chunk_count,
+        chunk_count: total_size.div_ceil(chunk_size).max(1),
         chunk_size,
-        file_checksum,
-        node_addr: node_addr_str,
+        file_checksum: "0".repeat(64),
         parallel_streams: PARALLEL_STREAMS,
     };
-
-    Ok((meta, endpoint))
+    // Every receiver would refuse a bad name, so say so before hashing.
+    meta.validate()?;
+    meta.file_checksum = context.cancellable(checksum_handle(&file)).await?;
+    Ok(meta)
 }
 
-pub async fn run_sender(
-    path: &Path,
-    endpoint: Endpoint,
-    meta: &TransferMeta,
-) -> anyhow::Result<()> {
-    run_sender_with_context(path, endpoint, meta, OperationContext::default()).await
-}
-
-pub async fn run_sender_with_context(
-    path: &Path,
-    endpoint: Endpoint,
-    meta: &TransferMeta,
+/// The sending side, once its code is ready to share.
+pub struct FileSender {
+    hosting: Hosting,
+    path: PathBuf,
+    meta: TransferMeta,
     context: OperationContext,
-) -> anyhow::Result<()> {
-    let operation_context = context.clone();
-    let mp = ProgressGroup::with_context(context);
-    let total_bar = Arc::new(mp.add(ProgressTracker::new(meta.total_size)));
-    total_bar.set_prefix("Total");
+}
 
+impl FileSender {
+    pub async fn open(
+        server: &str,
+        path: &Path,
+        permanent: bool,
+        context: OperationContext,
+    ) -> anyhow::Result<Self> {
+        refuse_permanent(permanent)?;
+        let meta = describe(path, &context).await?;
+        Ok(Self {
+            hosting: Hosting::open(server, Purpose::File, &context).await?,
+            path: path.to_path_buf(),
+            meta,
+            context,
+        })
+    }
+
+    pub fn code(&self) -> &PairingCode {
+        self.hosting.code()
+    }
+
+    pub fn meta(&self) -> &TransferMeta {
+        &self.meta
+    }
+
+    /// Serve the file until `copies` receivers have all of it. A transfer that
+    /// breaks off does not count, so its receiver can resume with the same code.
+    pub async fn send(mut self, copies: u32) -> anyhow::Result<()> {
+        let result = self.serve(copies).await;
+        self.hosting.close().await;
+        result
+    }
+
+    async fn serve(&mut self, copies: u32) -> anyhow::Result<()> {
+        let mut remaining = copies;
+        while remaining > 0 {
+            let connection = self.hosting.next(&self.meta, &self.context).await?;
+            let serving = serve_file(&self.path, &connection, &self.meta, &self.context);
+            match self.hosting.while_hosting(serving).await? {
+                Delivery::Delivered => remaining -= 1,
+                Delivery::Declined if copies == 1 => {
+                    anyhow::bail!("the receiver declined the file")
+                }
+                Delivery::Declined => self.warn("A receiver declined the file."),
+                Delivery::Interrupted => self.warn(
+                    "The connection was lost. The code still works: the receiver can run the \
+                     same command again to continue where it stopped.",
+                ),
+            }
+        }
+        Ok(())
+    }
+
+    fn warn(&self, message: &str) {
+        self.context.emit(SessionEvent::Warning {
+            message: message.into(),
+        });
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Delivery {
+    Delivered,
+    Declined,
+    Interrupted,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum StreamEnd {
+    Ended,
+    TransferComplete,
+}
+
+/// Answer one receiver's requests until it has the file or goes away.
+async fn serve_file(
+    path: &Path,
+    conn: &Connection,
+    meta: &TransferMeta,
+    context: &OperationContext,
+) -> anyhow::Result<Delivery> {
+    let result = serve_requests(path, conn, meta, context).await;
+    match &result {
+        Ok(_) => conn.close(CLOSE_DONE.into(), b"done"),
+        Err(_) => conn.close(CLOSE_FAILED.into(), b"sender failed"),
+    }
+    result
+}
+
+async fn serve_requests(
+    path: &Path,
+    conn: &Connection,
+    meta: &TransferMeta,
+    context: &OperationContext,
+) -> anyhow::Result<Delivery> {
     let source = open_regular_no_follow(path, true, false, false).await?;
     anyhow::ensure!(
         source.metadata().await?.len() == meta.total_size
-            && checksum_handle(&source).await? == meta.file_checksum,
-        "source file changed after transfer authorization"
+            && context.cancellable(checksum_handle(&source)).await? == meta.file_checksum,
+        "the file changed after its code was made"
     );
     let source = Arc::new(source.into_std().await);
+    let progress = ProgressGroup::with_context(context.clone());
+    let total_bar = Arc::new(progress.add(ProgressTracker::new(meta.total_size)));
+    total_bar.set_prefix("Total");
     let bytes_sent = Arc::new(AtomicU64::new(0));
-    let total_file_size = meta.total_size;
 
-    tracing::debug!("Waiting for receiver to connect...\n");
-
-    // Accept one QUIC connection from receiver
-    let conn = operation_context
-        .cancellable(async {
-            tokio::time::timeout(Duration::from_secs(120), async {
-                loop {
-                    match endpoint.accept().await {
-                        Some(incoming) => match incoming.await {
-                            Ok(conn) => return Ok(conn),
-                            Err(e) => tracing::warn!("Accept error: {}", e),
-                        },
-                        None => anyhow::bail!("Endpoint closed"),
-                    }
-                }
-            })
-            .await
-            .context("Timed out waiting for receiver")?
-        })
-        .await?;
-
-    tracing::debug!("Receiver connected");
-
-    let mut handles = tokio::task::JoinSet::new();
-
-    let chunks_per_stream = meta.chunk_count.div_ceil(meta.parallel_streams.max(1));
-    for i in 0..meta.chunk_count.div_ceil(chunks_per_stream) {
-        let conn = conn.clone();
-        let source = Arc::clone(&source);
-        let total_bar = Arc::clone(&total_bar);
-        let bytes_sent = Arc::clone(&bytes_sent);
-        let pb = mp.add(ProgressTracker::new(0));
-        pb.set_prefix(format!("Stream {}", i));
-
-        handles.spawn(async move {
-            match conn.accept_bi().await {
+    // Dropping the set, on any way out of here, stops its tasks.
+    let mut streams = tokio::task::JoinSet::new();
+    let cancellation = context.cancellation_token();
+    loop {
+        tokio::select! {
+            _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
+            accepted = conn.accept_bi(), if streams.len() < MAX_SERVED_STREAMS => match accepted {
                 Ok((send, recv)) => {
-                    serve_chunk_stream(
+                    streams.spawn(serve_chunk_stream(
                         send,
                         recv,
-                        source,
-                        pb,
-                        total_bar,
-                        bytes_sent,
-                        total_file_size,
-                    )
-                    .await
+                        Arc::clone(&source),
+                        progress.add(ProgressTracker::new(0)),
+                        Arc::clone(&total_bar),
+                        Arc::clone(&bytes_sent),
+                        meta.total_size,
+                    ));
                 }
-                Err(e) => Err(anyhow::anyhow!("Stream accept: {}", e)),
-            }
-        });
+                Err(iroh::endpoint::ConnectionError::ApplicationClosed(close))
+                    if close.error_code == CLOSE_DECLINED.into() =>
+                {
+                    return Ok(Delivery::Declined);
+                }
+                Err(error) => {
+                    tracing::debug!(%error, "receiver went away");
+                    return Ok(Delivery::Interrupted);
+                }
+            },
+            Some(ended) = streams.join_next() => match ended.context("Task panicked")? {
+                Ok(StreamEnd::TransferComplete) => {
+                    total_bar.set_position(meta.total_size);
+                    return Ok(Delivery::Delivered);
+                }
+                Ok(StreamEnd::Ended) => {}
+                // The receiver retries a broken stream, or gives up and closes.
+                Err(error) => tracing::debug!(%error, "stream ended early"),
+            },
+        }
     }
-
-    let joined = operation_context
-        .cancellable(async {
-            while let Some(result) = handles.join_next().await {
-                result.context("Task panicked")?.context("Stream error")?;
-            }
-            Ok(())
-        })
-        .await;
-    if let Err(error) = joined {
-        handles.shutdown().await;
-        endpoint.close().await;
-        return Err(error);
-    }
-
-    total_bar.set_position(meta.total_size);
-    total_bar.finish_with_message("All chunks sent");
-    tracing::debug!("\n Transfer complete.");
-    endpoint.close().await;
-    Ok(())
 }
 
 async fn serve_chunk_stream(
@@ -442,7 +434,7 @@ async fn serve_chunk_stream(
     total_bar: Arc<ProgressTracker>,
     bytes_sent: Arc<AtomicU64>,
     total_file_size: u64,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<StreamEnd> {
     let file_size = source.metadata()?.len();
     let chunk_size = chunk_size_for(file_size);
 
@@ -452,9 +444,12 @@ async fn serve_chunk_stream(
             Err(error) => {
                 pb.check_cancelled()?;
                 tracing::debug!(%error, "sender stream ended");
-                break;
+                return Ok(StreamEnd::Ended);
             }
         };
+        if chunk_index == TRANSFER_COMPLETE {
+            return Ok(StreamEnd::TransferComplete);
+        }
         let resume_offset = pb.cancellable(async { Ok(recv.read_u64().await?) }).await?;
 
         let chunk_count = file_size.div_ceil(chunk_size).max(1);
@@ -529,28 +524,80 @@ async fn serve_chunk_stream(
             tracing::warn!("Chunk {} rejected", chunk_index);
         }
     }
-    Ok(())
 }
 
 // ─── RECEIVER ────────────────────────────────────────────────────────────────
 
-pub async fn run_receiver(meta: &TransferMeta, dest_dir: &Path) -> anyhow::Result<PathBuf> {
-    run_receiver_with_context(meta, dest_dir, OperationContext::default()).await
+/// The receiving side: paired and told about the file, but not connected yet.
+pub struct FileReceiver {
+    joined: Joined<TransferMeta>,
+    context: OperationContext,
 }
 
-pub async fn run_receiver_with_context(
+impl FileReceiver {
+    pub async fn open(server: &str, code: &str, context: OperationContext) -> anyhow::Result<Self> {
+        let joined = Joined::<TransferMeta>::open(server, code, Purpose::File, &context).await?;
+        joined.details.validate()?;
+        Ok(Self { joined, context })
+    }
+
+    pub fn meta(&self) -> &TransferMeta {
+        &self.joined.details
+    }
+
+    /// The sending device's public key, for the local safety log.
+    pub fn sender_id(&self) -> String {
+        self.joined.peer_id()
+    }
+
+    /// Fetch the file, continuing an earlier attempt if there is one.
+    pub async fn accept(self, dest_dir: &Path) -> anyhow::Result<PathBuf> {
+        let connection = self.joined.connect(&self.context).await?;
+        let result = fetch_file(self.meta(), dest_dir, &connection, &self.context).await;
+        self.joined.close().await;
+        result
+    }
+
+    /// Tell the sender, so that it does not keep waiting.
+    pub async fn decline(self) -> anyhow::Result<()> {
+        let connection = self.joined.connect(&self.context).await?;
+        connection.close(CLOSE_DECLINED.into(), b"declined");
+        self.joined.close().await;
+        Ok(())
+    }
+}
+
+/// Fetch, verify and save the file, then tell the sender that it arrived.
+async fn fetch_file(
     meta: &TransferMeta,
     dest_dir: &Path,
-    context: OperationContext,
+    conn: &Connection,
+    context: &OperationContext,
 ) -> anyhow::Result<PathBuf> {
-    run_receiver_inner(meta, dest_dir, context, None).await
+    let result = fetch_chunks(meta, dest_dir, conn, context.clone()).await;
+    match &result {
+        Ok(_) => {
+            // The file is safely stored, so trouble here is not a failure.
+            let goodbye = async {
+                let (mut send, _recv) = conn.open_bi().await?;
+                send.write_u64(TRANSFER_COMPLETE).await?;
+                send.finish()?;
+                conn.closed().await;
+                anyhow::Ok(())
+            };
+            let _ = tokio::time::timeout(GOODBYE_TIMEOUT, goodbye).await;
+            conn.close(CLOSE_DONE.into(), b"done");
+        }
+        Err(_) => conn.close(CLOSE_FAILED.into(), b"receiver stopped"),
+    }
+    result
 }
 
-async fn run_receiver_inner(
+async fn fetch_chunks(
     meta: &TransferMeta,
     dest_dir: &Path,
+    conn: &Connection,
     context: OperationContext,
-    endpoint_override: Option<Endpoint>,
 ) -> anyhow::Result<PathBuf> {
     meta.validate()?;
     let operation_context = context.clone();
@@ -566,50 +613,6 @@ async fn run_receiver_inner(
         meta.total_size as f64 / (1024.0 * 1024.0)
     );
     tracing::debug!("📂 Saving to: {}", dest.display());
-
-    let node_addr: EndpointAddr =
-        serde_json::from_str(&meta.node_addr).context("Failed to parse sender NodeAddr")?;
-
-    tracing::debug!(" Sender node: {}", node_addr.id);
-
-    tracing::debug!(" Starting Iroh endpoint... ");
-    let endpoint = if let Some(endpoint) = endpoint_override {
-        endpoint
-    } else {
-        let endpoint = operation_context
-            .cancellable(async {
-                Endpoint::builder()
-                    .alpns(vec![PUNCH_TRANSFER_ALPN.to_vec()])
-                    .bind()
-                    .await
-                    .context("Failed to create Iroh endpoint")
-            })
-            .await?;
-        operation_context
-            .cancellable(async {
-                endpoint.online().await;
-                Ok(())
-            })
-            .await?;
-        endpoint
-    };
-    tracing::debug!("done");
-
-    tracing::debug!(" Connecting (hole punch or relay, automatic)...");
-    let conn = operation_context
-        .cancellable(async {
-            tokio::time::timeout(
-                CONNECT_TIMEOUT,
-                endpoint.connect(node_addr, PUNCH_TRANSFER_ALPN),
-            )
-            .await
-            .context("Connection timed out")?
-            .context("Failed to connect to sender")
-        })
-        .await?;
-
-    // Show connection type — simplified, works regardless of API version
-    tracing::debug!(" QUIC connection established via Iroh");
 
     let chunk_states = Arc::new(Mutex::new(
         load_or_create_chunk_states(&partial, meta).await?,
@@ -674,7 +677,8 @@ async fn run_receiver_inner(
         .await;
     if let Err(error) = joined {
         handles.shutdown().await;
-        endpoint.close().await;
+        // A stream may notice a cancellation first and report it as its own error.
+        operation_context.cancellation_token().check()?;
         return Err(error);
     }
 
@@ -692,6 +696,8 @@ async fn run_receiver_inner(
         .cancellable(checksum_handle(&verification_file))
         .await?;
     if final_checksum != meta.file_checksum {
+        // Every chunk was verified, so continuing would fail the same way.
+        let _ = tokio::fs::remove_file(partial.with_extension("punch_state")).await;
         anyhow::bail!(
             "File checksum mismatch.\nExpected: {}\nGot:      {}",
             meta.file_checksum,
@@ -707,8 +713,6 @@ async fn run_receiver_inner(
     total_bar.finish_with_message("Complete");
     tracing::debug!("Saved to: {}", dest.display());
 
-    conn.close(0u32.into(), b"transfer complete");
-    endpoint.close().await;
     Ok(dest)
 }
 
@@ -733,6 +737,11 @@ async fn receive_chunk_stream(
         }
 
         if attempt > 1 {
+            // Progress is saved. A new connection needs the code again.
+            anyhow::ensure!(
+                conn.close_reason().is_none(),
+                "the connection was lost; run the same command again to continue"
+            );
             pb.retrying(attempt);
             tracing::debug!(
                 "\n Retrying stream (attempt {}/{})...",
@@ -1267,12 +1276,6 @@ async fn open_regular_no_follow(
     Ok(tokio::fs::File::from_std(file))
 }
 
-#[cfg(test)]
-async fn checksum_file(path: &Path) -> anyhow::Result<String> {
-    let file = open_regular_no_follow(path, true, false, false).await?;
-    checksum_handle(&file).await
-}
-
 async fn checksum_handle(file: &tokio::fs::File) -> anyhow::Result<String> {
     let file = file.try_clone().await?.into_std().await;
     checksum_range_handle(&file, 0, file.metadata()?.len()).await
@@ -1354,6 +1357,7 @@ async fn write_at(file: &std::fs::File, offset: u64, data: &[u8]) -> anyhow::Res
 #[cfg(test)]
 mod metadata_tests {
     use super::*;
+    use crate::peer::testing::connected;
 
     #[tokio::test]
     async fn oversized_resume_manifest_is_rejected_before_parsing() {
@@ -1407,43 +1411,90 @@ mod metadata_tests {
         tokio::fs::remove_dir_all(directory).await.unwrap();
     }
 
+    fn payload(size: usize) -> Vec<u8> {
+        (0..size).map(|index| (index % 251) as u8).collect()
+    }
+
+    /// A temporary folder with a source file and an empty destination.
+    struct Files {
+        root: PathBuf,
+        source: PathBuf,
+        destination: PathBuf,
+        meta: TransferMeta,
+    }
+
+    impl Files {
+        async fn new(content: &[u8]) -> Self {
+            let root = std::env::temp_dir().join(format!("punch-file-{}", uuid::Uuid::new_v4()));
+            let destination = root.join("destination");
+            tokio::fs::create_dir_all(&destination).await.unwrap();
+            let source = root.join("received.bin");
+            tokio::fs::write(&source, content).await.unwrap();
+            let meta = describe(&source, &OperationContext::default())
+                .await
+                .unwrap();
+            Self {
+                root,
+                source,
+                destination,
+                meta,
+            }
+        }
+
+        fn partial(&self) -> PathBuf {
+            self.destination.join("received.bin.punch_partial")
+        }
+
+        /// One connection, with a caller-supplied receiver.
+        async fn deliver<F, Fut, T>(&self, receive: F) -> (anyhow::Result<Delivery>, T)
+        where
+            F: FnOnce(Connection) -> Fut,
+            Fut: Future<Output = T>,
+        {
+            let (_host, sending, _guest, receiving) = connected(Purpose::File).await;
+            let context = OperationContext::default();
+            tokio::time::timeout(Duration::from_secs(40), async {
+                tokio::join!(
+                    serve_file(&self.source, &sending, &self.meta, &context),
+                    receive(receiving)
+                )
+            })
+            .await
+            .expect("transfer stalled")
+        }
+
+        async fn deliver_normally(&self) -> anyhow::Result<PathBuf> {
+            let (delivery, received) = self
+                .deliver(|conn| async move {
+                    let context = OperationContext::default();
+                    fetch_file(&self.meta, &self.destination, &conn, &context).await
+                })
+                .await;
+            assert_eq!(
+                delivery.unwrap(),
+                if received.is_ok() {
+                    Delivery::Delivered
+                } else {
+                    Delivery::Interrupted
+                }
+            );
+            received
+        }
+    }
+
+    impl Drop for Files {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
     #[tokio::test]
     async fn parallel_transfer_and_fully_received_chunk_resume_offline() {
-        use iroh::RelayMode;
-        let directory =
-            std::env::temp_dir().join(format!("punch-parallel-{}", uuid::Uuid::new_v4()));
-        let destination = directory.join("destination");
-        tokio::fs::create_dir_all(&destination).await.unwrap();
-        let payload: Vec<u8> = (0..9 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
-        let source = directory.join("source.bin");
-        tokio::fs::write(&source, &payload).await.unwrap();
-        let sender = Endpoint::empty_builder(RelayMode::Disabled)
-            .clear_ip_transports()
-            .bind_addr("127.0.0.1:0")
-            .unwrap()
-            .alpns(vec![PUNCH_TRANSFER_ALPN.to_vec()])
-            .bind()
-            .await
-            .unwrap();
-        let receiver = Endpoint::empty_builder(RelayMode::Disabled)
-            .clear_ip_transports()
-            .bind_addr("127.0.0.1:0")
-            .unwrap()
-            .alpns(vec![PUNCH_TRANSFER_ALPN.to_vec()])
-            .bind()
-            .await
-            .unwrap();
-        let meta = TransferMeta {
-            filename: "received.bin".into(),
-            total_size: payload.len() as u64,
-            chunk_count: 9,
-            chunk_size: chunk_size_for(payload.len() as u64),
-            file_checksum: format!("{:x}", Sha256::digest(&payload)),
-            node_addr: serde_json::to_string(&sender.watch_addr().get()).unwrap(),
-            parallel_streams: 8,
-        };
-        let partial = destination.join("received.bin.punch_partial");
-        let mut states = load_or_create_chunk_states(&partial, &meta).await.unwrap();
+        let payload = payload(9 * 1024 * 1024);
+        let files = Files::new(&payload).await;
+        let (meta, partial) = (&files.meta, files.partial());
+        assert_eq!((meta.chunk_count, meta.parallel_streams), (9, 8));
+        let mut states = load_or_create_chunk_states(&partial, meta).await.unwrap();
         // Entire first chunk arrived but completion/ACK state was lost.
         states[0].received = states[0].size;
         // A different chunk was verified before its ACK was lost. Both forms
@@ -1460,28 +1511,94 @@ mod metadata_tests {
         save_chunk_states(&partial, &meta.file_checksum, &states)
             .await
             .unwrap();
-        let send_meta = meta.clone();
-        let sending = tokio::spawn(async move { run_sender(&source, sender, &send_meta).await });
-        let path = tokio::time::timeout(
-            Duration::from_secs(30),
-            run_receiver_inner(
-                &meta,
-                &destination,
-                OperationContext::default(),
-                Some(receiver),
-            ),
-        )
-        .await
-        .expect("parallel/resume transfer stalled")
-        .unwrap();
+        let path = files.deliver_normally().await.unwrap();
         assert_eq!(tokio::fs::read(path).await.unwrap(), payload);
-        tokio::time::timeout(Duration::from_secs(5), sending)
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
         assert!(!partial.exists());
-        tokio::fs::remove_dir_all(directory).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn empty_and_tiny_files_arrive() {
+        for content in [&b""[..], b"x"] {
+            let files = Files::new(content).await;
+            let path = files.deliver_normally().await.unwrap();
+            assert_eq!(tokio::fs::read(path).await.unwrap(), content);
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_verified_file_counts_as_delivered() {
+        let files = Files::new(&payload(100_000)).await;
+        // Fetches everything, then vanishes without saying it was verified.
+        let (delivery, ()) = files
+            .deliver(|conn| async move {
+                let (mut send, mut recv) = conn.open_bi().await.unwrap();
+                send.write_u64(0).await.unwrap();
+                send.write_u64(0).await.unwrap();
+                let mut all = vec![0u8; 100_000 + 4 + 64];
+                recv.read_exact(&mut all).await.unwrap();
+                send.write_u8(1).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                conn.close(CLOSE_DONE.into(), b"");
+            })
+            .await;
+        assert_eq!(delivery.unwrap(), Delivery::Interrupted);
+
+        let (delivery, ()) = files
+            .deliver(|conn| async move {
+                conn.close(CLOSE_DECLINED.into(), b"declined");
+                conn.closed().await;
+            })
+            .await;
+        assert_eq!(delivery.unwrap(), Delivery::Declined);
+    }
+
+    #[tokio::test]
+    async fn a_broken_stream_can_be_retried_on_the_same_connection() {
+        let files = Files::new(&payload(300_000)).await;
+        let (delivery, received) = files
+            .deliver(|conn| async {
+                // More broken streams than a transfer normally opens.
+                for bad_chunk in 0..20u64 {
+                    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+                    send.write_u64(1000 + bad_chunk).await.unwrap();
+                    send.write_u64(0).await.unwrap();
+                    assert!(recv.read_u8().await.is_err());
+                }
+                let context = OperationContext::default();
+                let result = fetch_file(&files.meta, &files.destination, &conn, &context).await;
+                drop(conn);
+                result
+            })
+            .await;
+        assert_eq!(delivery.unwrap(), Delivery::Delivered);
+        assert!(received.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_source_changed_after_sharing_is_not_sent() {
+        let files = &Files::new(b"original").await;
+        tokio::fs::write(&files.source, b"replaced").await.unwrap();
+        let (delivery, received) = files
+            .deliver(|conn| async move {
+                let context = OperationContext::default();
+                fetch_file(&files.meta, &files.destination, &conn, &context).await
+            })
+            .await;
+        assert!(delivery.unwrap_err().to_string().contains("changed"));
+        assert!(received.is_err());
+    }
+
+    #[tokio::test]
+    async fn names_that_receivers_refuse_are_reported_to_the_sender() {
+        let root = std::env::temp_dir().join(format!("punch-name-{}", uuid::Uuid::new_v4()));
+        tokio::fs::create_dir(&root).await.unwrap();
+        let source = root.join("com1.backup");
+        // Some systems refuse to create this name, which is equally fine.
+        let _ = tokio::fs::write(&source, b"x").await;
+        assert!(describe(&source, &OperationContext::default())
+            .await
+            .is_err());
+        tokio::fs::remove_dir_all(root).await.unwrap();
     }
 
     fn valid_meta() -> TransferMeta {
@@ -1491,7 +1608,6 @@ mod metadata_tests {
             chunk_count: 1,
             chunk_size: chunk_size_for(5),
             file_checksum: "a".repeat(64),
-            node_addr: "{}".into(),
             parallel_streams: PARALLEL_STREAMS,
         }
     }
@@ -1632,86 +1748,36 @@ mod metadata_tests {
 
     #[tokio::test]
     async fn interrupted_transfer_resumes_offline_and_preserves_integrity() {
-        use iroh::RelayMode;
+        let payload = payload(3_000_000);
+        let mut files = Files::new(&payload).await;
+        files.meta.parallel_streams = 1;
+        let partial = files.partial();
 
-        let directory =
-            std::env::temp_dir().join(format!("punch-offline-transfer-{}", uuid::Uuid::new_v4()));
-        let destination = directory.join("destination");
-        tokio::fs::create_dir_all(&destination).await.unwrap();
-        let source_path = directory.join("source.bin");
-        let payload: Vec<u8> = (0..3_000_000).map(|index| (index % 251) as u8).collect();
-        tokio::fs::write(&source_path, &payload).await.unwrap();
-
-        let sender = Endpoint::empty_builder(RelayMode::Disabled)
-            .clear_ip_transports()
-            .bind_addr("127.0.0.1:0")
-            .unwrap()
-            .alpns(vec![PUNCH_TRANSFER_ALPN.to_vec()])
-            .bind()
-            .await
-            .unwrap();
-        let receiver = Endpoint::empty_builder(RelayMode::Disabled)
-            .clear_ip_transports()
-            .bind_addr("127.0.0.1:0")
-            .unwrap()
-            .alpns(vec![PUNCH_TRANSFER_ALPN.to_vec()])
-            .bind()
-            .await
-            .unwrap();
-        let addr = sender.watch_addr().get();
-        assert!(addr.relay_urls().next().is_none());
-        assert!(addr.ip_addrs().all(|address| address.ip().is_loopback()));
-
-        let checksum = checksum_file(&source_path).await.unwrap();
-        let meta = TransferMeta {
-            filename: "received.bin".into(),
-            total_size: payload.len() as u64,
-            chunk_count: (payload.len() as u64).div_ceil(chunk_size_for(payload.len() as u64)),
-            chunk_size: chunk_size_for(payload.len() as u64),
-            file_checksum: checksum.clone(),
-            node_addr: serde_json::to_string(&addr).unwrap(),
-            parallel_streams: 1,
-        };
-        let partial = destination.join("received.bin.punch_partial");
-        let first_context = OperationContext::default();
-        let mut first_events = first_context.subscribe();
-        let send_path = source_path.clone();
-        let send_meta = meta.clone();
-        let sender_control = sender.clone();
-        let sender_task =
-            tokio::spawn(async move { run_sender(&send_path, sender, &send_meta).await });
-        let first_meta = meta.clone();
-        let first_destination = destination.clone();
-        let first_context_task = first_context.clone();
-        let receiver_control = receiver.clone();
-        let receiver_task = tokio::spawn(async move {
-            run_receiver_inner(
-                &first_meta,
-                &first_destination,
-                first_context_task,
-                Some(receiver),
-            )
-            .await
-        });
-        tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                if let Ok(SessionEvent::TransferProgress(progress)) = first_events.recv().await {
-                    if progress.transferred >= 1_500_000 {
-                        break;
+        let (delivery, received) = files
+            .deliver(|conn| async {
+                let conn = conn;
+                let context = OperationContext::default();
+                let mut events = context.subscribe();
+                let cancellation = context.cancellation_token();
+                tokio::spawn(async move {
+                    while let Ok(event) = events.recv().await {
+                        if matches!(event, SessionEvent::TransferProgress(p) if p.transferred >= 1_500_000)
+                        {
+                            cancellation.cancel();
+                        }
                     }
-                }
-            }
-        })
-        .await
-        .expect("first transfer did not make resumable progress");
-        first_context.cancellation_token().cancel();
-        receiver_control.close().await;
-        sender_control.close().await;
-        receiver_task.abort();
-        sender_task.abort();
-        let persisted = load_or_create_chunk_states(&partial, &meta).await.unwrap();
+                });
+                fetch_file(&files.meta, &files.destination, &conn, &context).await
+            })
+            .await;
+        assert!(received.unwrap_err().to_string().contains("cancelled"));
+        assert_eq!(delivery.unwrap(), Delivery::Interrupted);
+
+        let persisted = load_or_create_chunk_states(&partial, &files.meta)
+            .await
+            .unwrap();
         assert!(bytes_completed(&persisted) > 0);
-        assert!(bytes_completed(&persisted) < meta.total_size);
+        assert!(bytes_completed(&persisted) < files.meta.total_size);
         assert!(persisted[0].done);
         let mut corrupted = open_regular_no_follow(&partial, false, true, false)
             .await
@@ -1721,49 +1787,9 @@ mod metadata_tests {
         corrupted.sync_all().await.unwrap();
         drop(corrupted);
 
-        let sender = Endpoint::empty_builder(RelayMode::Disabled)
-            .clear_ip_transports()
-            .bind_addr("127.0.0.1:0")
-            .unwrap()
-            .alpns(vec![PUNCH_TRANSFER_ALPN.to_vec()])
-            .bind()
-            .await
-            .unwrap();
-        let receiver = Endpoint::empty_builder(RelayMode::Disabled)
-            .clear_ip_transports()
-            .bind_addr("127.0.0.1:0")
-            .unwrap()
-            .alpns(vec![PUNCH_TRANSFER_ALPN.to_vec()])
-            .bind()
-            .await
-            .unwrap();
-        let mut resumed_meta = meta.clone();
-        resumed_meta.node_addr = serde_json::to_string(&sender.watch_addr().get()).unwrap();
-        let send_path = source_path.clone();
-        let send_meta = resumed_meta.clone();
-        let sender_task =
-            tokio::spawn(async move { run_sender(&send_path, sender, &send_meta).await });
-        let received = tokio::time::timeout(
-            Duration::from_secs(15),
-            run_receiver_inner(
-                &resumed_meta,
-                &destination,
-                OperationContext::default(),
-                Some(receiver),
-            ),
-        )
-        .await
-        .expect("offline transfer timed out")
-        .unwrap();
-        tokio::time::timeout(Duration::from_secs(5), sender_task)
-            .await
-            .expect("resumed sender did not terminate")
-            .unwrap()
-            .unwrap();
-
-        assert_eq!(tokio::fs::read(received).await.unwrap(), payload);
+        let path = files.deliver_normally().await.unwrap();
+        assert_eq!(tokio::fs::read(path).await.unwrap(), payload);
         assert!(!partial.exists());
         assert!(!partial.with_extension("punch_state").exists());
-        tokio::fs::remove_dir_all(directory).await.unwrap();
     }
 }

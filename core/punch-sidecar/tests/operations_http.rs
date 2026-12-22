@@ -332,7 +332,7 @@ async fn schedules_connect_send_and_both_pipe_transports() {
     let response = router
         .clone()
         .oneshot(
-            Request::post("/session/input/pipe-send?uses=4")
+            Request::post("/session/input/pipe-send?uses=1")
                 .header("origin", "http://localhost:7777")
                 .header("authorization", "Bearer test-sidecar-capability-token")
                 .header("content-type", "application/octet-stream")
@@ -348,7 +348,7 @@ async fn schedules_connect_send_and_both_pipe_transports() {
         .oneshot(json_request(
             "POST",
             "/session/output/pipe-recv",
-            json!({"code":"4829","decision":"accept"}),
+            json!({"code":"7421-K7M-Q2X","decision":"accept"}),
         ))
         .await
         .unwrap();
@@ -369,7 +369,7 @@ async fn consent_acceptance_rejection_and_forward_port_failure_are_explicit() {
         .oneshot(json_request(
             "POST",
             "/session/download/receive",
-            json!({"code":"4829","destination":"downloads"}),
+            json!({"code":"7421-K7M-Q2X","destination":"downloads"}),
         ))
         .await
         .unwrap();

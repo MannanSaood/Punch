@@ -613,6 +613,7 @@ async fn send_file(
             "source file does not exist or is not a regular file".into(),
         ));
     }
+    refuse_permanent(options)?;
     start_waiting(&state, &name, token_kind(options), OperationType::SendFile).await?;
     let core = Arc::clone(&state.core);
     schedule(
@@ -634,7 +635,7 @@ async fn receive_file(
 ) -> Result<(StatusCode, Json<OperationResponse>), ApiError> {
     let _gate = state.lifecycle_gate.lock().await;
     let Json(request) = json_request(request)?;
-    validate_code(&request.code)?;
+    validate_pairing_code(&request.code)?;
     validate_destination(&request.destination)?;
     consent_gate(
         &state,
@@ -708,6 +709,12 @@ async fn pipe_send(
         uses: query.uses,
         permanent: query.permanent,
     })?;
+    refuse_permanent(options)?;
+    if options.uses.is_some_and(|uses| uses > 1) {
+        return Err(ApiError::InvalidRequest(
+            "a pipe can have only one receiver".into(),
+        ));
+    }
     start_waiting(&state, &name, token_kind(options), OperationType::PipeSend).await?;
     let stream: BodyDataStream = body.into_data_stream();
     let stream =
@@ -744,7 +751,7 @@ async fn pipe_receive(
 ) -> Result<Response, ApiError> {
     let _gate = state.lifecycle_gate.lock().await;
     let Json(request) = json_request(request)?;
-    validate_code(&request.code)?;
+    validate_pairing_code(&request.code)?;
     create_operation(&state, &name, TokenKind::TNo, OperationType::PipeReceive).await?;
     state
         .transition_session(&name, LifecycleState::WaitingForConsent, None)
@@ -940,6 +947,15 @@ fn token_options(request: &GenerateRequest) -> Result<TokenOptions, ApiError> {
     })
 }
 
+fn refuse_permanent(options: TokenOptions) -> Result<(), ApiError> {
+    if options.permanent {
+        return Err(ApiError::InvalidRequest(
+            "permanent codes are not available for files and pipes".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn token_kind(options: TokenOptions) -> TokenKind {
     if options.permanent {
         TokenKind::PNo
@@ -958,6 +974,12 @@ fn validate_code(code: &str) -> Result<(), ApiError> {
             "code must contain exactly four digits".into(),
         ))
     }
+}
+
+fn validate_pairing_code(code: &str) -> Result<(), ApiError> {
+    punch_core::code::PairingCode::parse(code)
+        .map(drop)
+        .map_err(|error| ApiError::InvalidRequest(error.to_string()))
 }
 
 fn validate_destination(destination: &std::path::Path) -> Result<(), ApiError> {
@@ -994,6 +1016,12 @@ fn json_request<T>(request: Result<Json<T>, JsonRejection>) -> Result<Json<T>, A
 }
 
 fn public_error(error: &anyhow::Error) -> String {
+    use punch_core::rendezvous::RendezvousError;
+    match error.downcast_ref() {
+        // Free text from the server stays private; the others are fixed texts.
+        Some(RendezvousError::Server(_)) | None => {}
+        Some(known) => return known.to_string(),
+    }
     let message = error.to_string();
     if message.to_ascii_lowercase().contains("cancelled") {
         "operation cancelled".into()

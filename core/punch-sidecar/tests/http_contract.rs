@@ -203,6 +203,27 @@ async fn invalid_names_inputs_and_cross_site_mutations_are_rejected() {
         .unwrap();
     assert_eq!(invalid_code.status(), StatusCode::BAD_REQUEST);
 
+    for (uri, body) in [
+        ("/session/x/receive", r#"{"code":"4829","destination":"d"}"#),
+        (
+            "/session/x/pipe-recv",
+            r#"{"code":"4829","decision":"accept"}"#,
+        ),
+        (
+            "/session/x/send",
+            r#"{"path":"Cargo.toml","permanent":true}"#,
+        ),
+        ("/session/x/pipe-send?permanent=true", ""),
+        ("/session/x/pipe-send?uses=2", ""),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(request("POST", uri, body))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri} {body}");
+    }
+
     let cross_site = Request::post("/session/cross-site/pipe-send")
         .header(header::ORIGIN, "https://evil.example")
         .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))

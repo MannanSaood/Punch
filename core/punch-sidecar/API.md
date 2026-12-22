@@ -10,6 +10,8 @@ Every client must present the per-process capability printed at startup. HTTP cl
 
 Generating operations accept `uses: null | positive integer` and `permanent: boolean`. The default is T-No; `uses` selects Q-No; `permanent: true` selects P-No. Supplying both, or `uses: 0`, returns `400`.
 
+Files and pipes use codes such as `7421-K7M-Q2X`. For `send`, `uses` is the number of receivers; an interrupted transfer does not use the code up. A pipe has exactly one receiver. Permanent codes are not available for either and return `400`. The other operations still use four-digit codes.
+
 ## JSON operations
 
 ```text
@@ -23,7 +25,7 @@ POST /session/{name}/send
 {"path":"C:/data/video.mp4","uses":null,"permanent":false}
 
 POST /session/{name}/receive
-{"code":"4829","destination":"C:/data/downloads"}
+{"code":"7421-K7M-Q2X","destination":"C:/data/downloads"}
 
 POST /session/{name}/forward
 {"port":8096,"protocol":"tcp","uses":null,"permanent":false}
@@ -51,13 +53,13 @@ Operation responses have this stable shape (the code is omitted until known):
 Pipe transport is HTTP and is streaming in both directions.
 
 ```text
-POST /session/{name}/pipe-send?uses=3&permanent=false
+POST /session/{name}/pipe-send
 Content-Type: application/octet-stream
 <streaming request body>
 
 POST /session/{name}/pipe-recv
 Content-Type: application/json
-{"code":"4829","decision":"accept"}
+{"code":"7421-K7M-Q2X","decision":"accept"}
 
 200 Content-Type: application/octet-stream
 <streaming response body>

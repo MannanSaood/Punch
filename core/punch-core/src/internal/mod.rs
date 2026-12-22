@@ -5,6 +5,7 @@ pub mod dashboard_server;
 pub mod forward;
 pub mod logger;
 pub mod pairing;
+pub mod peer;
 pub mod pipe;
 pub(crate) mod private_fs;
 pub mod punch;
