@@ -167,4 +167,4 @@ Include:
 
 ---
 
-*Punch is zero-profit. Contributors own their contributions under MIT.*
+*Punch is zero-profit. Contributors keep the copyright in their contributions and license them under AGPL-3.0-only.*

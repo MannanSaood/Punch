@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://github.com/MannanSaood/Punch/releases"><img src="https://img.shields.io/github/v/release/MannanSaood/Punch?style=flat-square&color=18181b" alt="Latest release"></a>
   <a href="https://github.com/MannanSaood/Punch/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/MannanSaood/Punch/ci.yml?branch=main&style=flat-square&label=build&color=18181b" alt="Build status"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-18181b?style=flat-square" alt="MIT license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-18181b?style=flat-square" alt="AGPL-3.0 license"></a>
   <img src="https://img.shields.io/badge/core-Rust-18181b?style=flat-square&logo=rust&logoColor=white" alt="Rust core">
   <img src="https://img.shields.io/badge/server-Go-18181b?style=flat-square&logo=go&logoColor=white" alt="Go server">
 </p>
@@ -589,7 +589,8 @@ Read [CONTRIBUTING.md](docs/CONTRIBUTING.md) first.
 
 ## License
 
-MIT. Do whatever you want. Don't sell it closed-source.
+[GNU AGPL v3.0](LICENSE) (`AGPL-3.0-only`). You can use, change and sell Punch, but if you distribute a
+modified version, or let people use one over a network, you must offer them its source under the same licence.
 
 ---
 

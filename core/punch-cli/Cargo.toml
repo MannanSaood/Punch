@@ -4,7 +4,7 @@ version.workspace = true
 edition     = "2021"
 authors     = ["Syed Mannan Saood <syed.mannan@outlook.com>"]
 description = "Punches through networks to connect two devices directly"
-license     = "MIT"
+license     = "AGPL-3.0-only"
 repository  = "https://github.com/MannanSaood/punch"
 
 [[bin]]

@@ -60,7 +60,7 @@ Punch is ephemeral, zero-trust, and self-hostable. It does one thing exceptional
 1. **Ephemeral by default** — connections exist for a session, not forever
 2. **Zero knowledge** — the server is a matchmaker, not a participant
 3. **Zero data** — no accounts, no telemetry, no central logs
-4. **Zero profit** — MIT licensed, fully open source, no premium tier
+4. **Zero profit** — AGPL-3.0 licensed, fully open source, no premium tier
 5. **Transparent** — users always know the connection state and why
 
 ### 2.3 User Classes
