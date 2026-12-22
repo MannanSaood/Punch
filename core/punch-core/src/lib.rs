@@ -1,40 +1,58 @@
 //! punch-core — public API for Punch
 //!
-//! Option C: tracing only — no stdout in the library.
-//! All events emitted via tracing::info!/warn!/debug!
-//! The CLI (or any consumer) subscribes to tracing events.
+//! The library never owns terminal I/O. Callers provide streams, consent, and
+//! cancellation, and subscribe to structured [`SessionEvent`] values.
 //!
 //! Function-based, minimal surface:
 //!
-//! ```rust
+//! ```rust,no_run
 //! use punch_core as punch;
 //!
+//! # async fn example() -> anyhow::Result<()> {
 //! punch::set_server("wss://your-server.com");
 //!
-//! let code = punch::generate().await?;
-//! let conn = punch::connect("4829").await?;
-//! punch::send_file("4829", "video.mp4").await?;
-//! punch::receive_file("4829", "./downloads").await?;
-//! punch::forward("4829", 8096).await?;
-//! punch::forward_connect("4829").await?;
-//! punch::pipe_send("4829").await?;
-//! punch::pipe_recv("4829").await?;
+//! let _code = punch::generate().await?;
+//! punch::connect("4829", false).await?;
+//! let _transfer_code = punch::send_file("video.mp4").await?;
+//! let _saved_path = punch::receive_file(
+//!     "4829",
+//!     "./downloads",
+//!     punch::ConsentDecision::Accept,
+//! ).await?;
+//! let _forward_code = punch::forward(8096, false).await?;
+//! let _local_port = punch::forward_connect("4829", None).await?;
+//! let (_pipe_code, _) = punch::pipe_send(tokio::io::empty()).await?;
+//! punch::pipe_recv("4829", tokio::io::sink()).await?;
+//! # Ok(())
+//! # }
 //! ```
 
-// ── Re-export internal modules so punch-cli can reach them
-// without duplicating files. punch-cli replaces `mod signaling;`
-// with `use punch_core::signaling;` etc.
-pub mod internal;
+mod api;
+mod internal;
 
-// Re-export them so the CLI can still reach them easily
-pub use internal::*;
+pub use api::{
+    CancellationToken, ConnectionKind, ConnectionResult, ConsentDecision, ConsentOutcome,
+    ConsentRequest, ConsentResponder, ForwardResult, OperationContext, OperationHandle,
+    PunchClient, SessionEvent, TransferProgress, TransferResult,
+};
+
+// Intentional compatibility exports used by punch-cli. This replaces the former
+// blanket `pub use internal::*` while the high-level client API is adopted.
+pub(crate) use internal::{active_state, crypto, logger, stun};
+pub use internal::{
+    dashboard_server, forward, pipe, punch, safety, shell, shell_config, signaling, telemetry,
+    token, token_store, transfer,
+};
+
+#[doc(hidden)]
+pub use crossterm as cli_terminal;
 
 // ── Public types consumers need ──────────────────────────────────────────────
-pub use token::TokenType;
-pub use transfer::TransferMeta;
-pub use forward::{ForwardProtocol, ForwardHandshake};
+pub use forward::{ForwardHandshake, ForwardProtocol};
 pub use pipe::PipeHandshake;
 pub use shell::ShellHandshake;
+pub use token::TokenType;
+pub use transfer::TransferMeta;
 
 // ── Global server config ──────────────────────────────────────────────────────
 use std::sync::OnceLock;
@@ -66,7 +84,7 @@ pub fn set_server(url: &str) {
 pub async fn generate() -> anyhow::Result<String> {
     let t = token::Token::generate(None, false);
     token_store::store_token(&t).await?;
-    tracing::info!(code = %t.code, token_type = "T-No", "Generated token");
+    tracing::debug!(token_type = "T-No", "Generated token");
     Ok(t.code)
 }
 
@@ -74,7 +92,7 @@ pub async fn generate() -> anyhow::Result<String> {
 pub async fn generate_uses(n: u32) -> anyhow::Result<String> {
     let t = token::Token::generate(Some(n), false);
     token_store::store_token(&t).await?;
-    tracing::info!(code = %t.code, uses = n, token_type = "Q-No", "Generated token");
+    tracing::debug!(uses = n, token_type = "Q-No", "Generated token");
     Ok(t.code)
 }
 
@@ -83,16 +101,27 @@ pub async fn generate_uses(n: u32) -> anyhow::Result<String> {
 pub async fn generate_permanent() -> anyhow::Result<String> {
     let t = token::Token::generate(None, true);
     token_store::store_token(&t).await?;
-    tracing::info!(code = %t.code, token_type = "P-No", "Generated permanent token");
+    tracing::debug!(token_type = "P-No", "Generated permanent token");
     Ok(t.code)
 }
 
 /// Connect to a peer using their code.
 pub async fn connect(code: &str, log: bool) -> anyhow::Result<()> {
-    tracing::info!(code, "Connecting to peer");
+    tracing::debug!("Connecting to peer");
     let mut client = signaling::SignalingClient::connect(&server_url(), code).await?;
     let engine = punch::PunchEngine::new();
-    engine.run_as_peer(&mut client, code, log).await?;
+    let mut reader = tokio::io::BufReader::new(tokio::io::empty());
+    let mut writer = tokio::io::sink();
+    engine
+        .run_as_peer(
+            &mut client,
+            code,
+            log,
+            &mut reader,
+            &mut writer,
+            OperationContext::default(),
+        )
+        .await?;
     Ok(())
 }
 
@@ -101,14 +130,14 @@ pub async fn connect(code: &str, log: bool) -> anyhow::Result<()> {
 /// Verify a P-No token, enabling it for use.
 pub async fn verify_token(code: &str) -> anyhow::Result<()> {
     token_store::verify_pno_token(code).await?;
-    tracing::info!(code, "Token verified");
+    tracing::debug!("Token verified");
     Ok(())
 }
 
 /// Revoke a token immediately.
 pub async fn revoke_token(code: &str) -> anyhow::Result<()> {
     token_store::revoke_token(code).await?;
-    tracing::info!(code, "Token revoked");
+    tracing::debug!("Token revoked");
     Ok(())
 }
 
@@ -121,46 +150,303 @@ pub async fn list_tokens() -> Vec<token_store::StoredToken> {
 
 /// Send a file to a peer identified by code.
 pub async fn send_file(file_path: &str) -> anyhow::Result<String> {
-    let path = std::path::PathBuf::from(file_path);
-    anyhow::ensure!(path.exists(), "File not found: {}", file_path);
-
-    let (meta, endpoint) = transfer::prepare_send(&path).await?;
-    let t = token::Token::generate(None, false);
-
-    tracing::info!(
-        code = %t.code,
-        file = %meta.filename,
-        size = meta.total_size,
-        "Sending file"
-    );
-
-    let mut client = signaling::SignalingClient::connect(&server_url(), &t.code).await?;
-    client.wait_for_peer().await?;
-    client.send_transfer_meta(&meta).await?;
-    transfer::run_sender(&path, endpoint, &meta).await?;
-
-    Ok(t.code)
+    let (code, _) = PunchClient::new(server_url()).send_file(file_path).await?;
+    Ok(code)
 }
 
 /// Receive a file from a sender using their code.
 /// Saves to dest_dir. Returns path of saved file.
-pub async fn receive_file(code: &str, dest_dir: &str) -> anyhow::Result<std::path::PathBuf> {
-    let dest = std::path::PathBuf::from(dest_dir);
-    if !dest.exists() {
-        tokio::fs::create_dir_all(&dest).await?;
+pub async fn receive_file(
+    code: &str,
+    dest_dir: &str,
+    decision: ConsentDecision,
+) -> anyhow::Result<ConsentOutcome<TransferResult>> {
+    PunchClient::new(server_url())
+        .receive_file(code, dest_dir, decision)
+        .await
+}
+
+impl PunchClient {
+    pub async fn forward_expose(
+        &self,
+        port: u16,
+        protocol: ForwardProtocol,
+        uses: Option<u32>,
+        permanent: bool,
+    ) -> anyhow::Result<(String, ForwardResult)> {
+        use std::sync::{atomic::AtomicU32, Arc};
+
+        let token = token::Token::generate(uses, permanent);
+        token_store::store_token(&token).await?;
+        self.context().emit(SessionEvent::TokenGenerated {
+            code: token.code.clone(),
+            token_type: token.display_label().to_string(),
+        });
+        let (handshake, endpoint) = forward::prepare_exposer_with_context(
+            port,
+            protocol.clone(),
+            token.display_label(),
+            self.context(),
+        )
+        .await?;
+        let mut signaling = self
+            .context()
+            .cancellable(signaling::SignalingClient::connect(
+                self.server(),
+                &token.code,
+            ))
+            .await?;
+        let cancellation = self.cancellation_token();
+        tokio::select! {
+            _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
+            result = signaling.wait_for_peer() => result?,
+        }
+        token_store::check_and_consume(&token.code).await?;
+        signaling.send_forward_handshake(&handshake).await?;
+        forward::run_exposer(
+            endpoint,
+            &handshake,
+            Arc::new(AtomicU32::new(0)),
+            self.context(),
+        )
+        .await?;
+        Ok((
+            token.code,
+            ForwardResult {
+                local_port: port,
+                remote_port: port,
+                protocol,
+            },
+        ))
     }
 
-    let mut client = signaling::SignalingClient::connect(&server_url(), code).await?;
-    let meta = client.wait_for_transfer_meta().await?;
+    pub async fn forward_connect(
+        &self,
+        code: &str,
+        local_port: Option<u16>,
+        decision: ConsentDecision,
+    ) -> anyhow::Result<ConsentOutcome<ForwardResult>> {
+        let mut signaling = self
+            .context()
+            .cancellable(signaling::SignalingClient::connect(self.server(), code))
+            .await?;
+        let cancellation = self.cancellation_token();
+        let handshake = tokio::select! {
+            _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
+            result = signaling.wait_for_forward_handshake() => result?,
+        };
+        self.context().resolve_consent(decision);
+        let local = match local_port {
+            Some(port) => port,
+            None => {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+                listener.local_addr()?.port()
+            }
+        };
+        if !decision.is_accepted() {
+            forward::write_forward_log(forward::ForwardAuditEntry {
+                timestamp: chrono::Utc::now(),
+                role: "connector".to_string(),
+                port: handshake.allowed_port,
+                protocol: handshake.protocol.to_string(),
+                token_type: handshake.token_type.clone(),
+                fingerprint: handshake.session_fingerprint.clone(),
+                streams_opened: 0,
+                bytes_forwarded: 0,
+                ended_at: chrono::Utc::now(),
+            })
+            .await?;
+            return Ok(ConsentOutcome::Rejected);
+        }
+        forward::run_connector(&handshake, local, self.context()).await?;
+        Ok(ConsentOutcome::Accepted(ForwardResult {
+            local_port: local,
+            remote_port: handshake.allowed_port,
+            protocol: handshake.protocol,
+        }))
+    }
 
-    tracing::info!(
-        file = %meta.filename,
-        size = meta.total_size,
-        "Receiving file"
-    );
+    pub async fn send_file(
+        &self,
+        file_path: impl AsRef<std::path::Path>,
+    ) -> anyhow::Result<(String, TransferResult)> {
+        self.send_file_with_options(file_path, None, false).await
+    }
 
-    let saved = transfer::run_receiver(&meta, &dest).await?;
-    Ok(saved)
+    /// Send a file with an explicitly selected T-No, Q-No, or P-No token.
+    pub async fn send_file_with_options(
+        &self,
+        file_path: impl AsRef<std::path::Path>,
+        uses: Option<u32>,
+        permanent: bool,
+    ) -> anyhow::Result<(String, TransferResult)> {
+        let path = file_path.as_ref();
+        anyhow::ensure!(path.exists(), "File not found: {}", path.display());
+        let (meta, endpoint) = transfer::prepare_send_with_context(path, self.context()).await?;
+        let token = token::Token::generate(uses, permanent);
+        token_store::store_token(&token).await?;
+        self.context().emit(SessionEvent::TokenGenerated {
+            code: token.code.clone(),
+            token_type: token.display_label().to_string(),
+        });
+        let mut signaling = self
+            .context()
+            .cancellable(signaling::SignalingClient::connect(
+                self.server(),
+                &token.code,
+            ))
+            .await?;
+        let cancellation = self.cancellation_token();
+        tokio::select! {
+            _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
+            result = signaling.wait_for_peer() => result?,
+        }
+        token_store::check_and_consume(&token.code).await?;
+        signaling.send_transfer_meta(&meta).await?;
+        transfer::run_sender_with_context(path, endpoint, &meta, self.context()).await?;
+        Ok((
+            token.code,
+            TransferResult {
+                path: path.to_path_buf(),
+                bytes_transferred: meta.total_size,
+                resumed: false,
+                checksum_verified: true,
+            },
+        ))
+    }
+
+    pub async fn connect<R, W>(
+        &self,
+        code: &str,
+        log: bool,
+        mut reader: R,
+        mut writer: W,
+    ) -> anyhow::Result<ConnectionResult>
+    where
+        R: tokio::io::AsyncBufRead + Unpin,
+        W: tokio::io::AsyncWrite + Unpin,
+    {
+        self.context().cancellation_token().check()?;
+        let mut signaling = self
+            .context()
+            .cancellable(signaling::SignalingClient::connect(self.server(), code))
+            .await?;
+        punch::PunchEngine::new()
+            .run_as_peer(
+                &mut signaling,
+                code,
+                log,
+                &mut reader,
+                &mut writer,
+                self.context(),
+            )
+            .await
+    }
+
+    pub async fn receive_file(
+        &self,
+        code: &str,
+        dest_dir: &str,
+        decision: ConsentDecision,
+    ) -> anyhow::Result<ConsentOutcome<TransferResult>> {
+        let dest = std::path::PathBuf::from(dest_dir);
+        if !dest.exists() {
+            tokio::fs::create_dir_all(&dest).await?;
+        }
+        let mut signaling = self
+            .context()
+            .cancellable(signaling::SignalingClient::connect(self.server(), code))
+            .await?;
+        let cancellation = self.cancellation_token();
+        let meta = tokio::select! {
+            _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
+            result = signaling.wait_for_transfer_meta() => result?,
+        };
+        let consent = safety::TransferConsent::build(
+            &meta.filename,
+            meta.total_size,
+            &meta.file_checksum,
+            &meta.node_addr,
+        );
+        self.context().resolve_consent(decision);
+        safety::log_acceptance(
+            &consent,
+            meta.total_size,
+            decision.is_accepted(),
+            dest.to_str().unwrap_or("."),
+        )
+        .await?;
+        if !decision.is_accepted() {
+            return Ok(ConsentOutcome::Rejected);
+        }
+        let partial = dest.join(format!("{}.punch_partial", meta.filename));
+        let resumed = partial.exists();
+        let path = transfer::run_receiver_with_context(&meta, &dest, self.context()).await?;
+        Ok(ConsentOutcome::Accepted(TransferResult {
+            path,
+            bytes_transferred: meta.total_size,
+            resumed,
+            checksum_verified: true,
+        }))
+    }
+
+    pub async fn pipe_send<R>(&self, reader: R) -> anyhow::Result<(String, u64)>
+    where
+        R: tokio::io::AsyncRead + Unpin,
+    {
+        self.pipe_send_with_options(reader, None, false).await
+    }
+
+    /// Stream input using an explicitly selected T-No, Q-No, or P-No token.
+    pub async fn pipe_send_with_options<R>(
+        &self,
+        reader: R,
+        uses: Option<u32>,
+        permanent: bool,
+    ) -> anyhow::Result<(String, u64)>
+    where
+        R: tokio::io::AsyncRead + Unpin,
+    {
+        let token = token::Token::generate(uses, permanent);
+        token_store::store_token(&token).await?;
+        self.context().emit(SessionEvent::TokenGenerated {
+            code: token.code.clone(),
+            token_type: token.display_label().to_string(),
+        });
+        let (handshake, endpoint) = pipe::prepare_pipe_with_context(self.context()).await?;
+        let mut signaling = self
+            .context()
+            .cancellable(signaling::SignalingClient::connect(
+                self.server(),
+                &token.code,
+            ))
+            .await?;
+        let cancellation = self.cancellation_token();
+        tokio::select! {
+            _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
+            result = signaling.wait_for_peer() => result?,
+        }
+        token_store::check_and_consume(&token.code).await?;
+        signaling.send_pipe_handshake(&handshake).await?;
+        let copied = pipe::run_pipe_sender(endpoint, reader, self.context()).await?;
+        Ok((token.code, copied))
+    }
+
+    pub async fn pipe_receive<W>(&self, code: &str, writer: W) -> anyhow::Result<u64>
+    where
+        W: tokio::io::AsyncWrite + Unpin,
+    {
+        let mut signaling = self
+            .context()
+            .cancellable(signaling::SignalingClient::connect(self.server(), code))
+            .await?;
+        let cancellation = self.cancellation_token();
+        let handshake = tokio::select! {
+            _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
+            result = signaling.wait_for_pipe_handshake() => result?,
+        };
+        pipe::run_pipe_receiver(&handshake, writer, self.context()).await
+    }
 }
 
 // ── Port forwarding ───────────────────────────────────────────────────────────
@@ -168,8 +454,8 @@ pub async fn receive_file(code: &str, dest_dir: &str) -> anyhow::Result<std::pat
 /// Expose a local TCP port to a peer.
 /// Returns the generated code to share with the connector.
 pub async fn forward(port: u16, udp: bool) -> anyhow::Result<String> {
-    use std::sync::Arc;
     use std::sync::atomic::AtomicU32;
+    use std::sync::Arc;
 
     let protocol = if udp {
         forward::ForwardProtocol::Both
@@ -180,11 +466,9 @@ pub async fn forward(port: u16, udp: bool) -> anyhow::Result<String> {
     let t = token::Token::generate(None, false);
     token_store::store_token(&t).await?;
 
-    let (handshake, endpoint) = forward::prepare_exposer(
-        port, protocol, t.display_label()
-    ).await?;
+    let (handshake, endpoint) = forward::prepare_exposer(port, protocol, t.display_label()).await?;
 
-    tracing::info!(code = %t.code, port, "Exposing port");
+    tracing::debug!(port, "Exposing port");
 
     let mut client = signaling::SignalingClient::connect(&server_url(), &t.code).await?;
     client.wait_for_peer().await?;
@@ -192,7 +476,7 @@ pub async fn forward(port: u16, udp: bool) -> anyhow::Result<String> {
     client.send_forward_handshake(&handshake).await?;
 
     let streams = Arc::new(AtomicU32::new(0));
-    forward::run_exposer(endpoint, &handshake, streams).await?;
+    forward::run_exposer(endpoint, &handshake, streams, OperationContext::default()).await?;
 
     Ok(t.code)
 }
@@ -211,39 +495,32 @@ pub async fn forward_connect(code: &str, local_port: Option<u16>) -> anyhow::Res
         }
     };
 
-    tracing::info!(
+    tracing::debug!(
         remote_port = handshake.allowed_port,
-        local_port  = local,
+        local_port = local,
         "Connecting to forwarded port"
     );
 
-    forward::run_connector(&handshake, local).await?;
+    forward::run_connector(&handshake, local, OperationContext::default()).await?;
     Ok(local)
 }
 
 // ── Pipe ──────────────────────────────────────────────────────────────────────
 
-/// Stream stdin to a peer. Returns code to share.
-pub async fn pipe_send() -> anyhow::Result<String> {
-    let t = token::Token::generate(None, false);
-    let (handshake, endpoint) = pipe::prepare_pipe().await?;
-
-    tracing::info!(code = %t.code, "Pipe send ready");
-
-    let mut client = signaling::SignalingClient::connect(&server_url(), &t.code).await?;
-    client.wait_for_peer().await?;
-    client.send_pipe_handshake(&handshake).await?;
-    pipe::run_pipe_sender(endpoint).await?;
-
-    Ok(t.code)
+/// Stream a caller-provided async reader to a peer.
+pub async fn pipe_send<R>(reader: R) -> anyhow::Result<(String, u64)>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    PunchClient::new(server_url()).pipe_send(reader).await
 }
 
-/// Receive piped data from a peer and write to stdout.
-pub async fn pipe_recv(code: &str) -> anyhow::Result<()> {
-    let mut client = signaling::SignalingClient::connect(&server_url(), code).await?;
-    let handshake = client.wait_for_pipe_handshake().await?;
-
-    tracing::info!(code, "Pipe receive connecting");
-    pipe::run_pipe_receiver(&handshake).await?;
-    Ok(())
+/// Receive piped data from a peer into a caller-provided async writer.
+pub async fn pipe_recv<W>(code: &str, writer: W) -> anyhow::Result<u64>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    PunchClient::new(server_url())
+        .pipe_receive(code, writer)
+        .await
 }

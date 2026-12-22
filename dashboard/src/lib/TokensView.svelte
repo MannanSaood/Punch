@@ -50,7 +50,7 @@
             {#if verified !== undefined}
               <div class="token-row">
                 <span>Verified</span>
-                <span class="mono">{verified ? '✓ Yes' : '✗ No — run: punch verify ' + t.code}</span>
+              <span class="mono">{verified ? '✓ Yes' : '✗ No — verify from the CLI'}</span>
               </div>
             {/if}
           </div>

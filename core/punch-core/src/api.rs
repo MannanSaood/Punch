@@ -1,0 +1,355 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::PathBuf;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use tokio::sync::{broadcast, oneshot, Notify};
+
+/// A caller-owned decision for an operation that requires explicit consent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConsentDecision {
+    Accept,
+    Reject,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", content = "result", rename_all = "snake_case")]
+pub enum ConsentOutcome<T> {
+    Accepted(T),
+    Rejected,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConsentRequest {
+    pub request_id: String,
+    pub operation: String,
+    pub summary: String,
+}
+
+impl ConsentDecision {
+    pub fn is_accepted(self) -> bool {
+        matches!(self, Self::Accept)
+    }
+}
+
+/// Transport selected for a peer session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionKind {
+    Direct,
+    Relay,
+}
+
+/// Structured completion information for a peer session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectionResult {
+    pub connection: ConnectionKind,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+}
+
+/// Structured completion information for a file transfer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferResult {
+    pub path: PathBuf,
+    pub bytes_transferred: u64,
+    pub resumed: bool,
+    pub checksum_verified: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwardResult {
+    pub local_port: u16,
+    pub remote_port: u16,
+    pub protocol: crate::ForwardProtocol,
+}
+
+/// Progress that is independent of any terminal progress-bar implementation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferProgress {
+    pub transferred: u64,
+    pub total: u64,
+    pub chunk: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SessionEvent {
+    State {
+        state: String,
+    },
+    TokenGenerated {
+        code: String,
+        token_type: String,
+    },
+    ConnectionEstablished {
+        connection: ConnectionKind,
+    },
+    TransferProgress(TransferProgress),
+    ForwardStream {
+        count: u32,
+    },
+    PeerMessage {
+        direction: String,
+        text: String,
+    },
+    ConsentRequired {
+        request_id: String,
+        operation: String,
+        summary: String,
+    },
+    ConsentResolved {
+        decision: ConsentDecision,
+    },
+    Retrying {
+        operation: String,
+        attempt: u32,
+    },
+    Completed {
+        operation: String,
+    },
+    Warning {
+        message: String,
+    },
+}
+
+/// Cooperative cancellation primitive used by all non-interactive operations.
+#[derive(Clone, Debug, Default)]
+pub struct CancellationToken {
+    inner: Arc<CancellationState>,
+}
+
+#[derive(Debug, Default)]
+struct CancellationState {
+    cancelled: AtomicBool,
+    notify: Notify,
+}
+
+impl CancellationToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        if !self.inner.cancelled.swap(true, Ordering::SeqCst) {
+            self.inner.notify.notify_waiters();
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.inner.cancelled.load(Ordering::SeqCst)
+    }
+
+    pub async fn cancelled(&self) {
+        loop {
+            let notified = self.inner.notify.notified();
+            if self.is_cancelled() {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    pub fn check(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.is_cancelled(), "operation cancelled");
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct OperationContext {
+    events: broadcast::Sender<SessionEvent>,
+    consent_requests: broadcast::Sender<ConsentRequest>,
+    pending_consent: Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<ConsentDecision>>>>,
+    cancellation: CancellationToken,
+}
+
+#[derive(Clone, Debug)]
+pub struct ConsentResponder {
+    pending: Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<ConsentDecision>>>>,
+}
+
+impl ConsentResponder {
+    pub fn provide(&self, request_id: &str, decision: ConsentDecision) -> bool {
+        self.pending
+            .lock()
+            .ok()
+            .and_then(|mut pending| pending.remove(request_id))
+            .is_some_and(|sender| sender.send(decision).is_ok())
+    }
+}
+
+impl Default for OperationContext {
+    fn default() -> Self {
+        let (events, _) = broadcast::channel(128);
+        let (consent_requests, _) = broadcast::channel(32);
+        Self {
+            events,
+            consent_requests,
+            pending_consent: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            cancellation: CancellationToken::new(),
+        }
+    }
+}
+
+impl OperationContext {
+    pub fn subscribe(&self) -> broadcast::Receiver<SessionEvent> {
+        self.events.subscribe()
+    }
+
+    pub fn cancellation_token(&self) -> CancellationToken {
+        self.cancellation.clone()
+    }
+
+    pub fn subscribe_consent(&self) -> broadcast::Receiver<ConsentRequest> {
+        self.consent_requests.subscribe()
+    }
+
+    pub fn consent_responder(&self) -> ConsentResponder {
+        ConsentResponder {
+            pending: Arc::clone(&self.pending_consent),
+        }
+    }
+
+    pub fn emit(&self, event: SessionEvent) {
+        let _ = self.events.send(event);
+    }
+
+    pub fn resolve_consent(&self, decision: ConsentDecision) -> bool {
+        self.emit(SessionEvent::ConsentResolved { decision });
+        decision.is_accepted()
+    }
+
+    pub async fn request_consent(
+        &self,
+        operation: impl Into<String>,
+        summary: impl Into<String>,
+    ) -> anyhow::Result<ConsentDecision> {
+        let request = ConsentRequest {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            operation: operation.into(),
+            summary: summary.into(),
+        };
+        let (sender, receiver) = oneshot::channel();
+        self.pending_consent
+            .lock()
+            .map_err(|_| anyhow::anyhow!("consent state poisoned"))?
+            .insert(request.request_id.clone(), sender);
+        self.emit(SessionEvent::ConsentRequired {
+            request_id: request.request_id.clone(),
+            operation: request.operation.clone(),
+            summary: request.summary.clone(),
+        });
+        if self.consent_requests.send(request.clone()).is_err() {
+            self.pending_consent
+                .lock()
+                .map_err(|_| anyhow::anyhow!("consent state poisoned"))?
+                .remove(&request.request_id);
+            anyhow::bail!("no consent handler is subscribed");
+        }
+
+        let cancellation = self.cancellation_token();
+        let decision = tokio::select! {
+            _ = cancellation.cancelled() => {
+                self.pending_consent
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("consent state poisoned"))?
+                    .remove(&request.request_id);
+                anyhow::bail!("operation cancelled");
+            }
+            result = receiver => result.map_err(|_| anyhow::anyhow!("consent handler dropped"))?,
+        };
+        self.resolve_consent(decision);
+        Ok(decision)
+    }
+
+    pub fn provide_consent(&self, request_id: &str, decision: ConsentDecision) -> bool {
+        self.consent_responder().provide(request_id, decision)
+    }
+
+    pub async fn cancellable<T, F>(&self, future: F) -> anyhow::Result<T>
+    where
+        F: Future<Output = anyhow::Result<T>>,
+    {
+        let cancellation = self.cancellation_token();
+        tokio::select! {
+            _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
+            result = future => result,
+        }
+    }
+}
+
+/// Explicit, cloneable configuration for non-interactive consumers.
+#[derive(Clone, Debug)]
+pub struct PunchClient {
+    server: Arc<str>,
+    context: OperationContext,
+}
+
+#[derive(Clone, Debug)]
+pub struct OperationHandle {
+    context: OperationContext,
+}
+
+impl OperationHandle {
+    pub fn subscribe(&self) -> broadcast::Receiver<SessionEvent> {
+        self.context.subscribe()
+    }
+
+    pub fn subscribe_consent(&self) -> broadcast::Receiver<ConsentRequest> {
+        self.context.subscribe_consent()
+    }
+
+    pub fn cancellation_token(&self) -> CancellationToken {
+        self.context.cancellation_token()
+    }
+
+    pub fn cancel(&self) {
+        self.context.cancellation_token().cancel();
+    }
+
+    pub fn provide_consent(&self, request_id: &str, decision: ConsentDecision) -> bool {
+        self.context.provide_consent(request_id, decision)
+    }
+}
+
+impl PunchClient {
+    pub fn new(server: impl Into<String>) -> Self {
+        Self {
+            server: Arc::from(server.into()),
+            context: OperationContext::default(),
+        }
+    }
+
+    pub fn server(&self) -> &str {
+        &self.server
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<SessionEvent> {
+        self.context.subscribe()
+    }
+
+    pub fn cancellation_token(&self) -> CancellationToken {
+        self.context.cancellation_token()
+    }
+
+    pub fn context(&self) -> OperationContext {
+        self.context.clone()
+    }
+
+    /// Create an independently cancellable client scope and its operation handle.
+    pub fn operation(&self) -> (Self, OperationHandle) {
+        let context = OperationContext::default();
+        (
+            Self {
+                server: Arc::clone(&self.server),
+                context: context.clone(),
+            },
+            OperationHandle { context },
+        )
+    }
+}

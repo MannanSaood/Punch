@@ -46,7 +46,7 @@ func getEnvInt(key string, fallback int) int {
 		return fallback
 	}
 	i, err := strconv.Atoi(val)
-	if err != nil {
+	if err != nil || i < 1 || i > 100000 {
 		return fallback
 	}
 	return i

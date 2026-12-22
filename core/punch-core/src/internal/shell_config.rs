@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ShellConfig {
     /// Commands that are always blocked — never reach the PTY
     pub blocked_commands: Vec<String>,
@@ -25,7 +26,20 @@ pub struct ShellConfig {
     pub max_session_minutes: u64,
 
     /// Shell to use (defaults to system shell)
+    /// Deprecated: retained only to deserialize older configuration files.
     pub shell: Option<String>,
+
+    /// Trusted OS/container sandbox broker. Punch never launches a host shell
+    /// directly; the broker must enter confinement before starting its shell.
+    pub sandbox_broker: Option<SandboxBroker>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SandboxBroker {
+    pub program: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    pub display_name: String,
 }
 
 impl Default for ShellConfig {
@@ -37,11 +51,11 @@ impl Default for ShellConfig {
                 "mkfs".into(),
                 "dd if=/dev/zero".into(),
                 "dd if=/dev/random".into(),
-                ":(){:|:&};:".into(),       // fork bomb
+                ":(){:|:&};:".into(), // fork bomb
                 "chmod -R 777 /".into(),
                 "chown -R".into(),
                 "> /dev/sda".into(),
-                "format c:".into(),         // Windows
+                "format c:".into(), // Windows
             ],
             blocked_paths: vec![
                 "/etc/shadow".into(),
@@ -65,13 +79,14 @@ impl Default for ShellConfig {
                 "eval".into(),
                 "history -c".into(),
                 "/etc/crontab".into(),
-                "nc -l".into(),             // reverse shell
+                "nc -l".into(), // reverse shell
                 "ncat -l".into(),
                 "bash -i".into(),
             ],
             persist_on_disconnect: false,
-            max_session_minutes: 0,
+            max_session_minutes: 60,
             shell: None,
+            sandbox_broker: None,
         }
     }
 }
@@ -84,18 +99,19 @@ impl ShellConfig {
 
     /// Load config from disk, or create default if not present.
     pub async fn load() -> Self {
-        let path = Self::config_path();
+        let path = match super::private_fs::state_directory(false) {
+            Ok(directory) => directory.join("shell_config.json"),
+            Err(_) => return Self::default(),
+        };
 
         if path.exists() {
-            match tokio::fs::read_to_string(&path).await {
-                Ok(content) => {
-                    match serde_json::from_str::<ShellConfig>(&content) {
-                        Ok(cfg) => return cfg,
-                        Err(e) => {
-                            tracing::warn!("Shell config parse error: {} — using defaults", e);
-                        }
+            match super::private_fs::read(&path, 1024 * 1024).await {
+                Ok(content) => match serde_json::from_slice::<ShellConfig>(&content) {
+                    Ok(cfg) => return cfg,
+                    Err(e) => {
+                        tracing::warn!("Shell config parse error: {} — using defaults", e);
                     }
-                }
+                },
                 Err(e) => tracing::warn!("Shell config read error: {} — using defaults", e),
             }
         }
@@ -107,13 +123,8 @@ impl ShellConfig {
     }
 
     pub async fn save(&self) -> anyhow::Result<()> {
-        let path = Self::config_path();
-        if let Some(parent) = path.parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
-        let json = serde_json::to_string_pretty(self)?;
-        tokio::fs::write(&path, json).await?;
-        Ok(())
+        let path = super::private_fs::state_directory(false)?.join("shell_config.json");
+        super::private_fs::replace(&path, &serde_json::to_vec_pretty(self)?).await
     }
 
     /// Check if a command string matches any blocked pattern.
@@ -142,17 +153,46 @@ impl ShellConfig {
             .collect()
     }
 
-    /// Get the shell binary to use.
-    pub fn shell_binary(&self) -> String {
-        if let Some(s) = &self.shell {
-            return s.clone();
-        }
-        #[cfg(windows)]
-        return "cmd.exe".to_string();
-        #[cfg(not(windows))]
-        {
-            std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string())
-        }
+    pub fn sandbox_broker(&self) -> anyhow::Result<&SandboxBroker> {
+        let broker = self.sandbox_broker.as_ref().ok_or_else(|| {
+            anyhow::anyhow!("remote shell disabled: no sandbox broker configured")
+        })?;
+        anyhow::ensure!(
+            std::path::Path::new(&broker.program).is_absolute()
+                && !broker.display_name.trim().is_empty()
+                && broker.args.len() <= 64
+                && broker.args.iter().all(|argument| argument.len() <= 4096),
+            "invalid sandbox broker configuration"
+        );
+        Ok(broker)
+    }
+}
+
+#[cfg(test)]
+mod sandbox_tests {
+    use super::*;
+
+    #[test]
+    fn remote_shell_fails_closed_without_a_sandbox_broker() {
+        assert!(ShellConfig::default().sandbox_broker().is_err());
+    }
+
+    #[test]
+    fn sandbox_broker_requires_an_explicit_absolute_program() {
+        let mut config = ShellConfig {
+            sandbox_broker: Some(SandboxBroker {
+                program: "relative-launcher".into(),
+                args: vec![],
+                display_name: "test".into(),
+            }),
+            ..ShellConfig::default()
+        };
+        assert!(config.sandbox_broker().is_err());
+        config.sandbox_broker.as_mut().unwrap().program = std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(config.sandbox_broker().is_ok());
     }
 }
 
@@ -187,6 +227,7 @@ pub enum CommandDisposition {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TerminatedBy {
+    ConsentRejected,
     HostKilled,
     PeerDisconnected,
     SessionTimeout,
@@ -198,18 +239,9 @@ pub fn shell_log_path() -> PathBuf {
     home.join(".punch").join("logs").join("shell_sessions.json")
 }
 
-pub async fn write_shell_log(entry: ShellSessionLog) -> anyhow::Result<()> {
-    let path = shell_log_path();
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
+pub async fn write_shell_log(mut entry: ShellSessionLog) -> anyhow::Result<()> {
+    for command in &mut entry.commands {
+        command.command = "<redacted>".into();
     }
-    let mut entries: Vec<ShellSessionLog> = if path.exists() {
-        let content = tokio::fs::read_to_string(&path).await?;
-        serde_json::from_str(&content).unwrap_or_default()
-    } else {
-        vec![]
-    };
-    entries.push(entry);
-    tokio::fs::write(&path, serde_json::to_string_pretty(&entries)?).await?;
-    Ok(())
+    crate::logger::append_json(shell_log_path(), entry).await
 }

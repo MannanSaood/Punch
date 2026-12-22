@@ -21,9 +21,13 @@ impl SessionKeypair {
 
     /// Derive a shared secret from our secret and the peer's public key.
     /// Both sides independently compute the same secret — server never sees it.
-    pub fn derive_shared_secret(self, peer_public: PublicKey) -> SessionCipher {
+    pub fn derive_shared_secret(self, peer_public: PublicKey) -> anyhow::Result<SessionCipher> {
         let shared = self.secret.diffie_hellman(&peer_public);
-        SessionCipher::from_shared_secret(shared)
+        anyhow::ensure!(
+            shared.was_contributory(),
+            "invalid non-contributory peer public key"
+        );
+        Ok(SessionCipher::from_shared_secret(shared))
     }
 
     /// Return public key as bytes for sending over the wire.
@@ -51,7 +55,8 @@ impl SessionCipher {
     /// Returns nonce + ciphertext — nonce is needed for decryption.
     pub fn encrypt(&self, plaintext: &[u8]) -> anyhow::Result<Vec<u8>> {
         let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng);
-        let ciphertext = self.cipher
+        let ciphertext = self
+            .cipher
             .encrypt(&nonce, plaintext)
             .map_err(|e| anyhow::anyhow!("Encryption failed: {}", e))?;
 
@@ -74,5 +79,57 @@ impl SessionCipher {
         self.cipher
             .decrypt(nonce, ciphertext)
             .map_err(|_| anyhow::anyhow!("Decryption failed — message may be tampered"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SessionKeypair;
+
+    #[test]
+    fn peers_derive_a_bidirectional_authenticated_channel() {
+        let alice = SessionKeypair::generate();
+        let bob = SessionKeypair::generate();
+        let alice_public = alice.public;
+        let bob_public = bob.public;
+
+        let alice_cipher = alice.derive_shared_secret(bob_public).unwrap();
+        let bob_cipher = bob.derive_shared_secret(alice_public).unwrap();
+
+        let from_alice = alice_cipher.encrypt(b"hello from alice").unwrap();
+        assert_eq!(
+            bob_cipher.decrypt(&from_alice).unwrap(),
+            b"hello from alice"
+        );
+
+        let from_bob = bob_cipher.encrypt(b"hello from bob").unwrap();
+        assert_eq!(alice_cipher.decrypt(&from_bob).unwrap(), b"hello from bob");
+    }
+
+    #[test]
+    fn relay_cipher_rejects_truncated_and_tampered_messages() {
+        let alice = SessionKeypair::generate();
+        let bob = SessionKeypair::generate();
+        let alice_public = alice.public;
+        let bob_public = bob.public;
+        let alice_cipher = alice.derive_shared_secret(bob_public).unwrap();
+        let bob_cipher = bob.derive_shared_secret(alice_public).unwrap();
+
+        assert!(bob_cipher.decrypt(&[0; 11]).is_err());
+
+        let mut encrypted = alice_cipher.encrypt(b"authenticated payload").unwrap();
+        let last = encrypted.last_mut().unwrap();
+        *last ^= 1;
+        assert!(bob_cipher.decrypt(&encrypted).is_err());
+    }
+    #[test]
+    fn relay_rejects_low_order_public_keys() {
+        let mut one = [0u8; 32];
+        one[0] = 1;
+        for key in [[0u8; 32], one] {
+            assert!(SessionKeypair::generate()
+                .derive_shared_secret(key.into())
+                .is_err());
+        }
     }
 }

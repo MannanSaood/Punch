@@ -1,28 +1,21 @@
 mod cli;
 
 use punch_core::{
-    signaling,
-    punch,
-    token,
-    token_store,
-    dashboard_server,
-    transfer,
-    safety,
-    forward,
-    shell,
-    pipe,
+    dashboard_server, forward, pipe, punch, safety, shell, shell_config, signaling, token,
+    token_store, transfer,
 };
 
 use clap::{Parser, Subcommand};
+use punch_sidecar::{BoundSidecar, SidecarConfig, DEFAULT_PORT, DEFAULT_SERVER};
 
-const DEFAULT_SERVER: &str = "wss://129.159.21.6.nip.io";
-const STARTUP_NOTE: &str = "Note: Punch works best on WiFi. Mobile/corporate networks may fall back to relay.";
+const STARTUP_NOTE: &str =
+    "Note: Punch works best on WiFi. Mobile/corporate networks may fall back to relay.";
 
 #[derive(Parser)]
 #[command(
     name = "punch",
     about = "Punches through networks to connect two devices directly",
-    version = "0.8.0",
+    version,
     author = "Syed Mannan Saood"
 )]
 struct Cli {
@@ -114,6 +107,13 @@ enum Commands {
 
     /// Open the local session dashboard
     Dashboard,
+
+    /// Run the local HTTP sidecar
+    Sidecar {
+        /// Local HTTP port to listen on
+        #[arg(long, default_value_t = DEFAULT_PORT)]
+        port: u16,
+    },
 }
 
 #[derive(Subcommand)]
@@ -259,7 +259,92 @@ async fn main() -> anyhow::Result<()> {
         Commands::Dashboard => {
             cli::dashboard().await?;
         }
+        Commands::Sidecar { port } => {
+            let sidecar = BoundSidecar::bind(SidecarConfig {
+                port,
+                server: cli.server,
+            })
+            .await?;
+            println!(
+                "punch sidecar listening on http://{}",
+                sidecar.local_address()
+            );
+            println!("native client bearer token: {}", sidecar.api_token());
+            sidecar
+                .serve(async move {
+                    let _ = tokio::signal::ctrl_c().await;
+                })
+                .await?;
+        }
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_sidecar_defaults_and_custom_values() {
+        let defaults = Cli::try_parse_from(["punch", "sidecar"]).unwrap();
+        assert_eq!(defaults.server, DEFAULT_SERVER);
+        assert!(matches!(
+            defaults.command,
+            Commands::Sidecar { port: DEFAULT_PORT }
+        ));
+
+        let custom = Cli::try_parse_from([
+            "punch",
+            "sidecar",
+            "--port",
+            "9000",
+            "--server",
+            "wss://example.com",
+        ])
+        .unwrap();
+        assert_eq!(custom.server, "wss://example.com");
+        assert!(matches!(custom.command, Commands::Sidecar { port: 9000 }));
+    }
+
+    #[test]
+    fn parses_every_pre_existing_command() {
+        let commands: &[&[&str]] = &[
+            &["punch", "generate"],
+            &["punch", "generate", "--uses", "2"],
+            &["punch", "generate", "--permanent"],
+            &["punch", "listen", "4829"],
+            &["punch", "connect", "4829"],
+            &["punch", "verify", "4829"],
+            &["punch", "revoke", "4829"],
+            &["punch", "forward", "expose", "8080"],
+            &["punch", "forward", "connect", "4829"],
+            &["punch", "shell", "host"],
+            &["punch", "shell", "connect", "4829"],
+            &["punch", "pipe", "send"],
+            &["punch", "pipe", "receive", "4829"],
+            &["punch", "send", "file.txt"],
+            &["punch", "receive", "4829"],
+            &["punch", "tokens"],
+            &["punch", "dashboard"],
+        ];
+
+        for command in commands {
+            assert!(
+                Cli::try_parse_from(*command).is_ok(),
+                "failed to parse {command:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn global_server_is_accepted_before_or_after_sidecar() {
+        for command in [
+            ["punch", "--server", "wss://example.com", "sidecar"],
+            ["punch", "sidecar", "--server", "wss://example.com"],
+        ] {
+            let cli = Cli::try_parse_from(command).unwrap();
+            assert_eq!(cli.server, "wss://example.com");
+        }
+    }
 }

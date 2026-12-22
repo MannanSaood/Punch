@@ -239,13 +239,15 @@ Traffic is **peer-to-peer** (same Iroh stack as file transfer and port forward).
 
 ```json
 "sandbox_broker": {
-  "program": "path/to/audited-sandbox-launcher",
+  "program": "/absolute/path/to/audited-sandbox-launcher",
   "args": ["--workspace", "path/to/approved/workspace"],
   "display_name": "restricted workspace shell"
 }
 ```
 
 The broker must establish filesystem, process, and network confinement before starting its shell. `blocked_commands` remains defense-in-depth and is not treated as the isolation boundary.
+
+Use an absolute broker executable path (for example, `C:\\trusted\\sandbox-launcher.exe` on Windows). Punch clears inherited environment variables before launching it, retaining only terminal/session markers and minimal platform runtime variables. Supply required workspace configuration through the trusted broker arguments. Shell audit logs and dashboard events retain command dispositions and counts, with command text redacted.
 
 ### Host (Device B — the machine whose shell is shared)
 
@@ -413,3 +415,7 @@ punch shell connect <code> --server ws://localhost:8080
 | `~/.punch/logs/shell_sessions.json` | Shell session log (host) | When shell session ends |
 | `<dest>/<file>.punch_partial` | In-progress file | During transfer |
 | `<dest>/<file>.punch_state` | Chunk state for resume | During transfer |
+
+UDP forwarding associates each tunnel with its first local sender address. Additional local UDP senders are ignored for that tunnel so replies cannot be redirected to whichever sender transmitted last. Start separate tunnels for independent UDP clients.
+
+Token redemption fails closed when local token state is missing, corrupt, revoked, or exhausted. T-No registration and single-use tracking stay in the generating process; Q-No/P-No updates are serialized across local processes. A code collision is rejected and requires generating a fresh code.

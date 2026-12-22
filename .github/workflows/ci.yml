@@ -6,15 +6,20 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
-  build-cli:
-    name: Build CLI (Rust)
+  rust:
+    name: Rust workspace
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -23,18 +28,34 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             core/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('core/punch-cli/Cargo.toml', 'core/punch-core/Cargo.toml') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('core/Cargo.lock', 'core/Cargo.toml', 'core/*/Cargo.toml') }}
 
-      - name: Build
+      - name: Check punch-core
         working-directory: core
-        run: cargo build --locked --release -p punch-cli
+        run: cargo check --locked -p punch-core
 
-      - name: Check warnings
+      - name: Check punch-cli
         working-directory: core
-        run: cargo clippy -p punch-cli -- -D warnings
+        run: cargo check --locked -p punch-cli
 
-  build-server:
-    name: Build Server (Go)
+      - name: Check punch-sidecar
+        working-directory: core
+        run: cargo check --locked -p punch-sidecar
+
+      - name: Test Rust workspace
+        working-directory: core
+        run: cargo test --locked --workspace
+
+      - name: Check formatting
+        working-directory: core
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        working-directory: core
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  go:
+    name: Go server
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,6 +70,31 @@ jobs:
         working-directory: server
         run: go build -o punch-server ./cmd/main.go
 
+      - name: Test
+        working-directory: server
+        run: go test ./...
+
       - name: Vet
         working-directory: server
         run: go vet ./...
+
+  dashboard:
+    name: Dashboard production build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install dependencies
+        working-directory: dashboard
+        run: npm ci
+
+      - name: Build
+        working-directory: dashboard
+        run: npm run build

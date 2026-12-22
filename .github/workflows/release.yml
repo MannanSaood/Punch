@@ -2,7 +2,7 @@ name: Release
 
 # Runs when:
 # 1) You push a semver tag (v1.2.3), or
-# 2) You push to main and the `version` line in core/Cargo.toml changed, or
+# 2) You push to main and the workspace `version` in core/Cargo.toml changed, or
 # 3) You run the workflow manually (Actions → Release → Run workflow) and enter a tag.
 on:
   push:
@@ -18,7 +18,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   release-plan:
@@ -36,18 +36,24 @@ jobs:
       - name: Decide whether to release
         id: plan
         shell: bash
+        env:
+          REQUESTED_TAG: ${{ github.event.inputs.tag }}
         run: |
           set -euo pipefail
 
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag }}"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$REQUESTED_TAG"
+            if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?(\+[A-Za-z0-9.-]+)?$ ]]; then
+              echo "Invalid release tag" >&2
+              exit 1
+            fi
             echo "run_release=true" >> "$GITHUB_OUTPUT"
             echo "checkout_ref=$TAG" >> "$GITHUB_OUTPUT"
             echo "version=$TAG" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          REF="${{ github.ref }}"
+          REF="$GITHUB_REF"
           if [[ "$REF" == refs/tags/v* ]]; then
             VER="${REF#refs/tags/}"
             echo "run_release=true" >> "$GITHUB_OUTPUT"
@@ -58,11 +64,11 @@ jobs:
 
           # Push to main: only release when Cargo.toml version changes
           if [ "$REF" = "refs/heads/main" ]; then
-            CUR=$(grep -m1 '^version' core/punch-cli/Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
-            PREV=$(git show HEAD~1:core/punch-cli/Cargo.toml 2>/dev/null | grep -m1 '^version' | sed -E 's/.*"([^"]+)".*/\1/' || true)
+            CUR=$(grep -m1 '^version' core/Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+            PREV=$(git show HEAD~1:core/Cargo.toml 2>/dev/null | grep -m1 '^version' | sed -E 's/.*"([^"]+)".*/\1/' || true)
             if [ -n "$CUR" ] && [ "$CUR" != "$PREV" ]; then
               echo "run_release=true" >> "$GITHUB_OUTPUT"
-              echo "checkout_ref=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+              echo "checkout_ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
               echo "version=v${CUR}" >> "$GITHUB_OUTPUT"
             else
               echo "run_release=false" >> "$GITHUB_OUTPUT"
@@ -82,23 +88,31 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            binary: punch.exe
-            asset_name: punch-windows-x86_64.exe
+            cli_binary: punch.exe
+            sidecar_binary: punch-sidecar.exe
+            cli_asset: punch-windows-x86_64.exe
+            sidecar_asset: punch-sidecar-windows-x86_64.exe
 
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            binary: punch
-            asset_name: punch-linux-x86_64
+            cli_binary: punch
+            sidecar_binary: punch-sidecar
+            cli_asset: punch-linux-x86_64
+            sidecar_asset: punch-sidecar-linux-x86_64
 
-          - os: macos-latest
+          - os: macos-15-intel
             target: x86_64-apple-darwin
-            binary: punch
-            asset_name: punch-macos-x86_64
+            cli_binary: punch
+            sidecar_binary: punch-sidecar
+            cli_asset: punch-macos-x86_64
+            sidecar_asset: punch-sidecar-macos-x86_64
 
-          - os: macos-latest
+          - os: macos-15
             target: aarch64-apple-darwin
-            binary: punch
-            asset_name: punch-macos-arm64
+            cli_binary: punch
+            sidecar_binary: punch-sidecar
+            cli_asset: punch-macos-arm64
+            sidecar_asset: punch-sidecar-macos-arm64
 
     steps:
       - uses: actions/checkout@v4
@@ -117,28 +131,33 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             core/target
-          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('core/punch-cli/Cargo.toml', 'core/punch-core/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('core/Cargo.lock', 'core/Cargo.toml', 'core/*/Cargo.toml') }}
 
-      - name: Build release binary
+      - name: Build release binaries
         working-directory: core
-        run: cargo build --release --target ${{ matrix.target }} -p punch-cli
+        run: cargo build --locked --release --target ${{ matrix.target }} -p punch-cli -p punch-sidecar
 
-      - name: Rename binary
+      - name: Name release binaries
         shell: bash
         run: |
-          cp core/target/${{ matrix.target }}/release/${{ matrix.binary }} ${{ matrix.asset_name }}
+          cp core/target/${{ matrix.target }}/release/${{ matrix.cli_binary }} ${{ matrix.cli_asset }}
+          cp core/target/${{ matrix.target }}/release/${{ matrix.sidecar_binary }} ${{ matrix.sidecar_asset }}
 
-      - name: Upload artifact
+      - name: Upload release binaries
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset_name }}
-          path: ${{ matrix.asset_name }}
+          name: release-${{ matrix.target }}
+          path: |
+            ${{ matrix.cli_asset }}
+            ${{ matrix.sidecar_asset }}
 
   create-release:
     name: Create GitHub Release
     needs: [release-plan, build-release]
     if: needs.release-plan.outputs.run_release == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -163,21 +182,23 @@ jobs:
 
             ## Download
 
-            | Platform | File |
-            |----------|------|
-            | Windows (x64) | `punch-windows-x86_64.exe` |
-            | Linux (x64) | `punch-linux-x86_64` |
-            | macOS (Intel) | `punch-macos-x86_64` |
-            | macOS (Apple Silicon) | `punch-macos-arm64` |
+            | Platform | CLI | Sidecar |
+            |----------|-----|---------|
+            | Windows (x64) | `punch-windows-x86_64.exe` | `punch-sidecar-windows-x86_64.exe` |
+            | Linux (x64) | `punch-linux-x86_64` | `punch-sidecar-linux-x86_64` |
+            | macOS (Intel) | `punch-macos-x86_64` | `punch-sidecar-macos-x86_64` |
+            | macOS (Apple Silicon) | `punch-macos-arm64` | `punch-sidecar-macos-arm64` |
 
             ## Usage
             ```bash
             # Device A — generate a code
             punch generate
 
-            # Device B — connect (uses default ws://129.159.21.6:8080)
+            # Device B — connect (uses default wss://129.159.21.6.nip.io)
             punch connect <code>
             ```
+
+            The `punch-sidecar-*` download exposes the authenticated localhost REST/WebSocket API documented in [SIDECAR.md](https://github.com/MannanSaood/Punch/blob/main/docs/SIDECAR.md).
 
             ## What's new
             See [ROADMAP](https://github.com/MannanSaood/Punch/blob/main/docs/ROADMAP.md)

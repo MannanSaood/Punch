@@ -4,10 +4,11 @@
 //! UDP: unreliable datagrams on the connection (when enabled).
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
+use crate::{OperationContext, SessionEvent};
 use anyhow::Context;
 use iroh::endpoint::Connection;
 use iroh::{Endpoint, EndpointAddr, Watcher};
@@ -15,12 +16,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::Mutex as TokioMutex;
+use tokio::sync::{Mutex as TokioMutex, Semaphore};
+use tokio::task::JoinSet;
 
-pub const MAX_STREAMS: u32              = 50;
-pub const CONNECT_TIMEOUT: Duration    = Duration::from_secs(120);
-pub const UDP_MAX_DATAGRAM: usize      = 65535;
-pub const FORWARD_ALPN: &[u8]         = b"punch/forward/1";
+pub const MAX_STREAMS: u32 = 50;
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(120);
+pub const UDP_MAX_DATAGRAM: usize = 65535;
+pub const FORWARD_ALPN: &[u8] = b"punch/forward/1";
+const MAX_HANDSHAKE_FRAME_BYTES: u32 = 64 * 1024;
 
 /// Copy buffer for TCP tunnel (matches transfer tuning).
 pub const IO_COPY_BUFFER: usize = 256 * 1024;
@@ -61,7 +64,7 @@ pub struct ForwardHandshake {
     pub endpoint_addr: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ForwardProtocol {
     Tcp,
@@ -72,8 +75,8 @@ pub enum ForwardProtocol {
 impl std::fmt::Display for ForwardProtocol {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            ForwardProtocol::Tcp  => write!(f, "TCP"),
-            ForwardProtocol::Udp  => write!(f, "UDP"),
+            ForwardProtocol::Tcp => write!(f, "TCP"),
+            ForwardProtocol::Udp => write!(f, "UDP"),
             ForwardProtocol::Both => write!(f, "TCP+UDP"),
         }
     }
@@ -82,7 +85,7 @@ impl std::fmt::Display for ForwardProtocol {
 /// Short verbal fingerprint from endpoint identity (stable for a session).
 pub fn session_fingerprint(addr: &EndpointAddr) -> String {
     let hash = Sha256::digest(format!("{}", addr.id).as_bytes());
-    let hex  = format!("{:x}", hash);
+    let hex = format!("{:x}", hash);
     format!("{}-{}-{}", &hex[0..4], &hex[4..8], &hex[8..12])
 }
 
@@ -93,22 +96,40 @@ pub async fn prepare_exposer(
     protocol: ForwardProtocol,
     token_type: &str,
 ) -> anyhow::Result<(ForwardHandshake, Endpoint)> {
-    print!("🔌 Starting Iroh endpoint... ");
-    let endpoint = Endpoint::builder()
-        .alpns(vec![FORWARD_ALPN.to_vec()])
-        .bind()
-        .await
-        .context("Failed to create Iroh endpoint")?;
+    prepare_exposer_with_context(port, protocol, token_type, OperationContext::default()).await
+}
 
-    endpoint.online().await;
+pub async fn prepare_exposer_with_context(
+    port: u16,
+    protocol: ForwardProtocol,
+    token_type: &str,
+    context: OperationContext,
+) -> anyhow::Result<(ForwardHandshake, Endpoint)> {
+    tracing::debug!(" Starting Iroh endpoint... ");
+    let endpoint = context
+        .cancellable(async {
+            Endpoint::builder()
+                .alpns(vec![FORWARD_ALPN.to_vec()])
+                .bind()
+                .await
+                .context("Failed to create Iroh endpoint")
+        })
+        .await?;
+
+    context
+        .cancellable(async {
+            endpoint.online().await;
+            Ok(())
+        })
+        .await?;
 
     let addr: EndpointAddr = endpoint.watch_addr().get();
-    println!("done");
-    println!("🌐 Node ID: {}", addr.id);
+    tracing::debug!("done");
+    tracing::debug!(" Node ID: {}", addr.id);
 
     let fingerprint = session_fingerprint(&addr);
-    println!("🔐 Session fingerprint: {}", fingerprint);
-    println!("   Ask connector to verify this fingerprint before accepting.");
+    tracing::debug!(" Session fingerprint: {}", fingerprint);
+    tracing::debug!("   Ask connector to verify this fingerprint before accepting.");
 
     let endpoint_addr = serde_json::to_string(&addr).context("serialize EndpointAddr")?;
 
@@ -128,34 +149,40 @@ pub async fn run_exposer(
     endpoint: Endpoint,
     handshake: &ForwardHandshake,
     active_streams: Arc<AtomicU32>,
+    context: OperationContext,
 ) -> anyhow::Result<()> {
-    println!("\n✅ Ready. Waiting for connector...\n");
+    let started_at = chrono::Utc::now();
+    let mut workers = JoinSet::new();
+    tracing::debug!("\n Ready. Waiting for connector...\n");
 
-    let conn = tokio::time::timeout(
-        Duration::from_secs(120),
-        async {
-            loop {
-                match endpoint.accept().await {
-                    Some(incoming) => match incoming.await {
-                        Ok(c) => return Ok(c),
-                        Err(e) => tracing::warn!("Accept error: {}", e),
-                    },
-                    None => anyhow::bail!("Endpoint closed"),
+    let conn = context
+        .cancellable(async {
+            tokio::time::timeout(Duration::from_secs(120), async {
+                loop {
+                    match endpoint.accept().await {
+                        Some(incoming) => match incoming.await {
+                            Ok(c) => return Ok(c),
+                            Err(e) => tracing::warn!("Accept error: {}", e),
+                        },
+                        None => anyhow::bail!("Endpoint closed"),
+                    }
                 }
-            }
-        },
-    )
-    .await
-    .context("Timed out waiting for connector")??;
+            })
+            .await
+            .context("Timed out waiting for connector")?
+        })
+        .await?;
 
-    println!(
-        "⚡ Connector connected — forwarding port {} ({})",
-        handshake.allowed_port, handshake.protocol
+    tracing::debug!(
+        " Connector connected — forwarding port {} ({})",
+        handshake.allowed_port,
+        handshake.protocol
     );
-    println!("   Session: {}", handshake.session_fingerprint);
-    println!("   Press Ctrl+C to stop.\n");
+    tracing::debug!("   Session: {}", handshake.session_fingerprint);
 
-    verify_handshake_exposer(&conn, handshake).await?;
+    context
+        .cancellable(verify_handshake_exposer(&conn, handshake))
+        .await?;
 
     let forward_id = uuid::Uuid::new_v4().to_string();
     crate::active_state::register_forward(crate::active_state::ActiveForward {
@@ -169,33 +196,47 @@ pub async fn run_exposer(
     })
     .await;
 
-    let port     = handshake.allowed_port;
+    let port = handshake.allowed_port;
     let protocol = handshake.protocol.clone();
 
     if protocol == ForwardProtocol::Tcp || protocol == ForwardProtocol::Both {
-        let conn_tcp    = conn.clone();
+        let conn_tcp = conn.clone();
         let streams_tcp = Arc::clone(&active_streams);
         let forward_id_tcp = forward_id.clone();
-        tokio::spawn(async move {
+        let context_tcp = context.clone();
+        workers.spawn(async move {
+            let mut streams = JoinSet::new();
             loop {
+                while streams.try_join_next().is_some() {}
                 match conn_tcp.accept_bi().await {
-                    Ok((send, recv)) => {
+                    Ok((mut send, recv)) => {
                         let count = streams_tcp.fetch_add(1, Ordering::SeqCst) + 1;
+                        if count > MAX_STREAMS {
+                            streams_tcp.fetch_sub(1, Ordering::SeqCst);
+                            let _ = send.finish();
+                            tracing::warn!(
+                                "Rejected TCP stream above the {} stream limit",
+                                MAX_STREAMS
+                            );
+                            continue;
+                        }
+                        context_tcp.emit(crate::SessionEvent::ForwardStream { count });
                         crate::active_state::update_forward_streams(&forward_id_tcp, count).await;
-                        println!("  → TCP stream opened ({} active)", count);
+                        tracing::debug!("  → TCP stream opened ({} active)", count);
                         let streams_clone = Arc::clone(&streams_tcp);
                         let fid_spawn = forward_id_tcp.clone();
-                        tokio::spawn(async move {
+                        streams.spawn(async move {
                             if let Err(e) = forward_tcp_stream(send, recv, port).await {
-                                eprintln!(
-                                    "  ⚠️  TCP tunnel ended: {} — check 127.0.0.1:{} and [::1]:{} (some dev servers listen on IPv6 only).",
+                                tracing::warn!(
+                                    "    TCP tunnel ended: {} — check 127.0.0.1:{} and [::1]:{} (some dev servers listen on IPv6 only).",
                                     e, port, port
                                 );
                                 tracing::warn!(error = %e, "TCP forward stream");
                             }
                             let remaining = streams_clone.fetch_sub(1, Ordering::SeqCst) - 1;
-                            crate::active_state::update_forward_streams(&fid_spawn, remaining).await;
-                            println!("  ← TCP stream closed ({} active)", remaining);
+                            crate::active_state::update_forward_streams(&fid_spawn, remaining)
+                                .await;
+                            tracing::debug!("  ← TCP stream closed ({} active)", remaining);
                         });
                     }
                     Err(e) => {
@@ -209,16 +250,31 @@ pub async fn run_exposer(
 
     if protocol == ForwardProtocol::Udp || protocol == ForwardProtocol::Both {
         let conn_udp = conn.clone();
-        tokio::spawn(async move {
+        workers.spawn(async move {
             if let Err(e) = forward_udp_exposer(conn_udp, port).await {
                 tracing::debug!("UDP forwarder ended: {}", e);
             }
         });
     }
 
-    tokio::signal::ctrl_c().await?;
-    println!("\nStopping port forward.");
+    let cancellation = context.cancellation_token();
+    tokio::select! { _ = cancellation.cancelled() => {}, _ = conn.closed() => {} }
+    conn.close(0u32.into(), b"forward closed");
+    workers.shutdown().await;
+    tracing::debug!("\nStopping port forward.");
     crate::active_state::deregister_forward(&forward_id).await;
+    write_forward_log(ForwardAuditEntry {
+        timestamp: started_at,
+        role: "exposer".to_string(),
+        port: handshake.allowed_port,
+        protocol: handshake.protocol.to_string(),
+        token_type: handshake.token_type.clone(),
+        fingerprint: handshake.session_fingerprint.clone(),
+        streams_opened: active_streams.load(Ordering::SeqCst),
+        bytes_forwarded: 0,
+        ended_at: chrono::Utc::now(),
+    })
+    .await?;
     endpoint.close().await;
     Ok(())
 }
@@ -232,7 +288,7 @@ async fn forward_tcp_stream(
 
     let (mut tcp_read, mut tcp_write) = tcp.into_split();
 
-    let quinn_to_tcp = tokio::spawn(async move {
+    let quinn_to_tcp = async move {
         let mut buf = vec![0u8; IO_COPY_BUFFER];
         loop {
             let n = match quinn_recv.read(&mut buf).await {
@@ -247,9 +303,9 @@ async fn forward_tcp_stream(
         }
         let _ = tcp_write.shutdown().await;
         Ok::<_, anyhow::Error>(())
-    });
+    };
 
-    let tcp_to_quinn = tokio::spawn(async move {
+    let tcp_to_quinn = async move {
         let mut buf = vec![0u8; IO_COPY_BUFFER];
         loop {
             let n = tcp_read.read(&mut buf).await?;
@@ -260,11 +316,11 @@ async fn forward_tcp_stream(
         }
         let _ = quinn_send.finish();
         Ok::<_, anyhow::Error>(())
-    });
+    };
 
     let (r1, r2) = tokio::join!(quinn_to_tcp, tcp_to_quinn);
-    r1.context("quinn→tcp task")??;
-    r2.context("tcp→quinn task")??;
+    r1.context("quinn→tcp task")?;
+    r2.context("tcp→quinn task")?;
     Ok(())
 }
 
@@ -273,7 +329,7 @@ async fn forward_udp_exposer(conn: Connection, port: u16) -> anyhow::Result<()> 
     local_udp.connect(format!("127.0.0.1:{}", port)).await?;
     let local_udp = Arc::new(local_udp);
 
-    println!("  📡 UDP forwarding active on local port {}", port);
+    tracing::debug!("   UDP forwarding active on local port {}", port);
 
     let udp_recv = Arc::clone(&local_udp);
     let conn_send = conn.clone();
@@ -307,58 +363,87 @@ async fn forward_udp_exposer(conn: Connection, port: u16) -> anyhow::Result<()> 
 
 // ─── CONNECTOR ───────────────────────────────────────────────────────────────
 
-pub async fn run_connector(handshake: &ForwardHandshake, local_port: u16) -> anyhow::Result<()> {
-    println!("\n🔗 Connecting to exposer (Iroh)...");
+pub async fn run_connector(
+    handshake: &ForwardHandshake,
+    local_port: u16,
+    context: OperationContext,
+) -> anyhow::Result<()> {
+    let started_at = chrono::Utc::now();
+    let mut workers = JoinSet::new();
+    tracing::debug!("\n Connecting to exposer (Iroh)...");
 
     let endpoint_addr: EndpointAddr = serde_json::from_str(&handshake.endpoint_addr)
         .context("Invalid EndpointAddr in handshake")?;
 
-    print!("🔌 Starting Iroh endpoint... ");
-    let endpoint = Endpoint::builder()
-        .alpns(vec![FORWARD_ALPN.to_vec()])
-        .bind()
-        .await
-        .context("Failed to bind Iroh client")?;
-    endpoint.online().await;
-    println!("done");
+    tracing::debug!(" Starting Iroh endpoint... ");
+    let endpoint = context
+        .cancellable(async {
+            Endpoint::builder()
+                .alpns(vec![FORWARD_ALPN.to_vec()])
+                .bind()
+                .await
+                .context("Failed to bind Iroh client")
+        })
+        .await?;
+    context
+        .cancellable(async {
+            endpoint.online().await;
+            Ok(())
+        })
+        .await?;
+    tracing::debug!("done");
 
-    let conn = tokio::time::timeout(
-        CONNECT_TIMEOUT,
-        endpoint.connect(endpoint_addr, FORWARD_ALPN),
-    )
-    .await
-    .context("Connection timed out")?
-    .context("Failed to connect to exposer")?;
+    let conn = context
+        .cancellable(async {
+            tokio::time::timeout(
+                CONNECT_TIMEOUT,
+                endpoint.connect(endpoint_addr, FORWARD_ALPN),
+            )
+            .await
+            .context("Connection timed out")?
+            .context("Failed to connect to exposer")
+        })
+        .await?;
 
-    println!("✅ Connected (Iroh QUIC)");
+    tracing::debug!(" Connected (Iroh QUIC)");
 
-    verify_handshake_connector(&conn, handshake).await?;
+    context
+        .cancellable(verify_handshake_connector(&conn, handshake))
+        .await?;
 
     let proto = &handshake.protocol;
-    let port  = handshake.allowed_port;
+    let port = handshake.allowed_port;
 
-    println!("🔀 Forwarding:");
+    tracing::debug!(" Forwarding:");
     if *proto == ForwardProtocol::Tcp || *proto == ForwardProtocol::Both {
-        eprintln!("   TCP: http://127.0.0.1:{} → remote {}", local_port, port);
+        tracing::warn!("   TCP: http://127.0.0.1:{} → remote {}", local_port, port);
     }
     if *proto == ForwardProtocol::Udp || *proto == ForwardProtocol::Both {
-        println!("   UDP: localhost:{} → remote:{}", local_port, port);
+        tracing::debug!("   UDP: localhost:{} → remote:{}", local_port, port);
     }
-    println!("   Fingerprint: {}", handshake.session_fingerprint);
-    println!("   Press Ctrl+C to disconnect.\n");
+    tracing::debug!("   Fingerprint: {}", handshake.session_fingerprint);
 
     if *proto == ForwardProtocol::Tcp || *proto == ForwardProtocol::Both {
         let conn_tcp = conn.clone();
+        let stream_limit = Arc::new(Semaphore::new(MAX_STREAMS as usize));
         let tcp_listener = TcpListener::bind(format!("127.0.0.1:{}", local_port))
             .await
             .with_context(|| format!("Could not bind local port {}", local_port))?;
 
-        tokio::spawn(async move {
+        workers.spawn(async move {
+            let mut streams = JoinSet::new();
             loop {
+                while streams.try_join_next().is_some() {}
                 match tcp_listener.accept().await {
                     Ok((tcp, _)) => {
+                        let Ok(permit) = Arc::clone(&stream_limit).try_acquire_owned() else {
+                            tracing::warn!("Rejected local TCP connection above the stream limit");
+                            drop(tcp);
+                            continue;
+                        };
                         let conn_clone = conn_tcp.clone();
-                        tokio::spawn(async move {
+                        streams.spawn(async move {
+                            let _permit = permit;
                             if let Err(e) = handle_local_tcp(tcp, conn_clone).await {
                                 tracing::warn!(error = %e, "local TCP handler");
                             }
@@ -374,20 +459,38 @@ pub async fn run_connector(handshake: &ForwardHandshake, local_port: u16) -> any
     }
 
     if *proto == ForwardProtocol::Udp || *proto == ForwardProtocol::Both {
-        let conn_udp  = conn.clone();
+        let conn_udp = conn.clone();
         let udp_local = UdpSocket::bind(format!("127.0.0.1:{}", local_port))
             .await
             .with_context(|| format!("Could not bind local UDP port {}", local_port))?;
 
-        tokio::spawn(async move {
+        workers.spawn(async move {
             if let Err(e) = handle_local_udp(udp_local, conn_udp).await {
                 tracing::debug!("UDP handler ended: {}", e);
             }
         });
     }
 
-    tokio::signal::ctrl_c().await?;
-    println!("\n🛑 Disconnecting.");
+    context.emit(SessionEvent::State {
+        state: "forwarding".to_string(),
+    });
+    let cancellation = context.cancellation_token();
+    tokio::select! { _ = cancellation.cancelled() => {}, _ = conn.closed() => {} }
+    conn.close(0u32.into(), b"forward closed");
+    workers.shutdown().await;
+    tracing::debug!("\n Disconnecting.");
+    write_forward_log(ForwardAuditEntry {
+        timestamp: started_at,
+        role: "connector".to_string(),
+        port: handshake.allowed_port,
+        protocol: handshake.protocol.to_string(),
+        token_type: handshake.token_type.clone(),
+        fingerprint: handshake.session_fingerprint.clone(),
+        streams_opened: 0,
+        bytes_forwarded: 0,
+        ended_at: chrono::Utc::now(),
+    })
+    .await?;
     endpoint.close().await;
     Ok(())
 }
@@ -400,7 +503,7 @@ async fn handle_local_tcp(tcp: TcpStream, conn: Connection) -> anyhow::Result<()
 
     let (mut tcp_read, mut tcp_write) = tcp.into_split();
 
-    let tcp_to_quinn = tokio::spawn(async move {
+    let tcp_to_quinn = async move {
         let mut buf = vec![0u8; IO_COPY_BUFFER];
         loop {
             let n = tcp_read.read(&mut buf).await?;
@@ -411,9 +514,9 @@ async fn handle_local_tcp(tcp: TcpStream, conn: Connection) -> anyhow::Result<()
         }
         let _ = quinn_send.finish();
         Ok::<_, anyhow::Error>(())
-    });
+    };
 
-    let quinn_to_tcp = tokio::spawn(async move {
+    let quinn_to_tcp = async move {
         let mut buf = vec![0u8; IO_COPY_BUFFER];
         loop {
             let n = match quinn_recv.read(&mut buf).await {
@@ -428,11 +531,11 @@ async fn handle_local_tcp(tcp: TcpStream, conn: Connection) -> anyhow::Result<()
         }
         let _ = tcp_write.shutdown().await;
         Ok::<_, anyhow::Error>(())
-    });
+    };
 
     let (r1, r2) = tokio::join!(tcp_to_quinn, quinn_to_tcp);
-    r1.context("tcp→quinn task")??;
-    r2.context("quinn→tcp task")??;
+    r1.context("tcp→quinn task")?;
+    r2.context("quinn→tcp task")?;
     Ok(())
 }
 
@@ -448,7 +551,13 @@ async fn handle_local_udp(socket: UdpSocket, conn: Connection) -> anyhow::Result
         let mut buf = vec![0u8; UDP_MAX_DATAGRAM];
         loop {
             let (n, peer) = udp_recv.recv_from(&mut buf).await?;
-            *last_peer_tx.lock().await = Some(peer);
+            let mut selected = last_peer_tx.lock().await;
+            match *selected {
+                Some(expected) if expected != peer => continue,
+                None => *selected = Some(peer),
+                _ => {}
+            }
+            drop(selected);
             conn_send.send_datagram(bytes::Bytes::copy_from_slice(&buf[..n]))?;
         }
         #[allow(unreachable_code)]
@@ -480,7 +589,10 @@ async fn handle_local_udp(socket: UdpSocket, conn: Connection) -> anyhow::Result
 
 // ─── HANDSHAKE (in-band over first bidi stream) ──────────────────────────────
 
-async fn verify_handshake_exposer(conn: &Connection, handshake: &ForwardHandshake) -> anyhow::Result<()> {
+async fn verify_handshake_exposer(
+    conn: &Connection,
+    handshake: &ForwardHandshake,
+) -> anyhow::Result<()> {
     let (mut send, mut recv) = conn.open_bi().await?;
 
     let json = serde_json::to_vec(handshake)?;
@@ -488,6 +600,10 @@ async fn verify_handshake_exposer(conn: &Connection, handshake: &ForwardHandshak
     send.write_all(&json).await?;
 
     let ack_len = recv.read_u32().await.context("Handshake failed — no ACK")?;
+    anyhow::ensure!(
+        ack_len <= MAX_HANDSHAKE_FRAME_BYTES,
+        "handshake ACK is too large"
+    );
     let mut ack_buf = vec![0u8; ack_len as usize];
     recv.read_exact(&mut ack_buf).await?;
 
@@ -496,7 +612,8 @@ async fn verify_handshake_exposer(conn: &Connection, handshake: &ForwardHandshak
     if acked_port != handshake.allowed_port {
         anyhow::bail!(
             "Port mismatch in handshake — expected {}, got {}",
-            handshake.allowed_port, acked_port
+            handshake.allowed_port,
+            acked_port
         );
     }
 
@@ -505,10 +622,14 @@ async fn verify_handshake_exposer(conn: &Connection, handshake: &ForwardHandshak
     Ok(())
 }
 
-async fn verify_handshake_connector(conn: &Connection, expected: &ForwardHandshake) -> anyhow::Result<()> {
+async fn verify_handshake_connector(
+    conn: &Connection,
+    expected: &ForwardHandshake,
+) -> anyhow::Result<()> {
     let (mut send, mut recv) = conn.accept_bi().await?;
 
     let len = recv.read_u32().await.context("No handshake received")?;
+    anyhow::ensure!(len <= MAX_HANDSHAKE_FRAME_BYTES, "handshake is too large");
     let mut buf = vec![0u8; len as usize];
     recv.read_exact(&mut buf).await?;
 
@@ -516,13 +637,14 @@ async fn verify_handshake_connector(conn: &Connection, expected: &ForwardHandsha
 
     if received.allowed_port != expected.allowed_port {
         anyhow::bail!(
-            "⚠️  Port mismatch — expected {}, server claims {}. Possible MITM.",
-            expected.allowed_port, received.allowed_port
+            "  Port mismatch — expected {}, server claims {}. Possible MITM.",
+            expected.allowed_port,
+            received.allowed_port
         );
     }
 
     if received.session_fingerprint != expected.session_fingerprint {
-        anyhow::bail!("⚠️  Fingerprint mismatch — possible MITM attack. Aborting.");
+        anyhow::bail!("  Fingerprint mismatch — possible MITM attack. Aborting.");
     }
 
     if received.endpoint_addr != expected.endpoint_addr {
@@ -534,7 +656,10 @@ async fn verify_handshake_connector(conn: &Connection, expected: &ForwardHandsha
     send.write_all(&ack).await?;
     let _ = send.finish();
 
-    println!("✅ Handshake verified — port {} confirmed", received.allowed_port);
+    tracing::debug!(
+        " Handshake verified — port {} confirmed",
+        received.allowed_port
+    );
     Ok(())
 }
 
@@ -557,19 +682,144 @@ pub async fn write_forward_log(entry: ForwardAuditEntry) -> anyhow::Result<()> {
     let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
     let path = home.join(".punch").join("logs").join("forward.json");
 
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
+    crate::logger::append_json(path, entry).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{forward_udp_exposer, handle_local_udp, tcp_connect_loopback, FORWARD_ALPN};
+    use iroh::{Endpoint, RelayMode, Watcher};
+    use std::time::Duration;
+    use tokio::net::{TcpListener, UdpSocket};
+
+    #[tokio::test]
+    async fn loopback_connector_supports_ipv4() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connect = tcp_connect_loopback(port);
+        let accept = listener.accept();
+        let (connected, accepted) = tokio::join!(connect, accept);
+        connected.unwrap();
+        accepted.unwrap();
     }
 
-    let mut entries: Vec<ForwardAuditEntry> = if path.exists() {
-        let content = tokio::fs::read_to_string(&path).await?;
-        serde_json::from_str(&content).unwrap_or_default()
-    } else {
-        vec![]
-    };
+    #[tokio::test]
+    async fn loopback_connector_falls_back_to_ipv6() {
+        let listener = match TcpListener::bind("[::1]:0").await {
+            Ok(listener) => listener,
+            Err(_) => return,
+        };
+        let port = listener.local_addr().unwrap().port();
+        let connect = tcp_connect_loopback(port);
+        let accept = listener.accept();
+        let (connected, accepted) = tokio::join!(connect, accept);
+        connected.unwrap();
+        accepted.unwrap();
+    }
 
-    entries.push(entry);
+    #[tokio::test]
+    async fn udp_forward_round_trip_offline() {
+        let exposer = Endpoint::empty_builder(RelayMode::Disabled)
+            .clear_ip_transports()
+            .bind_addr("127.0.0.1:0")
+            .unwrap()
+            .alpns(vec![FORWARD_ALPN.to_vec()])
+            .bind()
+            .await
+            .unwrap();
+        let connector = Endpoint::empty_builder(RelayMode::Disabled)
+            .clear_ip_transports()
+            .bind_addr("127.0.0.1:0")
+            .unwrap()
+            .alpns(vec![FORWARD_ALPN.to_vec()])
+            .bind()
+            .await
+            .unwrap();
+        let addr = exposer.watch_addr().get();
+        assert!(addr.relay_urls().next().is_none());
+        assert!(addr.ip_addrs().all(|address| address.ip().is_loopback()));
 
-    tokio::fs::write(&path, serde_json::to_string_pretty(&entries)?).await?;
-    Ok(())
+        let connect = connector.connect(addr, FORWARD_ALPN);
+        let accept = async {
+            loop {
+                if let Some(incoming) = exposer.accept().await {
+                    break incoming.await.unwrap();
+                }
+            }
+        };
+        let (connector_connection, exposer_connection) =
+            tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(connect, accept)
+            })
+            .await
+            .expect("offline QUIC connection timed out");
+        let connector_connection = connector_connection.unwrap();
+
+        let echo = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let echo_port = echo.local_addr().unwrap().port();
+        let echo_task = tokio::spawn(async move {
+            let mut buffer = [0u8; 1024];
+            for _ in 0..2 {
+                let (length, peer) = echo.recv_from(&mut buffer).await.unwrap();
+                echo.send_to(&buffer[..length], peer).await.unwrap();
+            }
+        });
+
+        let connector_socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let connector_port = connector_socket.local_addr().unwrap().port();
+        let exposer_task = tokio::spawn(forward_udp_exposer(exposer_connection, echo_port));
+        let connector_task = tokio::spawn(handle_local_udp(connector_socket, connector_connection));
+
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        client
+            .send_to(
+                b"offline-udp-integrity",
+                (std::net::Ipv4Addr::LOCALHOST, connector_port),
+            )
+            .await
+            .unwrap();
+        let mut received = [0u8; 64];
+        let (length, _) =
+            tokio::time::timeout(Duration::from_secs(5), client.recv_from(&mut received))
+                .await
+                .expect("offline UDP forward timed out")
+                .unwrap();
+        assert_eq!(&received[..length], b"offline-udp-integrity");
+
+        let other = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        other
+            .send_to(
+                b"second-local-client",
+                (std::net::Ipv4Addr::LOCALHOST, connector_port),
+            )
+            .await
+            .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), other.recv_from(&mut received))
+                .await
+                .is_err()
+        );
+        client
+            .send_to(
+                b"original-client-still-associated",
+                (std::net::Ipv4Addr::LOCALHOST, connector_port),
+            )
+            .await
+            .unwrap();
+        let (length, _) =
+            tokio::time::timeout(Duration::from_secs(5), client.recv_from(&mut received))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(&received[..length], b"original-client-still-associated");
+
+        tokio::time::timeout(Duration::from_secs(5), echo_task)
+            .await
+            .expect("UDP echo task timed out")
+            .unwrap();
+        exposer_task.abort();
+        connector_task.abort();
+        exposer.close().await;
+        connector.close().await;
+    }
 }

@@ -13,7 +13,7 @@ import (
 func main() {
 	cfg := config.Load()
 
-	hub := signaling.NewHub()
+	hub := signaling.NewHubWithOptions(cfg.MaxSessions, cfg.RelayEnabled)
 	go hub.Run()
 
 	http.HandleFunc("/ws", hub.HandleWebSocket)

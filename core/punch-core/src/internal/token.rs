@@ -45,7 +45,7 @@ impl Token {
         Token { code, token_type }
     }
 
-    /// Generate a random 4-6 digit code.
+    /// Generate a random 4-digit code.
     fn random_code() -> String {
         let mut rng = rand::thread_rng();
         // 4 digits — simple and readable
