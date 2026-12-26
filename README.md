@@ -7,7 +7,8 @@
 </p>
 
 <p align="center">
-  No VPN · No account · No cloud middleman · No persistent overlay
+  Send files between computers without an account, and share a local port with one other device.<br>
+  No VPN · No account · No public URL · No permanent network
 </p>
 
 <p align="center">
@@ -24,15 +25,17 @@
   <a href="docs/SIDECAR.md"><b>Sidecar API</b></a> ·
   <a href="#how-it-works"><b>Architecture</b></a> ·
   <a href="docs/CONTRIBUTING.md"><b>Contributing</b></a> ·
-  <a href="https://github.com/MannanSaood/Punch/releases"><b>Releases</b></a>
+  <a href="https://github.com/MannanSaood/Punch/releases"><b>Releases</b></a> ·
+  <a href="https://punchnet.vercel.app"><b>Website</b></a>
 </p>
 
 ---
 
 **One code. Two devices. A direct path when the network allows it, an encrypted
-fallback when it does not, and no permanent network left behind.** Punch is a
-small Rust CLI and embeddable library backed by a stateless Go matchmaker. The
-server introduces peers; it does not become the product's data plane.
+fallback when it does not, and no permanent network left behind.** Punch does P2P
+file transfer and P2P port forwarding from the command line. It is a small Rust
+CLI and embeddable library backed by a stateless Go matchmaker. The server
+introduces the devices; your data does not pass through it.
 
 ```console
 $ punch send invoice.pdf
@@ -46,18 +49,31 @@ $ punch receive 7421-K7M-Q2X
 
 ## Why Punch
 
-You want to send a file, or let someone use a program running on your machine. Here's what the world offers you:
+You want to send a file, or let someone use a program running on your machine, once.
+Punch connects device A to device B for that job, directly if the networks allow it, and then disappears.
 
-| Tool | What it actually means |
-|------|----------------------|
-| **ngrok** | Your traffic routes through their servers. They can read it. |
-| **Tailscale** | Create an account → install → login → get assigned a VPN IP → now you're in a persistent mesh. Just to share one port. |
-| **Port forwarding** | Requires router access, exposes your real IP, breaks when your ISP changes it. |
-| **SSH tunnels** | Need a publicly reachable server to bounce through. |
+There are other good tools, and some fit better, depending on what you need:
 
-**None of these do the simple thing:** connect Device A to Device B, directly, temporarily, and then disappear.
+| Tool | Made for | Account | Choose it instead of Punch when |
+|------|----------|---------|---------------------------------|
+| [croc](https://github.com/schollz/croc#readme) | Files and folders | No | you send whole folders, or the other side has only a browser |
+| [magic-wormhole](https://magic-wormhole.readthedocs.io/en/latest/welcome.html) | Files, folders and text | No | you send folders, or want a package your Linux distribution already has |
+| [ngrok](https://ngrok.com/docs/start) | Putting a service online | [Yes](https://ngrok.com/docs/errors/err_ngrok_4018) | you need a public address, for webhooks or for visitors with only a browser |
+| [Tailscale](https://tailscale.com/docs/how-to/quickstart) | A private network of your devices | [Yes](https://tailscale.com/docs/how-to/quickstart) | you want permanent access, many devices, or access rules |
+| Router port forwarding | A permanent public port | No | you control the router and want no extra program |
+| SSH tunnels | Reaching ports through SSH | No | you already have a server that both sides can reach |
 
-Punch does the simple thing.
+Punch is the croc or magic-wormhole alternative that also shares ports, and a way to share localhost
+without ngrok when exactly one other device should reach it.
+
+**About encryption:** croc, magic-wormhole, Tailscale and Punch encrypt from device to device. With ngrok's HTTPS
+addresses, encryption [ends at ngrok's cloud service](https://ngrok.com/docs/gateway/domains/tls-termination), which
+encrypts the traffic again on its way to you. Its TLS addresses can be encrypted end to end.
+
+**Limits of Punch:** it has not been audited by an outside party. It falls back to an encrypted relay when a
+direct connection is impossible. Both sides have to install it, and it sends one file at a time.
+
+The [full comparison](https://punchnet.vercel.app/compare) lists the sources. They were checked in December 2026.
 
 ---
 
@@ -141,7 +157,7 @@ punch send invoice.pdf
 punch receive 7421-K7M-Q2X --dest ~/Downloads
 # Shows: filename, size, risk level, fingerprint
 # Accept? (yes/no): yes
-# Verified. Saved to ~/Downloads/invoice.pdf
+# Saved and verified: ~/Downloads/invoice.pdf
 ```
 
 ### Send a large file (resumable)
@@ -308,10 +324,10 @@ flowchart TB
 The signalling server is tiny (stateless Go binary) and easy to self-host. You don't have to trust anyone's infrastructure.
 
 ```bash
-# Docker (recommended)
+# Docker (recommended; the image is for 64-bit x86)
 docker run -p 8080:8080 \
   -e PUNCH_MAX_SESSIONS=1000 \
-  user/punch-server
+  ghcr.io/mannansaood/punch
 
 # From source
 cd server && go run cmd/main.go
@@ -433,7 +449,7 @@ modified version, or let people use one over a network, you must offer them its 
 <br/>
 
 ```
-no accounts · no profit · no middleman
+no accounts · no profit · no permanent network
 ```
 
 <br/>
@@ -442,6 +458,6 @@ Built by **[Syed Mannan Saood](https://github.com/MannanSaood)** — Bengaluru, 
 
 <br/>
 
-*If Punch saved you from another Tailscale subscription, consider starring the repo.*
+*If Punch saved you some setup, consider starring the repo.*
 
 </div>
