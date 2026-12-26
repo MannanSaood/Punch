@@ -933,7 +933,8 @@ mod tests {
         for _ in 0..3 {
             client.send_to(b"nobody is there yet", to).await.unwrap();
         }
-        client.send_to(&[7; 20_000], to).await.unwrap();
+        // Too large for Punch to forward. macOS itself refuses more than 9,216 bytes.
+        client.send_to(&[7; 9_000], to).await.unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
 
         let echo = UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).await.unwrap();

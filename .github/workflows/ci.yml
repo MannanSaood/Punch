@@ -42,7 +42,7 @@ jobs:
       # The dashboard is not built here, which checks that Punch works without.
       - name: Test
         working-directory: core
-        run: cargo test --locked --workspace
+        run: cargo test --locked --workspace --no-fail-fast
 
       - name: Check formatting
         if: runner.os == 'Linux'

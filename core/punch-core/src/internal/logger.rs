@@ -116,10 +116,17 @@ mod tests {
     #[derive(Debug, Serialize, Deserialize)]
     struct Record(u32);
 
+    /// The log's folder must belong to this user, which `/tmp` itself does not.
+    fn private_folder() -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("punch-log-{}", uuid::Uuid::new_v4()));
+        private_fs::ensure_directory(&folder).unwrap();
+        folder
+    }
+
     #[tokio::test]
     async fn append_also_redacts_legacy_secret_fields() {
-        let path =
-            std::env::temp_dir().join(format!("punch-legacy-log-{}.json", uuid::Uuid::new_v4()));
+        let folder = private_folder();
+        let path = folder.join("log.json");
         tokio::fs::write(
             &path,
             br#"[{"command":"old-command-secret","token_code":"4829"}]"#,
@@ -136,12 +143,13 @@ mod tests {
         for secret in ["old-command-secret", "new-command-secret", "4829", "5931"] {
             assert!(!stored.contains(secret));
         }
-        tokio::fs::remove_file(path).await.unwrap();
+        tokio::fs::remove_dir_all(folder).await.unwrap();
     }
 
     #[tokio::test]
     async fn log_retention_is_bounded() {
-        let path = std::env::temp_dir().join(format!("punch-log-{}.json", uuid::Uuid::new_v4()));
+        let folder = private_folder();
+        let path = folder.join("log.json");
         let initial: Vec<_> = (0..MAX_LOG_ENTRIES as u32).map(Record).collect();
         tokio::fs::write(&path, serde_json::to_vec(&initial).unwrap())
             .await
@@ -154,6 +162,6 @@ mod tests {
         assert_eq!(records.len(), MAX_LOG_ENTRIES);
         assert_eq!(records.first().unwrap().0, 1);
         assert_eq!(records.last().unwrap().0, MAX_LOG_ENTRIES as u32);
-        tokio::fs::remove_file(path).await.unwrap();
+        tokio::fs::remove_dir_all(folder).await.unwrap();
     }
 }

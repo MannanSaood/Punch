@@ -671,6 +671,12 @@ async fn fetch_chunks(
         .await;
     if let Err(error) = joined {
         handles.shutdown().await;
+        // Keep what arrived since the last save, so that the next run continues here.
+        let states = chunk_states.lock().await;
+        if let Err(error) = save_chunk_states(&partial, &meta.file_checksum, &states).await {
+            tracing::warn!("the transfer's progress could not be saved: {error}");
+        }
+        drop(states);
         // A stream may notice a cancellation first and report it as its own error.
         operation_context.cancellation_token().check()?;
         return Err(error);
@@ -1157,6 +1163,8 @@ fn valid_chunk_states(states: &[ChunkState], meta: &TransferMeta) -> bool {
         })
 }
 
+/// Replace the resume manifest in one step. A transfer can be stopped at any
+/// moment, and a half-written manifest would lose all of its progress.
 async fn save_chunk_states(
     partial: &Path,
     file_checksum: &str,
@@ -1168,12 +1176,48 @@ async fn save_chunk_states(
         file_checksum: file_checksum.to_string(),
         chunks: states.to_vec(),
     };
-    let mut file = open_regular_no_follow(&state_file, false, true, true).await?;
-    file.set_len(0).await?;
-    file.write_all(serde_json::to_string(&manifest)?.as_bytes())
-        .await?;
-    file.sync_all().await?;
+    let json = serde_json::to_vec(&manifest)?;
+    let temporary = partial.with_extension(format!("{}.punch_tmp", uuid::Uuid::new_v4()));
+    // Runs to its end even if the transfer is stopped meanwhile.
+    tokio::task::spawn_blocking(move || {
+        let result =
+            write_new_file(&temporary, &json).and_then(|()| replace_file(&temporary, &state_file));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+        result
+    })
+    .await??;
     Ok(())
+}
+
+fn write_new_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Windows refuses to replace a file while another program, such as a virus
+/// scanner, has it open, so try for a moment.
+fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut attempts = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(error)
+                if cfg!(windows)
+                    && error.kind() == std::io::ErrorKind::PermissionDenied
+                    && attempts < 20 =>
+            {
+                attempts += 1;
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            result => return result,
+        }
+    }
 }
 
 async fn finalize_received_file(
@@ -1693,6 +1737,35 @@ mod metadata_tests {
     }
 
     #[tokio::test]
+    async fn stopping_while_progress_is_saved_keeps_a_usable_manifest() {
+        let directory =
+            std::env::temp_dir().join(format!("punch-resume-stop-{}", uuid::Uuid::new_v4()));
+        tokio::fs::create_dir_all(&directory).await.unwrap();
+        let partial = directory.join("file.punch_partial");
+        let meta = valid_meta();
+        let mut states = load_or_create_chunk_states(&partial, &meta).await.unwrap();
+        states[0].received = 3;
+        save_chunk_states(&partial, &meta.file_checksum, &states)
+            .await
+            .unwrap();
+        for step in 0..40 {
+            let save = save_chunk_states(&partial, &meta.file_checksum, &states);
+            let _ = tokio::time::timeout(Duration::from_micros(step * 100), save).await;
+            let loaded = load_or_create_chunk_states(&partial, &meta).await.unwrap();
+            assert_eq!(loaded[0].received, 3, "progress was lost at step {step}");
+        }
+        // Saves that were still running finish and leave nothing else behind.
+        for _ in 0..200 {
+            if std::fs::read_dir(&directory).unwrap().count() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
+        tokio::fs::remove_dir_all(directory).await.unwrap();
+    }
+
+    #[tokio::test]
     async fn finalization_never_overwrites_and_cleans_partial_on_success() {
         let directory =
             std::env::temp_dir().join(format!("punch-finalize-{}", uuid::Uuid::new_v4()));
@@ -1770,7 +1843,7 @@ mod metadata_tests {
         let persisted = load_or_create_chunk_states(&partial, &files.meta)
             .await
             .unwrap();
-        assert!(bytes_completed(&persisted) > 0);
+        assert!(bytes_completed(&persisted) >= 1_500_000);
         assert!(bytes_completed(&persisted) < files.meta.total_size);
         assert!(persisted[0].done);
         let mut corrupted = open_regular_no_follow(&partial, false, true, false)
