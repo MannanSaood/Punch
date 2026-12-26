@@ -27,7 +27,7 @@ uuid              = { version = "1", features = ["v4"] }
 chrono            = { version = "0.4", features = ["serde"] }
 futures-util      = "0.3"
 axum              = { version = "0.7", features = ["ws"] }
-sha2              = "0.10"
+sha2              = "0.11"
 iroh              = "1.7"
 bytes             = "1"
 rust-embed        = { version = "8", features = ["interpolate-folder-path"] }
