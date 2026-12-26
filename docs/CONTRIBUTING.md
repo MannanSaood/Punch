@@ -13,7 +13,7 @@ Thanks for wanting to contribute. Punch is open source and zero-profit — contr
 Read the [README](../README.md), [USAGE guide](../USAGE.md), and [ROADMAP](ROADMAP.md) first.
 Understand what Punch is before adding to it.
 
-**The core philosophy:** simple, zero-knowledge, ephemeral.
+**The core philosophy:** simple, private, ephemeral.
 If a contribution makes Punch more complex without a strong reason, it probably doesn't belong in v1.
 
 ---
@@ -125,10 +125,10 @@ These are non-negotiable:
 
 | Rule | Reason |
 |------|--------|
-| No central data storage | Zero knowledge is the foundation |
+| No central data storage | What people send is nobody else's business |
 | No account requirement | Ephemeral by design |
 | No complexity without use case | Keep it simple |
-| No breaking zero-knowledge server model | Core guarantee |
+| The server never learns anything that would let it join or read a connection | Core guarantee |
 | No external runtime dependencies in CLI | Single binary distribution |
 
 ---

@@ -20,7 +20,7 @@ Two devices. One code. Direct connection.
 ---
 
 ## v0.2 — Encrypted Relay
-Zero knowledge claim is now actually true.
+The server can no longer read relayed traffic.
 
 - X25519 Diffie-Hellman key exchange via signalling server
 - ChaCha20-Poly1305 end-to-end encryption on relay traffic
@@ -194,7 +194,7 @@ Not committed. Only after v1.0 ships.
 | Version | Status | Key Deliverable |
 |---------|--------|-----------------|
 | v0.1 | Shipped | P2P connection works |
-| v0.2 | Shipped | Relay encrypted, zero knowledge true |
+| v0.2 | Shipped | Relayed traffic encrypted end to end |
 | v0.3 | Shipped | Token enforcement, listen command |
 | v0.4 | Shipped | File transfer, Iroh QUIC, resumable |
 | v0.5 | Shipped | Port forwarding, TCP + UDP |
