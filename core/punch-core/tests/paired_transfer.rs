@@ -11,6 +11,7 @@ use punch_core::transfer::{FileReceiver, FileSender};
 use punch_core::{OperationContext, PunchClient, SessionEvent};
 use std::path::PathBuf;
 use std::time::Duration;
+use tokio::sync::broadcast::error::RecvError;
 
 fn offline() {
     std::env::set_var(punch_core::peer::RELAY_VARIABLE, "disabled");
@@ -82,16 +83,27 @@ async fn one_code_serves_several_receivers_and_survives_an_interruption() {
         let context = OperationContext::default();
         let mut events = context.subscribe();
         let cancellation = context.cancellation_token();
-        tokio::spawn(async move {
-            while let Ok(event) = events.recv().await {
-                if matches!(event, SessionEvent::TransferProgress(p) if p.transferred > 1_000_000) {
-                    cancellation.cancel();
+        let partway = async {
+            loop {
+                match events.recv().await {
+                    Ok(SessionEvent::TransferProgress(p)) if p.transferred > 1_000_000 => break,
+                    Err(RecvError::Closed) => panic!("no progress was reported"),
+                    // Whatever was missed is older than what follows.
+                    Ok(_) | Err(RecvError::Lagged(_)) => {}
                 }
             }
-        });
+        };
         let receiver = FileReceiver::open(&url, &code, context).await.unwrap();
         assert_eq!(receiver.meta().filename, "movie.bin");
-        assert!(receiver.accept(&first).await.is_err());
+        let mut accepting = Box::pin(receiver.accept(&first));
+        // `accept` checks and saves the file itself, so it cannot finish before
+        // the progress that came first has been seen here, however fast it is.
+        tokio::select! {
+            biased;
+            _ = partway => cancellation.cancel(),
+            result = &mut accepting => panic!("it was not stopped: {result:?}"),
+        }
+        assert!(accepting.await.is_err());
         assert!(first.join("movie.bin.punch_partial").exists());
 
         for destination in [first, folder.sub("second")] {
