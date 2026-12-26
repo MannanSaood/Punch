@@ -34,7 +34,7 @@ rust-embed        = { version = "8", features = ["interpolate-folder-path"] }
 mime_guess        = "2.0"
 spake2            = "0.4"
 hkdf              = "0.12"
-hmac              = "0.12"
+hmac              = "0.13"
 zeroize           = "1"
 
 [target.'cfg(unix)'.dependencies]
