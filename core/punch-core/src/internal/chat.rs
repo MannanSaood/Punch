@@ -16,9 +16,9 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 /// Longer lines are sent as several messages.
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 const GOODBYE_TIMEOUT: Duration = Duration::from_secs(5);
-/// Input counts as waiting if it can be read within this time. Reading stdin
-/// goes through another thread, so it is never there at once.
-const INPUT_GRACE: Duration = Duration::from_millis(100);
+/// More input counts as waiting if it can be read within this time. Reading
+/// stdin goes through another thread, so it is never there at once.
+const INPUT_GRACE: Duration = Duration::from_millis(250);
 
 /// The side that made the code, once it is ready to share.
 pub struct ChatHost {
@@ -327,23 +327,26 @@ async fn speak<R: AsyncBufRead + Unpin>(
     let cancellation = context.cancellation_token();
     let mut line = Vec::new();
     loop {
-        line.clear();
-        let count = tokio::select! {
+        // A long line arrives in pieces, and each gets the full grace period.
+        let input = tokio::select! {
             biased;
-            _ = cancellation.cancelled() => 0,
-            count = reader.read_until(b'\n', &mut line) => {
-                count.context("could not read the input")?
-            }
+            _ = cancellation.cancelled() => &[],
+            input = reader.fill_buf() => input.context("could not read the input")?,
             _ = async {
                 they_left.cancelled().await;
                 tokio::time::sleep(INPUT_GRACE).await;
             } => return Ok(()),
         };
-        if count == 0 {
-            progress.we_left.store(true, Ordering::Relaxed);
-            return Ok(());
+        let line_end = input.iter().position(|byte| *byte == b'\n');
+        let count = line_end.map_or(input.len(), |index| index + 1);
+        line.extend_from_slice(&input[..count]);
+        reader.consume(count);
+        let over = count == 0;
+        if line_end.is_none() && !over {
+            continue;
         }
-        let text = String::from_utf8_lossy(&line);
+        let text = String::from_utf8_lossy(&line).into_owned();
+        line.clear();
         for part in split(text.trim_end()) {
             if cancellation.is_cancelled() {
                 break;
@@ -356,6 +359,10 @@ async fn speak<R: AsyncBufRead + Unpin>(
                 direction: "sent".into(),
                 text: part.into(),
             });
+        }
+        if over {
+            progress.we_left.store(true, Ordering::Relaxed);
+            return Ok(());
         }
     }
 }
@@ -564,6 +571,8 @@ mod tests {
     struct Hesitant<R> {
         input: R,
         start: Option<std::sync::mpsc::Receiver<()>>,
+        /// How long each read takes.
+        pause: Duration,
         ready: bool,
     }
 
@@ -582,6 +591,7 @@ mod tests {
                 task.waker().wake_by_ref();
                 return Poll::Pending;
             }
+            tokio::task::block_in_place(|| std::thread::sleep(self.pause));
             Pin::new(&mut self.input).poll_read(task, buffer)
         }
     }
@@ -589,7 +599,11 @@ mod tests {
     /// Chat with someone who says "hi" and leaves before any `input` is read.
     /// Returns how the chat ended, how long that took from when they left, and
     /// what they still received.
-    async fn answer_someone_who_left<R>(role: Role, input: R) -> (End, Duration, Vec<Vec<u8>>)
+    async fn answer_someone_who_left<R>(
+        role: Role,
+        input: R,
+        pause: Duration,
+    ) -> (End, Duration, Vec<Vec<u8>>)
     where
         R: AsyncRead + Unpin,
     {
@@ -620,6 +634,7 @@ mod tests {
         let mut input = BufReader::new(Hesitant {
             input,
             start: Some(start),
+            pause,
             ready: false,
         });
         let mut output = Vec::new();
@@ -634,16 +649,18 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn input_that_is_waiting_when_the_other_side_leaves_is_still_sent() {
-        // More than fits into the connection at once.
-        let long = "x".repeat(3_000_000);
-        let text = format!("first\n{long}\nlast\n");
-        for role in [Role::Host, Role::Guest] {
-            let (end, _, heard) = answer_someone_who_left(role, text.as_bytes()).await;
-            let heard = heard.concat();
-            assert_eq!(heard.len(), text.len() - 3, "{role:?}");
-            assert!(heard == text.replace('\n', "").as_bytes(), "{role:?}");
-            // The input is over as well, so we have left too.
-            assert_eq!(end, End::WeLeft, "{role:?}");
+        // The long line takes many reads. The slow ones need longer for it than
+        // `INPUT_GRACE`, which must not look like the end of the input.
+        for (length, pause) in [(200_000, Duration::ZERO), (40_000, INPUT_GRACE / 2)] {
+            let text = format!("first\n{}\nlast\n", "x".repeat(length));
+            for role in [Role::Host, Role::Guest] {
+                let (end, _, heard) = answer_someone_who_left(role, text.as_bytes(), pause).await;
+                let heard = heard.concat();
+                assert_eq!(heard.len(), text.len() - 3, "{role:?} {pause:?}");
+                assert!(heard == text.replace('\n', "").as_bytes(), "{role:?}");
+                // The input is over as well, so we have left too.
+                assert_eq!(end, End::WeLeft, "{role:?}");
+            }
         }
     }
 
@@ -652,7 +669,7 @@ mod tests {
         for role in [Role::Host, Role::Guest] {
             let (mut keyboard, input) = tokio::io::duplex(64);
             keyboard.write_all(b"bye\nunfinished").await.unwrap();
-            let (end, delay, heard) = answer_someone_who_left(role, input).await;
+            let (end, delay, heard) = answer_someone_who_left(role, input, Duration::ZERO).await;
             assert!(delay < GOODBYE_TIMEOUT / 2, "{role:?}: {delay:?}");
             assert_eq!(heard, [b"bye"], "{role:?}");
             assert_eq!(end, End::TheyLeft, "{role:?}");
@@ -662,7 +679,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn input_without_an_end_does_not_keep_a_chat_open() {
         let endless = tokio::io::repeat(b'\n');
-        let (end, delay, _) = answer_someone_who_left(Role::Guest, endless).await;
+        let (end, delay, _) = answer_someone_who_left(Role::Guest, endless, Duration::ZERO).await;
         assert!(delay < GOODBYE_TIMEOUT * 2, "{delay:?}");
         assert_eq!(end, End::TheyLeft);
     }
