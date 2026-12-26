@@ -151,7 +151,7 @@ impl Keys {
 }
 
 fn mac(key: &KeyBytes) -> Hmac<Sha256> {
-    <Hmac<Sha256> as Mac>::new_from_slice(&**key)
+    <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(&**key)
         .expect("HMAC accepts any key length")
         .chain_update(PROTOCOL)
 }
