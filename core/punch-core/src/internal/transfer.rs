@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 
+use data_encoding::HEXLOWER;
 use iroh::endpoint::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -506,7 +507,7 @@ async fn serve_chunk_stream(
             total_bar.set_position(total.min(total_file_size));
         }
 
-        let cs = format!("{:x}", hasher.finalize());
+        let cs = HEXLOWER.encode(&hasher.finalize());
         pb.cancellable(async {
             send.write_u32(cs.len() as u32).await?;
             send.write_all(cs.as_bytes()).await?;
@@ -994,7 +995,7 @@ async fn receive_chunk_stream(
             }
 
             let expected_cs = String::from_utf8(cs_buf)?;
-            let actual_cs = format!("{:x}", hasher.finalize());
+            let actual_cs = HEXLOWER.encode(&hasher.finalize());
 
             if actual_cs != expected_cs {
                 // DATA corruption — reset chunk
@@ -1332,7 +1333,7 @@ async fn checksum_range_handle(
         hasher.update(&data);
         offset += count as u64;
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(HEXLOWER.encode(&hasher.finalize()))
 }
 
 // File::try_clone shares the file cursor. Every parallel operation must supply
@@ -1539,10 +1540,9 @@ mod metadata_tests {
         // must remain idempotent when the transfer restarts.
         states[2].received = states[2].size;
         states[2].done = true;
-        states[2].checksum = format!(
-            "{:x}",
-            Sha256::digest(&payload[2 * meta.chunk_size as usize..3 * meta.chunk_size as usize])
-        );
+        states[2].checksum = HEXLOWER.encode(&Sha256::digest(
+            &payload[2 * meta.chunk_size as usize..3 * meta.chunk_size as usize],
+        ));
         tokio::fs::write(&partial, &payload[..3 * meta.chunk_size as usize])
             .await
             .unwrap();
@@ -1774,7 +1774,7 @@ mod metadata_tests {
         let destination = directory.join("file");
         tokio::fs::write(&partial, b"new").await.unwrap();
         tokio::fs::write(&destination, b"existing").await.unwrap();
-        let expected = format!("{:x}", Sha256::digest(b"new"));
+        let expected = HEXLOWER.encode(&Sha256::digest(b"new"));
         assert!(finalize_received_file(&partial, &destination, &expected)
             .await
             .is_err());

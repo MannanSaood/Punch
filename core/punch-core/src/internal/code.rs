@@ -4,7 +4,7 @@
 //! introduce two devices. The six characters are the *secret*, which must never
 //! be sent anywhere: both devices prove they know it instead (see `pairing`).
 
-use rand::{rngs::OsRng, Rng};
+use rand::{rand_core::UnwrapErr, rngs::SysRng, RngExt};
 use zeroize::Zeroizing;
 
 /// 32 symbols, without 0/O and 1/I, which are easy to confuse.
@@ -25,7 +25,7 @@ impl PairingCode {
     pub fn generate(slot: &str) -> anyhow::Result<Self> {
         anyhow::ensure!(valid_slot(slot), "server assigned an invalid slot");
         let secret = (0..SECRET_LEN)
-            .map(|_| ALPHABET[OsRng.gen_range(0..ALPHABET.len())] as char)
+            .map(|_| ALPHABET[UnwrapErr(SysRng).random_range(0..ALPHABET.len())] as char)
             .collect();
         Ok(Self {
             slot: slot.to_string(),

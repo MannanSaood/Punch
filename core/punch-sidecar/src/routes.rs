@@ -18,7 +18,7 @@ use axum::{
 };
 use futures_util::TryStreamExt;
 use punch_core::{ConsentDecision, ForwardProtocol, SessionEvent};
-use rand::{rngs::OsRng, RngCore};
+use rand::{rand_core::UnwrapErr, rngs::SysRng, Rng};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::{
@@ -93,7 +93,7 @@ impl AppState {
 
     pub fn with_core(server: impl Into<String>, core: Arc<dyn CoreAdapter>) -> Self {
         let mut secret = [0u8; 32];
-        OsRng.fill_bytes(&mut secret);
+        UnwrapErr(SysRng).fill_bytes(&mut secret);
         let api_token = secret
             .iter()
             .map(|byte| format!("{byte:02x}"))

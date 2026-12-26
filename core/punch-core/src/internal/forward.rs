@@ -9,6 +9,7 @@ use crate::code::PairingCode;
 use crate::{OperationContext, SessionEvent};
 use anyhow::Context;
 use bytes::Bytes;
+use data_encoding::HEXLOWER;
 use iroh::endpoint::{Connection, ReadError, RecvStream, SendDatagramError, SendStream};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -671,7 +672,7 @@ struct ForwardAuditEntry {
 
 /// A short, readable form of the host's public key.
 fn fingerprint(host: &str) -> String {
-    let hash = format!("{:x}", Sha256::digest(host.as_bytes()));
+    let hash = HEXLOWER.encode(&Sha256::digest(host.as_bytes()));
     format!("{}-{}-{}", &hash[0..4], &hash[4..8], &hash[8..12])
 }
 
