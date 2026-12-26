@@ -418,13 +418,18 @@ struct LocalPorts {
 impl LocalPorts {
     async fn bind(protocol: ForwardProtocol, wanted: Option<u16>) -> anyhow::Result<Self> {
         let mut attempts = 0;
+        let mut port = wanted.unwrap_or(0);
         loop {
             attempts += 1;
-            match Self::try_bind(protocol, wanted.unwrap_or(0)).await {
+            match Self::try_bind(protocol, port).await {
                 Ok(ports) => return Ok(ports),
-                // A port that is free for TCP can be taken for UDP, and Windows
-                // reserves blocks of a hundred for one of the two.
-                Err(_) if wanted.is_none() && attempts < 250 => {}
+                // A port that is free for TCP can be taken for UDP. Windows
+                // hands out TCP ports in order and reserves long runs of them
+                // for one of the two, so asking it again can fail for hundreds
+                // of ports. Try random ones instead.
+                Err(_) if wanted.is_none() && attempts < 250 => {
+                    port = rand::random_range(49152..=u16::MAX);
+                }
                 Err(error) => {
                     return Err(error).with_context(|| match wanted {
                         Some(port) => format!("could not use local port {port}"),
