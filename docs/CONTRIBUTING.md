@@ -27,8 +27,11 @@ cd Punch
 # Server (Go)
 cd server && go mod download
 
-# Core CLI (Rust)
-cd core && cargo build
+# Dashboard (Node.js 22.12 or newer; optional)
+cd dashboard && npm ci
+
+# Core CLI (Rust; rustup picks the version in core/rust-toolchain.toml)
+cd core && cargo build --locked
 ```
 
 ## Running Locally
@@ -54,24 +57,22 @@ cd core && cargo run -- receive <code> --dest /tmp --server ws://localhost:8080
 
 ```
 punch/
-├── core/src/
-│   ├── main.rs        # CLI entry point and command definitions
-│   ├── cli.rs         # Command handlers
-│   ├── punch.rs       # Hole punching engine
-│   ├── stun.rs        # STUN NAT discovery
-│   ├── signaling.rs   # WebSocket signalling client
-│   ├── crypto.rs      # X25519 + ChaCha20 encryption
-│   ├── transfer.rs    # File transfer engine
-│   ├── safety.rs      # Risk classification + consent
-│   ├── token.rs       # Token generation
-│   ├── token_store.rs # Token persistence + enforcement
-│   └── logger.rs      # Local session logging
-└── server/
-    ├── cmd/main.go
-    └── internal/
-        ├── signaling/hub.go   # Session matchmaking
-        ├── relay/             # Encrypted relay (v0.2+)
-        └── config/config.go   # Server configuration
+├── core/
+│   ├── punch-cli/src/          # Command line
+│   ├── punch-sidecar/src/      # Local HTTP and WebSocket API
+│   └── punch-core/src/
+│       ├── lib.rs, api.rs      # Public API
+│       └── internal/
+│           ├── code.rs         # Codes
+│           ├── pairing.rs      # Proving that both devices know the code
+│           ├── rendezvous.rs   # Talking to the signalling server
+│           ├── peer.rs         # Connection between paired devices
+│           ├── transfer.rs, forward.rs, pipe.rs, chat.rs
+│           └── safety.rs       # Risk classification of files
+├── server/
+│   ├── cmd/main.go
+│   └── internal/signaling/rooms.go
+└── dashboard/
 ```
 
 ---
@@ -82,7 +83,7 @@ Check the [ROADMAP](ROADMAP.md) for the current milestone.
 Focus on what's in the next version — don't skip ahead.
 
 **Actively needed:**
-- v0.9 `punch-core` crate extraction and clean Rust API design
+- An outside review of the pairing
 - v0.10 Sidecar API testing, compatibility, and documentation
 - Windows build testing and bug reports
 - ARM (Raspberry Pi) testing
@@ -167,4 +168,4 @@ Include:
 
 ---
 
-*Punch is zero-profit. Contributors own their contributions under MIT.*
+*Punch is zero-profit. Contributors keep the copyright in their contributions and license them under AGPL-3.0-only.*

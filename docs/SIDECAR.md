@@ -16,16 +16,15 @@ local client -> HTTP/WebSocket on 127.0.0.1 -> punch-sidecar -> punch-core
                                                         `-> direct or encrypted-relay peer transport
 ```
 
-The sidecar is a process-local control plane. It owns in-memory session state and cancellation handles; `punch-core` owns token persistence, signalling, peer connectivity, file I/O, and transport cleanup.
+The sidecar is a process-local control plane. It owns in-memory session state and cancellation handles; `punch-core` owns signalling, pairing, peer connectivity, file I/O, and transport cleanup.
 
-Punch's zero-knowledge properties remain unchanged:
+Punch's protections are the same as on the command line:
 
-- after a local client supplies file or pipe data to the sidecar, peer payloads travel through Punch transports rather than the signalling server;
-- relay payloads are encrypted end to end, so a relay can forward bytes but cannot decrypt them;
-- token enforcement and durable Q-No/P-No token state remain on the Punch device;
-- the signalling service is an ephemeral matchmaker and does not provide accounts or durable user/session storage.
+- file, pipe and port data travels over the encrypted connection between the two devices, never through the signalling server;
+- a relay can forward bytes but cannot decrypt them;
+- the signalling server sees the four digits of a code and the devices' network addresses, not the secret part of the code.
 
-“Zero knowledge” does not mean that every component sees nothing. The local sidecar necessarily sees API requests, local paths, pipe bytes, and the four-digit code supplied by its client. The signalling service sees transient matchmaking data, including a code and peer connection metadata. A compromised local user or process that obtains the bearer token can control the sidecar.
+The local sidecar necessarily sees API requests, local paths, pipe bytes, and codes. A compromised local user or process that obtains the bearer token can control the sidecar.
 
 ### Local binding and authorization
 
@@ -98,7 +97,7 @@ Session detail and list routes return this full structure:
 ```json
 {
   "name": "report-send",
-  "code": "4829",
+  "code": "7421-K7M-Q2X",
   "token_type": "T-No",
   "state": "active",
   "operation": "send_file",
@@ -114,19 +113,19 @@ Session detail and list routes return this full structure:
 }
 ```
 
-`code`, `last_error`, and `progress` may be `null`. When present, `progress.total` and `progress.unit` may also be `null`. Timestamps are UTC RFC 3339 strings. Valid `token_type` values are `T-No`, `Q-No`, and `P-No`; valid `operation` values are `connect`, `generate`, `send_file`, `receive_file`, `forward`, `forward_connect`, `pipe_send`, `pipe_receive`, and `shell`.
+`code`, `last_error`, and `progress` may be `null`. When present, `progress.total` and `progress.unit` may also be `null`. Timestamps are UTC RFC 3339 strings. Valid `token_type` values are `T-No` (one session) and `Q-No` (several); valid `operation` values are `connect`, `generate`, `send_file`, `receive_file`, `forward`, `forward_connect`, `pipe_send`, and `pipe_receive`. For a running `forward_connect`, `metadata.local_port` is the port to use on this device.
 
 Operation-start, consent, and cancel routes return a smaller operation response:
 
 ```json
-{"name":"report-send","code":"4829","token_type":"T-No","state":"waiting"}
+{"name":"report-send","code":"7421-K7M-Q2X","token_type":"T-No","state":"waiting"}
 ```
 
 The `code` member is omitted when it is not known; it is not serialized as `null` in this response type.
 
 ### Names and request validation
 
-A session name is 1–64 ASCII letters, digits, `.`, `_`, or `-`, and must begin and end with a letter or digit. Names are unique until deleted. Codes are exactly four ASCII digits. JSON operation request types reject unknown fields. JSON bodies and pipe-send request bodies are limited to 65,536 bytes.
+A session name is 1–64 ASCII letters, digits, `.`, `_`, or `-`, and must begin and end with a letter or digit. Names are unique until deleted. Codes look like `7421-K7M-Q2X`. JSON operation request types reject unknown fields. JSON bodies and pipe-send request bodies are limited to 65,536 bytes.
 
 ## REST endpoints
 
@@ -139,7 +138,7 @@ Every example below also requires `Authorization: Bearer $PUNCH_TOKEN`.
 | `POST /sessions` | create-session JSON | `201` session snapshot |
 | `GET /session/{name}` | none | `200` session snapshot |
 | `DELETE /session/{name}` | none | `200` removed snapshot |
-| `POST /session/{name}/generate` | token-options JSON | `200` operation response |
+| `POST /session/{name}/generate` | generate JSON | `200` operation response |
 | `POST /session/{name}/connect` | connect JSON | `202` operation response |
 | `POST /session/{name}/send` | send JSON | `202` operation response |
 | `POST /session/{name}/receive` | receive JSON | `202` operation response in `waiting_for_consent` |
@@ -175,44 +174,38 @@ Every example below also requires `Authorization: Bearer $PUNCH_TOKEN`.
 
 `DELETE /session/{name}` removes the record. A nonterminal session is changed to `cancelled`, its operation is cancelled, and deletion waits up to three seconds for task cleanup before returning. A terminal session retains its terminal state in the returned snapshot. The name can be reused after cleanup.
 
-### Generate and token options
+### Generate and connect
 
 ```json
-{"uses": null, "permanent": false}
+{"uses": 3}
 ```
 
-Both fields are optional. The combinations are:
+`uses` is optional and defaults to one. It is the number of sessions the code allows, one after another, and must be greater than zero. `send` and `forward` accept the same field.
 
-| Request | Result |
-|---|---|
-| `{}` or `{"uses":null,"permanent":false}` | T-No |
-| `{"uses":3}` | Q-No with three uses |
-| `{"permanent":true}` | P-No |
+`POST /session/{name}/generate` hosts a chat session. It returns as soon as the signalling server has assigned the code, with state `waiting`, and the operation keeps running until its guests have left or it is cancelled. The code works only during that time.
 
-`uses` must be greater than zero. Combining a non-null `uses` with `permanent: true` returns `400 invalid_request`.
-
-`POST /session/{name}/generate` creates the token and returns its four-digit code synchronously with state `waiting`. It does not start a background listen operation. The same token options are flattened into send and forward JSON, and are query parameters for pipe-send.
-
-### Connect
+Connect request, for the device that enters the code:
 
 ```json
-{"code":"4829","log":false}
+{"code":"7421-K7M-Q2X","log":false}
 ```
 
-`log` is optional and defaults to `false`. The operation runs asynchronously after the `202` response.
+`log` is optional and defaults to `false`. The operation runs asynchronously after the `202` response. The sidecar does not carry chat messages: both sides stay connected without sending any.
 
 ### File send and receive
+
+For `send`, `uses` is the number of receivers, and an interrupted transfer does not use the code up. A pipe has exactly one receiver.
 
 Send request:
 
 ```json
-{"path":"C:/data/report.pdf","uses":null,"permanent":false}
+{"path":"C:/data/report.pdf","uses":null}
 ```
 
 `path` is interpreted on the sidecar host and must already be a regular file. Receive request:
 
 ```json
-{"code":"4829","destination":"C:/data/downloads"}
+{"code":"7421-K7M-Q2X","destination":"C:/data/downloads"}
 ```
 
 `destination` is interpreted on the sidecar host. It must be a nonempty directory path and must not name an existing regular file; the core is responsible for the transfer-specific directory behavior.
@@ -224,16 +217,16 @@ Receive is intentionally two-step. Its first response is `waiting_for_consent`; 
 Expose request:
 
 ```json
-{"port":8096,"protocol":"tcp","uses":null,"permanent":false}
+{"port":8096,"protocol":"tcp","uses":null}
 ```
 
 `protocol` is `tcp`, `udp`, or `both`; `port` must be 1–65535. Connect request:
 
 ```json
-{"code":"4829","local_port":8097}
+{"code":"7421-K7M-Q2X","local_port":8097}
 ```
 
-`local_port` is optional. If omitted, the core chooses a loopback port. If supplied, it must be 1–65535. Both routes use the explicit consent workflow before starting.
+`local_port` is optional. If omitted, the core chooses a loopback port and reports it as `metadata.local_port` of the session and in a `session_state_changed` event. If supplied, it must be 1–65535. Both routes use the explicit consent workflow before starting.
 
 ### Consent
 
@@ -260,18 +253,18 @@ Pipe receive is different: its initial JSON body includes `decision`. An accepte
 Pipe send:
 
 ```http
-POST /session/stdin/pipe-send?uses=3&permanent=false
+POST /session/stdin/pipe-send
 Content-Type: application/octet-stream
 
 <bytes>
 ```
 
-The query fields follow the token-options rules. The request returns `202`; the body is consumed by the background operation. The entire HTTP request body is capped at 64 KiB in the current implementation.
+The request returns `202`; the body is consumed by the background operation. The entire HTTP request body is capped at 64 KiB in the current implementation.
 
 Pipe receive:
 
 ```json
-{"code":"4829","decision":"accept"}
+{"code":"7421-K7M-Q2X","decision":"accept"}
 ```
 
 An accepted request returns `200 Content-Type: application/octet-stream` with a streaming response body. The bridge uses a bounded 64 KiB duplex buffer and does not aggregate the response. Slow HTTP consumers naturally backpressure the core writer. A disconnected receiver closes the writer and terminates the operation; cancellation propagates to the core. Pipe-send likewise adapts the HTTP body as a stream rather than collecting it first, subject to the 64 KiB total request limit.
@@ -281,7 +274,7 @@ An accepted request returns `200 Content-Type: application/octet-stream` with a 
 Errors use a stable envelope:
 
 ```json
-{"error":{"code":"invalid_request","message":"code must contain exactly four digits"}}
+{"error":{"code":"invalid_request","message":"uses must be greater than zero"}}
 ```
 
 | Status | Codes and meaning |
@@ -321,7 +314,7 @@ Every text frame is JSON:
 |---|---|
 | `connected` | `{"sessions":[{"name","state","operation","token_type"}, ...]}` sent immediately to a new subscriber |
 | `session_created` | session state summary |
-| `session_state_changed` | session state summary, or `{"state":"<core state text>"}` for a forwarded core state event |
+| `session_state_changed` | session state summary, `{"state":"<core state text>"}` for a forwarded core state event, or `{"state":"forwarding","local_port":n}` |
 | `session_connected` | session state summary |
 | `session_closed` | session state summary |
 | `session_failed` | session state summary plus sanitized `error` |
@@ -350,14 +343,6 @@ created -> waiting -> connected -> active -> closed
 
 Some operations legitimately skip states: a successful asynchronous operation may go from `waiting` to `active` to `closed`; pipe receive goes from `accepted` directly to `active`; failures can terminate several nonterminal states. Clients should treat the state as observational and must not assume that every intermediate event will be delivered.
 
-## T-No, Q-No, and P-No
-
-- T-No is selected by default and is intended for one operation/session.
-- Q-No is selected with a positive `uses` count. The durable remaining-use state is managed locally by `punch-core`.
-- P-No is selected with `permanent: true`. P-No verification remains a separate CLI workflow (`punch verify <code>`); the sidecar has no verify or revoke route.
-
-The sidecar snapshot records only the token kind and current four-digit code. It does not expose remaining Q-No uses, P-No verification state, or the token store. Deleting a sidecar session does not revoke a durable Q-No/P-No token.
-
 ## curl examples
 
 ```bash
@@ -369,7 +354,7 @@ curl -H "Authorization: Bearer $PUNCH_TOKEN" "$PUNCH_URL/sessions"
 curl -X POST "$PUNCH_URL/session/laptop/connect" \
   -H "Authorization: Bearer $PUNCH_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"code":"4829","log":false}'
+  -d '{"code":"7421-K7M-Q2X","log":false}'
 curl -H "Authorization: Bearer $PUNCH_TOKEN" "$PUNCH_URL/session/laptop"
 curl -X POST -H "Authorization: Bearer $PUNCH_TOKEN" \
   "$PUNCH_URL/session/laptop/cancel"
@@ -378,7 +363,7 @@ curl -X POST -H "Authorization: Bearer $PUNCH_TOKEN" \
 curl -X POST "$PUNCH_URL/session/report/receive" \
   -H "Authorization: Bearer $PUNCH_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"code":"4829","destination":"./downloads"}'
+  -d '{"code":"7421-K7M-Q2X","destination":"./downloads"}'
 curl -X POST "$PUNCH_URL/session/report/consent" \
   -H "Authorization: Bearer $PUNCH_TOKEN" \
   -H 'Content-Type: application/json' \
@@ -386,7 +371,7 @@ curl -X POST "$PUNCH_URL/session/report/consent" \
 
 # Stream up to 64 KiB into a pipe
 curl --data-binary @small-input.bin -X POST \
-  "$PUNCH_URL/session/pipe-out/pipe-send?uses=3" \
+  "$PUNCH_URL/session/pipe-out/pipe-send" \
   -H "Authorization: Bearer $PUNCH_TOKEN" \
   -H 'Content-Type: application/octet-stream'
 
@@ -394,7 +379,7 @@ curl --data-binary @small-input.bin -X POST \
 curl --no-buffer -X POST "$PUNCH_URL/session/pipe-in/pipe-recv" \
   -H "Authorization: Bearer $PUNCH_TOKEN" \
   -H 'Content-Type: application/json' \
-  -d '{"code":"4829","decision":"accept"}' \
+  -d '{"code":"7421-K7M-Q2X","decision":"accept"}' \
   --output received.bin
 ```
 
@@ -425,7 +410,7 @@ def request(method, path, body=None):
         return response.status, json.load(response)
 
 status, operation = request(
-    "POST", "/session/python-connect/connect", {"code": "4829", "log": False}
+    "POST", "/session/python-connect/connect", {"code": "7421-K7M-Q2X", "log": False}
 )
 print(status, operation)  # 202, then poll the snapshot
 _, snapshot = request("GET", "/session/python-connect")
@@ -475,7 +460,6 @@ async function request(method, path, body) {
 const operation = await request("POST", "/session/node-send/send", {
   path: "C:/data/report.pdf",
   uses: 2,
-  permanent: false,
 });
 console.log(operation);
 console.log(await request("GET", "/session/node-send"));
@@ -536,7 +520,7 @@ func call(method, path string, body any) ([]byte, error) {
 
 func main() {
     started, err := call("POST", "/session/go-forward/forward", map[string]any{
-        "port": 8096, "protocol": "tcp", "permanent": false,
+        "port": 8096, "protocol": "tcp",
     })
     if err != nil { panic(err) }
     fmt.Println(string(started))
@@ -557,23 +541,22 @@ For a pipe response, keep `response.Body` open and copy it directly to the desti
 - `403 forbidden_origin`: serve browser code from `http(s)://localhost`, `127.0.0.1`, or `::1`. Native clients should normally omit `Origin`.
 - WebSocket handshake fails: supply `punch-token.<token>` in `Sec-WebSocket-Protocol`, not `Authorization` in browser code and not a query string.
 - Address already in use: choose another `--port`; update the client's base URL.
-- `400 invalid_request`: check four-digit codes, nonzero ports, token-option combinations, paths, JSON types, and unknown JSON fields.
+- `400 invalid_request`: check codes, nonzero ports, `uses`, paths, JSON types, and unknown JSON fields.
 - `409 duplicate_session`: use a unique name or delete the old session after its operation has cleaned up.
 - `409 consent_not_pending`: consent is only valid once for receive, forward, or forward-connect sessions currently awaiting it.
 - `413 payload_too_large`: JSON and pipe-send requests currently have a 64 KiB limit.
 - Events appear to skip: handle `resync_required` and refresh state over REST. WebSocket delivery is not a durable event log.
-- Operation remains `waiting`: this can be normal while waiting for a peer. A `generate` operation only generates a token; use the appropriate sender/listener workflow to accept a peer.
+- Operation remains `waiting`: this is normal while waiting for the other device.
 - Network connection fails: verify both peers use the same signalling server and that its URL is reachable; mobile/corporate networks may require the encrypted relay path.
 
 ## Known limitations
 
 - The API has no version prefix and no OpenAPI document; compatibility is tied to the Punch release.
 - Authentication is a transient stdout capability. There is no token file, rotation endpoint, TLS listener, or remote bind mode.
-- There are no sidecar routes for `listen`, token listing, P-No verification, revocation, dashboard control, or remote shell.
+- There are no sidecar routes for chat messages or dashboard control.
 - `POST /sessions` creates state only and cannot attach a later core operation.
-- Generate creates a token but does not run a reusable-token listener.
 - Pipe-send is streamed internally but capped at 64 KiB total input, so it is not yet suitable for large or indefinite streams.
 - WebSocket events are live, bounded, and lossy; there is no replay across lag or process restart.
 - Core consent detail events, peer messages, retries, warnings, and completed-event payloads are deliberately not forwarded. Consent is driven by REST state and explicit caller policy.
-- Session state is in memory and disappears when the sidecar exits. Q-No/P-No state managed by `punch-core` is separate and may persist locally.
+- Session state is in memory and disappears when the sidecar exits. Its codes stop working at the same time.
 - Release binaries currently cover Windows x86-64, Linux x86-64, macOS Intel, and macOS ARM only.

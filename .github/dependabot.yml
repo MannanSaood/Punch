@@ -1,0 +1,21 @@
+# One pull request a month for each part. Security fixes arrive separately.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /core
+    schedule: { interval: monthly }
+    groups: { rust: { patterns: ['*'], update-types: [minor, patch] } }
+  - package-ecosystem: gomod
+    directory: /server
+    schedule: { interval: monthly }
+  - package-ecosystem: docker
+    directory: /server
+    schedule: { interval: monthly }
+  - package-ecosystem: npm
+    directory: /dashboard
+    schedule: { interval: monthly }
+    groups: { dashboard: { patterns: ['*'], update-types: [minor, patch] } }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups: { actions: { patterns: ['*'] } }

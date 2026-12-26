@@ -1,54 +1,126 @@
 name: CI
 
+# Releases and deployments call this workflow too, and stop if it fails.
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  build-cli:
-    name: Build CLI (Rust)
-    runs-on: ubuntu-latest
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             core/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('core/punch-cli/Cargo.toml', 'core/punch-core/Cargo.toml') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('core/Cargo.lock', 'core/rust-toolchain.toml') }}
 
-      - name: Build
+      # rustup installs the version named in core/rust-toolchain.toml.
+      # The dashboard is not built here, which checks that Punch works without.
+      - name: Test
         working-directory: core
-        run: cargo build --locked --release -p punch-cli
+        run: cargo test --locked --workspace --no-fail-fast
 
-      - name: Check warnings
+      - name: Check formatting
+        if: runner.os == 'Linux'
         working-directory: core
-        run: cargo clippy -p punch-cli -- -D warnings
+        run: cargo fmt --all -- --check
 
-  build-server:
-    name: Build Server (Go)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+      - name: Clippy
+        working-directory: core
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        if: runner.os == 'Linux'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.22'
+          go-version: '1.27'
           cache-dependency-path: server/go.sum
 
-      - name: Build
-        working-directory: server
-        run: go build -o punch-server ./cmd/main.go
+      - name: Test against the real server
+        if: runner.os == 'Linux'
+        run: .github/scripts/test-with-server.sh
+
+  install:
+    name: Installer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      PUNCH_REQUIRE_DASHBOARD: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Install
+        if: runner.os != 'Windows'
+        run: ./install.sh
+
+      - name: Install
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: .\install.ps1
+
+      - name: Run it
+        run: punch --version
+
+  server:
+    name: Server
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27'
+          cache-dependency-path: server/go.sum
 
       - name: Vet
         working-directory: server
         run: go vet ./...
+
+      - name: Test
+        working-directory: server
+        run: go test -race ./...
+
+      - name: Build the image and run it as it is deployed
+        run: |
+          docker build -t punch-server server
+          docker run -d --name punch-server -p 8080:8080 --read-only --cap-drop ALL \
+            --security-opt no-new-privileges:true punch-server
+          curl --retry 10 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:8080/health \
+            || { docker logs punch-server; exit 1; }

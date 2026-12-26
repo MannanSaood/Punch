@@ -1,6 +1,6 @@
 <script>
   import { forwards, active } from './store.js'
-  import { fmtTime, fmtDuration } from './store.js'
+  import { fmtTime, fmtDuration, fmtBytes } from './store.js'
   import Badge from './Badge.svelte'
 
   $: sorted = [...$forwards].reverse()
@@ -11,7 +11,7 @@
   <div class="view-header">
     <div>
       <div class="view-title">Port Forwards</div>
-      <div class="view-sub">TCP + UDP sessions — direct Iroh QUIC, no relay bottleneck</div>
+      <div class="view-sub">TCP + UDP sessions — used by one paired device at a time</div>
     </div>
     <div class="view-count">
       {activeForwards.length} active · {$forwards.length} total
@@ -64,8 +64,9 @@
             <th>Role</th>
             <th>Port</th>
             <th>Protocol</th>
-            <th>Token</th>
+            <th>Code</th>
             <th>Duration</th>
+            <th>Data</th>
             <th>Fingerprint</th>
           </tr>
         </thead>
@@ -78,6 +79,7 @@
               <td>{f.protocol || 'TCP'}</td>
               <td><Badge type={f.token_type?.toLowerCase().replace('-','') || 'tno'} label={f.token_type || 'T-No'} /></td>
               <td class="dim">{fmtDuration(f.timestamp, f.ended_at)}</td>
+              <td class="mono">{fmtBytes(f.bytes_forwarded)}</td>
               <td class="mono dim fp">{f.fingerprint || '—'}</td>
             </tr>
           {/each}

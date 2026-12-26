@@ -1,67 +1,39 @@
-//! Port forwarding over Iroh QUIC (same stack as file transfer — hole punch + relay).
+//! punch forward — use a port of one device from another device.
 //!
-//! TCP: each local TCP connection = one Iroh bidirectional stream.
-//! UDP: unreliable datagrams on the connection (when enabled).
+//! Every TCP connection is one QUIC stream, and every UDP packet is one QUIC
+//! datagram. The host decides the port when it makes the code. The guest never
+//! names a port, so it cannot ask for a different one.
 
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
-
+use super::peer::{check_uses, report_path, Ending, Hosting, Joined, Purpose, CLOSE_DONE};
+use crate::code::PairingCode;
+use crate::{OperationContext, SessionEvent};
 use anyhow::Context;
-use iroh::endpoint::Connection;
-use iroh::{Endpoint, EndpointAddr, Watcher};
+use bytes::Bytes;
+use iroh::endpoint::{Connection, ReadError, RecvStream, SendDatagramError, SendStream};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::convert::Infallible;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::sync::Mutex as TokioMutex;
+use tokio::sync::{watch, Semaphore};
+use tokio::task::JoinSet;
 
-pub const MAX_STREAMS: u32              = 50;
-pub const CONNECT_TIMEOUT: Duration    = Duration::from_secs(120);
-pub const UDP_MAX_DATAGRAM: usize      = 65535;
-pub const FORWARD_ALPN: &[u8]         = b"punch/forward/1";
+/// TCP connections open at the same time in one session.
+pub const MAX_STREAMS: usize = 50;
+const COPY_BUFFER: usize = 64 * 1024;
+const UDP_BUFFER: usize = 65535;
+/// A new stream is invisible to the host until it carries something, and some
+/// services wait for the server to speak first. So the guest says hello.
+const OPENING: u8 = 1;
+const OPENING_TIMEOUT: Duration = Duration::from_secs(10);
+const RETRY_DELAY: Duration = Duration::from_millis(50);
+const STREAM_BROKEN: u32 = 1;
 
-/// Copy buffer for TCP tunnel (matches transfer tuning).
-pub const IO_COPY_BUFFER: usize = 256 * 1024;
-
-/// Connect to `port` on loopback. Tries IPv4 then IPv6 — tools like Vite often bind `[::1]` only.
-async fn tcp_connect_loopback(port: u16) -> anyhow::Result<TcpStream> {
-    let candidates = [
-        SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
-        SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
-    ];
-    let mut last = None;
-    for addr in candidates {
-        match TcpStream::connect(addr).await {
-            Ok(tcp) => return Ok(tcp),
-            Err(e) => last = Some(e),
-        }
-    }
-    Err(last.unwrap_or_else(|| std::io::Error::other("no loopback candidate")))
-        .with_context(|| {
-            format!(
-                "Could not connect to 127.0.0.1:{} or [::1]:{} — is a server listening? (Vite: try `vite --host 127.0.0.1` if this keeps failing)",
-                port, port
-            )
-        })
-}
-
-// ─── METADATA ────────────────────────────────────────────────────────────────
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ForwardHandshake {
-    pub allowed_port: u16,
-    pub protocol: ForwardProtocol,
-    pub max_streams: u32,
-    /// User-verifiable fingerprint (short hash of endpoint identity).
-    pub session_fingerprint: String,
-    pub token_type: String,
-    /// JSON-serialized [`EndpointAddr`] for the connector to dial.
-    pub endpoint_addr: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum ForwardProtocol {
     Tcp,
@@ -69,507 +41,965 @@ pub enum ForwardProtocol {
     Both,
 }
 
-impl std::fmt::Display for ForwardProtocol {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        match self {
-            ForwardProtocol::Tcp  => write!(f, "TCP"),
-            ForwardProtocol::Udp  => write!(f, "UDP"),
-            ForwardProtocol::Both => write!(f, "TCP+UDP"),
-        }
+impl ForwardProtocol {
+    fn tcp(self) -> bool {
+        self != Self::Udp
+    }
+
+    fn udp(self) -> bool {
+        self != Self::Tcp
     }
 }
 
-/// Short verbal fingerprint from endpoint identity (stable for a session).
-pub fn session_fingerprint(addr: &EndpointAddr) -> String {
-    let hash = Sha256::digest(format!("{}", addr.id).as_bytes());
-    let hex  = format!("{:x}", hash);
-    format!("{}-{}-{}", &hex[0..4], &hex[4..8], &hex[8..12])
+impl std::fmt::Display for ForwardProtocol {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Tcp => "TCP",
+            Self::Udp => "UDP",
+            Self::Both => "TCP+UDP",
+        })
+    }
 }
 
-// ─── EXPOSER ─────────────────────────────────────────────────────────────────
-
-pub async fn prepare_exposer(
-    port: u16,
-    protocol: ForwardProtocol,
-    token_type: &str,
-) -> anyhow::Result<(ForwardHandshake, Endpoint)> {
-    print!("🔌 Starting Iroh endpoint... ");
-    let endpoint = Endpoint::builder()
-        .alpns(vec![FORWARD_ALPN.to_vec()])
-        .bind()
-        .await
-        .context("Failed to create Iroh endpoint")?;
-
-    endpoint.online().await;
-
-    let addr: EndpointAddr = endpoint.watch_addr().get();
-    println!("done");
-    println!("🌐 Node ID: {}", addr.id);
-
-    let fingerprint = session_fingerprint(&addr);
-    println!("🔐 Session fingerprint: {}", fingerprint);
-    println!("   Ask connector to verify this fingerprint before accepting.");
-
-    let endpoint_addr = serde_json::to_string(&addr).context("serialize EndpointAddr")?;
-
-    let handshake = ForwardHandshake {
-        allowed_port: port,
-        protocol,
-        max_streams: MAX_STREAMS,
-        session_fingerprint: fingerprint,
-        token_type: token_type.to_string(),
-        endpoint_addr,
-    };
-
-    Ok((handshake, endpoint))
+/// What the host offers. The guest sees it before deciding to connect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwardOffer {
+    pub port: u16,
+    pub protocol: ForwardProtocol,
+    /// Whether the code works for more than one session.
+    pub reusable: bool,
 }
 
-pub async fn run_exposer(
-    endpoint: Endpoint,
-    handshake: &ForwardHandshake,
-    active_streams: Arc<AtomicU32>,
-) -> anyhow::Result<()> {
-    println!("\n✅ Ready. Waiting for connector...\n");
+impl ForwardOffer {
+    fn code_type(&self) -> &'static str {
+        crate::code_type(self.reusable)
+    }
+}
 
-    let conn = tokio::time::timeout(
-        Duration::from_secs(120),
-        async {
-            loop {
-                match endpoint.accept().await {
-                    Some(incoming) => match incoming.await {
-                        Ok(c) => return Ok(c),
-                        Err(e) => tracing::warn!("Accept error: {}", e),
-                    },
-                    None => anyhow::bail!("Endpoint closed"),
-                }
+// ─── HOST ────────────────────────────────────────────────────────────────────
+
+/// The side whose port is used, once its code is ready to share.
+pub struct ForwardHost {
+    hosting: Hosting,
+    offer: ForwardOffer,
+    uses: u32,
+    context: OperationContext,
+}
+
+impl ForwardHost {
+    pub async fn open(
+        server: &str,
+        port: u16,
+        protocol: ForwardProtocol,
+        uses: u32,
+        context: OperationContext,
+    ) -> anyhow::Result<Self> {
+        check_uses(uses)?;
+        anyhow::ensure!(port != 0, "port must be between 1 and 65535");
+        Ok(Self {
+            hosting: Hosting::open(server, Purpose::Forward, &context).await?,
+            offer: ForwardOffer {
+                port,
+                protocol,
+                reusable: uses > 1,
+            },
+            uses,
+            context,
+        })
+    }
+
+    pub fn code(&self) -> &PairingCode {
+        self.hosting.code()
+    }
+
+    /// Serve every session the code allows, one after another. A session that
+    /// breaks off does not count, so its guest can come back with the same
+    /// code. Cancelling during a session is the normal way to stop.
+    pub async fn run(mut self) -> anyhow::Result<()> {
+        let result = self.serve().await;
+        self.hosting.close().await;
+        result
+    }
+
+    async fn serve(&mut self) -> anyhow::Result<()> {
+        let mut remaining = self.uses;
+        while remaining > 0 {
+            let connection = self.hosting.next(&self.offer, &self.context).await?;
+            let host = self.hosting.id();
+            let session = host_session(&connection, &self.offer, &host, &self.context);
+            let ending = self.hosting.while_hosting(session).await?;
+            if self.context.cancellation_token().is_cancelled() {
+                return Ok(());
             }
-        },
-    )
-    .await
-    .context("Timed out waiting for connector")??;
+            match ending {
+                Ending::Finished | Ending::Failed => {
+                    remaining -= 1;
+                    self.context.emit(SessionEvent::State {
+                        state: "peer_left".into(),
+                    });
+                }
+                Ending::Declined if self.uses == 1 => {
+                    anyhow::bail!("the other device declined the connection")
+                }
+                Ending::Declined => self.warn("A device declined the connection."),
+                Ending::Lost => self.warn(
+                    "The connection was lost. The code still works: the other device can run \
+                     the same command again.",
+                ),
+            }
+        }
+        Ok(())
+    }
 
-    println!(
-        "⚡ Connector connected — forwarding port {} ({})",
-        handshake.allowed_port, handshake.protocol
-    );
-    println!("   Session: {}", handshake.session_fingerprint);
-    println!("   Press Ctrl+C to stop.\n");
+    fn warn(&self, message: &str) {
+        self.context.emit(SessionEvent::Warning {
+            message: message.into(),
+        });
+    }
+}
 
-    verify_handshake_exposer(&conn, handshake).await?;
-
-    let forward_id = uuid::Uuid::new_v4().to_string();
+/// One guest's session with its records in the local logs.
+async fn host_session(
+    connection: &Connection,
+    offer: &ForwardOffer,
+    host: &str,
+    context: &OperationContext,
+) -> anyhow::Result<Ending> {
+    // A guest that declines connects only to say so.
+    if let Some(Ending::Declined) = connection.close_reason().as_ref().map(Ending::of) {
+        return Ok(Ending::Declined);
+    }
+    let started_at = chrono::Utc::now();
+    let traffic = Arc::new(Traffic::default());
+    let id = uuid::Uuid::new_v4().to_string();
     crate::active_state::register_forward(crate::active_state::ActiveForward {
-        id: forward_id.clone(),
-        port: handshake.allowed_port,
-        protocol: handshake.protocol.to_string(),
-        token_type: handshake.token_type.clone(),
-        fingerprint: handshake.session_fingerprint.clone(),
-        started_at: chrono::Utc::now().to_rfc3339(),
+        id: id.clone(),
+        port: offer.port,
+        protocol: offer.protocol.to_string(),
+        token_type: offer.code_type().to_string(),
+        fingerprint: fingerprint(host),
+        started_at: started_at.to_rfc3339(),
         stream_count: 0,
     })
     .await;
-
-    let port     = handshake.allowed_port;
-    let protocol = handshake.protocol.clone();
-
-    if protocol == ForwardProtocol::Tcp || protocol == ForwardProtocol::Both {
-        let conn_tcp    = conn.clone();
-        let streams_tcp = Arc::clone(&active_streams);
-        let forward_id_tcp = forward_id.clone();
-        tokio::spawn(async move {
-            loop {
-                match conn_tcp.accept_bi().await {
-                    Ok((send, recv)) => {
-                        let count = streams_tcp.fetch_add(1, Ordering::SeqCst) + 1;
-                        crate::active_state::update_forward_streams(&forward_id_tcp, count).await;
-                        println!("  → TCP stream opened ({} active)", count);
-                        let streams_clone = Arc::clone(&streams_tcp);
-                        let fid_spawn = forward_id_tcp.clone();
-                        tokio::spawn(async move {
-                            if let Err(e) = forward_tcp_stream(send, recv, port).await {
-                                eprintln!(
-                                    "  ⚠️  TCP tunnel ended: {} — check 127.0.0.1:{} and [::1]:{} (some dev servers listen on IPv6 only).",
-                                    e, port, port
-                                );
-                                tracing::warn!(error = %e, "TCP forward stream");
-                            }
-                            let remaining = streams_clone.fetch_sub(1, Ordering::SeqCst) - 1;
-                            crate::active_state::update_forward_streams(&fid_spawn, remaining).await;
-                            println!("  ← TCP stream closed ({} active)", remaining);
-                        });
-                    }
-                    Err(e) => {
-                        tracing::debug!("TCP accept ended: {}", e);
-                        break;
-                    }
-                }
-            }
-        });
+    let ending = tokio::select! {
+        ending = share(connection, offer, &traffic, context) => ending,
+        never = report_streams(&id, &traffic) => match never {},
+    };
+    crate::active_state::deregister_forward(&id).await;
+    if ending != Ending::Declined {
+        write_forward_log(entry("exposer", offer, host, started_at, &traffic)).await?;
     }
-
-    if protocol == ForwardProtocol::Udp || protocol == ForwardProtocol::Both {
-        let conn_udp = conn.clone();
-        tokio::spawn(async move {
-            if let Err(e) = forward_udp_exposer(conn_udp, port).await {
-                tracing::debug!("UDP forwarder ended: {}", e);
-            }
-        });
-    }
-
-    tokio::signal::ctrl_c().await?;
-    println!("\nStopping port forward.");
-    crate::active_state::deregister_forward(&forward_id).await;
-    endpoint.close().await;
-    Ok(())
+    Ok(ending)
 }
 
-async fn forward_tcp_stream(
-    mut quinn_send: iroh::endpoint::SendStream,
-    mut quinn_recv: iroh::endpoint::RecvStream,
+async fn report_streams(id: &str, traffic: &Traffic) -> Infallible {
+    let mut active = traffic.active.subscribe();
+    while active.changed().await.is_ok() {
+        let count = *active.borrow_and_update();
+        crate::active_state::update_forward_streams(id, count).await;
+    }
+    std::future::pending().await
+}
+
+/// Give the connected device access to the offered port and nothing else.
+async fn share(
+    connection: &Connection,
+    offer: &ForwardOffer,
+    traffic: &Arc<Traffic>,
+    context: &OperationContext,
+) -> Ending {
+    let mut tunnels = JoinSet::new();
+    let streams = async {
+        let slots = Arc::new(Semaphore::new(MAX_STREAMS));
+        loop {
+            while tunnels.try_join_next().is_some() {}
+            let Ok((send, recv)) = connection.accept_bi().await else {
+                return std::future::pending::<Infallible>().await;
+            };
+            let slot = Arc::clone(&slots).try_acquire_owned();
+            let (true, Ok(slot)) = (offer.protocol.tcp(), slot) else {
+                tracing::warn!("refused a connection to port {}", offer.port);
+                break_streams(send, recv);
+                continue;
+            };
+            let (port, traffic, context) = (offer.port, Arc::clone(traffic), context.clone());
+            tunnels.spawn(async move {
+                let _slot = slot;
+                accept_tunnel(port, send, recv, &traffic, &context).await;
+            });
+        }
+    };
+    let packets = async {
+        if offer.protocol.udp() {
+            match UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await {
+                Ok(socket) => host_packets(connection, &socket, offer.port, traffic).await,
+                Err(error) => tracing::warn!(%error, "UDP forwarding is not available"),
+            }
+        }
+        std::future::pending::<Infallible>().await
+    };
+    let ending = until_over(connection, streams, packets, context).await;
+    drain(tunnels).await;
+    ending
+}
+
+/// The connection is over, so every tunnel is about to notice. Let them reset
+/// their TCP connection: just dropping it would look like a normal end.
+async fn drain(mut tunnels: JoinSet<()>) {
+    let finished = async { while tunnels.join_next().await.is_some() {} };
+    let _ = tokio::time::timeout(Duration::from_secs(1), finished).await;
+}
+
+async fn until_over(
+    connection: &Connection,
+    streams: impl std::future::Future<Output = Infallible>,
+    packets: impl std::future::Future<Output = Infallible>,
+    context: &OperationContext,
+) -> Ending {
+    let cancellation = context.cancellation_token();
+    let relayed = AtomicBool::new(false);
+    tokio::select! {
+        reason = connection.closed() => Ending::of(&reason),
+        _ = cancellation.cancelled() => {
+            connection.close(CLOSE_DONE.into(), b"forward stopped");
+            Ending::Finished
+        }
+        never = streams => match never {},
+        never = packets => match never {},
+        never = report_path(connection, context, &relayed) => match never {},
+    }
+}
+
+async fn accept_tunnel(
     port: u16,
-) -> anyhow::Result<()> {
-    let tcp = tcp_connect_loopback(port).await?;
+    send: SendStream,
+    mut recv: RecvStream,
+    traffic: &Traffic,
+    context: &OperationContext,
+) {
+    let opening = tokio::time::timeout(OPENING_TIMEOUT, recv.read_u8()).await;
+    if !matches!(opening, Ok(Ok(OPENING))) {
+        return break_streams(send, recv);
+    }
+    match connect_loopback(port).await {
+        Ok(tcp) => tunnel(tcp, send, recv, traffic, context).await,
+        Err(error) => {
+            tracing::warn!("{error:#}");
+            break_streams(send, recv);
+        }
+    }
+}
 
-    let (mut tcp_read, mut tcp_write) = tcp.into_split();
+/// Tries IPv4 and then IPv6: tools like Vite often listen on `[::1]` only.
+async fn connect_loopback(port: u16) -> anyhow::Result<TcpStream> {
+    let addresses = [
+        SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+        SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
+    ];
+    TcpStream::connect(&addresses[..])
+        .await
+        .with_context(|| format!("nothing is listening on port {port} of this device"))
+}
 
-    let quinn_to_tcp = tokio::spawn(async move {
-        let mut buf = vec![0u8; IO_COPY_BUFFER];
+async fn host_packets(connection: &Connection, socket: &UdpSocket, port: u16, traffic: &Traffic) {
+    let service = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let outgoing = async {
+        let mut buffer = vec![0u8; UDP_BUFFER];
         loop {
-            let n = match quinn_recv.read(&mut buf).await {
-                Ok(Some(0)) | Ok(None) => break,
-                Ok(Some(n)) => n,
-                Err(e) => {
-                    tracing::warn!(error = %e, "quinn→tcp read (exposer)");
-                    break;
+            let (count, from) = receive_packet(socket, &mut buffer).await;
+            if from == service && !send_packet(connection, &buffer[..count], traffic) {
+                return;
+            }
+        }
+    };
+    let incoming = async {
+        while let Ok(packet) = connection.read_datagram().await {
+            traffic.add(packet.len());
+            // A service that is not running yet must not end the forwarding.
+            if let Err(error) = socket.send_to(&packet, service).await {
+                tracing::debug!(%error, "a UDP packet could not be delivered");
+            }
+        }
+    };
+    tokio::join!(outgoing, incoming);
+}
+
+// ─── GUEST ───────────────────────────────────────────────────────────────────
+
+/// The side that typed the code: paired and told about the port, but not
+/// connected yet.
+pub struct ForwardGuest {
+    joined: Joined<ForwardOffer>,
+    context: OperationContext,
+}
+
+impl ForwardGuest {
+    pub async fn open(server: &str, code: &str, context: OperationContext) -> anyhow::Result<Self> {
+        Ok(Self {
+            joined: Joined::open(server, code, Purpose::Forward, &context).await?,
+            context,
+        })
+    }
+
+    pub fn offer(&self) -> &ForwardOffer {
+        &self.joined.details
+    }
+
+    pub async fn decline(self) -> anyhow::Result<()> {
+        let now = chrono::Utc::now();
+        let host = self.joined.peer_id();
+        let record = entry(
+            "connector_rejected",
+            self.offer(),
+            &host,
+            now,
+            &Traffic::default(),
+        );
+        write_forward_log(record).await?;
+        self.joined.decline(&self.context).await
+    }
+
+    /// Reserve the local port before connecting, so that a port that is taken
+    /// does not cost the host anything. Without a port, a free one is chosen.
+    pub async fn bind(self, port: Option<u16>) -> anyhow::Result<BoundForward> {
+        let ports = LocalPorts::bind(self.offer().protocol, port).await?;
+        Ok(BoundForward { guest: self, ports })
+    }
+}
+
+pub struct BoundForward {
+    guest: ForwardGuest,
+    ports: LocalPorts,
+}
+
+impl BoundForward {
+    pub fn local_port(&self) -> u16 {
+        self.ports.port
+    }
+
+    /// Forward until either side stops or the connection is lost.
+    pub async fn run(self) -> anyhow::Result<()> {
+        let Self { guest, ports } = self;
+        let context = &guest.context;
+        let offer = *guest.offer();
+        let started_at = chrono::Utc::now();
+        let traffic = Arc::new(Traffic::default());
+        let connection = guest.joined.connect(context).await?;
+        context.emit(SessionEvent::ForwardReady {
+            local_port: ports.port,
+            remote_port: offer.port,
+            protocol: offer.protocol,
+        });
+        let ending = use_port(&connection, &ports, &traffic, context).await;
+        let host = guest.joined.peer_id();
+        write_forward_log(entry("connector", &offer, &host, started_at, &traffic)).await?;
+        guest.joined.close().await;
+        match ending {
+            Ending::Finished => Ok(()),
+            Ending::Lost => {
+                anyhow::bail!("the connection was lost; run the same command again to reconnect")
+            }
+            Ending::Failed | Ending::Declined => {
+                anyhow::bail!("the other device ended the connection")
+            }
+        }
+    }
+}
+
+/// Local ports of the guest, open to programs on this device only.
+struct LocalPorts {
+    tcp: Option<TcpListener>,
+    udp: Option<UdpSocket>,
+    port: u16,
+}
+
+impl LocalPorts {
+    async fn bind(protocol: ForwardProtocol, wanted: Option<u16>) -> anyhow::Result<Self> {
+        let mut attempts = 0;
+        loop {
+            attempts += 1;
+            match Self::try_bind(protocol, wanted.unwrap_or(0)).await {
+                Ok(ports) => return Ok(ports),
+                // A port that is free for TCP can be taken for UDP, and Windows
+                // reserves blocks of a hundred for one of the two.
+                Err(_) if wanted.is_none() && attempts < 250 => {}
+                Err(error) => {
+                    return Err(error).with_context(|| match wanted {
+                        Some(port) => format!("could not use local port {port}"),
+                        None => "could not find a free local port".into(),
+                    })
+                }
+            }
+        }
+    }
+
+    async fn try_bind(protocol: ForwardProtocol, mut port: u16) -> std::io::Result<Self> {
+        let mut tcp = None;
+        let mut udp = None;
+        if protocol.tcp() {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+            port = listener.local_addr()?.port();
+            tcp = Some(listener);
+        }
+        if protocol.udp() {
+            let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).await?;
+            port = socket.local_addr()?.port();
+            udp = Some(socket);
+        }
+        Ok(Self { tcp, udp, port })
+    }
+}
+
+async fn use_port(
+    connection: &Connection,
+    ports: &LocalPorts,
+    traffic: &Arc<Traffic>,
+    context: &OperationContext,
+) -> Ending {
+    let mut tunnels = JoinSet::new();
+    let streams = async {
+        let Some(listener) = &ports.tcp else {
+            return std::future::pending::<Infallible>().await;
+        };
+        let slots = Arc::new(Semaphore::new(MAX_STREAMS));
+        loop {
+            while tunnels.try_join_next().is_some() {}
+            let tcp = match listener.accept().await {
+                Ok((tcp, _)) => tcp,
+                Err(error) => {
+                    tracing::warn!(%error, "a local connection could not be accepted");
+                    tokio::time::sleep(RETRY_DELAY).await;
+                    continue;
                 }
             };
-            tcp_write.write_all(&buf[..n]).await?;
+            let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {
+                tracing::warn!("refused a local connection: {MAX_STREAMS} are already open");
+                continue;
+            };
+            let (connection, traffic, context) =
+                (connection.clone(), Arc::clone(traffic), context.clone());
+            tunnels.spawn(async move {
+                let _slot = slot;
+                let opening = async {
+                    let (mut send, recv) = connection.open_bi().await?;
+                    send.write_u8(OPENING).await?;
+                    anyhow::Ok((send, recv))
+                };
+                match opening.await {
+                    Ok((send, recv)) => tunnel(tcp, send, recv, &traffic, &context).await,
+                    Err(error) => tracing::debug!(%error, "could not open a stream"),
+                }
+            });
         }
-        let _ = tcp_write.shutdown().await;
-        Ok::<_, anyhow::Error>(())
-    });
+    };
+    let packets = async {
+        if let Some(socket) = &ports.udp {
+            guest_packets(connection, socket, traffic).await;
+        }
+        std::future::pending::<Infallible>().await
+    };
+    let ending = until_over(connection, streams, packets, context).await;
+    drain(tunnels).await;
+    ending
+}
 
-    let tcp_to_quinn = tokio::spawn(async move {
-        let mut buf = vec![0u8; IO_COPY_BUFFER];
+/// Replies go to the first local program that sent something. A packet does not
+/// say whom it is for, so other programs are ignored instead of being mixed up.
+async fn guest_packets(connection: &Connection, socket: &UdpSocket, traffic: &Traffic) {
+    let program = Mutex::new(None::<SocketAddr>);
+    let outgoing = async {
+        let mut buffer = vec![0u8; UDP_BUFFER];
         loop {
-            let n = tcp_read.read(&mut buf).await?;
-            if n == 0 {
-                break;
+            let (count, from) = receive_packet(socket, &mut buffer).await;
+            let known = *program.lock().unwrap().get_or_insert(from);
+            if known == from && !send_packet(connection, &buffer[..count], traffic) {
+                return;
             }
-            quinn_send.write_all(&buf[..n]).await?;
         }
-        let _ = quinn_send.finish();
-        Ok::<_, anyhow::Error>(())
-    });
-
-    let (r1, r2) = tokio::join!(quinn_to_tcp, tcp_to_quinn);
-    r1.context("quinn→tcp task")??;
-    r2.context("tcp→quinn task")??;
-    Ok(())
+    };
+    let incoming = async {
+        while let Ok(packet) = connection.read_datagram().await {
+            let known = *program.lock().unwrap();
+            if let Some(program) = known {
+                traffic.add(packet.len());
+                if let Err(error) = socket.send_to(&packet, program).await {
+                    tracing::debug!(%error, "a UDP packet could not be delivered");
+                }
+            }
+        }
+    };
+    tokio::join!(outgoing, incoming);
 }
 
-async fn forward_udp_exposer(conn: Connection, port: u16) -> anyhow::Result<()> {
-    let local_udp = UdpSocket::bind("127.0.0.1:0").await?;
-    local_udp.connect(format!("127.0.0.1:{}", port)).await?;
-    let local_udp = Arc::new(local_udp);
+// ─── BOTH SIDES ──────────────────────────────────────────────────────────────
 
-    println!("  📡 UDP forwarding active on local port {}", port);
-
-    let udp_recv = Arc::clone(&local_udp);
-    let conn_send = conn.clone();
-
-    let local_to_quinn = async move {
-        let mut buf = vec![0u8; UDP_MAX_DATAGRAM];
-        loop {
-            let n = udp_recv.recv(&mut buf).await?;
-            conn_send.send_datagram(bytes::Bytes::copy_from_slice(&buf[..n]))?;
-        }
-        #[allow(unreachable_code)]
-        Ok::<(), anyhow::Error>(())
-    };
-
-    let quinn_to_local = async move {
-        loop {
-            let data = conn.read_datagram().await?;
-            local_udp.send(&data).await?;
-        }
-        #[allow(unreachable_code)]
-        Ok::<(), anyhow::Error>(())
-    };
-
-    tokio::select! {
-        r = local_to_quinn => r?,
-        r = quinn_to_local => r?,
-    }
-
-    Ok(())
+#[derive(Default)]
+struct Traffic {
+    opened: AtomicU32,
+    active: watch::Sender<u32>,
+    bytes: AtomicU64,
 }
 
-// ─── CONNECTOR ───────────────────────────────────────────────────────────────
-
-pub async fn run_connector(handshake: &ForwardHandshake, local_port: u16) -> anyhow::Result<()> {
-    println!("\n🔗 Connecting to exposer (Iroh)...");
-
-    let endpoint_addr: EndpointAddr = serde_json::from_str(&handshake.endpoint_addr)
-        .context("Invalid EndpointAddr in handshake")?;
-
-    print!("🔌 Starting Iroh endpoint... ");
-    let endpoint = Endpoint::builder()
-        .alpns(vec![FORWARD_ALPN.to_vec()])
-        .bind()
-        .await
-        .context("Failed to bind Iroh client")?;
-    endpoint.online().await;
-    println!("done");
-
-    let conn = tokio::time::timeout(
-        CONNECT_TIMEOUT,
-        endpoint.connect(endpoint_addr, FORWARD_ALPN),
-    )
-    .await
-    .context("Connection timed out")?
-    .context("Failed to connect to exposer")?;
-
-    println!("✅ Connected (Iroh QUIC)");
-
-    verify_handshake_connector(&conn, handshake).await?;
-
-    let proto = &handshake.protocol;
-    let port  = handshake.allowed_port;
-
-    println!("🔀 Forwarding:");
-    if *proto == ForwardProtocol::Tcp || *proto == ForwardProtocol::Both {
-        eprintln!("   TCP: http://127.0.0.1:{} → remote {}", local_port, port);
+impl Traffic {
+    fn add(&self, count: usize) {
+        self.bytes.fetch_add(count as u64, Ordering::Relaxed);
     }
-    if *proto == ForwardProtocol::Udp || *proto == ForwardProtocol::Both {
-        println!("   UDP: localhost:{} → remote:{}", local_port, port);
+
+    fn open(&self, context: &OperationContext) -> OpenTunnel<'_> {
+        self.opened.fetch_add(1, Ordering::Relaxed);
+        self.active.send_modify(|count| *count += 1);
+        context.emit(SessionEvent::ForwardStream {
+            count: *self.active.borrow(),
+        });
+        OpenTunnel(self)
     }
-    println!("   Fingerprint: {}", handshake.session_fingerprint);
-    println!("   Press Ctrl+C to disconnect.\n");
+}
 
-    if *proto == ForwardProtocol::Tcp || *proto == ForwardProtocol::Both {
-        let conn_tcp = conn.clone();
-        let tcp_listener = TcpListener::bind(format!("127.0.0.1:{}", local_port))
-            .await
-            .with_context(|| format!("Could not bind local port {}", local_port))?;
+struct OpenTunnel<'a>(&'a Traffic);
 
-        tokio::spawn(async move {
+impl Drop for OpenTunnel<'_> {
+    fn drop(&mut self) {
+        self.0.active.send_modify(|count| *count -= 1);
+    }
+}
+
+/// Copy both ways until both ends are done. If anything breaks, both ends learn
+/// that it broke: a cut-off download must not look like a complete one.
+async fn tunnel(
+    mut tcp: TcpStream,
+    mut send: SendStream,
+    mut recv: RecvStream,
+    traffic: &Traffic,
+    context: &OperationContext,
+) {
+    let _open = traffic.open(context);
+    // Small messages matter more here than a few saved packets.
+    let _ = tcp.set_nodelay(true);
+    let copying = {
+        let (mut read, mut write) = tcp.split();
+        let outgoing = async {
+            let mut buffer = vec![0u8; COPY_BUFFER];
             loop {
-                match tcp_listener.accept().await {
-                    Ok((tcp, _)) => {
-                        let conn_clone = conn_tcp.clone();
-                        tokio::spawn(async move {
-                            if let Err(e) = handle_local_tcp(tcp, conn_clone).await {
-                                tracing::warn!(error = %e, "local TCP handler");
-                            }
-                        });
-                    }
-                    Err(e) => {
-                        tracing::warn!("TCP listener error: {}", e);
-                        break;
-                    }
+                let count = read.read(&mut buffer).await?;
+                if count == 0 {
+                    send.finish()?;
+                    return anyhow::Ok(());
                 }
+                send.write_all(&buffer[..count]).await?;
+                traffic.add(count);
             }
-        });
-    }
-
-    if *proto == ForwardProtocol::Udp || *proto == ForwardProtocol::Both {
-        let conn_udp  = conn.clone();
-        let udp_local = UdpSocket::bind(format!("127.0.0.1:{}", local_port))
-            .await
-            .with_context(|| format!("Could not bind local UDP port {}", local_port))?;
-
-        tokio::spawn(async move {
-            if let Err(e) = handle_local_udp(udp_local, conn_udp).await {
-                tracing::debug!("UDP handler ended: {}", e);
+        };
+        let incoming = async {
+            let mut buffer = vec![0u8; COPY_BUFFER];
+            while let Some(count) = recv.read(&mut buffer).await? {
+                write.write_all(&buffer[..count]).await?;
+                traffic.add(count);
             }
-        });
-    }
-
-    tokio::signal::ctrl_c().await?;
-    println!("\n🛑 Disconnecting.");
-    endpoint.close().await;
-    Ok(())
-}
-
-async fn handle_local_tcp(tcp: TcpStream, conn: Connection) -> anyhow::Result<()> {
-    let (mut quinn_send, mut quinn_recv) = conn
-        .open_bi()
-        .await
-        .context("Could not open Iroh stream — may be at stream limit")?;
-
-    let (mut tcp_read, mut tcp_write) = tcp.into_split();
-
-    let tcp_to_quinn = tokio::spawn(async move {
-        let mut buf = vec![0u8; IO_COPY_BUFFER];
-        loop {
-            let n = tcp_read.read(&mut buf).await?;
-            if n == 0 {
-                break;
-            }
-            quinn_send.write_all(&buf[..n]).await?;
-        }
-        let _ = quinn_send.finish();
-        Ok::<_, anyhow::Error>(())
-    });
-
-    let quinn_to_tcp = tokio::spawn(async move {
-        let mut buf = vec![0u8; IO_COPY_BUFFER];
-        loop {
-            let n = match quinn_recv.read(&mut buf).await {
-                Ok(Some(0)) | Ok(None) => break,
-                Ok(Some(n)) => n,
-                Err(e) => {
-                    tracing::warn!(error = %e, "quinn→tcp read (connector)");
-                    break;
-                }
-            };
-            tcp_write.write_all(&buf[..n]).await?;
-        }
-        let _ = tcp_write.shutdown().await;
-        Ok::<_, anyhow::Error>(())
-    });
-
-    let (r1, r2) = tokio::join!(tcp_to_quinn, quinn_to_tcp);
-    r1.context("tcp→quinn task")??;
-    r2.context("quinn→tcp task")??;
-    Ok(())
-}
-
-async fn handle_local_udp(socket: UdpSocket, conn: Connection) -> anyhow::Result<()> {
-    let socket = Arc::new(socket);
-    let last_peer: Arc<TokioMutex<Option<std::net::SocketAddr>>> = Arc::new(TokioMutex::new(None));
-
-    let udp_recv = Arc::clone(&socket);
-    let conn_send = conn.clone();
-    let last_peer_tx = Arc::clone(&last_peer);
-
-    let local_to_quinn = async move {
-        let mut buf = vec![0u8; UDP_MAX_DATAGRAM];
-        loop {
-            let (n, peer) = udp_recv.recv_from(&mut buf).await?;
-            *last_peer_tx.lock().await = Some(peer);
-            conn_send.send_datagram(bytes::Bytes::copy_from_slice(&buf[..n]))?;
-        }
-        #[allow(unreachable_code)]
-        Ok::<(), anyhow::Error>(())
+            write.shutdown().await?;
+            anyhow::Ok(())
+        };
+        tokio::try_join!(outgoing, incoming)
     };
+    if let Err(error) = copying {
+        if !matches!(error.downcast_ref(), Some(ReadError::ConnectionLost(_))) {
+            tracing::debug!(%error, "a forwarded connection ended early");
+        }
+        reset(tcp);
+        break_streams(send, recv);
+    }
+}
 
-    let socket_rx = Arc::clone(&socket);
-    let last_peer_rx = Arc::clone(&last_peer);
+/// Close with an error instead of a normal end.
+#[allow(deprecated)] // the warning is about waiting, and zero does not wait
+fn reset(tcp: TcpStream) {
+    let _ = tcp.set_linger(Some(Duration::ZERO));
+}
 
-    let quinn_to_local = async move {
-        loop {
-            let data = conn.read_datagram().await?;
-            let peer = *last_peer_rx.lock().await;
-            if let Some(peer) = peer {
-                socket_rx.send_to(&data, peer).await?;
+fn break_streams(mut send: SendStream, mut recv: RecvStream) {
+    let _ = send.reset(STREAM_BROKEN.into());
+    let _ = recv.stop(STREAM_BROKEN.into());
+}
+
+async fn receive_packet(socket: &UdpSocket, buffer: &mut [u8]) -> (usize, SocketAddr) {
+    loop {
+        match socket.recv_from(buffer).await {
+            Ok(received) => return received,
+            // Windows reports an earlier packet that nobody wanted here.
+            Err(error) => {
+                tracing::debug!(%error, "UDP receive failed");
+                tokio::time::sleep(RETRY_DELAY).await;
             }
         }
-        #[allow(unreachable_code)]
-        Ok::<(), anyhow::Error>(())
-    };
-
-    tokio::select! {
-        r = local_to_quinn => r?,
-        r = quinn_to_local => r?,
     }
-
-    Ok(())
 }
 
-// ─── HANDSHAKE (in-band over first bidi stream) ──────────────────────────────
-
-async fn verify_handshake_exposer(conn: &Connection, handshake: &ForwardHandshake) -> anyhow::Result<()> {
-    let (mut send, mut recv) = conn.open_bi().await?;
-
-    let json = serde_json::to_vec(handshake)?;
-    send.write_u32(json.len() as u32).await?;
-    send.write_all(&json).await?;
-
-    let ack_len = recv.read_u32().await.context("Handshake failed — no ACK")?;
-    let mut ack_buf = vec![0u8; ack_len as usize];
-    recv.read_exact(&mut ack_buf).await?;
-
-    let acked_port: u16 = serde_json::from_slice(&ack_buf).context("Invalid handshake ACK")?;
-
-    if acked_port != handshake.allowed_port {
-        anyhow::bail!(
-            "Port mismatch in handshake — expected {}, got {}",
-            handshake.allowed_port, acked_port
-        );
+/// False when the connection is over. Packets that do not fit are dropped, as
+/// any network may do.
+fn send_packet(connection: &Connection, packet: &[u8], traffic: &Traffic) -> bool {
+    match connection.send_datagram(Bytes::copy_from_slice(packet)) {
+        Ok(()) => {
+            traffic.add(packet.len());
+            true
+        }
+        Err(SendDatagramError::TooLarge) => {
+            tracing::warn!(
+                "dropped a UDP packet of {} bytes; this connection carries up to {}",
+                packet.len(),
+                connection.max_datagram_size().unwrap_or(0)
+            );
+            true
+        }
+        Err(_) => false,
     }
-
-    let _ = send.finish();
-    tracing::debug!("Handshake verified — port {} confirmed", acked_port);
-    Ok(())
-}
-
-async fn verify_handshake_connector(conn: &Connection, expected: &ForwardHandshake) -> anyhow::Result<()> {
-    let (mut send, mut recv) = conn.accept_bi().await?;
-
-    let len = recv.read_u32().await.context("No handshake received")?;
-    let mut buf = vec![0u8; len as usize];
-    recv.read_exact(&mut buf).await?;
-
-    let received: ForwardHandshake = serde_json::from_slice(&buf).context("Invalid handshake")?;
-
-    if received.allowed_port != expected.allowed_port {
-        anyhow::bail!(
-            "⚠️  Port mismatch — expected {}, server claims {}. Possible MITM.",
-            expected.allowed_port, received.allowed_port
-        );
-    }
-
-    if received.session_fingerprint != expected.session_fingerprint {
-        anyhow::bail!("⚠️  Fingerprint mismatch — possible MITM attack. Aborting.");
-    }
-
-    if received.endpoint_addr != expected.endpoint_addr {
-        tracing::warn!("EndpointAddr in handshake differed from signalling copy (ignored if connect succeeded)");
-    }
-
-    let ack = serde_json::to_vec(&received.allowed_port)?;
-    send.write_u32(ack.len() as u32).await?;
-    send.write_all(&ack).await?;
-    let _ = send.finish();
-
-    println!("✅ Handshake verified — port {} confirmed", received.allowed_port);
-    Ok(())
 }
 
 // ─── AUDIT LOG ───────────────────────────────────────────────────────────────
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct ForwardAuditEntry {
-    pub timestamp: chrono::DateTime<chrono::Utc>,
-    pub role: String,
-    pub port: u16,
-    pub protocol: String,
-    pub token_type: String,
-    pub fingerprint: String,
-    pub streams_opened: u32,
-    pub bytes_forwarded: u64,
-    pub ended_at: chrono::DateTime<chrono::Utc>,
+struct ForwardAuditEntry {
+    timestamp: chrono::DateTime<chrono::Utc>,
+    role: String,
+    port: u16,
+    protocol: String,
+    token_type: String,
+    fingerprint: String,
+    streams_opened: u32,
+    bytes_forwarded: u64,
+    ended_at: chrono::DateTime<chrono::Utc>,
 }
 
-pub async fn write_forward_log(entry: ForwardAuditEntry) -> anyhow::Result<()> {
-    let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
-    let path = home.join(".punch").join("logs").join("forward.json");
+/// A short, readable form of the host's public key.
+fn fingerprint(host: &str) -> String {
+    let hash = format!("{:x}", Sha256::digest(host.as_bytes()));
+    format!("{}-{}-{}", &hash[0..4], &hash[4..8], &hash[8..12])
+}
 
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
+fn entry(
+    role: &str,
+    offer: &ForwardOffer,
+    host: &str,
+    started_at: chrono::DateTime<chrono::Utc>,
+    traffic: &Traffic,
+) -> ForwardAuditEntry {
+    ForwardAuditEntry {
+        timestamp: started_at,
+        role: role.to_string(),
+        port: offer.port,
+        protocol: offer.protocol.to_string(),
+        token_type: offer.code_type().to_string(),
+        fingerprint: fingerprint(host),
+        streams_opened: traffic.opened.load(Ordering::Relaxed),
+        bytes_forwarded: traffic.bytes.load(Ordering::Relaxed),
+        ended_at: chrono::Utc::now(),
+    }
+}
+
+async fn write_forward_log(entry: ForwardAuditEntry) -> anyhow::Result<()> {
+    crate::logger::append_log("forward.json", entry).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::peer::testing::connected;
+    use crate::peer::CLOSE_DECLINED;
+    use iroh::endpoint::Endpoint;
+    use tokio::task::JoinHandle;
+
+    async fn within<T>(future: impl std::future::Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(20), future)
+            .await
+            .expect("timed out")
     }
 
-    let mut entries: Vec<ForwardAuditEntry> = if path.exists() {
-        let content = tokio::fs::read_to_string(&path).await?;
-        serde_json::from_str(&content).unwrap_or_default()
-    } else {
-        vec![]
-    };
+    struct Forwarding {
+        port: u16,
+        guest: Connection,
+        hosted: Arc<Traffic>,
+        host: JoinHandle<Ending>,
+        used: JoinHandle<Ending>,
+        stop_host: OperationContext,
+        _endpoints: (Endpoint, Endpoint),
+    }
 
-    entries.push(entry);
+    /// Both halves of a session, without the logs in the home folder.
+    async fn forward(service: u16, protocol: ForwardProtocol) -> Forwarding {
+        let (host_endpoint, host, guest_endpoint, guest) = connected(Purpose::Forward).await;
+        let offer = ForwardOffer {
+            port: service,
+            protocol,
+            reusable: false,
+        };
+        let ports = LocalPorts::bind(protocol, None).await.unwrap();
+        let port = ports.port;
+        let hosted = Arc::new(Traffic::default());
+        let stop_host = OperationContext::default();
+        let (traffic, context) = (Arc::clone(&hosted), stop_host.clone());
+        let host = tokio::spawn(async move { share(&host, &offer, &traffic, &context).await });
+        let connection = guest.clone();
+        let used = tokio::spawn(async move {
+            use_port(
+                &connection,
+                &ports,
+                &Arc::default(),
+                &OperationContext::default(),
+            )
+            .await
+        });
+        Forwarding {
+            port,
+            guest,
+            hosted,
+            host,
+            used,
+            stop_host,
+            _endpoints: (host_endpoint, guest_endpoint),
+        }
+    }
 
-    tokio::fs::write(&path, serde_json::to_string_pretty(&entries)?).await?;
-    Ok(())
+    async fn service() -> (TcpListener, u16) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        (listener, port)
+    }
+
+    async fn connect(port: u16) -> TcpStream {
+        TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn requests_and_replies_arrive_whole_on_many_connections() {
+        let (listener, port) = service().await;
+        // Reads the whole request, then answers: this needs half-close to work.
+        tokio::spawn(async move {
+            loop {
+                let (mut tcp, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    tcp.read_to_end(&mut request).await.unwrap();
+                    request.reverse();
+                    tcp.write_all(&request).await.unwrap();
+                });
+            }
+        });
+        let forwarding = forward(port, ForwardProtocol::Tcp).await;
+        let mut clients = JoinSet::new();
+        for index in 0..20usize {
+            let port = forwarding.port;
+            clients.spawn(async move {
+                let request: Vec<u8> = (0..100_000 + index).map(|i| (i * index) as u8).collect();
+                let mut tcp = connect(port).await;
+                let (mut read, mut write) = tcp.split();
+                let mut reply = Vec::new();
+                tokio::try_join!(
+                    async {
+                        write.write_all(&request).await?;
+                        write.shutdown().await
+                    },
+                    read.read_to_end(&mut reply)
+                )
+                .unwrap();
+                reply.reverse();
+                assert!(reply == request);
+            });
+        }
+        within(async { while clients.join_next().await.transpose().unwrap().is_some() {} }).await;
+        assert_eq!(forwarding.hosted.opened.load(Ordering::Relaxed), 20);
+        let expected = 2 * (0..20u64).map(|index| 100_000 + index).sum::<u64>();
+        assert_eq!(forwarding.hosted.bytes.load(Ordering::Relaxed), expected);
+        let mut active = forwarding.hosted.active.subscribe();
+        within(active.wait_for(|count| *count == 0)).await.unwrap();
+
+        // The host stops, and the guest learns that this was on purpose.
+        forwarding.stop_host.cancellation_token().cancel();
+        assert_eq!(within(forwarding.host).await.unwrap(), Ending::Finished);
+        assert_eq!(within(forwarding.used).await.unwrap(), Ending::Finished);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_service_may_speak_first() {
+        let (listener, port) = service().await;
+        tokio::spawn(async move {
+            let (mut tcp, _) = listener.accept().await.unwrap();
+            tcp.write_all(b"welcome").await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let forwarding = forward(port, ForwardProtocol::Tcp).await;
+        let mut client = connect(forwarding.port).await;
+        let mut greeting = [0; 7];
+        within(client.read_exact(&mut greeting)).await.unwrap();
+        assert_eq!(&greeting, b"welcome");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_broken_connection_does_not_look_like_a_finished_one() {
+        let (listener, port) = service().await;
+        let forwarding = forward(port, ForwardProtocol::Tcp).await;
+        let mut client = connect(forwarding.port).await;
+        let (mut tcp, _) = within(listener.accept()).await.unwrap();
+        tcp.write_all(b"half").await.unwrap();
+        let mut start = [0; 4];
+        within(client.read_exact(&mut start)).await.unwrap();
+        reset(tcp);
+        let mut rest = Vec::new();
+        assert!(within(client.read_to_end(&mut rest)).await.is_err());
+
+        // Nothing is listening any more. Again an error, not an empty answer.
+        drop(listener);
+        let mut client = connect(forwarding.port).await;
+        assert!(within(client.read_to_end(&mut rest)).await.is_err());
+        assert!(rest.is_empty());
+        assert!(!forwarding.host.is_finished());
+
+        // The host stops in the middle of a download.
+        let (listener, port) = service().await;
+        let forwarding = forward(port, ForwardProtocol::Tcp).await;
+        let mut client = connect(forwarding.port).await;
+        let (mut tcp, _) = within(listener.accept()).await.unwrap();
+        tcp.write_all(b"half").await.unwrap();
+        within(client.read_exact(&mut start)).await.unwrap();
+        forwarding.stop_host.cancellation_token().cancel();
+        assert!(within(client.read_to_end(&mut rest)).await.is_err());
+        assert!(within(tcp.read_to_end(&mut rest)).await.is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_guest_gets_only_what_was_offered() {
+        let (listener, port) = service().await;
+        // Only UDP was offered, so a stream to the same port is refused.
+        let forwarding = forward(port, ForwardProtocol::Udp).await;
+        let (mut send, mut recv) = forwarding.guest.open_bi().await.unwrap();
+        send.write_u8(OPENING).await.unwrap();
+        assert!(within(recv.read_u8()).await.is_err());
+        let nobody = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+        assert!(nobody.is_err(), "the service was reached");
+
+        // Streams that never say hello do not reach the service either.
+        let forwarding = forward(port, ForwardProtocol::Tcp).await;
+        let (mut send, mut recv) = forwarding.guest.open_bi().await.unwrap();
+        send.write_u8(OPENING + 1).await.unwrap();
+        assert!(within(recv.read_u8()).await.is_err());
+        let nobody = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
+        assert!(nobody.is_err(), "the service was reached");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_number_of_open_connections_is_limited() {
+        let (listener, port) = service().await;
+        tokio::spawn(async move {
+            loop {
+                let (mut tcp, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    tcp.write_all(b"!").await.unwrap();
+                    let _ = tcp.read_u8().await;
+                });
+            }
+        });
+        let forwarding = forward(port, ForwardProtocol::Tcp).await;
+        let mut clients = Vec::new();
+        for _ in 0..MAX_STREAMS {
+            let mut client = connect(forwarding.port).await;
+            within(client.read_u8()).await.unwrap();
+            clients.push(client);
+        }
+        let mut extra = connect(forwarding.port).await;
+        assert!(within(extra.read_u8()).await.is_err());
+        // The host has its own limit, for guests that ignore theirs.
+        let (mut send, mut recv) = forwarding.guest.open_bi().await.unwrap();
+        send.write_u8(OPENING).await.unwrap();
+        assert!(within(recv.read_u8()).await.is_err());
+
+        // A connection that ends makes room for another.
+        clients.pop();
+        within(async {
+            while connect(forwarding.port).await.read_u8().await.is_err() {
+                tokio::time::sleep(RETRY_DELAY).await;
+            }
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn udp_survives_large_packets_and_a_service_that_starts_late() {
+        let reserved = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = reserved.local_addr().unwrap().port();
+        drop(reserved);
+        let forwarding = forward(port, ForwardProtocol::Both).await;
+        let to = (Ipv4Addr::LOCALHOST, forwarding.port);
+        let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        for _ in 0..3 {
+            client.send_to(b"nobody is there yet", to).await.unwrap();
+        }
+        // Too large for Punch to forward. macOS itself refuses more than 9,216 bytes.
+        client.send_to(&[7; 9_000], to).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        let echo = UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+        tokio::spawn(async move {
+            let mut buffer = [0; 2048];
+            loop {
+                if let Ok((count, from)) = echo.recv_from(&mut buffer).await {
+                    echo.send_to(&buffer[..count], from).await.unwrap();
+                }
+            }
+        });
+        let mut buffer = [0; 2048];
+        for size in [1, 1000] {
+            client.send_to(&vec![8; size], to).await.unwrap();
+            let (count, _) = within(client.recv_from(&mut buffer)).await.unwrap();
+            assert_eq!(&buffer[..count], &vec![8; size]);
+        }
+
+        // Another local program neither gets the replies nor takes over.
+        let other = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        other.send_to(b"other", to).await.unwrap();
+        let nothing =
+            tokio::time::timeout(Duration::from_millis(200), other.recv_from(&mut buffer)).await;
+        assert!(nothing.is_err());
+        client.send_to(b"still mine", to).await.unwrap();
+        let (count, _) = within(client.recv_from(&mut buffer)).await.unwrap();
+        assert_eq!(&buffer[..count], b"still mine");
+    }
+
+    #[tokio::test]
+    async fn local_services_are_found_on_ipv6_too() {
+        let Ok(listener) = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await else {
+            return;
+        };
+        let port = listener.local_addr().unwrap().port();
+        let (connected, accepted) = tokio::join!(connect_loopback(port), listener.accept());
+        connected.unwrap();
+        accepted.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_local_port_that_is_taken_is_reported() {
+        let (_listener, port) = service().await;
+        let error = LocalPorts::bind(ForwardProtocol::Both, Some(port))
+            .await
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains(&port.to_string()));
+        let ports = LocalPorts::bind(ForwardProtocol::Both, None).await.unwrap();
+        let udp = ports.udp.unwrap().local_addr().unwrap();
+        assert_eq!(udp, ports.tcp.unwrap().local_addr().unwrap());
+        assert_eq!(udp.port(), ports.port);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_guest_that_declines_is_recognised() {
+        let (_a, host, _b, guest) = connected(Purpose::Forward).await;
+        guest.close(CLOSE_DECLINED.into(), b"declined");
+        let offer = ForwardOffer {
+            port: 1,
+            protocol: ForwardProtocol::Tcp,
+            reusable: false,
+        };
+        let context = OperationContext::default();
+        let ending = within(share(&host, &offer, &Arc::default(), &context)).await;
+        assert_eq!(ending, Ending::Declined);
+    }
 }

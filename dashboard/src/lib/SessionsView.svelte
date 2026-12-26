@@ -10,7 +10,7 @@
   <div class="view-header">
     <div>
       <div class="view-title">Session History</div>
-      <div class="view-sub">All peer connections — direct and relay</div>
+      <div class="view-sub">Chats recorded with --log</div>
     </div>
     <div class="view-count">{$sessions.length} total</div>
   </div>
@@ -26,7 +26,6 @@
         <thead>
           <tr>
             <th>Time</th>
-            <th>Token</th>
             <th>Connection</th>
             <th>Duration</th>
             <th>Sent</th>
@@ -37,7 +36,6 @@
           {#each sorted as s, i}
             <tr style="animation-delay: {i * 20}ms">
               <td class="mono dim">{fmtTime(s.started_at)}</td>
-              <td class="mono">{s.token_code || '—'}</td>
               <td>
                 <Badge
                   type={s.connection_type?.toLowerCase() === 'direct' ? 'direct' : 'relay'}

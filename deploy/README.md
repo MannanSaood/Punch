@@ -1,6 +1,6 @@
 # Deploy Punch server on Oracle VM (with WSS)
 
-Clients use the signalling URL **without** a path: `wss://your-domain.example` (the CLI appends `/ws`).
+Clients use the signalling URL **without** a path: `wss://your-domain.example` (the CLI appends `/v2/ws`).
 
 ## 1. Domain and DNS
 
@@ -51,7 +51,18 @@ Add your SSH **public** key to `~/.ssh/authorized_keys` (GitHub Actions uses the
 | `ORACLE_HOST` | VM public IP (for SSH) |
 | `ORACLE_USER` | `ubuntu` |
 | `ORACLE_SSH_KEY` | Private key PEM |
+| `ORACLE_HOST_KEY` | `ssh-ed25519 AAAA...` (see below) |
 | `PUNCH_DOMAIN` | `punch.example.com` (no `https://`, no trailing slash) |
+
+`ORACLE_HOST_KEY` lets the workflow recognise your VM, so that it never hands the
+deployment to another machine. Log in to the VM the way you normally do and copy the
+first two words this prints:
+
+```bash
+cat /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+Every deployment runs the full test suite first and stops if anything fails.
 
 Push to `main` (with `server/` or `deploy/` changes) or run **Build and Deploy Punch Server** manually.
 
@@ -62,14 +73,14 @@ curl -fsS "https://punch.example.com/health"
 # {"status":"ok","service":"punch-signalling"}
 
 # Optional: websocket check (needs websocat or similar)
-# websocat -v "wss://punch.example.com/ws"
+# websocat -v "wss://punch.example.com/v2/ws"
 ```
 
 CLI:
 
 ```bash
 punch generate --server wss://punch.example.com
-punch connect 1234 --server wss://punch.example.com
+punch connect <code> --server wss://punch.example.com
 ```
 
 ## 6. Manual deploy on the VM (without Actions)
@@ -89,5 +100,5 @@ docker compose up -d
 ## Troubleshooting
 
 - **Certificate errors:** DNS must point at this VM before the first deploy; retry `docker compose up -d` after DNS propagates.
-- **502 on /ws:** `docker logs punch-server` and `docker logs punch-caddy`.
+- **502 on /v2/ws:** `docker logs punch-server` and `docker logs punch-caddy`.
 - **Firewall:** confirm 443 is open in Oracle console, not only on the VM.

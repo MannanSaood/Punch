@@ -1,15 +1,14 @@
 <script>
-  import { stats, sessions, transfers, forwards, shells, active, liveEvents, fmtBytes, fmtTime } from './store.js'
+  import { stats, sessions, transfers, forwards, active, liveEvents, fmtBytes, fmtTime } from './store.js'
   import Badge from './Badge.svelte'
 
-  $: recentActivity = buildActivity($sessions, $transfers, $forwards, $shells)
+  $: recentActivity = buildActivity($sessions, $transfers, $forwards)
 
-  function buildActivity(s, t, f, sh) {
+  function buildActivity(s, t, f) {
     const items = [
       ...s.map(x => ({ time: x.started_at, type: 'session', label: `Connection · ${x.connection_type || 'relay'}`, sub: x.token_code || '' })),
       ...t.map(x => ({ time: x.timestamp,  type: 'transfer', label: `Transfer · ${x.filename || '?'}`, sub: x.decision || '' })),
       ...f.map(x => ({ time: x.timestamp,  type: 'forward',  label: `Forward · port ${x.port}`, sub: x.protocol || 'TCP' })),
-      ...sh.map(x => ({ time: x.started_at, type: 'shell',  label: `Shell · ${x.peer_node_id?.slice(0,10) || '?'}...`, sub: `${x.commands?.length ?? 0} commands` })),
     ]
     return items
       .filter(x => x.time)
@@ -18,7 +17,7 @@
   }
 
   function activityIcon(type) {
-    return { session: '⇄', transfer: '↓', forward: '⇒', shell: '$' }[type] || '·'
+    return { session: '⇄', transfer: '↓', forward: '⇒' }[type] || '·'
   }
 </script>
 
@@ -52,12 +51,6 @@
       <div class="stat-breakdown dim">sent + received</div>
     </div>
 
-    <div class="stat-card large">
-      <div class="stat-label">Tokens</div>
-      <div class="stat-value">{$stats.totalTokens}</div>
-      <div class="stat-breakdown dim">active</div>
-    </div>
-
     <!-- Live indicators -->
     <div class="stat-card live" class:is-active={$stats.activeForwards > 0}>
       <div class="stat-label">
@@ -67,19 +60,10 @@
       <div class="stat-value">{$stats.activeForwards}</div>
       <div class="stat-breakdown dim">currently active</div>
     </div>
-
-    <div class="stat-card live" class:is-active={$stats.activeShells > 0}>
-      <div class="stat-label">
-        {#if $stats.activeShells > 0}<span class="pulse-dot"></span>{/if}
-        Shell Sessions
-      </div>
-      <div class="stat-value">{$stats.activeShells}</div>
-      <div class="stat-breakdown dim">currently active</div>
-    </div>
   </div>
 
   <!-- ACTIVE NOW -->
-  {#if ($active.forwards?.length > 0) || ($active.shells?.length > 0)}
+  {#if ($active.forwards?.length > 0)}
     <div class="section-head">
       <div class="section-title">◉ Active Now</div>
     </div>
@@ -90,13 +74,6 @@
           <span class="mono">:{f.port}</span>
           <span class="dim">{f.protocol || 'TCP'}</span>
           <Badge type="active" label="forward" />
-        </div>
-      {/each}
-      {#each ($active.shells ?? []) as s}
-        <div class="active-pill">
-          <span class="active-icon">$</span>
-          <span class="mono">{s.peer_node_id?.slice(0,10) || '?'}...</span>
-          <Badge type="active" label="shell" />
         </div>
       {/each}
     </div>
@@ -150,7 +127,7 @@
 
   .stat-grid {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     border-top: 1px solid rgba(240,236,228,0.14);
   }
 

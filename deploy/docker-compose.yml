@@ -6,12 +6,16 @@ services:
     image: ${PUNCH_IMAGE}
     container_name: punch-server
     restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     expose:
       - "8080"
     environment:
       PUNCH_PORT: "8080"
-      PUNCH_RELAY_ENABLED: "true"
       PUNCH_MAX_SESSIONS: "1000"
+      # Caddy is the only way in, so its X-Forwarded-For can be trusted.
+      PUNCH_TRUST_PROXY: "true"
 
   caddy:
     image: caddy:2-alpine

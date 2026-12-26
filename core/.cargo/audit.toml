@@ -1,0 +1,7 @@
+[advisories]
+ignore = [
+    # curve25519-dalek 4 (used by spake2): wrong results on its AVX-512 code.
+    # Version 4.1.3 only contains that code when built with nightly Rust, and
+    # rust-toolchain.toml pins a stable version. Remove once spake2 moves on.
+    "RUSTSEC-2026-0620",
+]

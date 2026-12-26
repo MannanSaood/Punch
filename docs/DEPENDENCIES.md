@@ -2,10 +2,19 @@
   <a href="../README.md"><img src="assets/punch-logo.svg" width="520" alt="Punch"></a>
 </p>
 
-# Dependency baseline
+# Dependencies and releases
 
-`core/Cargo.lock` is the authoritative, tested dependency graph for Punch. Builds and CI should use Cargo's `--locked` flag; do not broadly regenerate the lockfile or run `cargo update` as part of unrelated work.
+## Versions
 
-The v0.10.0 baseline resolves `iroh` 0.96.1, which in turn resolves `ed25519-dalek` 3.0.0-pre.1 and `ed25519` 3.0.0-rc.0. No `[patch]` entry for `ed25519` exists or is needed for this graph.
+- `core/Cargo.lock` is the tested set of Rust packages. Always build with `--locked`, and do not update it as part of unrelated work.
+- `core/rust-toolchain.toml` names the Rust version that development, CI and releases use. `rust-version` in `core/Cargo.toml` is the oldest one that Iroh accepts.
+- **Iroh must stay on a version that its public relays still serve.** They dropped 0.9x on 30 September 2026, which would have left Punch without a fallback when no direct connection is possible. They promise to serve 1.0 until its end of life; check the [release policy](https://docs.iroh.computer/about/release-policy) before staying on an old major version.
 
-Git history confirms that commit `0dd70a5` (“pin pre-release crypto dependencies to fix iroh build”) committed the lockfile and changed CI to build with `--locked`; it did not add an `ed25519 = "=2.2.2"` manifest patch. Keep the committed graph unless a locked build demonstrates an incompatibility.
+Dependabot proposes updates once a month. The *Known vulnerabilities* workflow checks every week. Advisories that do not affect Punch are listed with the reason in `core/.cargo/audit.toml`.
+
+## Making a release
+
+1. Set `version` in `core/Cargo.toml`, run `cargo check` in `core` to update the lock file, and merge that to `main`.
+2. Push a matching tag, for example `git tag v0.10.0 && git push origin v0.10.0`.
+
+The release workflow runs the full CI, builds every platform with the dashboard included, and publishes the files with `SHA256SUMS` and a record of where they were built. Nothing is published if any step fails.
