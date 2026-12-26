@@ -776,6 +776,16 @@ mod tests {
             .unwrap()
     }
 
+    /// For a connection that Punch may reset at once. The reset can be there
+    /// before connecting has returned. Linux and macOS then report it here.
+    async fn connect_or_reset(port: u16) -> std::io::Result<TcpStream> {
+        let result = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await;
+        if let Err(error) = &result {
+            assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
+        }
+        result
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn requests_and_replies_arrive_whole_on_many_connections() {
         let (listener, port) = service().await;
@@ -855,8 +865,11 @@ mod tests {
 
         // Nothing is listening any more. Again an error, not an empty answer.
         drop(listener);
-        let mut client = connect(forwarding.port).await;
-        assert!(within(client.read_to_end(&mut rest)).await.is_err());
+        let answer = async {
+            let mut client = connect_or_reset(forwarding.port).await?;
+            client.read_to_end(&mut rest).await
+        };
+        assert!(within(answer).await.is_err());
         assert!(rest.is_empty());
         assert!(!forwarding.host.is_finished());
 
@@ -918,10 +931,11 @@ mod tests {
         send.write_u8(OPENING).await.unwrap();
         assert!(within(recv.read_u8()).await.is_err());
 
-        // A connection that ends makes room for another.
+        // A connection that ends makes room for another, once the host knows.
         clients.pop();
+        let greeting = || async { connect_or_reset(forwarding.port).await?.read_u8().await };
         within(async {
-            while connect(forwarding.port).await.read_u8().await.is_err() {
+            while greeting().await.is_err() {
                 tokio::time::sleep(RETRY_DELAY).await;
             }
         })

@@ -5,7 +5,7 @@ use super::peer::{
 };
 use crate::code::PairingCode;
 use crate::logger::{ConnectionType, SessionLog};
-use crate::{ConnectionKind, ConnectionResult, OperationContext, SessionEvent};
+use crate::{CancellationToken, ConnectionKind, ConnectionResult, OperationContext, SessionEvent};
 use anyhow::Context;
 use iroh::endpoint::{Connection, ReadExactError, RecvStream, SendStream};
 use std::convert::Infallible;
@@ -16,6 +16,9 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 /// Longer lines are sent as several messages.
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 const GOODBYE_TIMEOUT: Duration = Duration::from_secs(5);
+/// More input counts as waiting if it can be read within this time. Reading
+/// stdin goes through another thread, so it is never there at once.
+const INPUT_GRACE: Duration = Duration::from_millis(250);
 
 /// The side that made the code, once it is ready to share.
 pub struct ChatHost {
@@ -237,21 +240,45 @@ where
     };
 
     let result = {
-        let cancellation = context.cancellation_token();
+        let they_left = CancellationToken::new();
         let speaking = async {
-            tokio::select! {
-                result = speak(&mut send, reader, context, progress) => result?,
-                _ = cancellation.cancelled() => {}
-            }
-            progress.we_left.store(true, Ordering::Relaxed);
+            speak(&mut send, reader, &they_left, context, progress).await?;
             let _ = send.finish();
-            // The other side answers by leaving too, which ends `listen`.
-            tokio::time::sleep(GOODBYE_TIMEOUT).await;
-            Ok(())
+            anyhow::Ok(())
         };
+        let listening = listen(&mut recv, writer, context, progress);
+        tokio::pin!(speaking, listening);
+        let talking = async {
+            tokio::select! {
+                spoken = &mut speaking => {
+                    spoken?;
+                    // The other side answers by leaving too, which ends `listen`.
+                    let heard = tokio::time::timeout(GOODBYE_TIMEOUT, listening).await;
+                    heard.unwrap_or(Ok(()))
+                }
+                heard = &mut listening => {
+                    heard?;
+                    // The other side still shows what was typed before it left.
+                    they_left.cancel();
+                    match tokio::time::timeout(GOODBYE_TIMEOUT, speaking).await {
+                        Ok(Err(error)) if connection.close_reason().is_none() => Err(error),
+                        // It left on purpose, so it is free to stop listening.
+                        _ => Ok(()),
+                    }
+                }
+            }
+        };
+        let cancellation = context.cancellation_token();
         tokio::select! {
-            result = speaking => result,
-            result = listen(&mut recv, writer, context, progress) => result,
+            result = talking => result,
+            // `speak` finishes its message first, unless the other side is stuck.
+            _ = async {
+                cancellation.cancelled().await;
+                tokio::time::sleep(GOODBYE_TIMEOUT).await;
+            } => {
+                progress.we_left.store(true, Ordering::Relaxed);
+                Ok(())
+            }
         }
     };
     match result {
@@ -288,24 +315,42 @@ fn ended(
     }
 }
 
+/// Send the input until we leave, or until the other side has left and no more
+/// input is waiting. Only stops between messages, so that none is cut short.
 async fn speak<R: AsyncBufRead + Unpin>(
     send: &mut SendStream,
     reader: &mut R,
+    they_left: &CancellationToken,
     context: &OperationContext,
     progress: &Progress,
 ) -> anyhow::Result<()> {
+    let cancellation = context.cancellation_token();
     let mut line = Vec::new();
     loop {
-        line.clear();
-        let count = reader
-            .read_until(b'\n', &mut line)
-            .await
-            .context("could not read the input")?;
-        if count == 0 {
-            return Ok(());
+        // A long line arrives in pieces, and each gets the full grace period.
+        let input = tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => &[],
+            input = reader.fill_buf() => input.context("could not read the input")?,
+            _ = async {
+                they_left.cancelled().await;
+                tokio::time::sleep(INPUT_GRACE).await;
+            } => return Ok(()),
+        };
+        let line_end = input.iter().position(|byte| *byte == b'\n');
+        let count = line_end.map_or(input.len(), |index| index + 1);
+        line.extend_from_slice(&input[..count]);
+        reader.consume(count);
+        let over = count == 0;
+        if line_end.is_none() && !over {
+            continue;
         }
-        let text = String::from_utf8_lossy(&line);
+        let text = String::from_utf8_lossy(&line).into_owned();
+        line.clear();
         for part in split(text.trim_end()) {
+            if cancellation.is_cancelled() {
+                break;
+            }
             write_message(send, part).await?;
             progress
                 .sent
@@ -314,6 +359,10 @@ async fn speak<R: AsyncBufRead + Unpin>(
                 direction: "sent".into(),
                 text: part.into(),
             });
+        }
+        if over {
+            progress.we_left.store(true, Ordering::Relaxed);
+            return Ok(());
         }
     }
 }
@@ -408,7 +457,10 @@ fn printable(message: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::peer::testing::connected;
-    use tokio::io::{AsyncReadExt, BufReader, DuplexStream};
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+    use std::time::Instant;
+    use tokio::io::{AsyncRead, AsyncReadExt, BufReader, DuplexStream, ReadBuf};
 
     struct Person {
         keyboard: DuplexStream,
@@ -512,6 +564,154 @@ mod tests {
             assert_eq!(host.2.matches('x').count(), 200_000);
             assert!(host.2.ends_with("< bye\n"));
         }
+    }
+
+    /// Like the real stdin, never ready at the first attempt. That attempt also
+    /// holds up the chat until `start`, so what arrives before it is there first.
+    struct Hesitant<R> {
+        input: R,
+        start: Option<std::sync::mpsc::Receiver<()>>,
+        /// How long each read takes.
+        pause: Duration,
+        ready: bool,
+    }
+
+    impl<R: AsyncRead + Unpin> AsyncRead for Hesitant<R> {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            task: &mut Context<'_>,
+            buffer: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            if let Some(start) = self.start.take() {
+                let waiting = || start.recv_timeout(Duration::from_secs(20));
+                tokio::task::block_in_place(waiting).expect("the other side did not leave");
+            }
+            self.ready = !self.ready;
+            if self.ready {
+                task.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            tokio::task::block_in_place(|| std::thread::sleep(self.pause));
+            Pin::new(&mut self.input).poll_read(task, buffer)
+        }
+    }
+
+    /// Chat with someone who says "hi" and leaves before any `input` is read.
+    /// Returns how the chat ended, how long that took from when they left, and
+    /// what they still received.
+    async fn answer_someone_who_left<R>(
+        role: Role,
+        input: R,
+        pause: Duration,
+    ) -> (End, Duration, Vec<Vec<u8>>)
+    where
+        R: AsyncRead + Unpin,
+    {
+        let (_a, host, _b, guest) = connected(Purpose::Chat).await;
+        let (ours, theirs) = match role {
+            Role::Host => (host, guest),
+            Role::Guest => (guest, host),
+        };
+        let (left, start) = std::sync::mpsc::channel();
+        let hearing = tokio::spawn(async move {
+            let (mut send, mut recv) = match role {
+                Role::Host => theirs.accept_bi().await?,
+                Role::Guest => theirs.open_bi().await?,
+            };
+            write_message(&mut send, "hi").await?;
+            send.finish()?;
+            // Resolves once our device has everything, including the end.
+            anyhow::ensure!(send.stopped().await?.is_none(), "it was refused");
+            left.send(())?;
+            let left_at = Instant::now();
+            let mut heard = Vec::new();
+            while let Some(message) = read_message(&mut recv).await? {
+                heard.push(message);
+            }
+            heard.retain(|message| !message.is_empty());
+            anyhow::Ok((left_at, heard))
+        });
+        let mut input = BufReader::new(Hesitant {
+            input,
+            start: Some(start),
+            pause,
+            ready: false,
+        });
+        let mut output = Vec::new();
+        let context = OperationContext::default();
+        let talking = talk(&ours, role, false, &mut input, &mut output, &context);
+        let (_, end) = within(talking).await.unwrap();
+        let ended_at = Instant::now();
+        assert_eq!(output, b"< hi\n");
+        let (left_at, heard) = within(hearing).await.unwrap().unwrap();
+        (end, ended_at - left_at, heard)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn input_that_is_waiting_when_the_other_side_leaves_is_still_sent() {
+        // The long line takes many reads. The slow ones need longer for it than
+        // `INPUT_GRACE`, which must not look like the end of the input.
+        for (length, pause) in [(200_000, Duration::ZERO), (40_000, INPUT_GRACE / 2)] {
+            let text = format!("first\n{}\nlast\n", "x".repeat(length));
+            for role in [Role::Host, Role::Guest] {
+                let (end, _, heard) = answer_someone_who_left(role, text.as_bytes(), pause).await;
+                let heard = heard.concat();
+                assert_eq!(heard.len(), text.len() - 3, "{role:?} {pause:?}");
+                assert!(heard == text.replace('\n', "").as_bytes(), "{role:?}");
+                // The input is over as well, so we have left too.
+                assert_eq!(end, End::WeLeft, "{role:?}");
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn nobody_waits_for_a_keyboard_after_the_other_side_left() {
+        for role in [Role::Host, Role::Guest] {
+            let (mut keyboard, input) = tokio::io::duplex(64);
+            keyboard.write_all(b"bye\nunfinished").await.unwrap();
+            let (end, delay, heard) = answer_someone_who_left(role, input, Duration::ZERO).await;
+            assert!(delay < GOODBYE_TIMEOUT / 2, "{role:?}: {delay:?}");
+            assert_eq!(heard, [b"bye"], "{role:?}");
+            assert_eq!(end, End::TheyLeft, "{role:?}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn input_without_an_end_does_not_keep_a_chat_open() {
+        let endless = tokio::io::repeat(b'\n');
+        let (end, delay, _) = answer_someone_who_left(Role::Guest, endless, Duration::ZERO).await;
+        assert!(delay < GOODBYE_TIMEOUT * 2, "{delay:?}");
+        assert_eq!(end, End::TheyLeft);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn leaving_does_not_cut_a_message_short() {
+        let (_a, host, _b, guest) = connected(Purpose::Chat).await;
+        let Person {
+            mut keyboard,
+            context,
+            talk,
+            ..
+        } = Person::new(host, Role::Host);
+        let mut events = context.subscribe();
+        let line = format!("{}\n", "x".repeat(60_000));
+        let typing =
+            tokio::spawn(async move { while keyboard.write_all(line.as_bytes()).await.is_ok() {} });
+        let (mut send, mut recv) = guest.accept_bi().await.unwrap();
+        // The guest does not read, so the host gets stuck in a message.
+        while tokio::time::timeout(Duration::from_millis(500), events.recv())
+            .await
+            .is_ok()
+        {}
+        context.cancellation_token().cancel();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while let Some(message) = within(read_message(&mut recv)).await.unwrap() {
+            assert!(message.is_empty() || message.len() == 60_000);
+        }
+        send.finish().unwrap();
+        let (_, end) = within(talk).await.unwrap().unwrap();
+        assert_eq!(end, End::WeLeft);
+        within(typing).await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]
