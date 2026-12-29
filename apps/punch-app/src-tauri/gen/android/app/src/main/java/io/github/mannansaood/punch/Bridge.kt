@@ -6,9 +6,16 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
 import androidx.activity.result.ActivityResult
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.TauriPlugin
@@ -40,11 +47,20 @@ class Bridge(first: Activity) : Plugin(first) {
   private val shared = ArrayDeque<List<Uri>>()
   private var waiting: Invoke? = null
 
+  /** What happened to the app, until Rust asks for it. */
+  private val lived = ArrayDeque<String>()
+  private var listening: Invoke? = null
+  private val notices = Notices(context)
+
   /** The activity may be another one than at the start. */
   private val activity = { PluginManager.activity ?: first }
 
   init {
     receive(first.intent)
+    Handler(Looper.getMainLooper()).post {
+      Keeper.onStop = { happened("stop") }
+      ProcessLifecycleOwner.get().lifecycle.addObserver(Visibility())
+    }
   }
 
   /** Runs somewhere else than on the thread of the user interface. */
@@ -179,15 +195,18 @@ class Bridge(first: Activity) : Plugin(first) {
 
   @Command
   fun ask(invoke: Invoke) {
-    val sheet = invoke.getArgs()
+    val sheet = invoke.getArgs().getJSONObject("sheet")
     val id = sheet.getString("id")
     if (ended.remove(id)) return invoke.resolve(Question.GONE)
-    val question = Question(activity(), sheet) { answer ->
+    val notice = invoke.getArgs().getJSONObject("notice")
+    val question = Question(activity(), sheet, notice) { answer ->
       questions.remove(id)
+      notices.forget(id)
       invoke.resolve(answer)
     }
     questions[id] = question
     question.show()
+    if (questions[id] === question && !isVisible()) notices.ask(id, notice)
   }
 
   @Command
@@ -209,8 +228,62 @@ class Bridge(first: Activity) : Plugin(first) {
   }
 
   /** A question without its activity cannot be seen, so the answer is no. */
-  override fun onDestroy(activity: AppCompatActivity) =
+  override fun onDestroy(activity: AppCompatActivity) {
     questions.values.filter { it.activity === activity }.forEach { it.decline() }
+    if (activity.isFinishing) happened("gone")
+  }
+
+  // ─── Without the window ───
+
+  private fun isVisible() =
+    ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+  private inner class Visibility : DefaultLifecycleObserver {
+    override fun onStart(owner: LifecycleOwner) {
+      questions.keys.forEach { notices.forget(it) }
+      happened("visible")
+    }
+
+    override fun onStop(owner: LifecycleOwner) {
+      questions.forEach { (id, question) -> notices.ask(id, question.notice) }
+      happened("hidden")
+    }
+  }
+
+  private fun happened(what: String) {
+    val invoke = listening
+    listening = null
+    if (invoke != null) invoke.resolve(value(what)) else lived.addLast(what)
+  }
+
+  /** Answers as soon as something happens to the app. */
+  @Command
+  fun life(invoke: Invoke) {
+    val what = lived.removeFirstOrNull()
+    if (what != null) invoke.resolve(value(what)) else listening = invoke
+  }
+
+  @Command
+  fun keep(invoke: Invoke) =
+    answer(invoke) {
+      if (isVisible()) notices.request(activity())
+      Keeper.keep(context, notices, invoke.getArgs())
+    }
+
+  @Command
+  fun rest(invoke: Invoke) = answer(invoke) { Keeper.rest() }
+
+  /**
+   * Nothing runs any more. Its window cannot come back in this process, so it
+   * ends, and starts again if somebody opened the app in the meantime.
+   */
+  @Command
+  fun leave(invoke: Invoke) {
+    invoke.resolve()
+    Keeper.rest()
+    if (isVisible()) context.startActivity(Notices.restart(context))
+    Process.killProcess(Process.myPid())
+  }
 
   // ─── Other ───
 

@@ -109,7 +109,14 @@ pub fn run() {
         })
         .build(tauri::generate_context!());
     match app {
-        Ok(app) => app.run(|_, _| {}),
+        Ok(app) => app.run(|_, _event| {
+            // Without its window, the app still has to end what runs. `android.rs`
+            // does that, and then ends the app.
+            #[cfg(target_os = "android")]
+            if let tauri::RunEvent::ExitRequested { api, .. } = _event {
+                api.prevent_exit();
+            }
+        }),
         Err(error) => {
             eprintln!("Punch cannot start: {error}");
             std::process::exit(1);

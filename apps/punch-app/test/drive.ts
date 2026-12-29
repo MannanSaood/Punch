@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { phone } from './phone.ts'
 
 const { values: args } = parseArgs({
   options: {
@@ -208,12 +209,23 @@ async function answer(yes: string) {
   await until('the end of the question', async () => !(await Page.exists('/question.html')))
 }
 
+/** The page that Android shows, whichever it is. */
+async function attach() {
+  const page = await until('a page', async () => {
+    const all: Target[] = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
+    const it = all.find((it) => it.type === 'page' && it.url.startsWith('http'))
+    return it && Page.at(new URL(it.url).pathname)
+  })
+  await until('the page', () => page.run(`!!window.punchPage && !!document.querySelector('main h1')`))
+  return page
+}
+
 async function main() {
   await open()
   const page = await Page.at('/index.html').catch(() => Page.at('/'))
 
   step('the page shows something, and Rust answers it')
-  await until('the test page', () => page.run(`document.body.innerText.includes('Punch test page')`))
+  await until('the main page', () => page.run(`!!document.querySelector('main h1')`))
   const before = await page.invoke('settings')
   assert.equal(typeof before.saved_in, 'string')
   const here = await page.invoke('this_device')
@@ -256,8 +268,8 @@ async function main() {
     await page.refused('overview', {}, old)
     await page.refused('listen', { channel: '__CHANNEL__:1' })
     const terminal = JSON.stringify(await page.run('window.punchPage'))
-    await page.run('history.go(-2)')
-    await until('the main page', () => page.run(`document.body.innerText.includes('Punch test page') && !!window.punchPage`))
+    await page.run('history.go(-3)')
+    await until('the main page', () => page.run(`!!document.querySelector('main h1') && !!window.punchPage`))
     await page.refused('overview', {}, terminal)
     await page.refused('overview', {}, old)
     await page.invoke('overview')
@@ -348,11 +360,13 @@ async function main() {
     await sleep(1000)
     await open()
     const again = await Page.at('/index.html').catch(() => Page.at('/'))
-    await until('the test page', () => again.run(`document.body.innerText.includes('Punch test page') && !!window.punchPage`))
+    await until('the main page', () => again.run(`!!document.querySelector('main h1') && !!window.punchPage`))
     assert.deepEqual(await again.invoke('this_device'), here)
     assert.equal((await again.invoke('settings')).server, server)
     assert((await again.invoke('history')).some((it: any) => it.kind === 'send'))
     again.close()
+
+    await phone({ PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach })
   }
 }
 

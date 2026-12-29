@@ -1,0 +1,119 @@
+import * as api from '../shared/api.ts'
+import { isOver, visible } from '../shared/format.ts'
+import { Punch } from '../shared/state.svelte.ts'
+import type { Problem, Session, SessionState, Target } from '../shared/types.ts'
+import { nav } from './nav.svelte.ts'
+import { say } from './text.ts'
+
+export const punch = new Punch()
+
+/** What went wrong with the last tap, and a question about mobile data. */
+export const ui = $state<{
+  problem: string
+  data: { size: number; go: () => void } | null
+  /** The code that was typed last, in case the connection is lost. */
+  code: string
+}>({ problem: '', data: null, code: '' })
+
+/** Does something after a tap, and shows what goes wrong. */
+export async function run(work: () => Promise<unknown>) {
+  ui.problem = ''
+  try {
+    await work()
+  } catch (it) {
+    ui.problem = words(api.problem(it)).join('. ')
+  }
+}
+
+/** A title and an explanation. */
+export function words(problem: Problem): [string, string] {
+  return say.problems[problem.code] ?? [visible(problem.message), '']
+}
+
+export const deviceName = (id: string) => {
+  const device = punch.devices.find((it) => it.id === id)
+  return device ? visible(device.name) : say.otherSide
+}
+
+/** Who is on the other side, never more than what is known. */
+export function who(session: Session): string {
+  if (session.peer) return visible(session.peer.name)
+  if (session.kind === 'chat' || session.kind === 'pair' || session.kind === 'open') return say.otherSide
+  return session.kind === 'receive' || session.kind === 'use_port' ? say.giver : say.someone
+}
+
+/** What a session is about, in a few words. */
+export function subject(session: Session): string {
+  switch (session.kind) {
+    case 'send':
+    case 'receive': {
+      const [first] = session.files
+      if (!first) return session.kind === 'send' ? say.transfer.sending : say.transfer.receiving
+      return session.files.length === 1 ? visible(first.name) : say.transfer.files(session.files.length)
+    }
+    case 'share_port':
+    case 'use_port': {
+      if (!session.port) return say.home.ports
+      const number = say.ports.port(session.port.port)
+      return session.port.name ? `${number}, ${visible(session.port.name)}` : number
+    }
+    case 'chat':
+      return say.home.chat
+    case 'terminal':
+    case 'hosted_terminal':
+      return say.home.terminal
+    case 'pair':
+      return say.pair.title
+    case 'open':
+      return say.receive.checking
+  }
+}
+
+export const active = () => punch.sessions.filter((it) => !isOver(it))
+export const find = (id: string) => punch.sessions.find((it) => it.id === id)
+/** The code, while it can be used. */
+export const codeOf = (state: SessionState) => (state.is === 'code' ? state.code : '')
+
+/** Starts something and shows it. A form does not come back afterwards, but a
+ * list does. */
+export const start = (work: () => Promise<string>, from: 'form' | 'list' = 'form') =>
+  run(async () => {
+    const id = await work()
+    if (from === 'form') nav.replace({ at: 'session', id })
+    else nav.go({ at: 'session', id })
+  })
+
+/** Asks first if this could cost money. */
+export async function mind(size: number, go: () => void) {
+  const { warn_mobile_data } = await api.settings()
+  if (size > 0 && warn_mobile_data && (await api.isMetered())) ui.data = { size, go }
+  else go()
+}
+
+export function sendPicked(to: Target) {
+  const picked = $state.snapshot(punch.picked)
+  const size = picked.reduce((sum, it) => sum + it.file.size, 0)
+  return run(() =>
+    mind(size, () =>
+      start(async () => {
+        const id = await api.send(picked.map((it) => it.id), to)
+        punch.picked = []
+        return id
+      }),
+    ),
+  )
+}
+
+/** Leaves at once. What runs is stopped, and its row disappears. */
+export const stopAndLeave = (id: string) =>
+  run(async () => {
+    nav.home()
+    await api.stop(id)
+  })
+
+/** The person has seen how it ended. */
+export const finish = (id: string) =>
+  run(async () => {
+    nav.home()
+    await api.dismiss(id)
+  })

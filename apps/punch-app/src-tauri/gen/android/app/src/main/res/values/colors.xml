@@ -5,4 +5,6 @@
     <color name="text">#F0ECE4</color>
     <color name="second">#B3F0ECE4</color>
     <color name="warn">#E8B04B</color>
+    <color name="control">#66F0ECE4</color>
+    <color name="off">#8CF0ECE4</color>
 </resources>

@@ -1,6 +1,125 @@
 <script lang="ts">
-  // This track replaces the test page with its own screens.
-  import Bench from '../shared/Bench.svelte'
+  // The Android app: one screen at a time. What it may never do itself is in
+  // docs/apps/APP_CONTRACT.md: accepting anything is not among these screens.
+  import './style.css'
+  import { onMount } from 'svelte'
+  import * as api from '../shared/api.ts'
+  import { isOver, size, visible } from '../shared/format.ts'
+  import { find, punch, run, ui } from './app.svelte.ts'
+  import Chats from './Chats.svelte'
+  import Device from './Device.svelte'
+  import Devices from './Devices.svelte'
+  import Edit from './Edit.svelte'
+  import History from './History.svelte'
+  import Home from './Home.svelte'
+  import { nav } from './nav.svelte.ts'
+  import Network from './Network.svelte'
+  import Pair from './Pair.svelte'
+  import Ports from './Ports.svelte'
+  import Problem from './Problem.svelte'
+  import Receive from './Receive.svelte'
+  import Send from './Send.svelte'
+  import Session from './Session.svelte'
+  import Settings from './Settings.svelte'
+  import SharePort from './SharePort.svelte'
+  import { watchTextSize } from './size.ts'
+  import Terminals from './Terminals.svelte'
+  import { say } from './text.ts'
+
+  onMount(() => {
+    const stops = [nav.start(), watchTextSize()]
+    void run(() => punch.start())
+    return () => stops.forEach((stop) => stop())
+  })
+
+  // What went wrong belongs to the screen where it happened.
+  $effect(() => {
+    void nav.step
+    ui.problem = ''
+    ui.data = null
+  })
+
+  // Files that another app shared, also if that opened this app.
+  let shown = 0
+  $effect(() => {
+    const count = punch.picked.length
+    if (count > shown && nav.now.at !== 'send') nav.go({ at: 'send' })
+    shown = count
+  })
+  $effect(() => {
+    const [first] = punch.problems
+    if (!first) return
+    ui.problem = visible(first.message)
+    punch.problems = []
+  })
+
+  // Something that another device started, once the person here said yes. Only
+  // from a start page, so that it never takes away what somebody is doing.
+  const asked = new Set<string>()
+  $effect(() => {
+    for (const it of punch.sessions) {
+      if (it.state.is === 'question') asked.add(it.id)
+      else if (asked.delete(it.id) && !isOver(it) && nav.isTab) nav.go({ at: 'session', id: it.id })
+    }
+  })
+
+  function escape(event: KeyboardEvent) {
+    if (event.key !== 'Escape') return
+    if (ui.data) ui.data = null
+    else if (nav.now.at !== 'home') nav.back()
+  }
+
+  const it = $derived(nav.now)
+  const known = (id: string) => punch.devices.some((it) => it.id === id)
 </script>
 
-<Bench />
+<svelte:window onkeydown={escape} />
+
+<main>
+  {#if nav.isTab}<div class="fx"></div>{/if}
+  {#if punch.started}
+    {#key nav.step}
+      {#if it.at === 'send'}<Send to={it.to} />
+      {:else if it.at === 'receive'}<Receive />
+      {:else if it.at === 'pair'}<Pair />
+      {:else if it.at === 'terminals'}<Terminals />
+      {:else if it.at === 'ports'}<Ports />
+      {:else if it.at === 'share-port'}<SharePort />
+      {:else if it.at === 'chats'}<Chats />
+      {:else if it.at === 'network'}<Network />
+      {:else if it.at === 'edit'}<Edit what={it.what} />
+      {:else if it.at === 'devices'}<Devices />
+      {:else if it.at === 'history'}<History />
+      {:else if it.at === 'settings'}<Settings />
+      {:else if it.at === 'device' && known(it.id)}<Device id={it.id} />
+      {:else if it.at === 'session' && find(it.id)}<Session session={find(it.id)!} />
+      {:else}<Home />{/if}
+    {/key}
+  {/if}
+  {#if ui.problem}
+    <div class="trouble">
+      <Problem title={ui.problem} />
+      <button class="btn s" onclick={() => (ui.problem = '')}>{say.close}</button>
+    </div>
+  {/if}
+  {#if ui.data}
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="data">
+      <div class="in">
+        <div class="scroll stack">
+          <!-- svelte-ignore a11y_autofocus -->
+          <h1 class="h" id="data" tabindex="-1" autofocus>{say.data.title}</h1>
+          <p>{say.data.text(size(ui.data.size))}</p>
+          <p class="t2">{say.data.note}</p>
+        </div>
+        <div class="foot two">
+          <button class="btn" onclick={() => (ui.data = null)}>{say.data.wait}</button>
+          <button class="btn p" onclick={() => { const go = ui.data?.go; ui.data = null; go?.() }}>{say.data.use(size(ui.data.size))}</button>
+        </div>
+      </div>
+    </div>
+  {/if}
+</main>
+
+<style>
+  .trouble { position: absolute; inset: auto 0 0; z-index: 4; display: grid; gap: 10px; padding: 12px 20px; background: var(--bg); border-top: 1px solid var(--text); }
+</style>

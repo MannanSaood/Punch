@@ -15,7 +15,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '#main': at(android ? 'src/mobile/Main.svelte' : 'src/desktop/Main.svelte'),
-      '#terminal': at('src/shared/Terminal.svelte'),
+      '#terminal': at(android ? 'src/mobile/Terminal.svelte' : 'src/shared/Terminal.svelte'),
     },
   },
   clearScreen: false,

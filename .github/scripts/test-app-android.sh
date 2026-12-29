@@ -28,7 +28,8 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 
 PUNCH_PORT=18470 "$server" &
-adb install "$apk"
+# With every permission, so that no question of Android is in the way.
+adb install -g "$apk"
 adb logcat -c
 cd "$(dirname "$0")/../../apps/punch-app"
 if ! node test/drive.ts --adb --punch "$punch" --server ws://127.0.0.1:18470 --shots "$shots"; then

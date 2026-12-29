@@ -1,22 +1,32 @@
 package io.github.mannansaood.punch
 
 import android.app.Activity
-import android.graphics.Typeface
+import android.app.Dialog
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
-import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
+import android.view.ContextThemeWrapper
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.Window
+import android.view.WindowManager
+import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
 import app.tauri.plugin.JSObject
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.checkbox.MaterialCheckBox
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -27,40 +37,52 @@ import org.json.JSONObject
 class Question(
   val activity: Activity,
   private val sheet: JSONObject,
+  /** For when nobody can see this. */
+  val notice: JSONObject,
   private val answer: (JSObject) -> Unit,
 ) {
+  /** One for each choice. Empty if there is only one, which "yes" is about. */
   private val boxes = ArrayList<CheckBox>()
-  private var dialog: AlertDialog? = null
+  private var single = false
+  private var dialog: Dialog? = null
   private var open = true
+  private val large = activity.resources.configuration.fontScale >= 1.3f
 
   fun show() {
     if (activity.isFinishing || activity.isDestroyed) return decline()
-    val dialog = MaterialAlertDialogBuilder(activity)
-      .setView(content())
-      .setNegativeButton(sheet.getString("no")) { _, _ -> decline() }
-      .setPositiveButton(sheet.getString("yes")) { _, _ -> accept() }
-      .setOnCancelListener { decline() }
-      .create()
+    val yes = button(sheet.getString("yes"), false) { accept() }
+    val dialog = Dialog(activity, R.style.Question)
     this.dialog = dialog
+    dialog.setContentView(content(yes))
+    dialog.setOnCancelListener { decline() }
     // A tap next to it could be an accident. Back still closes it.
     dialog.setCanceledOnTouchOutside(false)
     dialog.window?.let {
       it.setTitle(sheet.getString("title"))
+      it.setGravity(Gravity.BOTTOM)
+      it.setLayout(MATCH_PARENT, WRAP_CONTENT)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) it.setHideOverlayWindows(true)
       else it.callback = Uncovered(it.callback)
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        it.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+      }
     }
     dialog.show()
     // Whoever was about to tap something else must not accept this. So the time
     // starts again whenever this gets in front of something.
-    val yes = dialog.getButton(AlertDialog.BUTTON_POSITIVE) ?: return
-    val ready = Runnable { yes.isEnabled = true }
+    val ready = Runnable { enable(yes, true) }
     val front = { focused: Boolean ->
       yes.removeCallbacks(ready)
-      yes.isEnabled = false
+      enable(yes, false)
       if (focused) yes.postDelayed(ready, PAUSE)
     }
     front(yes.hasWindowFocus())
     yes.viewTreeObserver.addOnWindowFocusChangeListener { front(it) }
+  }
+
+  private fun enable(button: Button, on: Boolean) {
+    button.isEnabled = on
+    button.alpha = if (on) 1f else 0.55f
   }
 
   /**
@@ -82,6 +104,7 @@ class Question(
 
   private fun accept() {
     val chosen = JSONArray()
+    if (single) chosen.put(0)
     boxes.forEachIndexed { index, box -> if (box.isChecked) chosen.put(index) }
     finish(JSObject().put("yes", true).put("chosen", chosen))
   }
@@ -93,57 +116,123 @@ class Question(
     answer(said)
   }
 
-  private fun content(): View {
+  /**
+   * All of it scrolls, with the buttons at the end. Whoever wants to accept has
+   * seen the warning and every file.
+   */
+  private fun content(yes: Button): View {
     val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-    val edge = dp(24)
-    list.setPadding(edge, edge, edge, dp(8))
-    val title = text(sheet.getString("title"), 20f)
-    title.typeface = Typeface.DEFAULT_BOLD
+    list.setPadding(dp(20), dp(20), dp(20), dp(16))
+    val title = text(sheet.getString("title"), 20f, R.font.cinzel)
     title.isAccessibilityHeading = true
     // Not a button: whoever is typing must not answer this with a space.
     title.isFocusableInTouchMode = true
+    title.defaultFocusHighlightEnabled = false
     list.addView(title)
     if (!sheet.isNull("warning")) {
-      val warning = text(sheet.getString("warning"), 16f)
+      val warning = text(sheet.getString("warning"), 16f, R.font.courier_prime_bold)
       warning.setTextColor(activity.getColor(R.color.warn))
       list.addView(warning)
     }
     for (word in strings("words")) {
-      list.addView(text(word, 26f).apply { typeface = Typeface.MONOSPACE })
+      // Large, but in one piece on every screen.
+      val size = if (large) 20f else 28f
+      list.addView(text(word, size, R.font.courier_prime_bold).apply { gravity = Gravity.CENTER })
     }
     val choices = sheet.getJSONArray("choices")
+    single = choices.length() == 1 && choices.getJSONObject(0).getBoolean("chosen")
     for (index in 0 until choices.length()) {
-      val box = choice(choices.getJSONObject(index))
-      boxes.add(box)
-      list.addView(box)
+      val it = choices.getJSONObject(index)
+      if (single) {
+        list.addView(text("", 16f, R.font.courier_prime).apply { text = words(it) })
+      } else {
+        val box = choice(it)
+        boxes.add(box)
+        list.addView(box)
+      }
     }
-    for (line in strings("lines")) list.addView(text(line, 16f))
+    for (line in strings("lines")) list.addView(text(line, 16f, R.font.courier_prime))
+    list.addView(buttons(yes))
     title.post { title.requestFocus() }
-    return ScrollView(activity).apply { addView(list) }
+    return ScrollView(activity).apply {
+      isScrollbarFadingEnabled = false
+      addView(list)
+    }
   }
 
-  private fun choice(it: JSONObject): CheckBox {
+  private fun buttons(yes: Button): View {
+    val careful = sheet.getBoolean("careful")
+    val no = button(sheet.getString("no"), careful) { decline() }
+    // The one that stands out is the safe one, if there is a reason for care.
+    if (careful) yes.setTextColor(activity.getColor(R.color.warn))
+    yes.background = shape(!careful, if (careful) R.color.warn else R.color.text)
+    if (!careful) yes.setTextColor(activity.getColor(R.color.background))
+    // Long words and large text need the whole width.
+    val long = maxOf(yes.text.length, no.text.length) > 14
+    val row = LinearLayout(activity)
+    row.orientation = if (large || long) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+    row.setPadding(0, dp(8), 0, 0)
+    for (button in listOf(no, yes)) {
+      val size = if (large || long) LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+      else LinearLayout.LayoutParams(0, MATCH_PARENT, 1f)
+      if (button === yes) if (large || long) size.topMargin = dp(10) else size.marginStart = dp(10)
+      row.addView(button, size)
+    }
+    return row
+  }
+
+  private fun button(name: String, filled: Boolean, tapped: () -> Unit) = Button(activity).apply {
+    text = name
+    textSize = 15f
+    isAllCaps = false
+    typeface = activity.resources.getFont(R.font.cinzel)
+    stateListAnimator = null
+    minHeight = dp(56)
+    minimumHeight = dp(56)
+    setPadding(dp(12), dp(10), dp(12), dp(10))
+    background = shape(filled, R.color.control)
+    setTextColor(activity.getColor(if (filled) R.color.background else R.color.text))
+    setOnClickListener { tapped() }
+  }
+
+  private fun shape(filled: Boolean, line: Int): Drawable {
+    val shape = GradientDrawable()
+    shape.setColor(if (filled) activity.getColor(R.color.text) else Color.TRANSPARENT)
+    shape.setStroke(dp(1), activity.getColor(if (filled) R.color.text else line))
+    val touched = activity.getColor(R.color.off)
+    return RippleDrawable(ColorStateList.valueOf(touched), shape, GradientDrawable())
+  }
+
+  /** What it is, and below it what that means. */
+  private fun words(it: JSONObject): CharSequence {
     val name = it.getString("text")
     val shown = SpannableStringBuilder(name).append("\n").append(it.getString("detail"))
-    shown.setSpan(StyleSpan(Typeface.BOLD), 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    val bold = TypefaceSpan(activity.resources.getFont(R.font.courier_prime_bold))
+    shown.setSpan(bold, 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     if (it.getBoolean("careful")) {
       val warn = ForegroundColorSpan(activity.getColor(R.color.warn))
       shown.setSpan(warn, 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     }
-    return CheckBox(activity).apply {
-      text = shown
+    return shown
+  }
+
+  private fun choice(it: JSONObject) =
+    MaterialCheckBox(ContextThemeWrapper(activity, R.style.Question)).apply {
+      text = words(it)
       textSize = 16f
+      typeface = activity.resources.getFont(R.font.courier_prime)
+      setTextColor(activity.getColor(R.color.text))
       isChecked = it.getBoolean("chosen")
       minHeight = dp(48)
       setPadding(dp(8), dp(8), 0, dp(8))
     }
-  }
 
-  private fun text(it: String, size: Float) = TextView(activity).apply {
+  private fun text(it: String, size: Float, font: Int) = TextView(activity).apply {
     text = it
     textSize = size
+    typeface = activity.resources.getFont(font)
     setTextColor(activity.getColor(R.color.text))
-    setPadding(0, 0, 0, dp(12))
+    setPadding(0, 0, 0, dp(14))
   }
 
   private fun strings(name: String): List<String> {
