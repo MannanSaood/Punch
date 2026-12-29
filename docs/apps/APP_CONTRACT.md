@@ -97,6 +97,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `nobody_waiting`, `busy_code` | "Nobody is waiting on that code" |
 | `offline` | "You are offline" |
 | `not_reachable`, `needs_permission`, `not_allowed`, `busy` | On the page of the device |
+| `busy` from a change of settings or terminal limits | In the settings. They changed while the question was open, so nothing was saved: show the current values |
 | `no_direct_path` | "No direct connection" |
 | `other_is_older`, `other_is_newer` | Says which side has to update |
 | `cannot_host` | Terminals of this computer cannot be turned on |
