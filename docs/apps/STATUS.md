@@ -15,7 +15,7 @@ Only the project owner approves. A gate is open when its row says **Approved** o
 | A1: security design | Not started | |
 | A4: reimplementation (`REIMPLEMENTATION APPROVED`) | Not started | |
 | B1: Android mockup | Not started | |
-| C1: desktop mockup | Not started | |
+| C1: desktop mockup | **Approved**: D1, sidebar | 29 December 2026 |
 | Final test run | Not started | |
 
 - Forking may start once this file is on `main`.
@@ -29,7 +29,7 @@ Only the project owner approves. A gate is open when its row says **Approved** o
 | N: direct connections | `feat/direct-first` | `core/`, `server/` until it is merged, `CONNECTIVITY.md` | Not started |
 | A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | Not started |
 | B: Android | `feat/android` | `docs/apps/mockups/mobile/`, then `apps/punch-app/src/mobile` and Android files | Not started |
-| C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 done, waiting for the owner to choose a mockup |
+| C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 approved (D1). C2 waits for A4 |
 
 After A4, `apps/punch-app/src/shared` and `core/` change only through small separate pull requests.
 
@@ -106,8 +106,9 @@ Nothing yet.
 
 ### Track C
 
-**29 December 2026, C1.** Three clickable mockups are in [mockups/desktop](mockups/desktop/README.md): D1 sidebar, D2 three panes, D3 compact. The recommendation is D1. **Waiting for the owner's choice.** C2 has not started; it also needs A4.
+**29 December 2026, C1.** Three clickable mockups are in [mockups/desktop](mockups/desktop/README.md): D1 sidebar, D2 three panes, D3 compact. **The owner approved D1 on 29 December 2026.** C2 has not started; it needs A4.
 
+- Suggested, not decided: show running sessions and past activity on each device's page (from D2), and a `Ctrl+K` input as a Later feature (from D3).
 - Tested in Chrome on Windows: every screen in normal and small windows, with 200% text, by keyboard alone and with reduced motion.
 - Not tested: a screen reader, real macOS or Linux, the app's web views, and other people using them.
 - For Track A: the mockups show four permissions (files, ports, chat, terminal), 10 and 60 minute limits, four verification words, and an unlock on the phone before a terminal request. All are examples until the security design decides.

@@ -1,5 +1,7 @@
 # Desktop mockups (step C1)
 
+**D1 was approved on 29 December 2026.** D2 and D3 stay here for comparison.
+
 Three clickable mockups. Each is one HTML file that works without a network. Everything in them is example data: nothing is sent and no connection is made.
 
 | | File | Organised by | How you move around |
