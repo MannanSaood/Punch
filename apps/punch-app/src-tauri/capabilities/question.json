@@ -1,0 +1,16 @@
+{
+  "identifier": "question",
+  "description": "The window of one question. Not on Android, which asks with native dialogs.",
+  "platforms": [
+    "windows",
+    "macOS",
+    "linux"
+  ],
+  "windows": [
+    "question-*"
+  ],
+  "permissions": [
+    "allow-answer",
+    "allow-question"
+  ]
+}

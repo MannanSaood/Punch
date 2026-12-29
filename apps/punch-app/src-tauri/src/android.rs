@@ -1,0 +1,288 @@
+//! Android: one web view, and `Bridge.kt` for everything that only the system
+//! can do. No page can call that bridge, because it has no permission entry.
+
+use crate::pages::{self, Terminals, MAIN};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use punch_app::*;
+use punch_core::devices::unlock::UnlockKey;
+use punch_core::devices::SecretStore;
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::json;
+use std::fs::File;
+use std::os::fd::{FromRawFd, OwnedFd};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tauri::plugin::PluginHandle;
+use tauri::webview::PageLoadEvent;
+use tauri::{AppHandle, Manager, Webview, WebviewUrl, WebviewWindowBuilder, Wry};
+use zeroize::Zeroizing;
+
+#[derive(Clone)]
+struct Bridge(PluginHandle<Wry>);
+
+impl Bridge {
+    async fn call<T: DeserializeOwned>(&self, what: &str, with: impl Serialize) -> Result<T> {
+        let answer = self.0.run_mobile_plugin_async(what, with).await;
+        answer.map_err(pages::other)
+    }
+
+    /// Never on the thread of the user interface, which has to do the work.
+    fn wait<T: DeserializeOwned>(&self, what: &str, with: impl Serialize) -> anyhow::Result<T> {
+        Ok(self.0.run_mobile_plugin(what, with)?)
+    }
+}
+
+#[derive(Deserialize)]
+struct Value<T> {
+    value: T,
+}
+
+pub fn plugins(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
+    let plugin = tauri::plugin::Builder::<Wry>::new("bridge")
+        .setup(|app, api| {
+            let bridge = api.register_android_plugin("io.github.mannansaood.punch", "Bridge")?;
+            app.manage(Bridge(bridge));
+            Ok(())
+        })
+        .build();
+    builder.plugin(plugin)
+}
+
+pub fn options(app: &tauri::App) -> anyhow::Result<Options> {
+    #[derive(Deserialize)]
+    struct Folders {
+        /// Private to this app, and in no backup.
+        home: PathBuf,
+    }
+    let bridge = app.state::<Bridge>().inner().clone();
+    let Folders { home } = bridge.wait("folders", ())?;
+    // Parts of the core look there by themselves. Nothing else runs yet that
+    // could read it at the same moment.
+    std::env::set_var("PUNCH_HOME", home.join("punch"));
+    let vault = Arc::new(bridge);
+    let deliver = Arc::clone(&vault);
+    Ok(Options {
+        downloads: home.join("arriving"),
+        home: None,
+        key_store: Some(vault.clone()),
+        unlock: Some(vault),
+        deliver: Some(Arc::new(move |path: &Path| {
+            let saved: Value<String> = deliver.wait("deliver", json!({ "path": path }))?;
+            Ok(saved.value)
+        })),
+        delivered_to: Some("Downloads/Punch".into()),
+    })
+}
+
+/// The key of this device, encrypted with a key that never leaves Android
+/// Keystore.
+impl SecretStore for Bridge {
+    fn load(&self) -> anyhow::Result<Option<Zeroizing<Vec<u8>>>> {
+        let secret: Value<Option<String>> = self.wait("loadSecret", ())?;
+        let Some(text) = secret.value.map(Zeroizing::new) else {
+            return Ok(None);
+        };
+        Ok(Some(Zeroizing::new(STANDARD.decode(&*text)?)))
+    }
+
+    fn save(&self, secret: &[u8]) -> anyhow::Result<()> {
+        let text = Zeroizing::new(STANDARD.encode(secret));
+        self.wait("saveSecret", json!({ "value": &*text }))
+    }
+
+    fn delete(&self) -> anyhow::Result<()> {
+        self.wait("deleteSecret", ())
+    }
+}
+
+/// A key that needs a finger, the face or the screen lock for each use.
+impl UnlockKey for Bridge {
+    fn public_key(&self) -> anyhow::Result<Vec<u8>> {
+        let key: Value<String> = self.wait("unlockKey", ())?;
+        Ok(STANDARD.decode(key.value)?)
+    }
+
+    fn sign(&self, message: &[u8], computer: &str) -> anyhow::Result<Vec<u8>> {
+        let message = STANDARD.encode(message);
+        let computer = punch_core::safety::visible(computer);
+        let with = json!({ "message": message, "computer": computer });
+        let signature: Value<String> = self.wait("unlock", with)?;
+        Ok(STANDARD.decode(signature.value)?)
+    }
+}
+
+pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
+    WebviewWindowBuilder::new(handle, MAIN, WebviewUrl::App("index.html".into()))
+        .on_navigation(pages::is_own)
+        .on_page_load(|window, load| {
+            // Going back leaves the page of a terminal without a word.
+            let terminal = load.url().path() == "/terminal.html";
+            if load.event() == PageLoadEvent::Started && !terminal {
+                let terminals = window.state::<Terminals>();
+                terminals.end(MAIN, &window.state::<App>());
+            }
+        })
+        .build()?;
+    let (app, bridge) = parts(handle);
+    tauri::async_runtime::spawn(ask_all(app.clone(), bridge.clone()));
+    tauri::async_runtime::spawn(shared(app, bridge));
+    Ok(())
+}
+
+fn parts(handle: &AppHandle) -> (App, Bridge) {
+    let app = handle.state::<App>().inner().clone();
+    (app, handle.state::<Bridge>().inner().clone())
+}
+
+/// Ask every question with a native dialog, where no script can touch it.
+async fn ask_all(app: App, bridge: Bridge) {
+    use tokio::sync::broadcast::error::RecvError;
+    let mut events = app.subscribe();
+    let mut asked = std::collections::HashSet::new();
+    loop {
+        let new = match events.recv().await {
+            Ok(Event::Question { question }) => vec![question],
+            Ok(Event::QuestionClosed { id }) => {
+                asked.remove(&id);
+                let _: Result<()> = bridge.call("unask", json!({ "id": id })).await;
+                continue;
+            }
+            Err(RecvError::Lagged(_)) => {
+                // Some may have ended without a word.
+                let _: Result<()> = bridge.call("unaskAll", ()).await;
+                asked.clear();
+                app.overview().questions
+            }
+            Err(RecvError::Closed) => return,
+            Ok(_) => continue,
+        };
+        for question in new {
+            if !asked.insert(question.id.clone()) {
+                continue;
+            }
+            let (app, bridge) = (app.clone(), bridge.clone());
+            tauri::async_runtime::spawn(async move {
+                #[derive(Deserialize)]
+                struct Said {
+                    /// The dialog is gone because the question is.
+                    #[serde(default)]
+                    gone: bool,
+                    #[serde(default)]
+                    yes: bool,
+                    #[serde(default)]
+                    chosen: Vec<usize>,
+                }
+                let said: Result<Said> = bridge.call("ask", question.sheet()).await;
+                let answer = match said {
+                    Ok(Said { gone: true, .. }) => return,
+                    Ok(Said { yes, chosen, .. }) => question.answer(&Reply { yes, chosen }),
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = &answer {
+                    tracing::warn!("no answer to a question: {error}");
+                }
+                let answered = app.answer(&question.id, answer.unwrap_or_default());
+                if answered.is_err_and(|it| it.code == Code::TooSoon) {
+                    let _ = app.answer(&question.id, Answer::default());
+                }
+            });
+        }
+    }
+}
+
+/// Files that other apps share with this one.
+async fn shared(app: App, bridge: Bridge) {
+    loop {
+        match bridge.call::<Files>("shared", ()).await {
+            Ok(files) => app.offer(files.pick(&app)),
+            Err(error) => {
+                tracing::error!("nothing can be shared with Punch: {error}");
+                return;
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Files {
+    files: Vec<Opened>,
+}
+
+#[derive(Deserialize)]
+struct Opened {
+    name: String,
+    /// Ours from now on.
+    fd: Option<i32>,
+    #[serde(default)]
+    problem: String,
+}
+
+impl Files {
+    fn pick(self, app: &App) -> Vec<Result<Picked>> {
+        let pick = |it: Opened| {
+            let Some(fd) = it.fd.filter(|fd| *fd >= 0) else {
+                let message = format!("{} cannot be read: {}", it.name, it.problem);
+                return Err(pages::other(message));
+            };
+            // SAFETY: `Bridge.kt` detached it, so nothing else closes it.
+            let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+            app.pick(&it.name, File::from(fd))
+        };
+        self.files.into_iter().map(pick).collect()
+    }
+}
+
+/// Questions have no page here.
+pub fn question_of(_: &Webview) -> Result<&str> {
+    Err(Error::new(Code::NotAllowed, "this page may not do that"))
+}
+
+pub async fn open_terminal(handle: &AppHandle, device: &str) -> Result<()> {
+    let (app, _) = parts(handle);
+    let device = pages::device(&app, device).await?;
+    let window = handle.get_webview_window(MAIN);
+    let window = window.ok_or_else(|| pages::other("there is no window"))?;
+    let own = window.url().map_err(pages::other)?;
+    let terminals = handle.state::<Terminals>();
+    terminals.end(MAIN, &app);
+    let page = terminals.expect(MAIN, device);
+    let page = own.join(&format!("/{page}")).map_err(pages::other)?;
+    window.navigate(page).map_err(pages::other)
+}
+
+pub async fn close_terminal(handle: &AppHandle, webview: &Webview) -> Result<()> {
+    handle.state::<Terminals>().end(MAIN, &parts(handle).0);
+    webview.eval("history.back()").map_err(pages::other)
+}
+
+pub async fn choose_files(handle: &AppHandle) -> Result<Vec<Picked>> {
+    let (app, bridge) = parts(handle);
+    let files: Files = bridge.call("chooseFiles", ()).await?;
+    files.pick(&app).into_iter().collect()
+}
+
+/// Received files always go to Downloads/Punch, where other apps find them.
+pub async fn choose_folder(_: &AppHandle) -> Result<bool> {
+    let message = "files are always saved in Downloads on this device";
+    Err(Error::new(Code::Other, message))
+}
+
+/// Opens the list of downloads.
+pub async fn show_saved(handle: &AppHandle, _: &str, _: usize) -> Result<()> {
+    parts(handle).1.call("showDownloads", ()).await
+}
+
+pub async fn open_local(handle: &AppHandle, address: &str) -> Result<()> {
+    let with = json!({ "value": address });
+    parts(handle).1.call("openAddress", with).await
+}
+
+pub async fn share_code(handle: &AppHandle, code: &str) -> Result<()> {
+    let with = json!({ "value": code });
+    parts(handle).1.call("shareText", with).await
+}
+
+pub async fn is_metered(handle: &AppHandle) -> bool {
+    let metered: Result<Value<bool>> = parts(handle).1.call("isMetered", ()).await;
+    metered.is_ok_and(|it| it.value)
+}

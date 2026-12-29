@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Starts an Android emulator, installs the app and drives it, with `punch` on
+# this computer as the other device. For CI: needs KVM and the Android SDK.
+# Usage: test-app-android.sh <app.apk> <punch> <punch-server> <folder for screenshots>
+set -euo pipefail
+apk=$(realpath "$1") punch=$(realpath "$2") server=$(realpath "$3") shots=$4
+sdk=$ANDROID_HOME
+tools=$sdk/cmdline-tools/latest/bin
+image='system-images;android-35;google_apis;x86_64'
+
+yes | "$tools/sdkmanager" --licenses > /dev/null || true
+"$tools/sdkmanager" emulator platform-tools "$image" > /dev/null
+export PATH=$sdk/platform-tools:$PATH
+echo no | "$tools/avdmanager" create avd --force --name punch --package "$image" --device pixel_6
+"$sdk/emulator/emulator" -avd punch -no-window -no-audio -no-boot-anim -no-snapshot \
+    -gpu swiftshader_indirect -memory 3072 > emulator.txt 2>&1 &
+trap 'adb emu kill || true' EXIT
+timeout 300 adb wait-for-device shell \
+    'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+
+PUNCH_PORT=18470 "$server" &
+adb install "$apk"
+adb logcat -c
+cd "$(dirname "$0")/../../apps/punch-app"
+if ! node test/drive.ts --adb --punch "$punch" --server ws://127.0.0.1:18470 --shots "$shots"; then
+    adb logcat -d | grep -iE "punch|rust|AndroidRuntime|DEBUG|chromium" | tail -200
+    exit 1
+fi

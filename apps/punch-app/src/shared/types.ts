@@ -1,0 +1,163 @@
+// What the app core sends, exactly as in core/punch-app/src/model.rs. Change
+// both together.
+
+export type Peer = { id: string; name: string }
+export type Risk = 'low' | 'medium' | 'high'
+export type FileInfo = {
+  /** Show it only through `visible()`. */
+  name: string
+  size: number
+  risk: Risk
+  about: string
+  disguised: boolean
+  /** Empty until the file was checked. */
+  fingerprint: string
+}
+export type Picked = { id: string; file: FileInfo }
+export type Protocol = 'tcp' | 'udp' | 'both'
+export type Port = { port: number; protocol: Protocol; name: string; local_port: number | null }
+export type SharedPort = { port: number; protocol: Protocol; name: string }
+export type Permission = 'files' | 'ports' | 'chat' | 'terminal'
+export type Target = { with: 'code' } | { with: 'device'; id: string }
+export type SharePort = {
+  port: number
+  protocol: Protocol
+  name?: string
+  to: Target
+  uses?: number
+}
+export type View = { permissions: Permission[]; ports: SharedPort[] }
+
+export type Problem = { code: ProblemCode; message: string }
+export type ProblemCode =
+  | 'invalid_code' | 'wrong_code' | 'cancelled_code' | 'busy_code' | 'nobody_waiting'
+  | 'other_left' | 'offline' | 'not_reachable' | 'not_allowed' | 'busy' | 'declined' | 'removed'
+  | 'lost' | 'no_direct_path' | 'other_is_older' | 'other_is_newer' | 'needs_permission'
+  | 'cannot_host' | 'too_late' | 'too_soon' | 'unknown' | 'other'
+
+export type Kind =
+  | 'open' | 'send' | 'receive' | 'share_port' | 'use_port' | 'chat' | 'terminal'
+  | 'hosted_terminal' | 'pair'
+export type SessionState =
+  | { is: 'preparing' | 'calling' | 'asking' | 'trying' | 'running' }
+  | { is: 'code'; code: string }
+  | { is: 'question'; id: string }
+  | { is: 'lost'; code: string }
+  | { is: 'done' | 'stopped' | 'declined' }
+  | { is: 'failed'; error: Problem }
+export type Connection = 'direct' | 'relay'
+export type End = 'exited' | 'left' | 'idle' | 'time_up' | 'stopped' | 'revoked' | 'failed'
+export type Session = {
+  id: string
+  kind: Kind
+  peer: Peer | null
+  state: SessionState
+  connection: Connection | null
+  files: FileInfo[]
+  progress: { done: number; total: number } | null
+  saved: string[]
+  port: Port | null
+  streams: number
+  end: End | null
+  since: string
+  ended: string | null
+}
+export type Message = { mine: boolean; text: string; time: string }
+
+/** Open questions, only to say that there is one. Pages cannot answer them. */
+export type Question = {
+  id: string
+  session: string | null
+  peer: Peer | null
+  ask: { kind: string }
+  asked: string
+  until: string
+}
+export type Overview = { sessions: Session[]; questions: Question[]; picked: Picked[]; online: boolean }
+export type AppEvent =
+  | { type: 'session'; session: Session }
+  | { type: 'session_removed'; id: string }
+  | { type: 'question'; question: Question }
+  | { type: 'question_closed'; id: string }
+  | { type: 'message'; session: string; message: Message }
+  | { type: 'watched'; text: string }
+  | { type: 'picked'; files: Picked[]; problems: Problem[] }
+  | { type: 'dragging'; over: boolean }
+  | { type: 'devices' }
+  | { type: 'settings' }
+  | { type: 'reachable'; online: boolean }
+
+export type Device = {
+  id: string
+  name: string
+  platform: string
+  paired_at: string
+  permissions: Permission[]
+  /** It can prove that a person is there before it gets a terminal. */
+  has_unlock: boolean
+  unattended_until: string | null
+}
+export type ThisDevice = {
+  name: string
+  hosting: boolean
+  can_host: boolean
+  administrator: boolean
+  idle_minutes: number
+  max_minutes: number
+}
+export type Service = { port: number; protocol: Protocol; name: string; program: string }
+export type Settings = {
+  server: string
+  relay: string
+  direct_only: boolean
+  chat_log: boolean
+  keep_history: boolean
+  warn_mobile_data: boolean
+  keep_running: boolean
+  folder: string | null
+  /** Where received files go now. */
+  saved_in: string
+}
+export type Change = Partial<Omit<Settings, 'folder' | 'saved_in'>>
+export type Past = {
+  kind: Kind
+  /** Empty if a code was used. */
+  device: string
+  began: string
+  ended: string
+  outcome: 'done' | 'stopped' | 'declined' | 'failed'
+  connection: Connection | null
+  files: { name: string; size: number }[]
+  port: number | null
+  unattended: boolean
+}
+export type NetworkCheck = {
+  outlook: 'good' | 'mixed' | 'poor' | 'blocked' | 'unknown'
+  advice: string[]
+  found: {
+    online: boolean
+    ipv4: boolean
+    ipv6: boolean
+    nat: string
+    port_mapping: string
+    vpn: boolean
+  }
+}
+
+// ─── The page of a question ───
+
+export type Sheet = {
+  id: string
+  title: string
+  lines: string[]
+  words: string[]
+  choices: { text: string; detail: string; chosen: boolean; careful: boolean }[]
+  warning: string | null
+  yes: string
+  no: string
+  careful: boolean
+}
+
+// ─── The page of a terminal ───
+
+export type FromTerminal = { is: 'output'; text: string } | { is: 'session'; session: Session }

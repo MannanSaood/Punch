@@ -1,0 +1,17 @@
+{
+  "identifier": "terminal-android",
+  "description": "On Android the page of a terminal takes the place of the main page, in the same web view. Rust tells the two apart by their address.",
+  "platforms": [
+    "android"
+  ],
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-terminal-close",
+    "allow-terminal-resize",
+    "allow-terminal-shown",
+    "allow-terminal-start",
+    "allow-terminal-type"
+  ]
+}

@@ -1,0 +1,328 @@
+// Drives the real app through the debugging port of its web view, with the
+// `punch` command as the other device. Only debug builds have such a port.
+//
+//   Windows:  node test/drive.ts --app <punch-app.exe> --punch <punch.exe> --server ws://127.0.0.1:8080
+//   Android:  node test/drive.ts --adb --punch <punch> --server ws://127.0.0.1:8080
+//
+// Android needs the app installed on one connected device. The server runs on
+// this computer in both cases. Nothing here touches the folder ~/.punch.
+import assert from 'node:assert/strict'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+
+const { values: args } = parseArgs({
+  options: {
+    app: { type: 'string' },
+    adb: { type: 'boolean', default: false },
+    punch: { type: 'string' },
+    server: { type: 'string' },
+    shots: { type: 'string' },
+  },
+})
+assert(args.punch && args.server && (args.app || args.adb), 'see the start of this file')
+const { punch, server } = args as { punch: string; server: string }
+
+const PORT = 9333
+const PACKAGE = 'io.github.mannansaood.punch'
+const work = mkdtempSync(join(tmpdir(), 'punch-drive-'))
+const started: ChildProcess[] = []
+const sleep = (time: number) => new Promise((done) => setTimeout(done, time))
+const hash = (data: Buffer) => createHash('sha256').update(data).digest('hex')
+const step = (text: string) => console.log(`- ${text}`)
+const adb = (...rest: string[]) => execFileSync('adb', rest, { encoding: 'utf8' })
+
+async function until<T>(what: string, look: () => T | Promise<T>, time = 60_000): Promise<NonNullable<T>> {
+  const end = Date.now() + time
+  let last: unknown
+  while (Date.now() < end) {
+    try {
+      const found = await look()
+      if (found) return found as NonNullable<T>
+    } catch (error) {
+      last = error
+    }
+    await sleep(250)
+  }
+  throw new Error(`waited in vain for ${what}${last ? `: ${last}` : ''}`)
+}
+
+// ─── The pages of the app ───
+
+type Target = { type: string; url: string; webSocketDebuggerUrl: string }
+
+class Page {
+  #socket: WebSocket
+  #next = 1
+  #open = new Map<number, (answer: any) => void>()
+
+  private constructor(socket: WebSocket) {
+    this.#socket = socket
+    socket.onmessage = ({ data }) => {
+      const answer = JSON.parse(String(data))
+      this.#open.get(answer.id)?.(answer)
+      this.#open.delete(answer.id)
+    }
+  }
+
+  static async at(path: string): Promise<Page> {
+    const target = await until(`the page ${path}`, async () => {
+      const all: Target[] = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
+      return all.find((it) => it.type === 'page' && new URL(it.url).pathname === path)
+    })
+    const socket = new WebSocket(target.webSocketDebuggerUrl)
+    await new Promise((done, failed) => {
+      socket.onopen = done
+      socket.onerror = failed
+    })
+    return new Page(socket)
+  }
+
+  static async exists(path: string) {
+    const all: Target[] = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
+    return all.some((it) => it.type === 'page' && new URL(it.url).pathname === path)
+  }
+
+  async run(expression: string): Promise<any> {
+    const id = this.#next++
+    const answer = await new Promise<any>((done, failed) => {
+      this.#open.set(id, done)
+      setTimeout(() => failed(new Error(`no answer to ${expression}`)), 30_000).unref()
+      const params = { expression, awaitPromise: true, returnByValue: true }
+      this.#socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params }))
+    })
+    const { result, exceptionDetails } = answer.result
+    if (exceptionDetails) throw new Error(JSON.stringify(exceptionDetails.exception ?? exceptionDetails))
+    return result.value
+  }
+
+  /** Calls Rust like a script in this page could. */
+  invoke(command: string, args: object = {}) {
+    return this.run(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})`)
+  }
+
+  refused(command: string, args: object = {}) {
+    return assert.rejects(this.invoke(command, args), /not allowed|may not|does not exist|not found/i, command)
+  }
+
+  close() {
+    this.#socket.close()
+  }
+}
+
+// ─── The other device ───
+
+/** Runs `punch` and collects what it says. */
+function command(home: string, ...rest: string[]) {
+  const child = spawn(punch, ['--server', server, ...rest], {
+    cwd: work,
+    env: { ...process.env, PUNCH_HOME: join(work, home), PUNCH_KEY_STORE: 'file' },
+  })
+  started.push(child)
+  const it = { child, said: '', ended: undefined as number | null | undefined }
+  child.stdout.on('data', (data) => (it.said += data))
+  child.stderr.on('data', (data) => (it.said += data))
+  child.on('exit', (code) => (it.ended = code))
+  return it
+}
+
+// ─── Android ───
+
+/** Taps a button of a native dialog, like a finger. */
+async function tap(text: string) {
+  const at = await until(`the button ${text}`, () => {
+    adb('shell', 'uiautomator', 'dump', '/sdcard/window.xml')
+    const nodes = adb('shell', 'cat', '/sdcard/window.xml').match(/<node[^>]*>/g) ?? []
+    const node = nodes.find((it) => new RegExp(`text="${text}"`, 'i').test(it) && it.includes('enabled="true"'))
+    return node?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1).map(Number)
+  })
+  const [left, top, right, bottom] = at as [number, number, number, number]
+  adb('shell', 'input', 'tap', String((left + right) / 2), String((top + bottom) / 2))
+}
+
+function shot(name: string) {
+  if (!args.shots || !args.adb) return
+  mkdirSync(args.shots, { recursive: true })
+  const png = execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 26 })
+  writeFileSync(join(args.shots, `${name}.png`), png)
+}
+
+async function open() {
+  if (args.adb) {
+    adb('reverse', `tcp:${new URL(server).port}`, `tcp:${new URL(server).port}`)
+    adb('shell', 'am', 'start', '-W', '-n', `${PACKAGE}/.MainActivity`)
+    await until('the web view', () => {
+      const id = adb('shell', 'pidof', PACKAGE).trim()
+      adb('forward', `tcp:${PORT}`, `localabstract:webview_devtools_remote_${id}`)
+      return fetch(`http://127.0.0.1:${PORT}/json`).then((it) => it.ok)
+    }, 120_000)
+    return
+  }
+  const child = spawn(args.app!, [], {
+    env: {
+      ...process.env,
+      PUNCH_HOME: join(work, 'app'),
+      PUNCH_KEY_STORE: 'file',
+      // Its own profile, so that the port works although another app runs.
+      WEBVIEW2_USER_DATA_FOLDER: join(work, 'webview'),
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
+    },
+    stdio: 'inherit',
+  })
+  started.push(child)
+}
+
+/** Answers the open question the way a person does. */
+async function answer(yes: string) {
+  if (args.adb) {
+    await until('the dialog', () => {
+      adb('shell', 'uiautomator', 'dump', '/sdcard/window.xml')
+      return adb('shell', 'cat', '/sdcard/window.xml').toLowerCase().includes(yes.toLowerCase())
+    })
+    shot('question')
+    await tap(yes)
+    return
+  }
+  const page = await Page.at('/question.html')
+  // Only the main page may start anything, and only this one may answer.
+  await page.refused('overview')
+  await page.refused('terminal_start', { ticket: '', columns: 80, rows: 24, channel: 0 })
+  await until('the button', () =>
+    page.run(`(() => {
+      const button = [...document.querySelectorAll('button')].find((it) => it.textContent === ${JSON.stringify(yes)})
+      if (!button || button.ariaDisabled === 'true') return false
+      button.click()
+      return true
+    })()`),
+  )
+  page.close()
+  await until('the end of the question', async () => !(await Page.exists('/question.html')))
+}
+
+async function main() {
+  await open()
+  const page = await Page.at(args.adb ? '/index.html' : '/index.html').catch(() => Page.at('/'))
+
+  step('the page shows something, and Rust answers it')
+  await until('the test page', () => page.run(`document.body.innerText.includes('Punch test page')`))
+  const before = await page.invoke('settings')
+  assert.equal(typeof before.saved_in, 'string')
+  const here = await page.invoke('this_device')
+  assert.equal(here.can_host, !args.adb && here.can_host)
+  if (args.adb) assert.equal(before.saved_in, 'Downloads/Punch')
+  shot('main')
+
+  step('the main page can neither approve anything nor type into a terminal')
+  await page.refused('answer', { reply: { yes: true, chosen: [] } })
+  await page.refused('question')
+  await page.refused('terminal_type', { ticket: '', keys: 'x' })
+  await page.refused('allow', {})
+  for (const command of ['loadSecret', 'ask', 'unlock', 'deliver', 'folders'])
+    await page.refused(`plugin:bridge|${command}`)
+  await page.refused('plugin:webview|create_webview_window', { options: { label: 'question-1' } })
+  await page.refused('plugin:event|emit', { event: 'x' })
+  // Pretending to be another page.
+  for (const path of ['/terminal.html', '/question.html']) {
+    await page.run(`history.replaceState(null, '', ${JSON.stringify(path)})`)
+    await page.refused('answer', { reply: { yes: true, chosen: [] } })
+    await page.refused('terminal_start', { ticket: '', columns: 80, rows: 24, channel: 0 })
+  }
+  await page.run(`history.replaceState(null, '', '/index.html')`)
+  await page.invoke('overview')
+
+  step('nothing is loaded from the network, and no script can be added')
+  assert.equal(await page.run(`fetch('https://example.com').then(() => 'loaded', () => 'blocked')`), 'blocked')
+  const added = `(() => { const it = document.createElement('script'); it.textContent = 'window.added = 1'; document.head.append(it); return window.added ?? 0 })()`
+  assert.equal(await page.run(added), 0)
+
+  await page.invoke('change_settings', { change: { server } })
+
+  step('receives a file with a code, after a person accepts it')
+  const sent = randomBytes(3_000_000)
+  mkdirSync(join(work, 'out'))
+  writeFileSync(join(work, 'out', 'from command.bin'), sent)
+  const sender = command('one', 'send', join(work, 'out', 'from command.bin'))
+  const code = await until('a code', () => sender.said.match(/\b[0-9]{4}-?[0-9A-Z]{3}-?[0-9A-Z]{3}\b/)?.[0])
+  const receiving = await page.invoke('open_code', { code })
+  const state = async (id: string) => {
+    const all = await page.invoke('overview')
+    return all.sessions.find((it: any) => it.id === id)
+  }
+  await until('the question', async () => (await state(receiving)).state.is === 'question')
+  await answer('Accept')
+  const received = await until('the file', async () => {
+    const it = await state(receiving)
+    assert.notEqual(it.state.is, 'failed', JSON.stringify(it.state))
+    return it.state.is === 'done' && it
+  })
+  assert.equal(received.saved.length, 1)
+  step(`  received over: ${received.connection}`)
+  shot('received')
+  const name: string = received.saved[0]
+  let arrived: Buffer
+  if (args.adb) {
+    adb('pull', `/sdcard/Download/Punch/${name}`, join(work, 'pulled'))
+    arrived = readFileSync(join(work, 'pulled'))
+  } else {
+    arrived = readFileSync(join(before.saved_in, name))
+    rmSync(join(before.saved_in, name))
+  }
+  assert.equal(hash(arrived), hash(sent))
+
+  step('declines a file, and nothing arrives')
+  const second = command('one', 'send', join(work, 'out', 'from command.bin'))
+  const other = await until('a code', () => second.said.match(/\b[0-9]{4}-?[0-9A-Z]{3}-?[0-9A-Z]{3}\b/)?.[0])
+  const declining = await page.invoke('open_code', { code: other })
+  await until('the question', async () => (await state(declining)).state.is === 'question')
+  await answer('Decline')
+  await until('the end', async () => ['declined', 'done', 'stopped'].includes((await state(declining)).state.is))
+  assert.deepEqual((await state(declining)).saved, [])
+
+  if (args.adb) {
+    step('sends a file that another app shared')
+    const share = randomBytes(2_000_000)
+    writeFileSync(join(work, 'shared.bin'), share)
+    adb('push', join(work, 'shared.bin'), '/sdcard/Download/shared.bin')
+    const volume = 'content://media/external/file'
+    adb('shell', 'content', 'call', '--uri', 'content://media', '--method', 'scan_volume', '--arg', 'external_primary')
+    const row = await until('the shared file', () =>
+      adb('shell', `content query --uri ${volume} --projection _id --where "_display_name='shared.bin'"`).match(/_id=(\d+)/),
+    )
+    adb('shell', 'am', 'start', '-W', '-n', `${PACKAGE}/.MainActivity`, '-a', 'android.intent.action.SEND',
+      '-t', 'application/octet-stream', '--eu', 'android.intent.extra.STREAM', `${volume}/${row[1]}`,
+      '--grant-read-uri-permission')
+    const picked = await until('the file in the app', async () => (await page.invoke('overview')).picked[0])
+    assert.equal(picked.file.size, share.length)
+    shot('shared')
+    const sending = await page.invoke('send', { files: [picked.id], to: { with: 'code' }, copies: 1 })
+    const own = await until('a code', async () => (await state(sending)).state.code)
+    const receiver = command('two', 'receive', own, '--dest', join(work, 'in'))
+    mkdirSync(join(work, 'in'), { recursive: true })
+    receiver.child.stdin!.write('yes\n')
+    await until('the end', async () => (await state(sending)).state.is === 'done')
+    await until('the end of the command', () => receiver.ended === 0)
+    assert.equal(hash(readFileSync(join(work, 'in', readdirSync(join(work, 'in'))[0]!))), hash(share))
+  }
+
+  step('the history has what happened')
+  const history = await page.invoke('history')
+  assert(history.some((it: any) => it.kind === 'receive' && it.outcome === 'done'))
+  page.close()
+}
+
+try {
+  await main()
+  console.log('All of it works.')
+} catch (error) {
+  shot('failed')
+  console.error(error)
+  for (const it of started) if (it.exitCode !== null) console.error(`ended: ${it.spawnfile} ${it.exitCode}`)
+  process.exitCode = 1
+} finally {
+  for (const it of started) it.kill()
+  await sleep(1000)
+  if (existsSync(work)) rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+}

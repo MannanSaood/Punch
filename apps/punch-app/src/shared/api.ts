@@ -1,0 +1,118 @@
+// The only file that talks to Rust. Every function throws a `Problem`.
+
+import { Channel, invoke } from '@tauri-apps/api/core'
+import type * as T from './types.ts'
+
+/** Hears everything from now on. The first call has all that is there already,
+ * and later ones replace it if the page was too slow. */
+export function listen(on: { overview: (all: T.Overview) => void; event: (it: T.AppEvent) => void }) {
+  const channel = new Channel<{ overview: T.Overview } | { event: T.AppEvent }>()
+  channel.onmessage = (it) => ('overview' in it ? on.overview(it.overview) : on.event(it.event))
+  return invoke<void>('listen', { channel })
+}
+
+export const overview = () => invoke<T.Overview>('overview')
+
+export const chooseFiles = () => invoke<T.Picked[]>('choose_files')
+export const unpick = (id: string) => invoke<void>('unpick', { id })
+export const chooseFolder = () => invoke<boolean>('choose_folder')
+export const showSaved = (session: string, index: number) =>
+  invoke<void>('show_saved', { session, index })
+
+/** Opens the share menu of the phone. Android only: elsewhere, use `copy`. */
+export const shareCode = (id: string) => invoke<void>('share_code', { id })
+/** Opens a port of another device in the browser, as http://localhost. */
+export const openPort = (id: string) => invoke<void>('open_port', { id })
+export const isMetered = () => invoke<boolean>('is_metered')
+/** Call it from a click. */
+export async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    const area = document.createElement('textarea')
+    area.value = text
+    document.body.append(area)
+    area.select()
+    const done = document.execCommand('copy')
+    area.remove()
+    if (!done) throw { code: 'other', message: 'This could not be copied.' } satisfies T.Problem
+  }
+}
+
+// These return the number of the new session at once. The rest arrives as events.
+export const send = (files: string[], to: T.Target, copies = 1) =>
+  invoke<string>('send', { files, to, copies })
+export const retry = (id: string) => invoke<string>('retry', { id })
+export const openCode = (code: string) => invoke<string>('open_code', { code })
+export const sharePort = (share: T.SharePort) => invoke<string>('share_port', { share })
+export const usePort = (device: string, port: T.SharedPort, localPort: number | null = null) =>
+  invoke<string>('use_port', { device, port, localPort })
+export const chat = (target: T.Target) => invoke<string>('chat', { with: target })
+export const pair = () => invoke<string>('pair')
+
+export const say = (id: string, text: string) => invoke<void>('say', { id, text })
+export const messages = (id: string) => invoke<T.Message[]>('messages', { id })
+/** Opens the page of the terminal. On Android it replaces this one. */
+export const openTerminal = (device: string) => invoke<void>('open_terminal', { device })
+
+export const stop = (id: string) => invoke<void>('stop', { id })
+export const stopAll = () => invoke<void>('stop_all')
+export const stopTerminals = () => invoke<void>('stop_terminals')
+export const dismiss = (id: string) => invoke<void>('dismiss', { id })
+export const watched = () => invoke<string>('watched')
+
+export const devices = () => invoke<T.Device[]>('devices')
+export const online = () => invoke<string[]>('online')
+export const look = (device: string) => invoke<T.View>('look', { device })
+export const deny = (device: string, permission: T.Permission) =>
+  invoke<void>('deny', { device, permission })
+export const denyUnattended = (device: string) => invoke<void>('deny_unattended', { device })
+
+// These ask the person first, outside this page. False if nothing was changed.
+export const askPermissions = (device: string, wanted: T.Permission[] = []) =>
+  invoke<boolean>('ask_permissions', { device, wanted })
+export const askUnattended = (device: string, hours: number) =>
+  invoke<boolean>('ask_unattended', { device, hours })
+export const askHosting = () => invoke<boolean>('ask_hosting')
+export const askRemove = (device: string) => invoke<boolean>('ask_remove', { device })
+export const askClearHistory = () => invoke<boolean>('ask_clear_history')
+
+export const thisDevice = () => invoke<T.ThisDevice>('this_device')
+export const setName = (name: string) => invoke<void>('set_name', { name })
+export const setTerminalLimits = (idleMinutes: number, maxMinutes: number) =>
+  invoke<void>('set_terminal_limits', { idleMinutes, maxMinutes })
+export const stopHosting = () => invoke<void>('stop_hosting')
+export const services = () => invoke<T.Service[]>('services')
+export const history = () => invoke<T.Past[]>('history')
+export const checkNetwork = () => invoke<T.NetworkCheck>('check_network')
+export const settings = () => invoke<T.Settings>('settings')
+export const changeSettings = (change: T.Change) => invoke<void>('change_settings', { change })
+
+/** Only for the page of a question. */
+export const question = {
+  read: () => invoke<T.Sheet>('question'),
+  answer: (yes: boolean, chosen: number[]) => invoke<void>('answer', { reply: { yes, chosen } }),
+}
+
+/** Only for the page of a terminal. */
+export const terminal = {
+  // Shows Rust that this is the page that was opened for this terminal.
+  ticket: globalThis.location?.hash.slice(1) ?? '',
+  start(columns: number, rows: number, on: (it: T.FromTerminal) => void) {
+    const channel = new Channel<T.FromTerminal>()
+    channel.onmessage = on
+    return invoke<T.Peer>('terminal_start', { ticket: this.ticket, columns, rows, channel })
+  },
+  type: (keys: string) => invoke<void>('terminal_type', { ticket: terminal.ticket, keys }),
+  resize: (columns: number, rows: number) =>
+    invoke<void>('terminal_resize', { ticket: terminal.ticket, columns, rows }),
+  shown: (bytes: number) => invoke<void>('terminal_shown', { ticket: terminal.ticket, bytes }),
+  close: () => invoke<void>('terminal_close'),
+}
+
+/** Whatever was thrown, as something to show. */
+export function problem(error: unknown): T.Problem {
+  if (typeof error === 'object' && error && 'code' in error && 'message' in error)
+    return error as T.Problem
+  return { code: 'other', message: String(error) }
+}
