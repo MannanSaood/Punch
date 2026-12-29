@@ -13,7 +13,7 @@ On 29 December 2026 the owner chose **"No stops"**: the recommended security des
 | Phase 0: features and design rules | **Approved** | 29 December 2026 |
 | N: direct connections, tested on real networks | Code merged. **Not tested on real networks yet** | |
 | A1: security design | **Went ahead without the owner's review** ("No stops") | 30 December 2026 |
-| A4: reimplementation | Not finished | |
+| A4: reimplementation, core and frame for the apps | **Went ahead without the owner's review** ("No stops") | 30 December 2026 |
 | B1: Android mockup | **Approved**: M1 | 29 December 2026 |
 | C1: desktop mockup | **Approved**: D1, sidebar | 29 December 2026 |
 | Final test run | Not started | |
@@ -27,9 +27,9 @@ On 29 December 2026 the owner chose **"No stops"**: the recommended security des
 | Track | Branch | Owns | Now |
 |---|---|---|---|
 | N: direct connections | `feat/direct-first` | `core/`, `server/` until it is merged, `CONNECTIVITY.md` | Merged on 29 December 2026 ([pull request](https://github.com/MannanSaood/Punch/pull/13)). The real network tests (N4) are open |
-| A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | A1, A2 and A3 done ([pull request](https://github.com/MannanSaood/Punch/pull/14)). A4 being built |
-| B: Android | `feat/android` | `docs/apps/mockups/mobile/`, then `apps/punch-app/src/mobile` and Android files | B1 approved (M1). B2 waits for A4 |
-| C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 approved (D1). C2 waits for A4 |
+| A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | Done: A1 to A3 ([pull request](https://github.com/MannanSaood/Punch/pull/14)), A4 (branch `feat/app-core`) |
+| B: Android | `feat/android` | `docs/apps/mockups/mobile/`, then `apps/punch-app/src/mobile` and Android files | B1 approved (M1). B2 can start |
+| C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 approved (D1). C2 can start |
 
 After A4, `apps/punch-app/src/shared` and `core/` change only through small separate pull requests.
 
@@ -64,7 +64,8 @@ Read at commit `eee33d4`. This table was read, not run.
 5. **Two keys for each phone.** Iroh's identity key is Ed25519. A key that needs a fingerprint for each use should be a separate P-256 key in Android Keystore.
 6. **File names can hide their type.** Control characters are refused, but right-to-left marks are not.
 7. **Received names collide.** If a file with that name exists, the transfer fails after it was accepted.
-8. **v0.10.0 is not released.** The newest download is v0.9.2, which cannot connect to the current server. App tests against the CLI need v0.10.0 or a build from source.
+8. **The Android app must not target Android 17 yet.** From target 37 on, it has to ask for `ACCESS_LOCAL_NETWORK`, or devices in the same Wi-Fi do not find each other. It targets 36.
+9. **v0.10.0 is not released.** The newest download is v0.9.2, which cannot connect to the current server. App tests against the CLI need v0.10.0 or a build from source.
 
 ## Decisions
 
@@ -117,7 +118,12 @@ For other tracks:
 - **30 December 2026, A1.** [SECURITY_DESIGN.md](SECURITY_DESIGN.md) is written. A reviewer without the author's context attacked it and found 21 problems; the file lists them and what changed. The owner has not reviewed it.
 - **30 December 2026, A2.** Pairing, permissions, removing and terminals work in `core/punch-core` (`internal/devices`) and the command line. [PAIRED_DEVICES.md](../PAIRED_DEVICES.md) explains them to users.
 - **30 December 2026, A3.** Two AI reviewers read the finished code and found 3 high, 7 medium and 13 low problems. All but one low one are fixed. What was found and what remains is in [SECURITY_DESIGN.md](SECURITY_DESIGN.md#what-a3-found). The owner chose to go ahead without reviewing it.
-- **Not tested:** two devices on two real networks, and anything with a real phone.
+- **30 December 2026, A4.** [APP_CONTRACT.md](APP_CONTRACT.md) says what B2 and C2 can rely on, screen by screen, and what each still has to build. In short:
+  - `core/punch-app` does everything an app does without windows: sessions, questions, devices, ports with names, history, settings.
+  - `apps/punch-app` is the frame: commands, question window or native dialogs, terminal page, tray, files from the dialog, by dropping, and from other Android apps. Its pages are only for testing and are **not** the approved design.
+  - Every question that gives access gets its words from one place, `sheet.rs`, and no page can answer it.
+  - Changed on the way: a terminal that was stopped now says so to the other side, instead of "may no longer do this".
+- **Not tested:** two devices on two real networks, and anything with a real phone. The steps for a phone are at the end of the contract. Unlocking with a finger has only been compiled.
 
 ### Track B
 

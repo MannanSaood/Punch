@@ -255,6 +255,10 @@ v1 does not confine the shell and does not claim to.
 - **An open terminal is a page of its own** that shows nothing from other devices except the terminal. Script in the main page would otherwise be able to type into it.
 - The pages load nothing from the network, have a strict content security policy, and show names, chat and file names as text, never as markup.
 - No page gets the permanent key or the link keys.
+- **Each terminal page gets a random ticket in its address**, and every key press has to carry it. On Android, a script in the main page could pretend to be at another address, but it cannot know the ticket.
+- **Questions need a moment.** An answer within half a second does not count, and the button for yes only works after 0.7 seconds, so that a click meant for something else approves nothing.
+- On Android, taps on a question do not count while another app covers it. From Android 12 on, no app can cover it.
+- Files that another app shares with Punch are only taken by their content address, never by a path, which could point into Punch's own folder.
 - **The local HTTP API gets none of this.** It cannot pair, approve, change permissions, or open or host a terminal. A program with its token is not a person.
 
 ## Limits against flooding
@@ -293,6 +297,8 @@ There is one version of the paired protocol. It is part of the name of the proto
 | A terminal window that does not use UTF-8 may read some characters as codes | Punch cannot see that setting. Consoles on Windows get Unicode in any case |
 | On Windows, a terminal on an administrator account can become Administrator | UAC is not a boundary. Use a standard account, or a separate one |
 | Script in the page of an open terminal can type into it | The page has to be able to type. It is kept apart from everything else |
+| Script in the main page can share a port with a code, send files that are already picked, and write in open chats | These have no second question. The page loads nothing from outside and runs no added script, which is what has to stop it |
+| On Android, the key of the device passes through the app's Java memory as text when it is loaded and saved, where it cannot be wiped | The bridge between Rust and Kotlin only carries text |
 | The server can follow a device by its names, and a network can see that Punch is used | See [Finding a paired device](#finding-a-paired-device). Your own server avoids the first |
 | People tap "They match" without comparing | Making one side pick the right words from three would help. It changes the approved mockups, so it is a suggestion for the owner |
 | Nobody independent has audited this. The review was done by an AI reviewer | An audit costs money and time. Worth it before promising security to others |

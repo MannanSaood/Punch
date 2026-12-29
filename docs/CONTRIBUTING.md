@@ -60,6 +60,7 @@ punch/
 ├── core/
 │   ├── punch-cli/src/          # Command line
 │   ├── punch-sidecar/src/      # Local HTTP and WebSocket API
+│   ├── punch-app/src/          # What the apps do, without windows
 │   └── punch-core/src/
 │       ├── lib.rs, api.rs      # Public API
 │       └── internal/
@@ -72,7 +73,8 @@ punch/
 ├── server/
 │   ├── cmd/main.go
 │   └── internal/signaling/rooms.go
-└── dashboard/
+├── dashboard/
+└── apps/punch-app/             # Desktop and Android apps, see docs/apps/APP_CONTRACT.md
 ```
 
 ---
