@@ -1,7 +1,10 @@
 mod cli;
+mod console;
 mod doctor;
+mod paired;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
+use punch_core::devices;
 use punch_sidecar::{BoundSidecar, SidecarConfig, DEFAULT_PORT, DEFAULT_SERVER};
 
 const STARTUP_NOTE: &str =
@@ -59,23 +62,70 @@ enum Commands {
         action: PipeAction,
     },
 
-    /// Send a file to a peer
+    /// Send files to a peer
     Send {
-        /// Path to the file to send
-        file: String,
+        /// The files to send, together
+        #[arg(required = true)]
+        files: Vec<std::path::PathBuf>,
+        /// Send to this paired device, without a code
+        #[arg(long, conflicts_with = "uses")]
+        to: Option<String>,
         /// How many receivers can fetch the file with this code
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
         uses: u32,
     },
 
-    /// Receive a file from a peer
+    /// Receive files from a peer
     Receive {
         /// The connection code from the sender
         code: String,
         /// Destination directory (default: current directory)
         #[arg(long, short, default_value = ".")]
         dest: String,
+        /// If there is a file of the same name already, keep both
+        #[arg(long)]
+        keep_both: bool,
     },
+
+    /// Get to know another device, so that no codes are needed any more
+    Pair {
+        /// The code shown on the other device. Without it, one is made here
+        code: Option<String>,
+    },
+
+    /// See the paired devices, and choose what each may do here
+    Devices {
+        #[command(subcommand)]
+        action: Option<DevicesAction>,
+    },
+
+    /// Let paired devices reach this one while this runs
+    Listen {
+        /// Share a port of this device with one paired device: <port>=<device>
+        #[arg(long)]
+        share: Vec<paired::ShareArgument>,
+        /// Share those ports for UDP as well
+        #[arg(long, requires = "share")]
+        udp: bool,
+        /// Where accepted files are saved (default: current directory)
+        #[arg(long, short, default_value = ".")]
+        dest: std::path::PathBuf,
+    },
+
+    /// Chat with a paired device
+    Chat {
+        /// The name of the device
+        device: String,
+    },
+
+    /// Open a terminal on a paired computer
+    Shell {
+        /// The name of the computer
+        device: String,
+    },
+
+    /// End every terminal that paired devices have open on this computer
+    Stop,
 
     /// Check how well this network allows direct connections
     Doctor,
@@ -112,6 +162,93 @@ enum ForwardAction {
         #[arg(long, short)]
         local: Option<u16>,
     },
+    /// Use a port that a paired device shares with this one
+    Use {
+        /// The name of the device
+        device: String,
+        /// Its port
+        port: u16,
+        /// Local port to listen on (auto-assigned if omitted)
+        #[arg(long, short)]
+        local: Option<u16>,
+    },
+}
+
+#[derive(Subcommand)]
+enum DevicesAction {
+    /// Ask a paired device what this one may do there
+    Show { device: String },
+    /// Allow a paired device to do something here
+    Allow {
+        device: String,
+        #[arg(required = true, value_enum)]
+        permissions: Vec<Permission>,
+    },
+    /// Take a permission away, and end what uses it
+    Deny {
+        device: String,
+        #[arg(required = true, value_enum)]
+        permissions: Vec<Permission>,
+    },
+    /// Forget a device and end everything it is doing here
+    Remove { device: String },
+    /// Let a device open terminals here without asking, for a limited time
+    #[command(group = clap::ArgGroup::new("time").required(true))]
+    Unattended {
+        device: String,
+        /// For how long
+        #[arg(long, group = "time", value_parser = clap::value_parser!(u32).range(1..=720))]
+        hours: Option<u32>,
+        /// Ask about every terminal again
+        #[arg(long, group = "time")]
+        off: bool,
+    },
+    /// Whether paired devices can ask for a terminal on this computer at all
+    Terminals {
+        #[arg(value_enum)]
+        state: Switch,
+        /// End a terminal when nothing was typed for this long
+        #[arg(long)]
+        idle_minutes: Option<u32>,
+        /// End every terminal after this long
+        #[arg(long)]
+        max_minutes: Option<u32>,
+    },
+    /// Choose what this device calls itself when pairing
+    Name { name: String },
+    /// Show which devices had a terminal here
+    History,
+    /// Forget all devices and start again
+    Reset,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Switch {
+    On,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Permission {
+    /// Offer files, which are still asked about
+    Files,
+    /// Use the ports shared with it
+    Ports,
+    /// Ask for a chat
+    Chat,
+    /// Ask for a terminal: full control of this account
+    Terminal,
+}
+
+impl From<Permission> for devices::Permission {
+    fn from(permission: Permission) -> Self {
+        match permission {
+            Permission::Files => Self::Files,
+            Permission::Ports => Self::Ports,
+            Permission::Chat => Self::Chat,
+            Permission::Terminal => Self::Terminal,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -131,7 +268,13 @@ fn main() {
         // Before there are any threads that could be reading it.
         std::env::set_var(punch_core::DIRECT_ONLY_VARIABLE, "1");
     }
-    start(cli);
+    // The main thread of a Windows program has a stack of 1 MiB, which is not
+    // enough for everything that a session keeps there.
+    let started = std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| start(cli));
+    let _ = started.expect("could not start a thread").join();
+    std::process::exit(101); // Only after a panic.
 }
 
 #[tokio::main]
@@ -182,6 +325,13 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 ForwardAction::Connect { code, local } => {
                     cli::forward_connect(cli.server, code, local).await?;
                 }
+                ForwardAction::Use {
+                    device,
+                    port,
+                    local,
+                } => {
+                    paired::use_port(cli.server, device, port, local).await?;
+                }
             }
         }
         Commands::Pipe { action } => {
@@ -195,13 +345,28 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 }
             }
         }
-        Commands::Send { file, uses } => {
+        Commands::Send { files, uses, to } => {
             eprintln!("\n{}\n", STARTUP_NOTE);
-            cli::send(cli.server, file, uses).await?;
+            match to {
+                Some(device) => paired::send(cli.server, device, files).await?,
+                None => cli::send(cli.server, files, uses).await?,
+            }
         }
-        Commands::Receive { code, dest } => {
+        Commands::Pair { code } => paired::pair(cli.server, code).await?,
+        Commands::Devices { action } => manage(cli.server, action).await?,
+        Commands::Listen { share, udp, dest } => {
+            paired::listen(cli.server, share, udp, dest, cli.log).await?;
+        }
+        Commands::Chat { device } => paired::chat(cli.server, device, cli.log).await?,
+        Commands::Shell { device } => paired::shell(cli.server, device).await?,
+        Commands::Stop => paired::stop().await?,
+        Commands::Receive {
+            code,
+            dest,
+            keep_both,
+        } => {
             eprintln!("\n{}\n", STARTUP_NOTE);
-            cli::receive(cli.server, code.clone(), dest.clone()).await?;
+            cli::receive(cli.server, code, dest, keep_both).await?;
         }
         Commands::Doctor => {
             doctor::run().await?;
@@ -229,6 +394,34 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+async fn manage(server: String, action: Option<DevicesAction>) -> anyhow::Result<()> {
+    let core = |all: Vec<Permission>| all.into_iter().map(Into::into).collect();
+    match action {
+        None => paired::list(server).await,
+        Some(DevicesAction::Show { device }) => paired::show(server, device).await,
+        Some(DevicesAction::Allow {
+            device,
+            permissions,
+        }) => paired::allow(device, core(permissions)).await,
+        Some(DevicesAction::Deny {
+            device,
+            permissions,
+        }) => paired::deny(device, core(permissions)).await,
+        Some(DevicesAction::Remove { device }) => paired::remove(device).await,
+        Some(DevicesAction::Unattended { device, hours, .. }) => {
+            paired::unattended(device, hours).await
+        }
+        Some(DevicesAction::Terminals {
+            state,
+            idle_minutes,
+            max_minutes,
+        }) => paired::terminals(state == Switch::On, idle_minutes, max_minutes).await,
+        Some(DevicesAction::Name { name }) => paired::rename(name).await,
+        Some(DevicesAction::History) => paired::history().await,
+        Some(DevicesAction::Reset) => paired::reset().await,
+    }
 }
 
 #[cfg(test)]
@@ -271,8 +464,30 @@ mod tests {
             &["punch", "pipe", "receive", "7421-K7M-Q2X"],
             &["punch", "send", "file.txt"],
             &["punch", "send", "file.txt", "--uses", "3"],
+            &["punch", "send", "file.txt", "other.txt"],
             &["punch", "receive", "7421-K7M-Q2X"],
+            &["punch", "receive", "7421-K7M-Q2X", "--keep-both"],
             &["punch", "doctor"],
+            &["punch", "send", "file.txt", "--to", "My phone"],
+            &["punch", "pair"],
+            &["punch", "pair", "7421-K7M-Q2X"],
+            &["punch", "devices"],
+            &["punch", "devices", "show", "phone"],
+            &["punch", "devices", "allow", "phone", "files", "chat"],
+            &["punch", "devices", "deny", "phone", "terminal"],
+            &["punch", "devices", "remove", "phone"],
+            &["punch", "devices", "unattended", "phone", "--hours", "12"],
+            &["punch", "devices", "unattended", "phone", "--off"],
+            &["punch", "devices", "terminals", "on", "--max-minutes", "30"],
+            &["punch", "devices", "name", "My laptop"],
+            &["punch", "devices", "history"],
+            &["punch", "devices", "reset"],
+            &["punch", "listen"],
+            &["punch", "listen", "--share", "3000=phone", "--udp"],
+            &["punch", "chat", "phone"],
+            &["punch", "forward", "use", "laptop", "3000", "-l", "8080"],
+            &["punch", "shell", "laptop"],
+            &["punch", "stop"],
             &["punch", "--direct-only", "send", "file.txt"],
             &["punch", "generate", "--direct-only"],
             &["punch", "dashboard"],
@@ -283,6 +498,31 @@ mod tests {
                 Cli::try_parse_from(*command).is_ok(),
                 "failed to parse {command:?}"
             );
+        }
+    }
+
+    #[test]
+    fn refuses_what_would_be_ambiguous() {
+        let commands: &[&[&str]] = &[
+            &["punch", "send", "file.txt", "--to", "phone", "--uses", "2"],
+            &["punch", "devices", "allow", "phone"],
+            &["punch", "devices", "allow", "phone", "everything"],
+            &["punch", "devices", "unattended", "phone"],
+            &[
+                "punch",
+                "devices",
+                "unattended",
+                "phone",
+                "--off",
+                "--hours",
+                "1",
+            ],
+            &["punch", "devices", "unattended", "phone", "--hours", "1000"],
+            &["punch", "devices", "terminals"],
+            &["punch", "listen", "--udp"],
+        ];
+        for command in commands {
+            assert!(Cli::try_parse_from(*command).is_err(), "{command:?}");
         }
     }
 

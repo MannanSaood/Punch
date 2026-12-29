@@ -24,6 +24,8 @@ Punch's protections are the same as on the command line:
 - a relay can forward bytes but cannot decrypt them;
 - the signalling server sees the four digits of a code and the devices' network addresses, not the secret part of the code.
 
+**Paired devices are not part of this API, on purpose.** No program can pair, change what a device may do, approve anything or open a terminal through it.
+
 The local sidecar necessarily sees API requests, local paths, pipe bytes, and codes. A compromised local user or process that obtains the bearer token can control the sidecar.
 
 ### Local binding and authorization

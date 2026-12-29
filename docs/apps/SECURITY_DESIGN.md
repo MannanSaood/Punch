@@ -118,7 +118,7 @@ How it works:
 
 - A device that wants to be reachable tells the server one random-looking 256-bit name for each paired device: `HKDF(link key, "box" || its own public key)`. The other device can compute it. Nobody else can guess it.
 - To call, a device joins that name. Both prove that they know the link key, with the same exchange as for a code and a 256-bit secret from the same key. Only then do they send addresses, encrypted.
-- Then they connect directly, exchange identity proofs, and the caller says what it wants.
+- Then they connect directly. The called device proves its identity first, then the caller proves its own and says what it wants. So nobody learns what a device wants by answering in place of another.
 - **A device is reachable only while the app is open or `punch listen` runs.** Never by default.
 
 - One caller at a time is let in. It has 10 seconds to prove itself. The session itself no longer needs the server.
@@ -138,7 +138,7 @@ It can also refuse service. It cannot: learn public keys, names of devices, what
 | Terminal | Ask for a terminal | Yes, unless [unattended](#without-a-person) |
 
 - All four are **off** after pairing. Permission on one side gives nothing on the other.
-- Checked in Rust, on this device, from the stored list: when a session starts, for every new port connection, and once a second while anything runs.
+- Checked in Rust, on this device, from the stored list: when a session starts, when somebody says yes, for every new port connection, and once a second while anything runs. The first two read the list from the disk again.
 - Every pairing and every permission that is turned on gets a new random number. A session remembers its numbers and ends when they no longer match. Turning something off and on again therefore ends what was running.
 - A device can ask what it may do here. It learns its own permissions, the ports shared with it, and nothing else.
 - A refusal does not say why in detail: "not allowed".
@@ -156,7 +156,7 @@ It can also refuse service. It cannot: learn public keys, names of devices, what
 
 - Local and immediate. No network needed. The other device is not asked.
 - Order: first the device is refused in memory and its sessions are ended. Then the list is written. Whoever holds a terminal could fill the disk or block the list, and must not be able to stop this way. If writing fails, Punch says so loudly and keeps refusing the device as long as it runs.
-- Another Punch program (removing with the CLI while the app hosts) notices within about a second. If it cannot read a valid list for 3 seconds, it ends every session with paired devices.
+- Another Punch program (removing with the CLI while the app hosts) lets no new session start from that moment, and ends what is already running within about a second. If it cannot read a valid list for 3 seconds, it ends every session with paired devices.
 - For a terminal, all programs started in it are ended as well, as far as the system allows.
 - The device's name on the server disappears at the same time.
 - Coming back needs a new code, new words and new approval.

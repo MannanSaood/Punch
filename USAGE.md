@@ -46,12 +46,14 @@ Ctrl+C leaves. Punch says whether the connection is direct or goes through an en
 
 ---
 
-## `punch send <file>` — Send a file
+## `punch send <file>...` — Send files
 
 ```bash
 punch send video.mp4
 punch send /path/to/archive.zip
 punch send setup.exe                 # receiver sees HIGH RISK warning
+punch send a.jpg b.jpg notes.pdf     # several files, one code
+punch send a.jpg --to "My laptop"    # to a paired device, without a code
 ```
 
 **What happens:**
@@ -166,6 +168,13 @@ Only programs on this device can use it. Ctrl+C disconnects.
 **UDP:** the host decides whether UDP is included. Packets have to fit into one
 packet of the connection, about 1,200 bytes; larger ones are dropped. Replies go to the
 first local program that sent a packet, so use separate sessions for separate programs.
+
+---
+
+## Paired devices
+
+`punch pair`, `punch devices`, `punch listen`, `punch shell`, `punch chat` and `punch stop` are described in
+[Paired devices and remote terminals](docs/PAIRED_DEVICES.md).
 
 ---
 
@@ -285,6 +294,8 @@ punch forward expose 8096 --server ws://localhost:8080
 | `~/.punch/logs/sessions.json` | Connections | Only `--log` |
 | `~/.punch/logs/transfers.json` | Accept/reject decisions | **Always** |
 | `~/.punch/logs/forward.json` | Port forward sessions | On forward |
+| `~/.punch/logs/terminal.json` | Who had a terminal here | **Always** |
+| `~/.punch/devices.*` | Paired devices and their key | Once you pair |
 | `~/.punch/logs/connections.json` | How each session connected. No addresses | **Always** |
 | `<dest>/<file>.punch_partial` | In-progress file | During transfer |
 | `<dest>/<file>.punch_state` | Chunk state for resume | During transfer |
