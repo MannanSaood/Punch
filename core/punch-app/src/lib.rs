@@ -79,6 +79,8 @@ struct Inner {
     options: Options,
     home: PathBuf,
     settings: Mutex<Settings>,
+    /// Held from reading the settings until the new ones are stored.
+    changing: tokio::sync::Mutex<()>,
     /// Opened at the first need, because opening makes the key of this device.
     devices: tokio::sync::Mutex<Option<Devices>>,
     shares: Shares,
@@ -153,6 +155,7 @@ impl App {
         }
         Ok(Self(Arc::new(Inner {
             settings: Mutex::new(settings),
+            changing: tokio::sync::Mutex::default(),
             options,
             home,
             devices: tokio::sync::Mutex::new(None),
@@ -363,6 +366,7 @@ impl App {
 
     /// **Not for pages:** only a native dialog may choose the folder.
     pub async fn set_folder(&self, folder: PathBuf) -> Result<()> {
+        let _one = self.0.changing.lock().await;
         let mut settings = self.settings();
         settings.folder = Some(folder);
         self.save(settings).await
@@ -377,15 +381,22 @@ impl App {
     /// Asks first if this gives up some protection. `false` if the person did
     /// not want that, and then nothing at all is changed.
     pub async fn change_settings(&self, change: Change) -> Result<bool> {
-        if let Some(ask) = self.settings().weaker(&change)? {
+        let asked = self.settings().weaker(&change)?;
+        if let Some(ask) = asked.clone() {
             if self.ask_here(None, ask).await?.is_none() {
                 return Ok(false);
             }
         }
+        let one = self.0.changing.lock().await;
         let old = self.settings();
+        if old.weaker(&change)? != asked {
+            let message = "the settings changed in the meantime, so try again";
+            return Err(Error::new(Code::Busy, message));
+        }
         let new = old.changed(change)?;
         let elsewhere = new.server != old.server || new.direct_only != old.direct_only;
         self.save(new).await?;
+        drop(one);
         if elsewhere && self.reachable().is_some() {
             *self.reachable() = None;
             self.listen().await?;

@@ -518,6 +518,8 @@ mod tests {
             let name = &part[start..start + part[start..].find('(').unwrap()];
             let body = part.find("{\n    only(Page::");
             assert!(body.is_some_and(|it| it < 600), "{name} does not check");
+            let page = format!("{{\n    only(Page::{:?}, ", super::Page::for_command(name));
+            assert!(part.contains(&page), "{name} is not for this page");
             assert!(registered.contains(&format!("commands::{name},")), "{name}");
             written.push(name);
         }

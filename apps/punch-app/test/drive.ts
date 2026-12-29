@@ -11,7 +11,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
 const { values: args } = parseArgs({
@@ -24,7 +24,9 @@ const { values: args } = parseArgs({
   },
 })
 assert(args.punch && args.server && (args.app || args.adb), 'see the start of this file')
-const { punch, server } = args as { punch: string; server: string }
+const server = args.server
+// It runs in another folder.
+const punch = resolve(args.punch)
 
 const PORT = 9333
 const PACKAGE = 'io.github.mannansaood.punch'

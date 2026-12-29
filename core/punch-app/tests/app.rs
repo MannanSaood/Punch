@@ -577,6 +577,24 @@ async fn less_protection_needs_a_person() {
             server: Some("wss://elsewhere.example".into()),
             ..Change::default()
         };
+        // The question did not say that this also allows relays, because they
+        // were allowed when it was asked.
+        app.change_settings(direct(true)).await.unwrap();
+        let asking = app.change_settings(direct(false));
+        let (changed, _) = tokio::join!(asking, side.yes());
+        assert!(changed.unwrap());
+        let both = Change {
+            direct_only: Some(false),
+            ..other.clone()
+        };
+        let (changed, _) = tokio::join!(app.change_settings(both), async {
+            side.question().await;
+            app.change_settings(direct(true)).await.unwrap();
+            side.yes().await
+        });
+        assert_eq!(changed.unwrap_err().code, Code::Busy);
+        assert!(app.settings().direct_only);
+        assert_ne!(app.settings().server, "wss://elsewhere.example");
         let (changed, question) = tokio::join!(app.change_settings(other), side.yes());
         assert!(changed.unwrap());
         assert!(question.sheet().lines[0].contains("wss://elsewhere.example"));

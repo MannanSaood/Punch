@@ -38,6 +38,16 @@ impl Page {
         webview.state::<Showing>().page()
     }
 
+    /// The page that a command is for. A test compares this with the commands.
+    #[cfg(any(test, target_os = "android"))]
+    pub fn for_command(name: &str) -> Self {
+        match name {
+            "question" | "answer" => Self::Question,
+            name if name.starts_with("terminal_") => Self::Terminal,
+            _ => Self::Main,
+        }
+    }
+
     /// Which page belongs to this window and address. Both have to fit.
     pub fn at(label: &str, url: &Url) -> Option<Self> {
         if !is_own(url) {
@@ -100,15 +110,16 @@ impl Showing {
         self.now().as_ref().map(|(page, _)| *page)
     }
 
-    /// Whether what sent `secret` is the page that is there now.
-    fn is_from(&self, secret: Option<&str>) -> bool {
+    /// Whether what sent `secret` is the page that is there now, and this one.
+    fn is_from(&self, page: Page, secret: Option<&str>) -> bool {
         let now = self.now();
         now.as_ref()
-            .is_some_and(|(_, right)| secret == Some(right.as_str()))
+            .is_some_and(|(is, right)| *is == page && secret == Some(right.as_str()))
     }
 }
 
-/// Checked for every command as it arrives, before anything else.
+/// Checked for every command as it arrives, before anything else. Not later:
+/// by the time that a command runs, another page can be there.
 pub fn is_current(invoke: &Invoke<Wry>) -> bool {
     #[cfg(target_os = "android")]
     {
@@ -116,7 +127,8 @@ pub fn is_current(invoke: &Invoke<Wry>) -> bool {
         let message = &invoke.message;
         let secret = message.headers().get(PROOF);
         let showing = message.webview_ref().state::<Showing>();
-        showing.is_from(secret.and_then(|it| it.to_str().ok()))
+        let page = Page::for_command(message.command());
+        showing.is_from(page, secret.and_then(|it| it.to_str().ok()))
     }
     // Every page has a window of its own there, which stays the same.
     #[cfg(not(target_os = "android"))]
@@ -265,20 +277,22 @@ mod tests {
     #[test]
     fn a_page_that_is_gone_cannot_ask_for_anything() {
         let showing = Showing::default();
-        assert!(!showing.is_from(None));
-        let main = showing.load(Some(Page::Main));
-        assert!(showing.is_from(Some(&main)) && showing.page() == Some(Page::Main));
-        assert!(!showing.is_from(None) && !showing.is_from(Some("")));
+        let main = |secret: &str| showing.is_from(Page::Main, Some(secret));
+        assert!(!showing.is_from(Page::Main, None));
+        let first = showing.load(Some(Page::Main));
+        assert!(main(&first) && showing.page() == Some(Page::Main));
+        assert!(!showing.is_from(Page::Main, None) && !main(""));
+        assert!(!showing.is_from(Page::Terminal, Some(&first)));
         let terminal = showing.load(Some(Page::Terminal));
-        assert!(!showing.is_from(Some(&main)));
-        assert_eq!(showing.page(), Some(Page::Terminal));
+        assert!(showing.is_from(Page::Terminal, Some(&terminal)));
+        // Neither the page before it, nor this one for what the other may do.
+        assert!(!main(&first) && !main(&terminal));
         // Back again, but not with what the terminal knew.
         let again = showing.load(Some(Page::Main));
-        assert!(!showing.is_from(Some(&terminal)) && !showing.is_from(Some(&main)));
-        assert!(showing.is_from(Some(&again)));
+        assert!(!main(&terminal) && !main(&first) && main(&again));
         // An address that is no page of this app.
         let nothing = showing.load(None);
-        assert!(!showing.is_from(Some(&nothing)) && showing.page().is_none());
+        assert!(!main(&nothing) && showing.page().is_none());
     }
 
     #[test]
