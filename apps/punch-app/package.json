@@ -19,7 +19,7 @@
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@tauri-apps/cli": "^2.13.1",
-    "@types/node": "^24.0.0",
+    "@types/node": "^26.6.12",
     "svelte": "^5.63.0",
     "svelte-check": "^4.8.0",
     "typescript": "^6.0.0",
