@@ -573,6 +573,15 @@ async fn less_protection_needs_a_person() {
         ));
         assert_eq!(app.this_device().await.unwrap().max_minutes, 480);
 
+        // Lowered while the question was open: the lower limit stays.
+        let (changed, _) = tokio::join!(app.set_terminal_limits(5, 600), async {
+            side.question().await;
+            assert!(app.set_terminal_limits(5, 20).await.unwrap());
+            side.yes().await
+        });
+        assert_eq!(changed.unwrap_err().code, Code::Busy);
+        assert_eq!(app.this_device().await.unwrap().max_minutes, 20);
+
         let other = Change {
             server: Some("wss://elsewhere.example".into()),
             ..Change::default()

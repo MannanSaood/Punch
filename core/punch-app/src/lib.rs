@@ -79,7 +79,7 @@ struct Inner {
     options: Options,
     home: PathBuf,
     settings: Mutex<Settings>,
-    /// Held from reading the settings until the new ones are stored.
+    /// Held from reading settings or terminal limits until the new ones are stored.
     changing: tokio::sync::Mutex<()>,
     /// Opened at the first need, because opening makes the key of this device.
     devices: tokio::sync::Mutex<Option<Devices>>,
@@ -390,8 +390,7 @@ impl App {
         let one = self.0.changing.lock().await;
         let old = self.settings();
         if old.weaker(&change)? != asked {
-            let message = "the settings changed in the meantime, so try again";
-            return Err(Error::new(Code::Busy, message));
+            return Err(changed_meanwhile());
         }
         let new = old.changed(change)?;
         let elsewhere = new.server != old.server || new.direct_only != old.direct_only;
@@ -450,6 +449,11 @@ impl App {
             if self.ask_here(None, ask).await?.is_none() {
                 return Ok(false);
             }
+        }
+        let _one = self.0.changing.lock().await;
+        let still = devices.settings()?;
+        if (still.idle_minutes, still.max_minutes) != (now.idle_minutes, now.max_minutes) {
+            return Err(changed_meanwhile());
         }
         devices.set_terminal_limits(idle, max).await?;
         Ok(true)
@@ -719,4 +723,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// What a person agreed to, or did not have to be asked, may not be true any more.
+fn changed_meanwhile() -> Error {
+    let message = "the settings changed in the meantime, so try again";
+    Error::new(Code::Busy, message)
 }
