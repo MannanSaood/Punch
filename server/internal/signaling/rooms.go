@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
@@ -19,14 +20,24 @@ import (
 // digits of a code) and guests join it one at a time. The server only relays
 // opaque data between the two: the secret half of the code is never sent here,
 // and clients must not send it.
+//
+// A paired device that wants to be reachable chooses its names itself, one for
+// each device that may call it. They are as long as a key, so only the other
+// device can know one. To the server they mean nothing.
 
 const (
 	firstSlot = 1000
 	slotCount = 9000
 
-	maxRoomMessageBytes  = 16 * 1024
-	maxMessagesPerGuest  = 64
-	roomPeerBuffer       = 16
+	boxLength = 64 // Hexadecimal digits
+	maxBoxes  = 64
+
+	maxRoomMessageBytes = 16 * 1024
+	maxMessagesPerGuest = 64
+	roomPeerBuffer      = 16
+	// A guest that sends faster than the host reads loses its place. Otherwise
+	// one guest could fill the buffer, which costs the host its connection.
+	maxUnreadFromGuest   = 8
 	defaultGuestLifetime = time.Minute
 	defaultHostLifetime  = 24 * time.Hour
 	defaultPingInterval  = 25 * time.Second
@@ -59,6 +70,8 @@ type roomMessage struct {
 	// Guest numbers the guests of one room, so that what a host sends about a
 	// guest who has just left can never reach the guest who follows.
 	Guest uint64 `json:"guest,omitempty"`
+	// Boxes are the names a paired device can be called by, or asks about.
+	Boxes []string `json:"boxes,omitempty"`
 }
 
 // Stable reasons that clients match on.
@@ -84,16 +97,38 @@ func validCode(code string) bool {
 	return true
 }
 
+func validBox(name string) bool {
+	if len(name) != boxLength {
+		return false
+	}
+	for _, b := range []byte(name) {
+		if (b < '0' || b > '9') && (b < 'a' || b > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func validBoxes(boxes []string) bool {
+	return len(boxes) <= maxBoxes && !slices.ContainsFunc(boxes, func(box string) bool {
+		return !validBox(box)
+	})
+}
+
 // RoomOptions configures resource limits. Zero values select the defaults.
 type RoomOptions struct {
+	// MaxRooms limits codes, and separately the paired devices that wait for
+	// calls. Neither can use up the places of the other.
 	MaxRooms   int
 	TrustProxy bool
 }
 
 type Rooms struct {
 	mu             sync.Mutex
-	rooms          map[string]*room
+	rooms          map[string]*room // By slot or box
 	maxRooms       int
+	codes          int
+	listeners      int
 	maxConnections int
 	connections    int
 	trustProxy     bool
@@ -111,6 +146,7 @@ type room struct {
 	guest       *roomPeer
 	guestNumber uint64
 	forwarded   int
+	names       []string
 }
 
 type roomPeer struct {
@@ -132,7 +168,7 @@ func NewRooms(options RoomOptions) *Rooms {
 	return &Rooms{
 		rooms:          make(map[string]*room),
 		maxRooms:       maxRooms,
-		maxConnections: maxRooms * 2,
+		maxConnections: maxRooms * 4,
 		trustProxy:     options.TrustProxy,
 		limiter:        newClientLimiter(clientBurst, clientPerMinute, clientMaxConcurrent),
 		guestLifetime:  defaultGuestLifetime,
@@ -207,6 +243,8 @@ func (s *Rooms) serve(peer *roomPeer) {
 	switch hello.Type {
 	case "host":
 		s.serveHost(peer)
+	case "listen":
+		s.serveListener(peer, hello.Boxes)
 	case "join":
 		s.serveGuest(peer, hello.Slot)
 	default:
@@ -215,12 +253,57 @@ func (s *Rooms) serve(peer *roomPeer) {
 }
 
 func (s *Rooms) serveHost(peer *roomPeer) {
-	slot, err := s.openRoom(peer)
+	current, err := s.openRoom(peer)
 	if err != nil {
 		peer.fail(reasonFull)
 		return
 	}
-	defer s.closeRoom(slot)
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.codes--
+		s.closeRoom(current)
+	}()
+	s.host(peer, current, func(roomMessage) bool { return false })
+}
+
+// serveListener lets a paired device be called by any of its names.
+func (s *Rooms) serveListener(peer *roomPeer, boxes []string) {
+	if !validBoxes(boxes) {
+		peer.fail(reasonBadRequest)
+		return
+	}
+	current := &room{host: peer}
+	if !s.addListener() {
+		peer.fail(reasonFull)
+		return
+	}
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.listeners--
+		s.closeRoom(current)
+	}()
+	s.listen(current, boxes)
+	s.host(peer, current, func(msg roomMessage) bool {
+		if !validBoxes(msg.Boxes) {
+			return false
+		}
+		switch msg.Type {
+		case "listen":
+			s.listen(current, msg.Boxes)
+		case "check":
+			peer.write(roomMessage{Type: "present", Boxes: s.present(msg.Boxes)})
+		default:
+			return false
+		}
+		return true
+	})
+}
+
+// host serves a room until its host leaves. other handles messages that only
+// some hosts may send, and reports whether it did.
+func (s *Rooms) host(peer *roomPeer, current *room, other func(roomMessage) bool) {
 	expiry := time.AfterFunc(s.hostLifetime, func() { peer.fail(reasonHostExpiry) })
 	defer expiry.Stop()
 
@@ -231,27 +314,30 @@ func (s *Rooms) serveHost(peer *roomPeer) {
 		}
 		switch msg.Type {
 		case "data":
-			s.forward(slot, peer, msg)
+			s.forward(current, peer, msg)
 		case "next":
 			// The host is finished with this guest and will take another.
-			s.dismissGuest(slot, msg.Guest)
+			s.dismissGuest(current, msg.Guest)
 		default:
-			peer.fail(reasonBadRequest)
-			return
+			if !other(msg) {
+				peer.fail(reasonBadRequest)
+				return
+			}
 		}
 	}
 }
 
 func (s *Rooms) serveGuest(peer *roomPeer, slot string) {
-	if !validCode(slot) {
+	if !validCode(slot) && !validBox(slot) {
 		peer.fail(reasonBadRequest)
 		return
 	}
-	if reason := s.joinRoom(slot, peer); reason != "" {
+	current, reason := s.joinRoom(slot, peer)
+	if reason != "" {
 		peer.fail(reason)
 		return
 	}
-	defer s.leaveRoom(slot, peer)
+	defer s.leaveRoom(current, peer)
 	expiry := time.AfterFunc(s.guestLifetime, func() { peer.fail(reasonGuestExpiry) })
 	defer expiry.Stop()
 
@@ -264,74 +350,126 @@ func (s *Rooms) serveGuest(peer *roomPeer, slot string) {
 			peer.fail(reasonBadRequest)
 			return
 		}
-		s.forward(slot, peer, msg)
+		s.forward(current, peer, msg)
 	}
 }
 
 // openRoom allocates an unused slot at random.
-func (s *Rooms) openRoom(host *roomPeer) (string, error) {
+func (s *Rooms) openRoom(host *roomPeer) (*room, error) {
 	start, err := rand.Int(rand.Reader, big.NewInt(slotCount))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.rooms) >= s.maxRooms {
-		return "", errors.New("server full")
+	if s.codes >= s.maxRooms {
+		return nil, errors.New("server full")
 	}
 	for offset := 0; offset < slotCount; offset++ {
 		slot := fmt.Sprintf("%04d", firstSlot+(int(start.Int64())+offset)%slotCount)
 		if _, taken := s.rooms[slot]; !taken {
-			s.rooms[slot] = &room{host: host}
+			current := &room{host: host, names: []string{slot}}
+			s.rooms[slot] = current
+			s.codes++
 			host.write(roomMessage{Type: "hosting", Slot: slot})
-			return slot, nil
+			return current, nil
 		}
 	}
-	return "", errors.New("server full")
+	return nil, errors.New("server full")
 }
 
-func (s *Rooms) closeRoom(slot string) {
+func (s *Rooms) addListener() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if current := s.rooms[slot]; current != nil && current.guest != nil {
+	if s.listeners >= s.maxRooms {
+		return false
+	}
+	s.listeners++
+	return true
+}
+
+// listen replaces the names of a room. A name that another connection holds is
+// taken over: only the device itself and the one it is paired with know it, and
+// after a lost connection the old one can linger for a minute.
+func (s *Rooms) listen(current *room, boxes []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dropNames(current)
+	for _, box := range boxes {
+		s.rooms[box] = current
+	}
+	current.names = boxes
+	current.host.write(roomMessage{Type: "listening"})
+}
+
+// present reports which of the boxes can be called now.
+func (s *Rooms) present(boxes []string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var found []string
+	for _, box := range boxes {
+		if s.rooms[box] != nil {
+			found = append(found, box)
+		}
+	}
+	return found
+}
+
+// dropNames and closeRoom need the lock.
+func (s *Rooms) dropNames(current *room) {
+	for _, name := range current.names {
+		if s.rooms[name] == current {
+			delete(s.rooms, name)
+		}
+	}
+}
+
+func (s *Rooms) closeRoom(current *room) {
+	if current.guest != nil {
 		current.guest.write(roomMessage{Type: "peer_left"})
 		current.guest.finish()
+		current.guest = nil
 	}
-	delete(s.rooms, slot)
+	current.host = nil
+	s.dropNames(current)
 }
 
-func (s *Rooms) joinRoom(slot string, guest *roomPeer) string {
+func (s *Rooms) joinRoom(name string, guest *roomPeer) (*room, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current := s.rooms[slot]
+	current := s.rooms[name]
 	if current == nil {
-		return reasonNoHost
+		return nil, reasonNoHost
 	}
 	if current.guest != nil {
-		return reasonBusy
+		return nil, reasonBusy
 	}
 	current.guest = guest
 	current.guestNumber++
 	current.forwarded = 0
 	guest.write(roomMessage{Type: "joined"})
-	current.host.write(roomMessage{Type: "guest", Guest: current.guestNumber})
-	return ""
+	arrival := roomMessage{Type: "guest", Guest: current.guestNumber}
+	if validBox(name) {
+		arrival.Slot = name // The host has several.
+	}
+	current.host.write(arrival)
+	return current, ""
 }
 
-func (s *Rooms) leaveRoom(slot string, guest *roomPeer) {
+func (s *Rooms) leaveRoom(current *room, guest *roomPeer) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// The host may already have dismissed this guest or left.
-	if current := s.rooms[slot]; current != nil && current.guest == guest {
+	if current.guest == guest {
 		current.guest = nil
 		current.host.write(roomMessage{Type: "peer_left", Guest: current.guestNumber})
 	}
 }
 
-func (s *Rooms) dismissGuest(slot string, number uint64) {
+func (s *Rooms) dismissGuest(current *room, number uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if current := s.rooms[slot]; current != nil && current.guest != nil && current.guestNumber == number {
+	if current.guest != nil && current.guestNumber == number {
 		current.guest.write(roomMessage{Type: "peer_left"})
 		current.guest.finish()
 		current.guest = nil
@@ -340,11 +478,10 @@ func (s *Rooms) dismissGuest(slot string, number uint64) {
 
 // forward relays data. Data for a peer that has just left is discarded: the
 // sender is told through peer_left.
-func (s *Rooms) forward(slot string, sender *roomPeer, msg roomMessage) {
+func (s *Rooms) forward(current *room, sender *roomPeer, msg roomMessage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current := s.rooms[slot]
-	if current == nil || current.guest == nil {
+	if current.guest == nil {
 		return
 	}
 	target := current.host
@@ -359,7 +496,8 @@ func (s *Rooms) forward(slot string, sender *roomPeer, msg roomMessage) {
 	// Pairing needs a handful of messages. The cap stops two cooperating
 	// clients from using the server as a free data relay.
 	current.forwarded++
-	if current.forwarded > maxMessagesPerGuest {
+	if current.forwarded > maxMessagesPerGuest ||
+		(target == current.host && len(target.send) >= maxUnreadFromGuest) {
 		current.guest.fail(reasonMessageCap)
 		return
 	}

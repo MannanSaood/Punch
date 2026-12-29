@@ -334,3 +334,115 @@ func TestOtherWebsitesCannotConnect(t *testing.T) {
 		}
 	}
 }
+
+func box(digit string) string { return strings.Repeat(digit, boxLength) }
+
+func TestPairedDeviceIsCalledByItsNames(t *testing.T) {
+	url := roomServer(t, nil)
+	host := dialRoom(t, url, roomMessage{Type: "listen", Boxes: []string{box("a"), box("b")}})
+	expectRoom(t, host, "listening")
+
+	for number, name := range []string{box("b"), box("a")} {
+		guest := dialRoom(t, url, roomMessage{Type: "join", Slot: name})
+		expectRoom(t, guest, "joined")
+		arrival := expectRoom(t, host, "guest")
+		if arrival.Slot != name || arrival.Guest != uint64(number+1) {
+			t.Fatalf("got %+v", arrival)
+		}
+		expectRefused(t, url, name, reasonBusy)
+		sendRoom(t, guest, roomMessage{Type: "data", Payload: "hello"})
+		if got := expectRoom(t, host, "data").Payload; got != "hello" {
+			t.Fatalf("host got %q", got)
+		}
+		sendRoom(t, host, roomMessage{Type: "next", Guest: arrival.Guest})
+		expectRoom(t, guest, "peer_left")
+	}
+
+	// Removing a paired device takes its name away at once.
+	sendRoom(t, host, roomMessage{Type: "listen", Boxes: []string{box("a")}})
+	expectRoom(t, host, "listening")
+	expectRefused(t, url, box("b"), reasonNoHost)
+
+	sendRoom(t, host, roomMessage{Type: "check", Boxes: []string{box("a"), box("b")}})
+	if got := expectRoom(t, host, "present").Boxes; len(got) != 1 || got[0] != box("a") {
+		t.Fatalf("present: %v", got)
+	}
+}
+
+func TestNewestConnectionKeepsTheName(t *testing.T) {
+	url := roomServer(t, nil)
+	listen := roomMessage{Type: "listen", Boxes: []string{box("a")}}
+	old := dialRoom(t, url, listen)
+	expectRoom(t, old, "listening")
+	current := dialRoom(t, url, listen)
+	expectRoom(t, current, "listening")
+	old.Close()
+	time.Sleep(50 * time.Millisecond)
+	guest := dialRoom(t, url, roomMessage{Type: "join", Slot: box("a")})
+	expectRoom(t, guest, "joined")
+	expectRoom(t, current, "guest")
+
+	current.Close()
+	expectRoom(t, guest, "peer_left")
+	expectRefused(t, url, box("a"), reasonNoHost)
+}
+
+func TestListenersAndCodesHaveSeparateLimits(t *testing.T) {
+	url := roomServer(t, func(rooms *Rooms) { rooms.maxRooms = 1 })
+	listener := dialRoom(t, url, roomMessage{Type: "listen", Boxes: []string{box("a")}})
+	expectRoom(t, listener, "listening")
+	second := dialRoom(t, url, roomMessage{Type: "listen", Boxes: []string{box("b")}})
+	if got := expectRoom(t, second, "error").Reason; got != reasonFull {
+		t.Fatalf("reason %q", got)
+	}
+	openHost(t, url)
+	third := dialRoom(t, url, roomMessage{Type: "host"})
+	if got := expectRoom(t, third, "error").Reason; got != reasonFull {
+		t.Fatalf("reason %q", got)
+	}
+}
+
+func TestOnlyWellFormedNamesAreAccepted(t *testing.T) {
+	url := roomServer(t, nil)
+	many := make([]string, maxBoxes+1)
+	for i := range many {
+		many[i] = box("a")
+	}
+	for _, boxes := range [][]string{{"7421"}, {""}, {box("A")}, {box("a") + "a"}, many} {
+		peer := dialRoom(t, url, roomMessage{Type: "listen", Boxes: boxes})
+		if got := expectRoom(t, peer, "error").Reason; got != reasonBadRequest {
+			t.Fatalf("reason %q", got)
+		}
+	}
+	// Someone with a code is not a listener and cannot become one.
+	host, _ := openHost(t, url)
+	sendRoom(t, host, roomMessage{Type: "listen", Boxes: []string{box("a")}})
+	if got := expectRoom(t, host, "error").Reason; got != reasonBadRequest {
+		t.Fatalf("reason %q", got)
+	}
+}
+
+func TestFloodingGuestLosesItsPlaceAndNotTheHost(t *testing.T) {
+	// Without a writer, nothing the host is sent ever leaves its buffer.
+	peer := func() *roomPeer {
+		return &roomPeer{send: make(chan []byte, roomPeerBuffer), done: make(chan struct{})}
+	}
+	rooms := NewRooms(RoomOptions{})
+	host, guest := peer(), peer()
+	current := &room{host: host}
+	rooms.listen(current, []string{box("a")})
+	if _, reason := rooms.joinRoom(box("a"), guest); reason != "" {
+		t.Fatal(reason)
+	}
+	for range maxMessagesPerGuest {
+		rooms.forward(current, guest, roomMessage{Type: "data", Payload: "x"})
+	}
+	select {
+	case <-host.done:
+		t.Fatal("the host was cut off")
+	default:
+	}
+	if len(host.send) > maxUnreadFromGuest {
+		t.Fatalf("%d messages are waiting for the host", len(host.send))
+	}
+}
