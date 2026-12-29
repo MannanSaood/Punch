@@ -15,14 +15,16 @@ Names, codes, words, sizes and speeds are examples. Nothing here is connected to
 
 | | M1 Two actions | M2 Devices first | M3 Console |
 |---|---|---|---|
-| Start screen | Send and Receive, half a screen each | List of paired devices | A log, eight command buttons and a command line |
+| Start screen | Send and Receive, with Terminal, Ports and Chat below them | List of paired devices | A log, eight command buttons and a command line |
 | Navigation | Four tabs; each flow is one step per screen | Device, then its thread; three buttons at the bottom of the list | Numbered windows, as in tmux |
 | Where things happen | On their own screen | In the thread of the device | In the log; approvals replace the command line |
 | Taps to get a code, file already ticked | 2 | 3 | 2 |
 | Taps to send to a paired device, file already ticked | 4 | 3 | 4 |
-| Taps to ask for a terminal | 3 | 2 | 1, for Studio PC only |
+| Taps to ask for a terminal | 2 | 2 | 1, for Studio PC only |
+| Taps to open a port on another device | 2 | 4 | 3 |
+| Taps to chat with a paired device | 2 | 1 | 1, for Studio PC only |
 | Best for | Someone who was just given a code | Someone with their own computers | Someone who uses the Punch CLI |
-| Weak point | Terminal and ports are two levels down | A first-time user has no devices, so the start screen is nearly empty | Looks difficult; long results push each other out of view |
+| Weak point | Things you do with one device are spread over several lists | A first-time user has no devices, so the start screen is nearly empty | Looks difficult; long results push each other out of view |
 | Work to build | Least | Most: one thread for four kinds of events | Medium: a command parser and a tappable form of every command |
 
 Taps are counted from the start screen, without the unlock step.
@@ -34,6 +36,15 @@ Taps are counted from the start screen, without the unlock step.
 3. Each approval has the screen to itself, and it is the least new code.
 
 M2 is the better choice if you expect people to use Punch mainly between their own devices. M3 suits CLI users, but it would put off everyone else.
+
+### Changed after feedback, 29 December 2026
+
+The project owner prefers M1, but found the way to ports and chat too complex, and could not tell whether the white bar above Home belonged to Home or to Terminal.
+
+- Terminal, Ports and Chat are on the start screen. Each opens one list, and a tap on a device starts it: start screen, feature, device.
+- Ports and Chat also offer a code for someone who is not paired. "Something else" is gone from Send.
+- Opening a port from the list no longer asks a second time. A port that someone else offers still does.
+- The marker of the current tab is under its word, inside the tab. Terminal, Ports and Chat are boxed, so they do not look like tabs.
 
 ## Rules that came out of the checks
 
@@ -78,7 +89,7 @@ In a desktop browser, on all screens of all three:
 
 - 360 x 800 at normal and 200% text, and with reduced motion plus high contrast; 412 x 892 at normal and 200% text
 - By script: content wider than the screen, cut-off buttons, targets under 48px, text under 14px, contrast under 4.5:1, buttons without a name
-- By script with real clicks and keys: receive, wrong code, send, relay, direct only, pair, words that do not match, permissions off at the start, remove, terminal, ports, sending to a paired device
+- By script with real clicks and keys: receive, wrong code, send, relay, direct only, pair, words that do not match, permissions off at the start, remove, terminal, ports, sharing a port, chat, sending to a paired device
 - No network requests, no script errors, no moving parts with reduced motion
 
 **Not checked:** a real phone, TalkBack, the Android back gesture, the on-screen keyboard covering fields, landscape, tablets, other languages, and people who have not seen Punch before.

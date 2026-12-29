@@ -103,7 +103,7 @@ Nothing yet.
 ### Track B
 
 - **29 December 2026, B1.** Three clickable mockups are in `docs/apps/mockups/mobile/`: M1 two actions, M2 devices first, M3 console. Open `index.html` to compare them. The research, the comparison and what was checked are in the `README.md` there.
-- Recommended: M1. The project owner has not chosen yet.
+- Recommended: M1. The project owner prefers it and asked for a shorter way to ports and chat; that is done and waits for approval.
 - New rule from the checks: if an approval does not fit on the screen, its buttons come after the text, so nobody accepts before the risk has been on screen.
 - Not checked: a real phone, TalkBack, the back gesture, the on-screen keyboard.
 - Next: the owner approves one mockup or gives feedback. B2 also needs A4.

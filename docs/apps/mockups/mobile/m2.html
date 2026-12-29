@@ -239,7 +239,7 @@ const AUTO={checking:['code',1700],opening:[()=>S.file==='setup'?'accept-risk':'
 const SIM={pick:['The phone is on mobile data','data'],code:['The other device enters the code','trying','dir=send;who=code;file=invoice'],trying:['No direct path is found','progress-relay'],progress:['The connection drops','progress-lost'],'progress-relay':['A direct path is found','progress'],shell:['Studio PC stops the terminal','shell-ended','ended=pc'],home:['Studio PC sends 3 files','accept-many','dir=receive;who=Studio PC'],enter:['The code is wrong','enter-wrong'],chat:['The other side leaves','chat-left']};
 /* fixed context so that a screen looks the same however it is reached from the list */
 const CTX={pick:{who:'code'},accept:{file:'invoice',dir:'receive',who:'code'},'accept-risk':{file:'setup',dir:'receive',who:'code'},'accept-many':{who:'Studio PC'},progress:{file:'setup',dir:'receive',who:'Studio PC'},'progress-relay':{file:'setup',dir:'receive',who:'Studio PC'},'progress-lost':{file:'setup',dir:'receive',who:'Studio PC'},nodirect:{file:'setup',dir:'receive',who:'Studio PC'},trying:{file:'setup',dir:'receive',who:'Studio PC'},done:{file:'setup',dir:'receive',who:'Studio PC'},exists:{file:'invoice',dir:'receive',who:'Studio PC'},checking:{file:'invoice',dir:'send'},code:{file:'invoice',dir:'send'},enter:{typed:''},'shell-ended':{ended:'pc'}};
-const PLAIN=new Set(['code','accept','accept-risk','accept-many','words','perms','pair','shell','unlock','enter','enter-wrong','enter-none','remove','port-offer']);
+const PLAIN=new Set(['code','accept','accept-risk','accept-many','words','perms','pair','shell','unlock','enter','enter-wrong','enter-none','remove','code-port','code-chat','port-offer']);
 /* approvals: when the content does not fit, the buttons come after it, so nobody accepts what they have not scrolled past */
 const ASK=new Set(['accept','accept-risk','accept-many','words','port-offer','perms']);
 let SCR={},cur='home',trail=[],timers=[];
@@ -247,7 +247,7 @@ const set=s=>s&&s.split(';').forEach(p=>{const[k,v]=p.split('=');S[k]=v==='true'
 function render(){const a=$('#app'),ph=$('#phone');a.innerHTML=SCR[cur]();ph.classList.toggle('plain',PLAIN.has(cur)||MOCK.id==='m3');
  document.querySelectorAll('#panel [data-jump]').forEach(b=>b.setAttribute('aria-current',b.dataset.jump===cur));
  const s=SIM[cur],b=$('#sim');b.hidden=!s;if(s){b.textContent='Simulate: '+s[0];b.onclick=()=>{set(s[2]);go(s[1],true)}}
- $('#burger b').textContent=LABEL[cur];
+ $('#burger b').textContent=LABEL[cur]||'';
  if(ASK.has(cur)){const f=a.querySelectorAll('.foot'),foot=f[f.length-1],sc=foot&&foot.parentNode.querySelector('.scroll');if(sc&&sc.scrollHeight>sc.clientHeight+2){sc.append(foot);foot.classList.add('after')}}
  if(window.after)after(cur)}
 function go(id,live,replace){if(!SCR[id])id='home';timers.forEach(clearTimeout);timers.forEach(clearInterval);timers=[];
