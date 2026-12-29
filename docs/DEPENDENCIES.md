@@ -11,6 +11,7 @@
 - **Iroh must stay on a version that its public relays still serve.** They dropped 0.9x on 30 September 2026, which would have left Punch without a fallback when no direct connection is possible. They promise to serve 1.0 until its end of life; check the [release policy](https://docs.iroh.computer/about/release-policy) before staying on an old major version.
 - Punch uses Iroh's `unstable-net-report` feature to learn what kind of network it is on. It may change in any Iroh release, so read the changelog before updating Iroh. Only `doctor.rs`, `path.rs` and `peer.rs` depend on it.
 - These parts rely on how Iroh 1.7 behaves inside, which it does not promise. Run the NAT lab after updating it: adding or removing any address makes Iroh try to punch again (`direct.rs`), it accepts a loopback address from the other device (the tunnel of a guessed port), and its own port mapping only tries UPnP, so Punch does that itself (`map_port` in `peer.rs`).
+- `core/fuzz` is a crate of its own with its own lock file, so that releases contain nothing of it. Run it on Linux with `cargo fuzz run messages` or `cargo fuzz run screen` in `core`; CI does so for two minutes each.
 - `patchbay` and Iroh's relay server are only for the NAT lab (`--features nat-lab`). No release contains them.
 
 Dependabot proposes updates once a month. The *Known vulnerabilities* workflow checks every week. Advisories that do not affect Punch are listed with the reason in `core/.cargo/audit.toml`.

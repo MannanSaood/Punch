@@ -118,7 +118,7 @@ A code SHALL work only while the command that made it is running, for one sessio
 After pairing, the host SHALL accept only the paired device, and only for the operation the code was made for.
 
 #### FR-C3: Connection
-The CLI SHALL connect directly when possible and otherwise through an encrypted relay, without user intervention. `PUNCH_RELAY` SHALL select other relays or none. It SHALL keep looking for a direct path while a relay is in use. With `--direct-only` on either side it SHALL NOT send session data through a relay on purpose, and SHALL refuse the session instead.
+The CLI SHALL connect directly when possible and otherwise through an encrypted relay, without user intervention. `PUNCH_RELAY` SHALL select other relays or none. It SHALL keep looking for a direct path while a relay is in use. With `--direct-only` on either side it SHALL NOT send session data through a relay on purpose, and SHALL refuse the session instead. Paired devices MAY still use an encrypted relay to prove who they are and to agree on what the session is, such as the names of the files.
 
 #### FR-C4: Interruptions
 A session that ends because the connection was lost SHALL NOT use the code up.

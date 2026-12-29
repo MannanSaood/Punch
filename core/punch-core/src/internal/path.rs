@@ -163,6 +163,9 @@ pub struct PathRecord {
     pub lasted_ms: u64,
     pub relay_reason: Option<RelayReason>,
     pub network: Option<Network>,
+    /// The name of the paired device. Empty if a code was used.
+    #[serde(default)]
+    pub device: String,
 }
 
 /// Follows which path a connection uses.
@@ -226,6 +229,7 @@ pub(crate) struct Start {
     pub control: Option<Control>,
     /// Once direct, end the connection rather than use a relay again.
     pub direct_only: bool,
+    pub device: String,
 }
 
 /// The sessions of one endpoint. Dropping this stops watching them.
@@ -252,6 +256,10 @@ impl Watches {
         let context = context.clone();
         let mut track = Track::default();
         let link = Arc::new(Link::default());
+        if start.purpose != Purpose::Paired {
+            // A person has just exchanged a code for this.
+            link.decide_guessing(true);
+        }
         let watching = Arc::clone(&link);
         let close = connection.weak_handle();
         let announce = move |kind: Option<ConnectionKind>, first_direct: Option<Duration>| {
@@ -327,6 +335,7 @@ impl Watches {
                 lasted_ms: millis(lasted),
                 relay_reason: relayed.then(|| relay_reason(lasted, network.as_ref())),
                 network,
+                device: start.device,
             };
             if let Err(error) = logger::append_log(LOG, record).await {
                 tracing::debug!(%error, "could not record how the session connected");

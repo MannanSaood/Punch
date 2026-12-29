@@ -98,6 +98,31 @@ jobs:
         working-directory: core
         run: cargo test --locked -p punch-core --features nat-lab --test nat_lab
 
+  # Random input for everything that reads what another device sends.
+  fuzz:
+    name: Fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-fuzz
+        working-directory: core
+        run: cargo install --locked --version 0.13.1 cargo-fuzz
+
+      - name: Fuzz
+        working-directory: core
+        env:
+          # The fuzzer needs unstable compiler flags. This allows them for the
+          # same Rust version that everything else uses.
+          RUSTC_BOOTSTRAP: '1'
+        run: |
+          for target in messages screen; do
+            cargo fuzz run "$target" -- -max_total_time=120 -max_len=4096
+          done
+
   install:
     name: Installer (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

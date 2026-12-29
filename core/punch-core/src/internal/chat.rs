@@ -89,7 +89,14 @@ impl ChatHost {
                     .await?
             };
             met_someone = true;
-            let talking = talk(&connection, Role::Host, log, reader, writer, &self.context);
+            let talking = talk(
+                &connection,
+                Role::Host,
+                log.then_some(""),
+                reader,
+                writer,
+                &self.context,
+            );
             let (result, end) = self.hosting.while_hosting(talking).await?;
             total.connection = result.connection;
             total.bytes_sent += result.bytes_sent;
@@ -113,36 +120,83 @@ pub async fn join<R, W>(
     server: &str,
     code: &str,
     log: bool,
-    mut reader: R,
-    mut writer: W,
+    reader: R,
+    writer: W,
     context: OperationContext,
 ) -> anyhow::Result<ConnectionResult>
 where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let joined = Joined::<()>::open(server, code, Purpose::Chat, &context).await?;
-    let connection = joined.connect(&context).await?;
-    let talked = talk(
-        &connection,
-        Role::Guest,
-        log,
-        &mut reader,
-        &mut writer,
-        &context,
-    )
-    .await;
-    joined.close().await;
-    let (result, end) = talked?;
-    anyhow::ensure!(
-        end != End::Lost,
-        "the connection was lost; run the same command again to reconnect"
-    );
+    let joined = Joined::open(server, code, Purpose::Chat, &context).await?;
+    ChatGuest::new(joined, context)
+        .run(log, reader, writer)
+        .await
+}
+
+/// The side that entered the code, before the chat starts.
+pub struct ChatGuest {
+    joined: Joined<()>,
+    context: OperationContext,
+}
+
+impl ChatGuest {
+    pub(crate) fn new(joined: Joined<()>, context: OperationContext) -> Self {
+        Self { joined, context }
+    }
+
+    /// Chat until either side leaves. The end of `reader` means that this side
+    /// does.
+    pub async fn run<R, W>(
+        self,
+        log: bool,
+        mut reader: R,
+        mut writer: W,
+    ) -> anyhow::Result<ConnectionResult>
+    where
+        R: AsyncBufRead + Unpin,
+        W: AsyncWrite + Unpin,
+    {
+        let connection = self.joined.connect(&self.context).await?;
+        let talked = talk(
+            &connection,
+            Role::Guest,
+            log.then_some(""),
+            &mut reader,
+            &mut writer,
+            &self.context,
+        )
+        .await;
+        self.joined.close().await;
+        let (result, end) = talked?;
+        anyhow::ensure!(
+            end != End::Lost,
+            "the connection was lost; run the same command again to reconnect"
+        );
+        Ok(result)
+    }
+}
+
+/// A chat with a paired device. `log` is its name if the chat goes in the log.
+pub(crate) async fn with_device<R, W>(
+    connection: &Connection,
+    role: Role,
+    log: Option<&str>,
+    reader: &mut R,
+    writer: &mut W,
+    context: &OperationContext,
+) -> anyhow::Result<ConnectionResult>
+where
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let (result, end) = talk(connection, role, log, reader, writer, context).await?;
+    anyhow::ensure!(end != End::Lost, "the connection was lost");
     Ok(result)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Role {
+pub(crate) enum Role {
     Host,
     Guest,
 }
@@ -166,7 +220,7 @@ struct Progress {
 async fn talk<R, W>(
     connection: &Connection,
     role: Role,
-    log: bool,
+    log: Option<&str>,
     reader: &mut R,
     writer: &mut W,
     context: &OperationContext,
@@ -186,7 +240,7 @@ where
         bytes_sent: progress.sent.load(Ordering::Relaxed),
         bytes_received: progress.received.load(Ordering::Relaxed),
     };
-    if log {
+    if let Some(device) = log {
         let entry = SessionLog {
             session_id: uuid::Uuid::new_v4().to_string(),
             token_code: String::new(),
@@ -198,6 +252,7 @@ where
             ended_at: chrono::Utc::now(),
             bytes_sent: result.bytes_sent,
             bytes_received: result.bytes_received,
+            device: device.to_string(),
         };
         crate::logger::write_log(entry).await?;
     }
@@ -480,7 +535,7 @@ mod tests {
             let inner = context.clone();
             let talk = tokio::spawn(async move {
                 let mut input = BufReader::new(input);
-                talk(&connection, role, false, &mut input, &mut output, &inner).await
+                talk(&connection, role, None, &mut input, &mut output, &inner).await
             });
             Self {
                 keyboard,
@@ -642,7 +697,7 @@ mod tests {
         });
         let mut output = Vec::new();
         let context = OperationContext::default();
-        let talking = talk(&ours, role, false, &mut input, &mut output, &context);
+        let talking = talk(&ours, role, None, &mut input, &mut output, &context);
         let (_, end) = within(talking).await.unwrap();
         let ended_at = Instant::now();
         assert_eq!(output, b"< hi\n");

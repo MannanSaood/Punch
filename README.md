@@ -71,7 +71,7 @@ addresses, encryption [ends at ngrok's cloud service](https://ngrok.com/docs/gat
 encrypts the traffic again on its way to you. Its TLS addresses can be encrypted end to end.
 
 **Limits of Punch:** it has not been audited by an outside party. It falls back to an encrypted relay when a
-direct connection is impossible. Both sides have to install it, and it sends one file at a time.
+direct connection is impossible. Both sides have to install it, and it sends files, not folders.
 
 The [full comparison](https://punchnet.vercel.app/compare) lists the sources. They were checked in December 2026.
 
@@ -85,6 +85,8 @@ The [full comparison](https://punchnet.vercel.app/compare) lists the sources. Th
 | Port forwarding, TCP and UDP | `punch forward expose` / `punch forward connect` |
 | Data piping | `punch pipe send` / `punch pipe receive` |
 | Chat | `punch generate` / `punch connect` |
+| Devices that know each other, without codes | `punch pair` / `punch listen` |
+| Terminal on your own computer, off by default | `punch shell` |
 | Check this network | `punch doctor` |
 | Local dashboard | `punch dashboard` |
 | Rust library | `punch-core` crate |
@@ -206,8 +208,24 @@ and the connection keys are checked against it.
 - After five wrong attempts the code is cancelled.
 - Once a device is paired, the host accepts that device only.
 
-Permanent codes and remote shell are not part of this version. Permanent access is
-planned as pairing between two devices that already know each other.
+There are no permanent codes. For two devices that connect often, pair them.
+
+---
+
+## Paired Devices
+
+```bash
+punch pair                                  # Device A shows a code
+punch pair <code>                           # Device B enters it; both compare four words
+
+punch devices allow "Device B" files        # on A: what B may do here. At first, nothing
+punch listen                                # on A: be reachable while this runs
+punch send photo.jpg --to "Device A"        # on B
+```
+
+A paired device can also get a terminal, `punch shell "Device A"`. That is full control of the
+account, so it is off until you turn it on, asks every time, and is refused to root and
+administrators. Read [Paired devices and remote terminals](docs/PAIRED_DEVICES.md) first.
 
 ---
 
@@ -238,6 +256,7 @@ Files travel over the encrypted connection between the two devices. The signalli
 ```bash
 punch send video.mp4
 punch send setup.exe              # receiver sees HIGH RISK warning
+punch send a.jpg b.jpg c.pdf      # several files, one question
 
 punch send video.mp4 --uses 3     # three receivers can use the code
 
@@ -292,6 +311,7 @@ punch pipe receive 7421-K7M-Q2X > backup.sql
   QUIC, using the keys verified during pairing. A relay forwards bytes it cannot read.
 - **Access:** the host accepts the paired device only, for the one thing the code was made for.
 - **Consent:** receiving a file and using a port ask first. File types that can run code are marked.
+- **Paired devices:** each has a key that stays on it. Nothing is allowed until you allow it, and removing a device works at once.
 - **Integrity:** every file is checked against its SHA-256 checksum before it counts as delivered.
 
 **What the server sees:** the slot number, the network addresses of the two devices,
@@ -357,7 +377,8 @@ The CLI, the sidecar and the library read these variables:
 | `PUNCH_RELAY` | Your own relay URLs, separated by commas, instead of Iroh's public relays. `disabled` uses none, and then most connections between different networks fail, because devices no longer learn their public address |
 | `PUNCH_DIRECT_ONLY` | `1` is the same as `--direct-only` |
 | `PUNCH_UDP_PORT` | A fixed UDP port, if you have forwarded one to this device in your router. Only one session at a time can use it |
-| `PUNCH_HOME` | Folder for logs, instead of `~/.punch` |
+| `PUNCH_HOME` | Folder for logs and paired devices, instead of `~/.punch` |
+| `PUNCH_KEY_STORE` | Where the key for paired devices is kept: `system` or `file`. Without it, the system decides |
 
 **Public server:** `wss://129.159.21.6.nip.io` (Oracle VM; default for the CLI — override with --server)
 
@@ -374,6 +395,9 @@ Everything Punch stores lives on your device. Zero central storage.
 | `~/.punch/logs/forward.json` | Port forwarding sessions | **Always** |
 | `~/.punch/logs/connections.json` | How each session connected: direct or relayed, how fast, and why. No addresses | **Always** |
 
+| `~/.punch/logs/terminal.json` | Who had a terminal here, when and how long. Nothing that was typed | **Always** |
+| `~/.punch/devices.*` | Paired devices, encrypted, and [where the key is](docs/PAIRED_DEVICES.md#where-it-is-kept) | Once you pair |
+
 Codes are never stored.
 
 ---
@@ -381,7 +405,7 @@ Codes are never stored.
 ## All Commands
 
 ```bash
-punch send <file> [--uses N]
+punch send <file>... [--uses N]
 punch receive <code> [--dest <folder>]
 
 punch forward expose <port> [--udp] [--uses N]
@@ -392,6 +416,15 @@ punch pipe receive <code>
 
 punch generate [--uses N]              # start a chat
 punch connect <code>                   # join it
+
+punch pair [<code>]                    # get to know another device
+punch devices                          # who is paired, and what each may do
+punch listen                           # let paired devices reach this one
+punch send <file>... --to <device>
+punch chat <device>
+punch forward use <device> <port>
+punch shell <device>
+punch stop                             # end terminals here
 
 punch doctor                           # can this network connect directly?
 punch dashboard                        # local web dashboard

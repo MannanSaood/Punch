@@ -90,7 +90,7 @@ async fn one_code_serves_several_receivers_and_survives_an_interruption() {
             }
         };
         let receiver = FileReceiver::open(&url, &code, context).await.unwrap();
-        assert_eq!(receiver.meta().filename, "movie.bin");
+        assert_eq!(receiver.files()[0].filename, "movie.bin");
         let mut accepting = Box::pin(receiver.accept(&first));
         // `accept` checks and saves the file itself, so it cannot finish before
         // the progress that came first has been seen here, however fast it is.
@@ -100,11 +100,12 @@ async fn one_code_serves_several_receivers_and_survives_an_interruption() {
             result = &mut accepting => panic!("it was not stopped: {result:?}"),
         }
         assert!(accepting.await.is_err());
-        assert!(first.join("movie.bin.punch_partial").exists());
+        let mut left = std::fs::read_dir(&first).unwrap().flatten();
+        assert!(left.any(|it| it.file_name().to_string_lossy().ends_with(".punch_partial")));
 
         for destination in [first, folder.sub("second")] {
-            let path = open(&url, &code).await.accept(&destination).await.unwrap();
-            assert!(std::fs::read(path).unwrap() == content);
+            let paths = open(&url, &code).await.accept(&destination).await.unwrap();
+            assert!(std::fs::read(&paths[0]).unwrap() == content);
         }
         sending.await.unwrap().unwrap();
     })

@@ -1,6 +1,10 @@
 use punch_core::chat::{self, ChatHost};
 use punch_core::forward::{ForwardGuest, ForwardHost};
+use punch_core::safety::{self, RiskLevel};
+use punch_core::transfer::{FileReceiver, FileSender, OnConflict, Source, TransferMeta};
 use punch_core::{ConnectionKind, ForwardProtocol, OperationContext, SessionEvent};
+use std::path::PathBuf;
+use std::time::Duration;
 use tokio::io::BufReader;
 use tokio::task::JoinHandle;
 
@@ -49,7 +53,7 @@ fn show_code(code: &str, command: &str, uses: u32) {
 }
 
 /// Stopping with Ctrl+C is how these sessions normally end.
-async fn finish(
+pub async fn finish(
     context: OperationContext,
     messages: JoinHandle<()>,
     result: anyhow::Result<()>,
@@ -82,17 +86,13 @@ fn open_browser(url: &str) {
     let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
-/// Handle `punch send <file>`
-pub async fn send(server: String, file_path: String, uses: u32) -> anyhow::Result<()> {
-    let path = std::path::PathBuf::from(&file_path);
-    if !path.exists() {
-        anyhow::bail!("File not found: {}", file_path);
-    }
-
+/// Handle `punch send <file>...`
+pub async fn send(server: String, files: Vec<PathBuf>, uses: u32) -> anyhow::Result<()> {
     let (context, progress) = progress_context();
-    let sender = punch_core::transfer::FileSender::open(&server, &path, context.clone()).await?;
-    let meta = sender.meta();
-    display_sender_info(&meta.filename, meta.total_size, &meta.file_checksum);
+    let sources = open_sources(&files).await?;
+    let sender = FileSender::open_all(&server, sources, context.clone()).await?;
+    println!("\nSending:");
+    show_files(sender.files());
     println!("Code: {}", *sender.code().reveal());
     println!("On the other device, run: punch receive <code>\n");
     if uses > 1 {
@@ -104,121 +104,132 @@ pub async fn send(server: String, file_path: String, uses: u32) -> anyhow::Resul
     drop(context);
     let _ = progress.await;
     result?;
-    println!("Sent. The receiver confirmed that the file arrived intact.");
+    println!("Sent. The receiver confirmed that everything arrived intact.");
     Ok(())
 }
 
+pub async fn open_sources(files: &[PathBuf]) -> anyhow::Result<Vec<Source>> {
+    let mut sources = Vec::new();
+    for file in files {
+        anyhow::ensure!(
+            !file.is_dir(),
+            "{} is a folder; Punch sends files, so pack it into an archive first",
+            file.display()
+        );
+        sources.push(Source::open(file).await?);
+    }
+    Ok(sources)
+}
+
 /// Handle `punch receive <code> --dest <path>`
-pub async fn receive(server: String, code: String, dest: String) -> anyhow::Result<()> {
-    let dest_dir = std::path::PathBuf::from(&dest);
+pub async fn receive(
+    server: String,
+    code: String,
+    dest: String,
+    keep_both: bool,
+) -> anyhow::Result<()> {
+    let dest_dir = PathBuf::from(&dest);
     let (context, progress) = progress_context();
     println!("Connecting...\n");
 
-    let receiver =
-        punch_core::transfer::FileReceiver::open(&server, &code, context.clone()).await?;
-    let meta = receiver.meta().clone();
-    let consent = punch_core::safety::TransferConsent::build(
-        &meta.filename,
-        meta.total_size,
-        &meta.file_checksum,
-        &receiver.sender_id(),
-    );
-    let accepted = prompt_transfer_consent(&consent).await?;
-    punch_core::safety::log_acceptance(
-        &consent,
-        meta.total_size,
-        accepted,
-        dest_dir.to_str().unwrap_or("."),
-    )
-    .await?;
+    let receiver = FileReceiver::open(&server, &code, context.clone()).await?;
+    println!("The other device wants to send:");
+    show_files(receiver.files());
+    let accepted = ask("Accept? (yes/no): ", CONSENT_TIMEOUT).await?;
+    for meta in receiver.files() {
+        let consent = safety::TransferConsent::build(
+            &meta.filename,
+            meta.total_size,
+            &meta.file_checksum,
+            &receiver.sender_id(),
+        );
+        safety::log_acceptance(&consent, meta.total_size, accepted, &dest).await?;
+    }
     if !accepted {
         if let Err(error) = receiver.decline().await {
-            eprintln!("Could not tell the sender: {error:#}");
+            eprintln!("Could not tell the sender: {}", safety::explain(&error));
         }
         println!("Transfer rejected.");
         return Ok(());
     }
 
     tokio::fs::create_dir_all(&dest_dir).await?;
-    let result = receiver.accept(&dest_dir).await;
+    let all: Vec<_> = (0..receiver.files().len()).collect();
+    let conflict = match keep_both {
+        true => OnConflict::KeepBoth,
+        false => OnConflict::Refuse,
+    };
+    let result = receiver.accept_some(&dest_dir, &all, conflict).await;
     drop(context);
     let _ = progress.await;
-    println!("Saved and verified: {}", result?.display());
+    for path in result? {
+        println!("Saved and verified: {}", path.display());
+    }
     Ok(())
 }
 
-fn display_sender_info(filename: &str, total_size: u64, checksum: &str) {
-    let risk = punch_core::safety::classify(filename);
-    let fingerprint = punch_core::safety::session_fingerprint(checksum);
-    let size_mb = total_size as f64 / (1024.0 * 1024.0);
-    println!("\n{}", "─".repeat(50));
-    println!("  📤 Sending file");
-    println!("{}", "─".repeat(50));
-    println!("  File:        {}", filename);
-    println!("  Size:        {:.1} MB", size_mb);
-    println!("  Risk level:  {} {}", risk.icon(), risk.label());
-    println!("  Fingerprint: {}", fingerprint);
-    println!("{}", "─".repeat(50));
-    println!("  Share fingerprint with receiver for verification.");
-    if risk == punch_core::safety::RiskLevel::High {
-        println!("\n  ⚠️  You are sending a HIGH RISK file type.");
-        println!("  The receiver will see a strong warning before accepting.");
+/// What is about to be sent or received, with what a person should know.
+pub fn show_files(files: &[TransferMeta]) {
+    let rule = "─".repeat(50);
+    println!("{rule}");
+    let mut worst = RiskLevel::Low;
+    for meta in files {
+        let risk = safety::classify(&meta.filename);
+        println!("  {}  ({})", meta.filename, show_size(meta.total_size));
+        println!(
+            "      {} {}   Fingerprint: {}",
+            risk.icon(),
+            risk.label(),
+            safety::session_fingerprint(&meta.file_checksum)
+        );
+        worst = match (worst, risk) {
+            (RiskLevel::High, _) | (_, RiskLevel::High) => RiskLevel::High,
+            (RiskLevel::Medium, _) | (_, RiskLevel::Medium) => RiskLevel::Medium,
+            _ => RiskLevel::Low,
+        };
+    }
+    println!("{rule}");
+    match worst {
+        RiskLevel::High => println!(
+            "  ⚠️  WARNING: this can run programs on the device that opens it.\n  \
+             Only accept it from people you fully trust. Punch does not check what is inside."
+        ),
+        RiskLevel::Medium => println!("  ⚠️  This may contain programs. Scan it before opening."),
+        RiskLevel::Low => {}
     }
     println!();
 }
 
-async fn prompt_transfer_consent(
-    consent: &punch_core::safety::TransferConsent,
-) -> anyhow::Result<bool> {
-    use std::io::Write;
-    println!("\n{}", "─".repeat(50));
-    println!("  📦 Incoming file transfer request");
-    println!("{}", "─".repeat(50));
-    println!("  File:        {}", consent.filename);
-    println!("  Size:        {:.1} MB", consent.size_mb);
-    println!("  Type:        .{}", consent.extension);
-    println!(
-        "  Risk:        {} {}",
-        consent.risk.icon(),
-        consent.risk.label()
-    );
-    println!("  Info:        {}", consent.risk.description());
-    println!(
-        "  Checksum:    {}...",
-        &consent.checksum[..16.min(consent.checksum.len())]
-    );
-    println!(
-        "  Fingerprint: {} (verify with sender)",
-        consent.fingerprint
-    );
-    println!("{}", "─".repeat(50));
-    if consent.risk == punch_core::safety::RiskLevel::High {
-        println!("\n  ⚠️  WARNING: This file type can execute code on your system.");
-        println!("  Only accept from people you fully trust.");
-        println!("  Punch cannot verify the contents of this file.");
-    } else if consent.risk == punch_core::safety::RiskLevel::Medium {
-        println!("\n  ⚠️  Note: Archives may contain executable files.");
-        println!("  Scan with antivirus after receiving.");
+fn show_size(bytes: u64) -> String {
+    let mut size = bytes as f64;
+    for unit in ["bytes", "KB", "MB"] {
+        if size < 1024.0 {
+            return match unit {
+                "bytes" => format!("{bytes} bytes"),
+                _ => format!("{size:.1} {unit}"),
+            };
+        }
+        size /= 1024.0;
     }
-    print!(
-        "\n  Tip: Ask the sender to confirm fingerprint: {}\n\n  Accept? (yes/no): ",
-        consent.fingerprint
-    );
+    format!("{size:.1} GB")
+}
+
+pub const CONSENT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Ask a yes-or-no question. No answer in time means no.
+pub async fn ask(question: &str, limit: Duration) -> anyhow::Result<bool> {
+    use std::io::Write;
+    print!("{question}");
     std::io::stdout().flush()?;
-    let input = tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        tokio::task::spawn_blocking(|| {
-            let mut input = String::new();
-            std::io::stdin().read_line(&mut input)?;
-            Ok::<_, std::io::Error>(input)
-        })
-        .await?
-    })
-    .await;
-    match input {
-        Ok(Ok(value)) => Ok(value.trim().eq_ignore_ascii_case("yes")),
-        Ok(Err(error)) => Err(error.into()),
+    let answer = tokio::task::spawn_blocking(|| {
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        std::io::Result::Ok(answer)
+    });
+    match tokio::time::timeout(limit, answer).await {
+        Ok(answer) => Ok(answer??.trim().eq_ignore_ascii_case("yes")),
         Err(_) => {
-            println!("\n  Timed out — transfer rejected.");
+            println!("\nNo answer in time, which means no.");
             Ok(false)
         }
     }
@@ -292,7 +303,7 @@ fn ctrl_c_context() -> OperationContext {
     context
 }
 
-fn progress_context() -> (OperationContext, JoinHandle<()>) {
+pub fn progress_context() -> (OperationContext, JoinHandle<()>) {
     let context = OperationContext::default();
     let mut events = context.subscribe();
     let cancellation = context.cancellation_token();
@@ -335,7 +346,7 @@ fn progress_context() -> (OperationContext, JoinHandle<()>) {
 }
 
 /// Ctrl+C ends the session, and what happens to the connection is printed.
-fn session_context() -> (OperationContext, JoinHandle<()>) {
+pub fn session_context() -> (OperationContext, JoinHandle<()>) {
     let context = ctrl_c_context();
     let mut events = context.subscribe();
     let messages = tokio::spawn(async move {
@@ -371,7 +382,7 @@ fn session_context() -> (OperationContext, JoinHandle<()>) {
 
 const SEEKING: &str = "Trying a direct connection...";
 
-fn describe(connection: ConnectionKind) -> &'static str {
+pub fn describe(connection: ConnectionKind) -> &'static str {
     match connection {
         ConnectionKind::Direct => "Connected directly.",
         ConnectionKind::Relay => "Connected through an encrypted relay.",

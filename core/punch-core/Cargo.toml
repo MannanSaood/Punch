@@ -40,10 +40,20 @@ spake2            = "0.4"
 hkdf              = "0.13"
 hmac              = "0.13"
 zeroize           = "1"
+# Only the English word list is used, for the words that people compare.
+bip39             = { version = "3", default-features = false }
+p256              = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8", "std"] }
+
+# A phone brings its own key store and never hosts a terminal.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+keyring-core      = "1.1"
+portable-pty      = "0.9"
 
 [features]
 # For tests/nat_lab.rs only: lets the test bring its own relays. Linux only.
 nat-lab = ["dep:iroh-relay", "dep:patchbay"]
+# For fuzz/ only: lets the fuzzers reach the parsers.
+fuzzing = []
 
 [target.'cfg(target_os = "linux")'.dependencies]
 iroh-relay = { version = "1.7", features = ["server", "test-utils"], optional = true }
@@ -53,6 +63,25 @@ patchbay   = { version = "0.8", optional = true }
 name = "nat_lab"
 harness = false
 required-features = ["nat-lab"]
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { version = "1.1", default-features = false }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1.0", features = ["keychain"] }
+
+[target.'cfg(target_os = "linux")'.dependencies.zbus-secret-service-keyring-store]
+version = "2.1"
+features = ["crypto-rust"]
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

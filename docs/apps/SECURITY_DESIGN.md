@@ -1,0 +1,366 @@
+# Security design: paired devices and terminal
+
+**Status:** used without the owner's review. On 29 December 2026 the owner chose to go ahead with the recommended design and to test everything at the end. A reviewer without the author's context attacked it; see [Review](#review).
+
+Nothing here is unbreakable. [What remains](#what-remains) lists what this design does not solve.
+
+## What it has to do
+
+1. Two devices pair once with a code. After that they find each other without one.
+2. Each device decides what the other may do. Everything starts off.
+3. Removing a device works at once, on this device alone, and ends its live sessions.
+4. A desktop can let a paired device open a terminal. A phone can only be the one that asks.
+
+## Who and what could attack
+
+| | Threat | Main answer |
+|---|---|---|
+| T1 | Stolen or borrowed phone, unlocked | A terminal needs a fresh unlock on the phone, checked by the desktop, and approval on the desktop. Remove the phone from any other device. Files, ports and chat are **not** protected by the unlock |
+| T2 | Someone sees or guesses the code | Verification words, and approval on both devices. A code works once and dies after 5 wrong tries |
+| T3 | Someone in between while pairing | Same words: the attacker cannot choose keys that give matching words |
+| T4 | Malicious or taken-over signalling server | Sees random names and addresses. Cannot read, alter or start a session. Can refuse service and see who is online when |
+| T5 | Malicious relay, or someone on the network path | Carries encrypted QUIC. Sees temporary keys, never the permanent one. Can tell that it is Punch, and whether two devices are pairing or already paired |
+| T6 | Paired device that was taken over | Has only what it was allowed. Every request is checked again in Rust. Remove it |
+| T7 | Taken-over screen (the app's web view) | Approvals happen outside the main page: see [The apps](#the-apps). It can still misuse what is already open, such as a terminal on another computer |
+| T8 | Replayed, reordered or altered messages | Fresh keys for every session, counters, and signatures tied to one connection |
+| T9 | Downgrade to an older, weaker protocol | There is one version. No negotiation |
+| T10 | Flooding, or repeated requests until someone taps Approve | Limits, one question at a time, and a pause after each refusal |
+| T11 | Another program run by the same user on this computer | **Not defended.** It can already do whatever the user can |
+| T12 | Taken-over computer that a phone or another computer opens a terminal on | Its output is filtered: see [What the terminal shows](#what-the-terminal-shows) |
+| T13 | Someone who persuades the user to approve | Warnings in plain words. A person can still be persuaded |
+
+## Identity
+
+Each device makes one Ed25519 key pair the first time it pairs. The private key never leaves the device, and is never logged, shown or sent.
+
+**Sessions keep using a temporary network key, as they do today.** The permanent key signs each connection instead of being the network address. Two options were compared:
+
+| | Permanent key is Iroh's key | Permanent key signs the connection (chosen) |
+|---|---|---|
+| Proof of identity | Comes with TLS | One extra signature each way |
+| Relay and network see | The same key every time, so a device can be followed | A new key every session |
+| App, CLI and several sessions at once | Clash: a relay keeps one connection for each key | No clash, except with a fixed port (`PUNCH_UDP_PORT`), which allows one session at a time |
+| Change to existing code | Every way to open an endpoint | Small. Calls get their own way in, and then use the same steps as a code |
+| Risk | Least new cryptography | A small signature step that has to be right |
+
+The signature covers a value exported from the TLS connection (RFC 5705, `export_keying_material`). That value is different for every connection and known only to its two ends, so a signature is useless anywhere else.
+
+```text
+proof = Ed25519(identity, H("punch identity 1", role, host identity, guest identity,
+                            export("punch identity")))
+```
+
+`role` is host or guest, so neither side can send the other's proof back to it. `H` is SHA-256 over all parts, each with its length in front. `export` gives 32 bytes. A device refuses its own public key.
+
+### Where the key is kept
+
+| System | Place | Protects against |
+|---|---|---|
+| Windows | Credential Manager, for this computer only (it must not roam) | Other users, copied folders and backups |
+| macOS | Keychain | The same, and asks before another program reads it. App and CLI count as different programs, and so does every unsigned update, so macOS asks again |
+| Linux desktop | Secret Service (GNOME Keyring, KWallet) | The same, once the keyring is locked |
+| Linux without a desktop | File readable only by this user (`0600`) | Other users only |
+| Android | File encrypted with a key in Android Keystore, left out of backups | Copied files. The app supplies this part |
+
+- Punch says which one is used. It **never changes quietly** from the system's store to a file: if the store is unavailable, paired devices stop working with a message.
+- The key can be read by programs of the same user (T11). A key that cannot be exported would be better, but the systems' stores do not offer Ed25519 everywhere.
+
+## Pairing
+
+1. One device shows a code, the other types it. This is the existing exchange (SPAKE2, 6 secret characters, once, 5 wrong tries).
+2. They connect directly. Everything below runs inside that connection.
+3. Commit, then reveal:
+
+```text
+host  -> guest   commitment = H("punch pairing commit 1", host nonce, host card)
+guest -> host    guest nonce, guest card
+host  -> guest   host nonce, host card
+```
+
+A *card* holds the permanent public key, the device's name and system, and, if there is one, the public unlock key. Nonces are 32 random bytes.
+
+4. Both check the commitment and exchange identity proofs, so nobody can present someone else's key.
+5. Both compute the words from everything above:
+
+```text
+words = first 44 bits of H("punch pairing words 1", export("punch words"),
+                           host nonce, host card, guest nonce, guest card)
+```
+
+6. Both people compare **four words** (from the 2,048 words of BIP 39) and approve. Each device stores the other only after **both** approved.
+
+**Why the commitment:** without it, someone in between could try billions of keys until the words match. With it, they get one try per pairing, with a chance of 1 in 2^44.
+
+- The words are shown even though the code already protects the exchange. A code can be seen on a screen or in a message. The words are what then stops a stranger.
+- **They do not help if you pair with the attacker on purpose.** The screen says so, and asks "Did you start this?"
+- If only one side stores the other because the connection broke at the last moment, nothing opens: the other side does not know it. The app says so and suggests pairing again.
+- Pairing again with the same device replaces the old entry and **turns every permission off**.
+- The name is fixed at pairing and unique in this device's list: a second "Pixel" becomes "Pixel 2". The other device cannot rename itself later.
+- Approval waits at most 5 minutes.
+
+### What both keep
+
+From the pairing connection both derive the same 32-byte **link key**: `H("punch link 1", export("punch link"), host identity, guest identity)`. It is used only to find each other. Knowing it is not enough to connect, because every session also needs the proof of identity.
+
+## Finding a paired device
+
+| | Punch's own server (chosen) | Iroh's address lookup |
+|---|---|---|
+| What gets published | Nothing. The server introduces two devices that are online together | A signed record of the device's addresses, for everyone who knows its key |
+| Who learns what | The server: IP addresses, a random name, times | DNS servers and anyone with the key: when and where the device is online |
+| Own server possible | Yes, already | Yes, one more service |
+| Needs a permanent network key | No | Yes, see [Identity](#identity) |
+| Works if Punch's server is down | No | Yes |
+
+Lookup stays off and is not offered in v1.
+
+How it works:
+
+- A device that wants to be reachable tells the server one random-looking 256-bit name for each paired device: `HKDF(link key, "box" || its own public key)`. The other device can compute it. Nobody else can guess it.
+- To call, a device joins that name. Both prove that they know the link key, with the same exchange as for a code and a 256-bit secret from the same key. Only then do they send addresses, encrypted.
+- Then they connect directly. The called device proves its identity first, then the caller proves its own and says what it wants. So nobody learns what a device wants by answering in place of another.
+- **A device is reachable only while the app is open or `punch listen` runs.** Never by default.
+
+- One caller at a time is let in. It has 15 seconds to connect and prove itself. The session itself no longer needs the server.
+- If app and CLI both listen, or an old connection lingers, the newest one gets the calls.
+
+**The server can follow a device.** The names stay the same as long as the pairing exists, so it can see that a name moves from one IP address to another, when it is online, and which names belong to one device. Changing them daily was considered: a device has to list the names of neighbouring days on the same connection, which gives the link away again. Running your own server avoids this.
+
+It can also refuse service. It cannot: learn public keys, names of devices, what a session is for, or anything in it.
+
+## Permissions
+
+| Permission | Allows the other device to | Asked each time |
+|---|---|---|
+| Files | Offer files | Yes, with name, size and risk |
+| Ports | Open ports that this device is sharing **with it** right now | No. Choosing the port and the device is the approval |
+| Chat | Start a chat | Yes |
+| Terminal | Ask for a terminal | Yes, unless [unattended](#without-a-person) |
+
+- All four are **off** after pairing. Permission on one side gives nothing on the other.
+- Checked in Rust, on this device, from the stored list: when a session starts, when somebody says yes, for every new port connection, and once a second while anything runs. The first two read the list from the disk again.
+- Every pairing and every permission that is turned on gets a new random number. A session remembers its numbers and ends when they no longer match. Turning something off and on again therefore ends what was running.
+- A device can ask what it may do here. It learns its own permissions, the ports shared with it, and nothing else.
+- A refusal does not say why in detail: "not allowed".
+
+### The list
+
+`devices.punch` in the Punch folder, encrypted and authenticated with a key derived from the permanent key (ChaCha20-Poly1305, new random nonce for every write).
+
+- **Changed, damaged or unreadable:** no paired device can connect, and Punch says so. It never starts a new empty list by itself. `punch devices reset` does, after a question. It also makes a new permanent key, so no old list fits any more.
+- **An old copy put back**, for example from a backup, would bring back removed devices. So a counter goes up with every change and is also kept beside the key. An older list is refused. This is against accidents: a program of the same user can change both.
+- **Order:** under the lock, first the list, then the counter, and only then "removed" is reported. A program that starts reads the counter first, accepts a list that is the same or newer, and corrects a counter that is behind. While running it looks only at the list and never accepts one older than it has seen. A missing counter is an error.
+- Written to a new file, then swapped, under a lock that app and CLI share.
+
+### Removing a device
+
+- Local and immediate. No network needed. The other device is not asked.
+- Order: first the device is refused in memory and its sessions are ended. Then the list is written. Whoever holds a terminal could fill the disk or block the list, and must not be able to stop this way. If writing fails, Punch says so loudly and keeps refusing the device as long as it runs.
+- Another Punch program (removing with the CLI while the app hosts) lets no new session start from that moment, and ends what is already running within about a second. If it cannot read a valid list for 3 seconds, it ends every session with paired devices.
+- For a terminal, all programs started in it are ended as well, as far as the system allows.
+- The device's name on the server disappears at the same time.
+- Coming back needs a new code, new words and new approval.
+- **Removing does not undo what happened before.** Someone who had a terminal may have changed anything the account can change.
+
+## Terminal
+
+A terminal is full control over the user's account. Everything else in this section makes it harder to open one by accident or in secret. **Nothing limits what someone does once it is open.**
+
+Conditions, all needed, all checked by the host in Rust:
+
+1. Built for a desktop system. Android and iOS builds **do not contain** the hosting code.
+2. The switch "Paired devices may ask for a terminal here" is on. Off by default.
+3. The device has the Terminal permission.
+4. Punch does not run as root, with single rights of root (Linux capabilities), with an elevated token, or as a Windows service. There is no override. A systemd service under an ordinary account is allowed: that is how a server without a person is run.
+5. No other terminal is hosted on this computer, by any Punch program of this user.
+6. The other device proved that a person is there, if it has an unlock key.
+7. Someone at this computer approved **this** session, or unattended access is on for this device and has not expired.
+
+The place for the one session is taken before anyone is asked. After the answer, **all conditions are checked again**, right before the shell starts. While it runs, the switch, the permission and the end of unattended access are checked every second.
+
+### A person at the other device
+
+A phone makes a second key pair, P-256, in its hardware. Using it needs a fingerprint, face or the screen lock **every time**. Its public half is part of the card, so the words cover it.
+
+The host sends 32 random bytes. The phone signs them together with the exported value of this connection:
+
+```text
+"punch unlock 1" || export(32 bytes, "punch unlock") || challenge
+```
+
+- If a device paired with an unlock key, the signature is **required**. Leaving it out ends the request.
+- Adding or changing an unlock key later means pairing again.
+- A computer without such a key can still ask. The approval then says "Not confirmed by an unlock".
+- The host cannot verify that the key really is in hardware. A taken-over phone could have registered any key while pairing.
+
+### Approval
+
+The request names the device, says how it was confirmed and when the session ends, and warns: full control, did you start this? The safe answer has the focus. No answer in 2 minutes means no. After a refusal the same device has to wait 30 seconds before it may ask for the same thing again, and 10 minutes after three refusals in a row. This counts for files and chats too.
+
+The other device chooses the moment of a question, so an answer to something else must not fit. In a terminal, `punch listen` asks for a random number that is shown in the question, drops what was typed before it, and does not take an answer in the first second. On Windows a line that was half typed may survive, so a `yes` that somebody was typing for something else could still answer a question about a file or a chat, but never about a terminal. The app uses a window of its own whose buttons do not work at once.
+
+### Without a person
+
+For a server that nobody sits at. Separate from the permission, for one device, and it **always expires**:
+
+- up to 30 days if the device has an unlock key, which is still needed for every session;
+- up to 24 hours if it has none, after an extra warning.
+
+Turning off the permission or removing the device ends it too.
+
+### The session
+
+- A real terminal: a PTY on Linux and macOS, ConPTY on Windows. The user's own shell, in the home folder. **The other device cannot choose the program, its arguments, the folder or the environment**, only the window size.
+- Variables starting with `PUNCH_` are removed from its environment.
+- Ends after 10 minutes without input and after 60 minutes in total. The host can change both, up to 8 hours.
+- One session at a time.
+- The shell starts only after the other device has opened the stream for it, within 10 seconds of the approval. An approval cannot be saved for later.
+- While it runs, the host shows who is connected and for how long, and can stop it: in the app, with a shortcut, with `punch stop`, or with Ctrl+C in `punch listen`.
+- Ending it ends the programs in it. Programs that deliberately detach **survive**, as they do with SSH: `setsid` or `systemd-run` on Linux and macOS, scheduled tasks, services and WMI on Windows. A job object covers the rest there.
+- The log keeps who, when, how long, how it was approved and how it ended. Never what was typed or shown. The start is written before the shell starts, and without it there is no session. Whoever has the terminal can change the log.
+
+### What the terminal shows
+
+The computer that is controlled may be the attacker. What it sends is not just text: terminals obey codes in it. Before the controlling side sees it, Punch removes codes that read or write the clipboard, move or measure the window, make the terminal answer with its title, show notifications, or are unknown long commands. Of the modes that a program can switch on, only a known list gets through, and all of them are switched off again at the end. Colours, cursor movement and window titles stay. The amount waiting to be shown is limited. Errors never repeat text that the other device or the server wrote. Links still need a tap, and the app shows the address first.
+
+### Limiting the shell
+
+A list of forbidden commands was rejected: any shell, script or editor gets around it, and it would look like protection.
+
+| Way to confine it | Result |
+|---|---|
+| Linux: Bubblewrap, Landlock | Works, but hides the files and programs people want a terminal for. Needs rules for each user |
+| macOS: `sandbox-exec` | Marked as deprecated by Apple |
+| Windows: AppContainer | Ordinary shells and tools do not work properly in it |
+| A separate account for Punch | Works everywhere and is enforced by the system. **Recommended for servers**, and set up by the user |
+
+v1 does not confine the shell and does not claim to.
+
+- **`sudo` without a password** makes the terminal a root terminal. Punch cannot reliably detect that and says so in the documentation.
+- **On Windows, an account that is an administrator can become Administrator without anyone at the screen noticing.** Microsoft does not treat the elevation question (UAC) as a security boundary, and ways around it are known. Punch detects such accounts and warns when terminals are allowed and at every approval.
+
+## Input from the other side
+
+- Every message has a length limit that is checked before memory is reserved, and a time limit.
+- Unknown versions, kinds and fields end the connection. Numbers are checked before they are used.
+- Names of devices: 1 to 40 visible characters. Control characters and characters that change the direction of text are refused.
+- File names keep their rules, and characters that change direction are now refused as well.
+- Chat and names are text, never markup. The app sets them as text.
+- The parsers are fuzzed.
+
+## The apps
+
+- **Desktop:** questions that give access appear in a separate window with its own small page. Only that window may answer them. Tauri lets every window call every command unless told otherwise, so all commands are declared in the build (`AppManifest::commands`), given to windows one by one, and Rust checks the name of the calling window again. The main page cannot open windows.
+- **Android:** there is one web view, so these questions use native dialogs: pairing, permissions, files, ports and removal. The unlock question names the computer.
+- **An open terminal is a page of its own** that shows nothing from other devices except the terminal. Script in the main page would otherwise be able to type into it.
+- The pages load nothing from the network, have a strict content security policy, and show names, chat and file names as text, never as markup.
+- No page gets the permanent key or the link keys.
+- **The local HTTP API gets none of this.** It cannot pair, approve, change permissions, or open or host a terminal. A program with its token is not a person.
+
+## Limits against flooding
+
+| What | Limit |
+|---|---|
+| Names for one reachable device | 64 |
+| Reachable devices on the server | Counted separately from codes, so codes keep working when it is full |
+| Messages the called device has not read yet | 8. After that the caller is dropped, never the called device |
+| Messages for one call on the server | 64, 16 KB each (as today) |
+| Time for a caller to connect and prove itself | 15 seconds |
+| Failed or abandoned calls from one device | Growing pause, up to a minute |
+| Guessing ports, which sends thousands of packets | Only after a session was allowed, 3 times in 5 minutes for one device |
+| Sessions at once for one device | 8 |
+| Questions at once | One for each device, 8 in total |
+
+A paired device can still annoy: it can keep calling. Remove it.
+
+## Versions
+
+There is one version of the paired protocol. It is part of the name of the protocol (ALPN) and of the first encrypted message. A different version ends the call with a message that says which side is older. There is no fallback.
+
+## What remains
+
+| Risk | Why it stays |
+|---|---|
+| A person is talked into pairing and approving a terminal | Warnings help, but do not stop a convincing caller |
+| Whoever gets a terminal has the account: files, saved passwords, Punch's own keys and permissions, and programs that stay | That is what a terminal is. Use a separate account on servers |
+| Other programs of the same user can read Punch's key and list | No separation between them on desktop systems |
+| Without a desktop keyring, the key is a plain file | Nothing better exists on every server |
+| The host trusts what the phone said about its unlock key | Checking it (key attestation) depends on Google's certificates and does not work on every phone |
+| The other device learns this device's IP address | Direct connections cannot avoid it |
+| A stolen unlocked phone can send files, use shared ports and chat until it is removed | Asking for an unlock each time was judged too annoying. The receiving side is still asked about files and chats |
+| Detached programs survive the end of a terminal | Same as SSH |
+| A paired device can make this one send a few packets to up to 16 addresses, and thousands to one address once a session was allowed | Direct connections need addresses from the other side. The number is limited |
+| A terminal window that does not use UTF-8 may read some characters as codes | Punch cannot see that setting. Consoles on Windows get Unicode in any case |
+| On Windows, a terminal on an administrator account can become Administrator | UAC is not a boundary. Use a standard account, or a separate one |
+| Script in the page of an open terminal can type into it | The page has to be able to type. It is kept apart from everything else |
+| The server can follow a device by its names, and a network can see that Punch is used | See [Finding a paired device](#finding-a-paired-device). Your own server avoids the first |
+| People tap "They match" without comparing | Making one side pick the right words from three would help. It changes the approved mockups, so it is a suggestion for the owner |
+| Nobody independent has audited this. The review was done by an AI reviewer | An audit costs money and time. Worth it before promising security to others |
+
+## Review
+
+**30 December 2026, before any code for this was merged.** A reviewer that had only this file and the existing code found 4 high, 10 medium and 7 low problems. It was an AI, not an independent security firm.
+
+| Found | Changed |
+|---|---|
+| High: whoever holds a terminal could block their own removal | Refuse and end first, write later; end everything if the list cannot be read |
+| High: the page could approve on Android, and type into open terminals | Native dialogs, a separate page for the terminal, T7 corrected |
+| High: output of the controlled computer was trusted | New threat T12 and a filter |
+| High: wrong claim about UAC | Corrected, with a warning for administrator accounts |
+| Medium: the list and its counter could disagree after a crash, or between programs | Fixed order and rules |
+| Medium: removing and pairing again within a second kept the old session | Random number for each pairing and permission |
+| Medium: conditions could change while someone was being asked | Checked again right before the start |
+| Medium: job objects do not catch everything | Corrected |
+| Medium: one caller could cut off all others at the server; limits did not protect codes | The caller is dropped instead; separate counts |
+| Medium: calls need their own way in, not the one for codes | Described |
+| Medium: privacy was overstated | T5 and the part about the server corrected |
+| Medium: Windows keys could roam, macOS asks again | Kept on this computer only; described |
+| Medium: Tauri does not separate windows by itself | Rules added |
+| Low: encoding, link key, names, limits, log, fixed port | All added. Picking words from three choices was not adopted, see above |
+
+The review of the finished code is in [What A3 found](#what-a3-found).
+
+## What A3 found
+
+**30 December 2026, before the code was merged.** Two reviewers read the finished code for pairing, permissions, terminals, the server and port guessing, without the author's explanations. **They were AI reviewers who only read the code. No outside party has audited it, and the owner has not reviewed it.**
+
+They found no way in without the keys, no way to pass for another device or to repeat an old message, and no way to use one permission for something else. They found 3 high, 7 medium and 13 low problems. All high and medium ones are fixed, and all low ones but one.
+
+| Found | Changed |
+|---|---|
+| High: the reason the other device gives for hanging up was printed as it came, so it could draw a false question on the screen | Errors no longer contain text from the other device or the server |
+| High: the shell started before the other device opened its stream, and until then nothing could end it | The stream comes first, within 10 seconds, and removing, stopping and all limits work from the start |
+| High: a `yes` typed for a chat or a file could approve a terminal that was asked about at that moment | A random number has to be typed for a terminal, and early or old input does not count |
+| Medium (2): some modes of terminals got through the filter or stayed on afterwards | A list of allowed modes, all undone at the end |
+| Medium: a device that did not read the output stopped the clock of the limits | The limits run on their own |
+| Medium: ending `punch listen` could leave programs of an unattended terminal running, without an entry in the log | Punch waits for them, also when the system ends it |
+| Medium: Windows would have taken a `conpty.dll` from the current folder, which can be the download folder | Only the system's own folder is searched while a terminal is opened |
+| Medium: a file that was being received had a name that another device could reuse, and so overwrite it | The name depends on the device and the content, and only one transfer can have it open |
+| Medium: port guessing started before a caller had proved itself | Only after a session was allowed, and not often |
+| Low: services were not always recognised | More signs are checked. See the terminal's conditions for what is allowed on purpose |
+| Low: keys typed while waiting went to the other computer | They are dropped |
+| Low: input that a program did not read was left out, which could join two commands | The session ends instead |
+| Low: a question that waited behind a chat kept others from asking | Questions that are over are dropped |
+| Low: a caller that never connected kept the others waiting for two minutes | 15 seconds, and a growing pause |
+| Low: a connection that failed was used for the next caller | Always a new one |
+| Low: only terminals had a pause after a refusal | Files and chats too |
+| Low: one device could push everybody else's entries out of the log | Each one pushes out its own first |
+| Low: a missing settings file started an empty list | It counts as damaged |
+| Low (3): invisible characters in names, names like Punch's own files, and codes in error texts of the server | Refused or removed. The question for a terminal also shows when the device was paired |
+| Low: terminals that do not use UTF-8 | Not fixed, see [What remains](#what-remains) |
+
+A third AI reviewer then checked the fixes, before the merge. It found two that had broken something, and several that were not complete. All of this is fixed as well:
+
+| Found | Changed |
+|---|---|
+| Medium: many Linux desktops give everybody the right to wake the computer, which counted as rights of root | That one is ignored |
+| Medium: with "direct only", paired devices could no longer guess ports, because each side waited for the other | They agree first, possibly over a relay and always encrypted, and send nothing of the session before the direct connection is there |
+| Low: a device that gave up a question counted as refused | Only a no, or no answer, counts |
+| Low: a link and the tab stops could stay changed after a terminal, and the cursor moved | Undone, kept, or not let through |
+| Low: closing the window on Windows left the end of a terminal out of the log | Punch notices this too |
+| Low: a device could get a pause although it did nothing wrong | Only its own failures count |
+| Low: a very long paste into a slow program ended the terminal | It waits up to a minute |
+| Low: errors could still repeat readable words of the server or the other device | Fixed texts only |
+| Low: two names could differ only in the kind of a space | Spaces are made equal |
+
+Tests cover the fixes where a test can cause the problem. Not covered by a test: the search for `conpty.dll`, ending through the system's own signals, and recognising a service.
