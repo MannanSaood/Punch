@@ -1,7 +1,6 @@
 //! Two apps on one computer do everything that their pages can ask for.
 
 #[path = "../../punch-core/tests/common/mod.rs"]
-#[allow(dead_code)]
 mod common;
 use common::{setup, switchboard};
 
