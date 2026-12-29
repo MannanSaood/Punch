@@ -78,6 +78,7 @@ apple-native-keyring-store = { version = "1.0", features = ["keychain"] }
 
 [target.'cfg(target_os = "linux")'.dependencies.zbus-secret-service-keyring-store]
 version = "2.1"
+features = ["crypto-rust"]
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

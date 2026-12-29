@@ -103,10 +103,6 @@ jobs:
     name: Fuzzing
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      # The fuzzer needs unstable compiler flags. This allows them for the same
-      # Rust version that everything else uses.
-      RUSTC_BOOTSTRAP: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -118,6 +114,10 @@ jobs:
 
       - name: Fuzz
         working-directory: core
+        env:
+          # The fuzzer needs unstable compiler flags. This allows them for the
+          # same Rust version that everything else uses.
+          RUSTC_BOOTSTRAP: '1'
         run: |
           for target in messages screen; do
             cargo fuzz run "$target" -- -max_total_time=120 -max_len=4096
