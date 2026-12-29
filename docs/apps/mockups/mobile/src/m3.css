@@ -1,0 +1,24 @@
+/* M3: one log, one command line, a keypad of commands */
+.log{flex:1;min-height:0;overflow:auto;padding:12px 16px;display:flex;flex-direction:column}
+.log::before{content:'';flex:1}
+.log>*+*{margin-top:12px}.log .cmd{margin-top:20px;font-weight:700}.log .cmd::before{content:'> ';color:var(--t2)}
+.log dl{display:grid;grid-template-columns:auto 1fr;gap:2px 14px}.big .log dl{grid-template-columns:1fr}.big .log dt{margin-top:6px}
+.log dt{color:var(--t2)}.log dd{overflow-wrap:anywhere;min-width:0}
+.log .ln{display:flex;gap:12px;width:100%;min-height:48px;align-items:center;border-bottom:1px solid var(--line);padding:6px 0}
+.bar.seg::after{content:'';position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 8px,var(--bg) 8px 11px)}.bar.seg{height:16px}
+.pad{flex:none;display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--control);background:var(--bg)}
+.big .pad{grid-template-columns:1fr 1fr;max-height:36cqh;overflow:auto}
+.pad button{min-height:50px;text-align:center;border:0 solid var(--line);border-width:0 1px 1px 0;font-size:calc(16px*min(var(--s),1.6));padding:4px 2px}
+.pad .p{background:var(--text);color:var(--bg);font-weight:700}.pad .w{color:var(--warn);font-weight:700}
+.pad .two{grid-column:span 2}.pad .four{grid-column:1/-1}
+.line{flex:none;display:flex;align-items:center;border-top:1px solid var(--control);background:var(--bg)}
+.line label{padding:0 0 0 16px;font-weight:700}.line input{flex:1;min-width:0;min-height:54px;padding:0 10px;font-size:calc(16px*var(--s))}.line input::placeholder{color:var(--t3)}
+.line button{width:64px;min-height:54px;text-align:center;border-left:1px solid var(--line);font:600 calc(14px*min(var(--s),1.5))/1 Cinzel,serif}
+.wins{flex:none;display:flex;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--control)}
+.wins button{min-height:48px;padding:0 14px;white-space:nowrap;color:var(--t2);flex:none;border-right:1px solid var(--line);font-size:calc(15px*min(var(--s),1.6))}
+.wins [aria-current]{background:var(--text);color:var(--bg);font-weight:700}
+.ask{flex:none;max-height:86%;display:flex;flex-direction:column;border-top:3px solid var(--text);background:var(--bg);min-height:0}
+.ask .scroll{padding:16px 20px;flex:0 1 auto}.ask .foot{padding:12px 20px}
+.ask.risk1{border-color:var(--warn)}
+.log>*{flex:none}.log::before{flex:1 0 0}
+.big .log .ln:has(.btn){flex-wrap:wrap}.big .log .ln:has(.btn)>button:first-of-type{flex:1 0 70%!important}.big .log .ln .btn{margin-left:auto}
