@@ -256,6 +256,8 @@ impl Program {
             .arg("device")
             .args(arguments)
             .env("PUNCH_HOME", home)
+            // Never the real one of whoever runs this.
+            .env("PUNCH_KEY_STORE", "file")
             .envs(variables.iter().copied())
             .stdout(std::process::Stdio::piped())
             .kill_on_drop(true);
