@@ -1,0 +1,59 @@
+.d2{flex:1;min-height:0;display:grid;grid-template-columns:16.5rem minmax(0,1fr) 19rem}
+.d2>*{min-width:0;min-height:0}
+.list{border-right:1px solid var(--line);display:flex;flex-direction:column;overflow:auto}
+.list h2{padding:1rem 1rem .5rem;display:flex;align-items:center;justify-content:space-between}
+.dev{display:grid;grid-template-columns:1.25rem minmax(0,1fr);gap:0 .75rem;width:100%;min-height:3.5rem;align-content:center;padding:.5rem 1rem;border:0;background:none;text-align:left;cursor:crosshair}
+.dev svg{width:1.25rem;height:1.25rem;grid-row:span 2;margin-top:.125rem;color:var(--tx2)}
+.dev:hover{background:var(--surf)}
+.dev[aria-current]{background:var(--tx);color:var(--bg)}
+.dev[aria-current] .note,.dev[aria-current] svg,.dev[aria-current] .warnw{color:var(--bg)}
+.app .dev:focus-visible{outline-offset:-4px}.app .dev[aria-current]:focus-visible{outline-color:var(--bg)}
+.dsess{border-left:3px solid var(--tx);margin:0 1rem .5rem 1.5rem;padding-left:.75rem}
+.dsess .row{border:0;padding:.25rem 0;gap:.5rem;min-height:2.5rem;flex-wrap:wrap}
+.dsess .row .i{display:none}.dsess .row .g{flex:1 1 8rem}
+.dsess .row .g .note{display:none}
+.dsess .b{min-height:2rem;padding:.125rem .625rem}
+.list .foot{margin-top:auto;border-top:1px solid var(--line);display:grid}
+.list .foot .dev{min-height:2.75rem}.list .foot svg{grid-row:auto}
+.thread{display:flex;flex-direction:column}
+.thd{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:.25rem 1rem;padding:.75rem 1.5rem;border-bottom:1px solid var(--line);min-height:3.75rem}
+.thd h1{font:700 1.25rem/1.3 var(--m);letter-spacing:0}
+.thd .sp{flex:1}
+.tl{flex:1;padding:1.5rem;display:flex;flex-direction:column;gap:1.25rem}
+.tl>:first-child{margin-top:auto}
+.tl.top>:first-child{margin-top:0}
+.ev{display:grid;grid-template-columns:3.25rem minmax(0,1fr);gap:0 .75rem}
+.ev time{color:var(--tx3);font-size:.8125rem;padding-top:.125rem}
+.day{display:flex;align-items:center;gap:.75rem;color:var(--tx2);font-size:.8125rem}
+.day::after{content:'';flex:1;border-top:1px solid var(--line)}
+.card{border:1px solid var(--ctl);padding:1.25rem;background:var(--bg)}
+.card.req{border:2px solid var(--tx)}.card.req.w{border-color:var(--warn)}
+.comp{flex:none;border-top:1px solid var(--ctl);padding:.75rem 1.5rem;display:grid;gap:.5rem;background:var(--bg)}
+.comp .tools{display:flex;flex-wrap:wrap;gap:.25rem .5rem}
+.comp .tools .b{min-height:2rem;padding:.125rem .75rem}
+.info{border-left:1px solid var(--line);overflow:auto;padding:1.25rem 1rem}
+.info .row{align-items:flex-start}
+.info .path{max-width:20rem;grid-template-columns:1fr 1fr;gap:.25rem .5rem}.info .path svg{grid-column:1/-1;grid-row:1}.info .path>span:first-child{text-align:left}.info .path>svg+span{text-align:right}
+.wide{grid-column:2/-1;padding:2rem 2.5rem}.wide>.stack{max-width:46rem}
+.app .bigcode{font-size:2.75rem}
+.two{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--ctl);background:var(--bg)}
+.two>section{padding:1.25rem;display:grid;gap:.75rem;align-content:start}.two>section+section{border-left:1px solid var(--ctl)}
+.strip,.only-s,.only-m{display:none}
+.tl .term{flex:1}
+@container app (max-width:66rem){
+  .d2{grid-template-columns:15rem minmax(0,1fr)}
+  .d2 .info{display:none}.d2[data-p=info] .info{display:block;border:0;padding:1.25rem 1.5rem}.d2[data-p=info] .thread{display:none}
+  .only-m{display:inline-flex}
+}
+@container app (max-width:44rem){
+  .d2{grid-template-columns:minmax(0,1fr)}
+  .d2 .list,.d2[data-p=list] .thread,.d2[data-p=list] .wide{display:none}.d2[data-p=list] .list{display:flex;border:0}
+  .d2[data-p=info] .list{display:none}
+  .wide{grid-column:1;padding:1.25rem 1rem}
+  .only-s{display:inline-flex}
+  .strip{display:block;flex:none;border-bottom:1px solid var(--ctl);padding:0 1rem;max-height:7rem;overflow:auto}
+  .thd,.comp{padding-inline:1rem}.tl{padding:1rem}
+  .two{grid-template-columns:1fr}.two>section+section{border-left:0;border-top:1px solid var(--ctl)}
+}
+/* Very large text in a small window: the fixed bars give way to the content. */
+@container app (max-width:22rem){.strip{max-height:3.5rem}.thd{padding-block:.375rem;min-height:0}.thd .note,.thread:has(.card) .comp{display:none}.tl{padding:.75rem}.card{padding:.875rem}}

@@ -29,7 +29,7 @@ Only the project owner approves. A gate is open when its row says **Approved** o
 | N: direct connections | `feat/direct-first` | `core/`, `server/` until it is merged, `CONNECTIVITY.md` | Not started |
 | A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | Not started |
 | B: Android | `feat/android` | `docs/apps/mockups/mobile/`, then `apps/punch-app/src/mobile` and Android files | Not started |
-| C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | Not started |
+| C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 done, waiting for the owner to choose a mockup |
 
 After A4, `apps/punch-app/src/shared` and `core/` change only through small separate pull requests.
 
@@ -106,4 +106,9 @@ Nothing yet.
 
 ### Track C
 
-Nothing yet.
+**29 December 2026, C1.** Three clickable mockups are in [mockups/desktop](mockups/desktop/README.md): D1 sidebar, D2 three panes, D3 compact. The recommendation is D1. **Waiting for the owner's choice.** C2 has not started; it also needs A4.
+
+- Tested in Chrome on Windows: every screen in normal and small windows, with 200% text, by keyboard alone and with reduced motion.
+- Not tested: a screen reader, real macOS or Linux, the app's web views, and other people using them.
+- For Track A: the mockups show four permissions (files, ports, chat, terminal), 10 and 60 minute limits, four verification words, and an unlock on the phone before a terminal request. All are examples until the security design decides.
+- Needs work in `core`: one Receive box for every kind of code, and "Keep both" when a name exists.
