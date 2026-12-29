@@ -1,0 +1,109 @@
+# Status
+
+Shared memory for all tracks. **Read the version on the latest `origin/main` before starting any phase.** Your own copy may be old.
+
+Last updated: 29 December 2026
+
+## Gates
+
+Only the project owner approves. A gate is open when its row says **Approved** on `main`, with a date.
+
+| Gate | Status | Date |
+|---|---|---|
+| Phase 0: features and design rules | **Approved** | 29 December 2026 |
+| N: direct connections, tested on real networks | Not started | |
+| A1: security design | Not started | |
+| A4: reimplementation (`REIMPLEMENTATION APPROVED`) | Not started | |
+| B1: Android mockup | Not started | |
+| C1: desktop mockup | Not started | |
+| Final test run | Not started | |
+
+- Forking may start once this file is on `main`.
+- **A2** needs A1, and the code of track N merged (P13).
+- **B2** needs A4 and B1. **C2** needs A4 and C1.
+
+## Tracks
+
+| Track | Branch | Owns | Now |
+|---|---|---|---|
+| N: direct connections | `feat/direct-first` | `core/`, `server/` until it is merged, `CONNECTIVITY.md` | Not started |
+| A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | Not started |
+| B: Android | `feat/android` | `docs/apps/mockups/mobile/`, then `apps/punch-app/src/mobile` and Android files | Not started |
+| C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | Not started |
+
+After A4, `apps/punch-app/src/shared` and `core/` change only through small separate pull requests.
+
+## Rules
+
+- Stop at every STOP. Nobody approves their own work.
+- One worktree and one branch for each track. `main` changes only through a pull request that the owner approves.
+- Each track edits only its own row and its own section below. Gate rows change only after the owner's approval.
+- Say what was tested, what was only read, and what is assumed.
+- Changes to `server/**` or `deploy/**` on `main` redeploy the public server. Mention this in the pull request.
+- Never use a real `~/.punch` in tests. Set `PUNCH_HOME` to a temporary folder.
+
+## The brief, checked against the code
+
+Read at commit `eee33d4`. This table was read, not run.
+
+| The brief says | The code says |
+|---|---|
+| Address lookup is disabled in `peer.rs` | True. It uses Iroh's minimal preset |
+| `c127363` removed shell and stored access | True |
+| The v0.9.2 shell starts a host shell with no sandbox | True for the `v0.9.2` tag. The version at `c127363^` is **different**: it needs a configured sandbox program and otherwise refuses. It also handles input line by line and blocks control characters, so full-screen programs would not work |
+| Apps need to see file or port details before accepting | The library can already do it: `FileReceiver::open` and `ForwardGuest::open`. The simpler `PunchClient` calls and the sidecar ask for the decision first |
+| Replace `native-tls` with `rustls` | It is used only for the connection to the signalling server (`tokio-tungstenite`), and brings OpenSSL to Linux and Android |
+| Fonts are Cinzel and Courier Prime | Named in the CSS, but not included in the dashboard |
+
+## Findings that affect the plan
+
+1. **Direct connections are not proven.** Nothing has been tested between two networks, and the PC used for development sits behind a NAT that Iroh cannot punch over IPv4 unless the other side is open. See [CONNECTIVITY.md](CONNECTIVITY.md).
+2. **Public relays.** Hole punching depends on them too, not only the fallback. Iroh calls its public relays suitable for development and testing. Punch uses them by default. Needs a decision before a public release of the apps.
+3. **The server cannot track paired devices as it is.** It has 9,000 slots, allows 1,000 sessions by default and drops a host after 24 hours. Finding paired devices needs something else (A1).
+4. **One code, one purpose.** Files, ports, pipes and chat each use a separate code and connection. A1 has to decide how one paired device uses several of them.
+5. **Two keys for each phone.** Iroh's identity key is Ed25519. A key that needs a fingerprint for each use should be a separate P-256 key in Android Keystore.
+6. **File names can hide their type.** Control characters are refused, but right-to-left marks are not.
+7. **Received names collide.** If a file with that name exists, the transfer fails after it was accepted.
+8. **v0.10.0 is not released.** The newest download is v0.9.2, which cannot connect to the current server. App tests against the CLI need v0.10.0 or a build from source.
+
+## Decisions
+
+| Date | Decision |
+|---|---|
+| 29 December 2026 | Hole punching is the main purpose of Punch. Direct connections come first; the relay is a last resort |
+| 29 December 2026 | Feature lists, design rules and the connectivity plan approved, with changes P1 to P13 |
+
+## Open questions for the owner
+
+| Question | Needed before |
+|---|---|
+| How the Android app is distributed: Google Play, F-Droid, a download, or several. Android's developer verification affects all of them | B2 |
+| Which relays the public apps use, and who pays for them | First public release |
+| Code signing for Windows, an Apple developer account, and where the update key is kept | C2 |
+
+## Starting a track
+
+Paste one message into each fork.
+
+- **Track N:** You are Track N. Read `docs/apps/STATUS.md` and `docs/apps/CONNECTIVITY.md` on the latest `origin/main`, and follow sections 1 and 2 of the brief. Create a worktree on branch `feat/direct-first`. Start with N1 to N3, then stop and show me the measurements before changing how connections are made.
+- **Track A:** You are Track A. Follow sections 1, 2 and 5. Create a worktree on branch `feat/paired-shell`. Start at A1. Do not start A2 until Track N's code is on `main`.
+- **Track B:** You are Track B. Follow sections 1, 2, 4, 6 and 8. Create a worktree on branch `feat/android`. Start at B1.
+- **Track C:** You are Track C. Follow sections 1, 2, 4, 7 and 8. Create a worktree on branch `feat/desktop`. Start at C1.
+
+## Track notes
+
+### Track N
+
+Nothing yet.
+
+### Track A
+
+Nothing yet.
+
+### Track B
+
+Nothing yet.
+
+### Track C
+
+Nothing yet.
