@@ -1,7 +1,7 @@
 //! Android: one web view, and `Bridge.kt` for everything that only the system
 //! can do. No page can call that bridge, because it has no permission entry.
 
-use crate::pages::{self, Terminals, MAIN};
+use crate::pages::{self, Listening, Page, Showing, Terminals, MAIN};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use punch_app::*;
 use punch_core::devices::unlock::UnlockKey;
@@ -115,11 +115,26 @@ pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
     WebviewWindowBuilder::new(handle, MAIN, WebviewUrl::App("index.html".into()))
         .on_navigation(pages::is_own)
         .on_page_load(|window, load| {
-            // Going back leaves the page of a terminal without a word.
-            let terminal = load.url().path() == "/terminal.html";
-            if load.event() == PageLoadEvent::Started && !terminal {
-                let terminals = window.state::<Terminals>();
+            // Only for a page that is really loaded, and not when a script
+            // changes the address.
+            if load.event() != PageLoadEvent::Started {
+                return;
+            }
+            let page = Page::at(MAIN, load.url());
+            let secret = window.state::<Showing>().load(page);
+            // What the main page hears is not for the page of a terminal.
+            window.state::<Listening>().next();
+            // Going back leaves a terminal without a word, and so does loading its
+            // page again.
+            let terminals = window.state::<Terminals>();
+            if page != Some(Page::Terminal) || terminals.is_started(MAIN) {
                 terminals.end(MAIN, &window.state::<App>());
+            }
+            let tell = format!(
+                "window.punchPage = '{secret}'; window.dispatchEvent(new Event('punch-page'))"
+            );
+            if let Err(error) = window.eval(tell) {
+                tracing::error!("the page cannot be used: {error}");
             }
         })
         .build()?;
@@ -196,8 +211,9 @@ async fn shared(app: App, bridge: Bridge) {
         match bridge.call::<Files>("shared", ()).await {
             Ok(files) => app.offer(files.pick(&app)),
             Err(error) => {
-                tracing::error!("nothing can be shared with Punch: {error}");
-                return;
+                // Another app may have shared nonsense. The next one may not.
+                tracing::warn!("this cannot be shared with Punch: {error}");
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             }
         }
     }

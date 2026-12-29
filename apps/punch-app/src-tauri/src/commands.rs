@@ -326,7 +326,7 @@ pub async fn set_terminal_limits(
     app: App<'_>,
     idle_minutes: u32,
     max_minutes: u32,
-) -> Result<()> {
+) -> Result<bool> {
     only(Page::Main, &webview)?;
     app.set_terminal_limits(idle_minutes, max_minutes).await
 }
@@ -373,7 +373,7 @@ pub fn settings(webview: Webview, app: App<'_>) -> Result<ShownSettings> {
 }
 
 #[tauri::command]
-pub async fn change_settings(webview: Webview, app: App<'_>, change: Change) -> Result<()> {
+pub async fn change_settings(webview: Webview, app: App<'_>, change: Change) -> Result<bool> {
     only(Page::Main, &webview)?;
     app.change_settings(change).await
 }

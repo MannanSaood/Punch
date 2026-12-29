@@ -122,6 +122,8 @@ For other tracks:
   - `core/punch-app` does everything an app does without windows: sessions, questions, devices, ports with names, history, settings.
   - `apps/punch-app` is the frame: commands, question window or native dialogs, terminal page, tray, files from the dialog, by dropping, and from other Android apps. Its pages are only for testing and are **not** the approved design.
   - Every question that gives access gets its words from one place, `sheet.rs`, and no page can answer it.
+  - A reviewer who did not write the code attacked it and found 9 problems, one of them high. All were fixed, or are listed as remaining risks.
+  - **Three things differ from the approved mockups**, because the review showed that they could mislead: the warning is above the files and not below, risky files come first, and "Someone with your code" is now "The person who gave you this code".
   - Changed on the way: a terminal that was stopped now says so to the other side, instead of "may no longer do this".
 - **Not tested:** two devices on two real networks, and anything with a real phone. The steps for a phone are at the end of the contract. Unlocking with a finger has only been compiled.
 

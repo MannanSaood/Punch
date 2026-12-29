@@ -100,12 +100,13 @@ class Page {
   }
 
   /** Calls Rust like a script in this page could. */
-  invoke(command: string, args: object = {}) {
-    return this.run(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})`)
+  invoke(command: string, args: object = {}, secret = 'window.punchPage ?? ""') {
+    const headers = `{ headers: { 'punch-page': ${secret} } }`
+    return this.run(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}, ${headers})`)
   }
 
-  refused(command: string, args: object = {}) {
-    return assert.rejects(this.invoke(command, args), /not allowed|may not|does not exist|not found/i, command)
+  refused(command: string, args: object = {}, secret?: string) {
+    return assert.rejects(this.invoke(command, args, secret), /not allowed|may not|does not exist|not found/i, command)
   }
 
   close() {
@@ -167,8 +168,8 @@ async function open() {
       PUNCH_HOME: join(work, 'app'),
       PUNCH_KEY_STORE: 'file',
       // Its own profile, so that the port works although another app runs.
-      WEBVIEW2_USER_DATA_FOLDER: join(work, 'webview'),
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
+      PUNCH_TEST_WEBVIEW: join(work, 'webview'),
+      PUNCH_TEST_PORT: String(PORT),
     },
     stdio: 'inherit',
   })
@@ -190,6 +191,9 @@ async function answer(yes: string) {
   // Only the main page may start anything, and only this one may answer.
   await page.refused('overview')
   await page.refused('terminal_start', { ticket: '', columns: 80, rows: 24, channel: 0 })
+  // The window may be behind others on a test computer.
+  await page.run(`window.dispatchEvent(new Event('focus'))`)
+  assert.equal(await page.run(`document.activeElement?.tagName`), 'H1')
   await until('the button', () =>
     page.run(`(() => {
       const button = [...document.querySelectorAll('button')].find((it) => it.textContent === ${JSON.stringify(yes)})
@@ -204,7 +208,7 @@ async function answer(yes: string) {
 
 async function main() {
   await open()
-  const page = await Page.at(args.adb ? '/index.html' : '/index.html').catch(() => Page.at('/'))
+  const page = await Page.at('/index.html').catch(() => Page.at('/'))
 
   step('the page shows something, and Rust answers it')
   await until('the test page', () => page.run(`document.body.innerText.includes('Punch test page')`))
@@ -238,7 +242,30 @@ async function main() {
   const added = `(() => { const it = document.createElement('script'); it.textContent = 'window.added = 1'; document.head.append(it); return window.added ?? 0 })()`
   assert.equal(await page.run(added), 0)
 
-  await page.invoke('change_settings', { change: { server } })
+  if (args.adb) {
+    step('a page that is gone, or has another address, cannot ask for anything')
+    await page.refused('overview', {}, '""')
+    const old = JSON.stringify(await page.run('window.punchPage'))
+    await page.run(`location.href = '/terminal.html'`).catch(() => {})
+    await until('the page of a terminal', () => page.run(`document.title !== '' && location.pathname === '/terminal.html' && !!window.punchPage`))
+    await page.refused('overview')
+    await page.run(`history.pushState(null, '', '/index.html')`)
+    await page.refused('overview')
+    await page.refused('overview', {}, old)
+    await page.refused('listen', { channel: '__CHANNEL__:1' })
+    const terminal = JSON.stringify(await page.run('window.punchPage'))
+    await page.run('history.go(-2)')
+    await until('the main page', () => page.run(`document.body.innerText.includes('Punch test page') && !!window.punchPage`))
+    await page.refused('overview', {}, terminal)
+    await page.refused('overview', {}, old)
+    await page.invoke('overview')
+  }
+
+  step('another server needs a person')
+  const changing = page.invoke('change_settings', { change: { server } })
+  await answer('Change')
+  assert.equal(await changing, true)
+  assert.equal((await page.invoke('settings')).server, server)
 
   step('receives a file with a code, after a person accepts it')
   const sent = randomBytes(3_000_000)
@@ -311,6 +338,19 @@ async function main() {
   const history = await page.invoke('history')
   assert(history.some((it: any) => it.kind === 'receive' && it.outcome === 'done'))
   page.close()
+
+  if (args.adb) {
+    step('works again after a new start, with the same key')
+    adb('shell', 'am', 'force-stop', PACKAGE)
+    await sleep(1000)
+    await open()
+    const again = await Page.at('/index.html').catch(() => Page.at('/'))
+    await until('the test page', () => again.run(`document.body.innerText.includes('Punch test page') && !!window.punchPage`))
+    assert.deepEqual(await again.invoke('this_device'), here)
+    assert.equal((await again.invoke('settings')).server, server)
+    assert((await again.invoke('history')).some((it: any) => it.kind === 'send'))
+    again.close()
+  }
 }
 
 try {
@@ -319,10 +359,16 @@ try {
 } catch (error) {
   shot('failed')
   console.error(error)
-  for (const it of started) if (it.exitCode !== null) console.error(`ended: ${it.spawnfile} ${it.exitCode}`)
+  for (const it of started) console.error(`${it.spawnfile}: ${it.exitCode ?? 'still runs'}`)
+  if (process.platform === 'win32')
+    console.error(execFileSync('tasklist', { encoding: 'utf8' }).match(/^.*(webview|punch).*$/gim)?.join('\n'))
   process.exitCode = 1
 } finally {
   for (const it of started) it.kill()
   await sleep(1000)
-  if (existsSync(work)) rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+  try {
+    if (existsSync(work)) rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+  } catch (error) {
+    console.error(`some files stay in ${work}: ${error}`)
+  }
 }

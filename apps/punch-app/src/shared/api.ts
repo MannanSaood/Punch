@@ -1,7 +1,23 @@
 // The only file that talks to Rust. Every function throws a `Problem`.
 
-import { Channel, invoke } from '@tauri-apps/api/core'
+import { Channel, invoke as call } from '@tauri-apps/api/core'
 import type * as T from './types.ts'
+
+declare global {
+  interface Window {
+    /** Android only: shows Rust that this page is the one that is there now. */
+    punchPage?: string
+  }
+}
+
+const android = import.meta.env?.TAURI_ENV_PLATFORM === 'android'
+
+async function invoke<R>(command: string, args?: Record<string, unknown>): Promise<R> {
+  if (!android) return call<R>(command, args)
+  while (!window.punchPage)
+    await new Promise((done) => window.addEventListener('punch-page', done, { once: true }))
+  return call<R>(command, args, { headers: { 'punch-page': window.punchPage } })
+}
 
 /** Hears everything from now on. The first call has all that is there already,
  * and later ones replace it if the page was too slow. */
@@ -79,14 +95,17 @@ export const askClearHistory = () => invoke<boolean>('ask_clear_history')
 
 export const thisDevice = () => invoke<T.ThisDevice>('this_device')
 export const setName = (name: string) => invoke<void>('set_name', { name })
+/** Asks first if they can stay open longer than before. False if nothing was changed. */
 export const setTerminalLimits = (idleMinutes: number, maxMinutes: number) =>
-  invoke<void>('set_terminal_limits', { idleMinutes, maxMinutes })
+  invoke<boolean>('set_terminal_limits', { idleMinutes, maxMinutes })
 export const stopHosting = () => invoke<void>('stop_hosting')
 export const services = () => invoke<T.Service[]>('services')
 export const history = () => invoke<T.Past[]>('history')
 export const checkNetwork = () => invoke<T.NetworkCheck>('check_network')
 export const settings = () => invoke<T.Settings>('settings')
-export const changeSettings = (change: T.Change) => invoke<void>('change_settings', { change })
+/** Asks first about another server or relay, and before relays are used again.
+ * False if nothing was changed. */
+export const changeSettings = (change: T.Change) => invoke<boolean>('change_settings', { change })
 
 /** Only for the page of a question. */
 export const question = {
@@ -97,7 +116,7 @@ export const question = {
 /** Only for the page of a terminal. */
 export const terminal = {
   // Shows Rust that this is the page that was opened for this terminal.
-  ticket: globalThis.location?.hash.slice(1) ?? '',
+  ticket: globalThis.location?.search.slice(1) ?? '',
   start(columns: number, rows: number, on: (it: T.FromTerminal) => void) {
     const channel = new Channel<T.FromTerminal>()
     channel.onmessage = on

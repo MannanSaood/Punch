@@ -14,6 +14,7 @@ export default defineConfig({
   plugins: [svelte()],
   resolve: { alias: { '#main': at(android ? 'src/mobile/Main.svelte' : 'src/desktop/Main.svelte') } },
   clearScreen: false,
+  envPrefix: ['VITE_', 'TAURI_ENV_PLATFORM'],
   // Tauri looks here. On a phone, it sets the address of this computer.
   server: { port: 1420, strictPort: true, host: process.env.TAURI_DEV_HOST || 'localhost' },
   build: {

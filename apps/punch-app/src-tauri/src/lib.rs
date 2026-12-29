@@ -10,7 +10,9 @@ mod commands;
 mod desktop;
 mod pages;
 
-use tauri::Manager;
+use punch_app::{Code, Error};
+use tauri::ipc::Invoke;
+use tauri::{Manager, Wry};
 
 /// Connecting takes far more stack in a debug build than threads usually have.
 const STACK: usize = 8 * 1024 * 1024;
@@ -26,10 +28,8 @@ pub fn run() {
         .expect("the app needs threads");
     tauri::async_runtime::set(runtime.handle().clone());
 
-    let app = pages::plugins(tauri::Builder::default())
-        .manage(pages::Terminals::default())
-        .manage(pages::Listening::default())
-        .invoke_handler(tauri::generate_handler![
+    let commands: Box<dyn Fn(Invoke<Wry>) -> bool + Send + Sync> =
+        Box::new(tauri::generate_handler![
             commands::answer,
             commands::ask_clear_history,
             commands::ask_hosting,
@@ -80,7 +80,21 @@ pub fn run() {
             commands::unpick,
             commands::use_port,
             commands::watched,
-        ])
+        ]);
+    let app = pages::plugins(tauri::Builder::default())
+        .manage(pages::Terminals::default())
+        .manage(pages::Listening::default());
+    #[cfg(target_os = "android")]
+    let app = app.manage(pages::Showing::default());
+    let app = app
+        .invoke_handler(move |invoke| {
+            if pages::is_current(&invoke) {
+                return commands(invoke);
+            }
+            let gone = "this page may not do that";
+            invoke.resolver.reject(Error::new(Code::NotAllowed, gone));
+            true
+        })
         .setup(|app| {
             let punch = punch_app::App::new(pages::options(app)?)?;
             app.manage(punch.clone());

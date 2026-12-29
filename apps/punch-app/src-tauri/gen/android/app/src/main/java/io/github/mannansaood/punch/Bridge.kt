@@ -100,20 +100,32 @@ class Bridge(first: Activity) : Plugin(first) {
   override fun onNewIntent(intent: Intent) = receive(intent)
 
   private fun receive(intent: Intent?) {
-    // Opening the app again from the list of recent apps repeats the old one.
-    if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-    val stream = Intent.EXTRA_STREAM
-    val uris = when (intent.action) {
-      Intent.ACTION_SEND ->
-        listOfNotNull(IntentCompat.getParcelableExtra(intent, stream, Uri::class.java))
-      Intent.ACTION_SEND_MULTIPLE ->
-        IntentCompat.getParcelableArrayListExtra(intent, stream, Uri::class.java).orEmpty()
-      else -> return
+    val uris = try {
+      shared(intent)
+    } catch (_: RuntimeException) {
+      // Another app can put anything in there, also what cannot be read.
+      listOf()
     }
     if (uris.isEmpty()) return
     val invoke = waiting
     waiting = null
     if (invoke != null) open(invoke, uris) else shared.addLast(uris)
+  }
+
+  private fun shared(intent: Intent?): List<Uri> {
+    // Opening the app again from the list of recent apps repeats the old one.
+    if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
+      return listOf()
+    }
+    val stream = Intent.EXTRA_STREAM
+    val uris: List<Any?> = when (intent.action) {
+      Intent.ACTION_SEND ->
+        listOfNotNull(IntentCompat.getParcelableExtra(intent, stream, Uri::class.java))
+      Intent.ACTION_SEND_MULTIPLE ->
+        IntentCompat.getParcelableArrayListExtra(intent, stream, Uri::class.java).orEmpty()
+      else -> listOf()
+    }
+    return uris.filterIsInstance<Uri>().take(Files.MOST)
   }
 
   /** Answers as soon as another app shares something. */

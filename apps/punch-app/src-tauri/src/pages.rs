@@ -11,7 +11,8 @@ use punch_app::{App, Code, Error, Peer, Result};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use tauri::{Url, Webview};
+use tauri::ipc::Invoke;
+use tauri::{Url, Webview, Wry};
 
 pub const MAIN: &str = "main";
 const TERMINAL_PAGE: &str = "/terminal.html";
@@ -24,14 +25,21 @@ pub enum Page {
 }
 
 impl Page {
+    #[cfg(not(target_os = "android"))]
     pub fn of(webview: &Webview) -> Option<Self> {
         let url = webview.url().ok()?;
         Self::at(webview.label(), &url)
     }
 
-    /// The window decides on the desktop, and the address too on Android, where
-    /// there is one web view. Both have to fit.
-    fn at(label: &str, url: &Url) -> Option<Self> {
+    /// Not by the address: a script can change that without loading anything.
+    #[cfg(target_os = "android")]
+    pub fn of(webview: &Webview) -> Option<Self> {
+        use tauri::Manager;
+        webview.state::<Showing>().page()
+    }
+
+    /// Which page belongs to this window and address. Both have to fit.
+    pub fn at(label: &str, url: &Url) -> Option<Self> {
         if !is_own(url) {
             return None;
         }
@@ -62,6 +70,62 @@ pub fn is_own(url: &Url) -> bool {
     }
 }
 
+/// The header with which a page on Android shows which one it is.
+#[cfg(target_os = "android")]
+const PROOF: &str = "punch-page";
+
+/// Which page the only web view of Android shows, as Rust saw it being loaded.
+///
+/// Every page that is loaded gets a new secret, and has to send it with each
+/// command. Commands wait in a queue, so without it, one from a page that is
+/// gone by now would count as coming from the current page.
+#[cfg(any(test, target_os = "android"))]
+#[derive(Default)]
+pub struct Showing(Mutex<Option<(Page, String)>>);
+
+#[cfg(any(test, target_os = "android"))]
+impl Showing {
+    fn now(&self) -> MutexGuard<'_, Option<(Page, String)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The secret for the page that is being loaded.
+    pub fn load(&self, page: Option<Page>) -> String {
+        let secret = uuid::Uuid::new_v4().to_string();
+        *self.now() = page.map(|page| (page, secret.clone()));
+        secret
+    }
+
+    fn page(&self) -> Option<Page> {
+        self.now().as_ref().map(|(page, _)| *page)
+    }
+
+    /// Whether what sent `secret` is the page that is there now.
+    fn is_from(&self, secret: Option<&str>) -> bool {
+        let now = self.now();
+        now.as_ref()
+            .is_some_and(|(_, right)| secret == Some(right.as_str()))
+    }
+}
+
+/// Checked for every command as it arrives, before anything else.
+pub fn is_current(invoke: &Invoke<Wry>) -> bool {
+    #[cfg(target_os = "android")]
+    {
+        use tauri::Manager;
+        let message = &invoke.message;
+        let secret = message.headers().get(PROOF);
+        let showing = message.webview_ref().state::<Showing>();
+        showing.is_from(secret.and_then(|it| it.to_str().ok()))
+    }
+    // Every page has a window of its own there, which stays the same.
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = invoke;
+        true
+    }
+}
+
 /// Counts the main page, because the one before it cannot be told apart from
 /// one that still listens.
 #[derive(Default)]
@@ -78,9 +142,7 @@ impl Listening {
 }
 
 struct Terminal {
-    /// Only the page that was opened for this terminal knows it. On Android a
-    /// script in the main page could change the address that it is at, but it
-    /// never sees this.
+    /// Only the page that was opened for this terminal knows it.
     ticket: String,
     device: Peer,
     started: bool,
@@ -99,7 +161,9 @@ impl Terminals {
     /// The address of the page that may start it.
     pub fn expect(&self, label: &str, device: Peer) -> String {
         let ticket = uuid::Uuid::new_v4().to_string();
-        let page = format!("terminal.html#{ticket}");
+        // Not after a `#`: then a script that is at this address already could
+        // stay, because nothing would be loaded.
+        let page = format!("terminal.html?{ticket}");
         let terminal = Terminal {
             ticket,
             device,
@@ -119,6 +183,11 @@ impl Terminals {
             return Err(Error::new(Code::Busy, "this terminal is open already"));
         }
         Ok(terminal.device.clone())
+    }
+
+    #[cfg(any(test, target_os = "android"))]
+    pub fn is_started(&self, label: &str) -> bool {
+        self.all().get(label).is_some_and(|it| it.started)
     }
 
     /// `false` if the page is gone by now.
@@ -176,10 +245,12 @@ mod tests {
             name: "Pixel".into(),
         };
         let page = terminals.expect("main", device.clone());
-        let ticket = page.strip_prefix("terminal.html#").unwrap();
+        let ticket = page.strip_prefix("terminal.html?").unwrap();
         assert!(terminals.start("main", "").is_err());
         assert!(terminals.start("other", ticket).is_err());
+        assert!(!terminals.is_started("main"));
         assert_eq!(terminals.start("main", ticket).unwrap(), device);
+        assert!(terminals.is_started("main"));
         assert!(terminals.start("main", ticket).is_err());
         assert!(terminals.session("main", ticket).is_err());
         assert!(terminals.opened("main", ticket, "7"));
@@ -189,6 +260,25 @@ mod tests {
         terminals.expect("main", device);
         assert!(terminals.session("main", ticket).is_err());
         assert!(!terminals.opened("main", ticket, "8"));
+    }
+
+    #[test]
+    fn a_page_that_is_gone_cannot_ask_for_anything() {
+        let showing = Showing::default();
+        assert!(!showing.is_from(None));
+        let main = showing.load(Some(Page::Main));
+        assert!(showing.is_from(Some(&main)) && showing.page() == Some(Page::Main));
+        assert!(!showing.is_from(None) && !showing.is_from(Some("")));
+        let terminal = showing.load(Some(Page::Terminal));
+        assert!(!showing.is_from(Some(&main)));
+        assert_eq!(showing.page(), Some(Page::Terminal));
+        // Back again, but not with what the terminal knew.
+        let again = showing.load(Some(Page::Main));
+        assert!(!showing.is_from(Some(&terminal)) && !showing.is_from(Some(&main)));
+        assert!(showing.is_from(Some(&again)));
+        // An address that is no page of this app.
+        let nothing = showing.load(None);
+        assert!(!showing.is_from(Some(&nothing)) && showing.page().is_none());
     }
 
     #[test]

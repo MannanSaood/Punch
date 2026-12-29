@@ -8,25 +8,36 @@
   let sheet = $state<Sheet>()
   let chosen = $state<boolean[]>([])
   let error = $state('')
-  // Whoever was about to click something else must not accept this. Rust refuses
-  // answers that come faster than anybody can read, too.
+  // Whoever was about to click something else must not accept this. So the
+  // time starts again whenever this window gets in front of another one.
   let ready = $state(false)
-  let decline = $state<HTMLButtonElement>()
-  let accept = $state<HTMLButtonElement>()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let title = $state<HTMLElement>()
 
   onMount(async () => {
     try {
       sheet = await question.read()
       chosen = sheet.choices.map((it) => it.chosen)
-      setTimeout(() => (ready = true), 700)
     } catch (it) {
       error = problem(it).message
     }
   })
 
+  // Not a button: whoever is typing must not answer this with a space.
+  $effect(() => title?.focus())
   $effect(() => {
-    if (sheet) (sheet.careful ? decline : accept)?.focus()
+    if (sheet && document.hasFocus()) front()
   })
+
+  function front() {
+    behind()
+    timer = setTimeout(() => (ready = true), 700)
+  }
+
+  function behind() {
+    clearTimeout(timer)
+    ready = false
+  }
 
   async function answer(yes: boolean) {
     try {
@@ -42,11 +53,12 @@
   }
 </script>
 
-<svelte:window onkeydown={key} />
+<svelte:window onkeydown={key} onfocus={front} onblur={behind} />
 
 {#if sheet}
   <main aria-labelledby="title">
-    <h1 id="title" class="name">{sheet.title}</h1>
+    <h1 id="title" class="name" tabindex="-1" bind:this={title}>{sheet.title}</h1>
+    {#if sheet.warning}<p class="box warn">{sheet.warning}</p>{/if}
     {#if sheet.words.length}
       <ol class="words">
         {#each sheet.words as word}<li>{word}</li>{/each}
@@ -62,12 +74,10 @@
       </label>
     {/each}
     {#each sheet.lines as line}<p class="name">{line}</p>{/each}
-    {#if sheet.warning}<p class="box warn">{sheet.warning}</p>{/if}
     {#if error}<p role="alert">{error}</p>{/if}
     <div class="answers">
-      <button bind:this={decline} class={{ main: sheet.careful }} onclick={() => answer(false)}>{sheet.no}</button>
+      <button class={{ main: sheet.careful }} onclick={() => answer(false)}>{sheet.no}</button>
       <button
-        bind:this={accept}
         aria-disabled={!ready}
         class={sheet.careful ? 'warn' : 'main'}
         onclick={() => ready && answer(true)}>{sheet.yes}</button>
@@ -78,6 +88,7 @@
 {/if}
 
 <style>
+  h1:focus { outline: none; }
   main { display: flex; flex-direction: column; gap: 1rem; padding: 1.5rem; }
   .words { display: grid; gap: 0.5rem; padding-left: 2.5rem; font-size: 1.5rem; font-weight: 700; }
   .choice { display: flex; gap: 0.75rem; align-items: start; }

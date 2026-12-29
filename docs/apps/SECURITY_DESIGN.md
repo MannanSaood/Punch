@@ -195,7 +195,7 @@ The host sends 32 random bytes. The phone signs them together with the exported 
 
 ### Approval
 
-The request names the device, says how it was confirmed and when the session ends, and warns: full control, did you start this? The safe answer has the focus. No answer in 2 minutes means no. After a refusal the same device has to wait 30 seconds before it may ask for the same thing again, and 10 minutes after three refusals in a row. This counts for files and chats too.
+The request names the device, says how it was confirmed and when the session ends, and warns: full control, did you start this? Yes never has the focus. No answer in 2 minutes means no. After a refusal the same device has to wait 30 seconds before it may ask for the same thing again, and 10 minutes after three refusals in a row. This counts for files and chats too.
 
 The other device chooses the moment of a question, so an answer to something else must not fit. In a terminal, `punch listen` asks for a random number that is shown in the question, drops what was typed before it, and does not take an answer in the first second. On Windows a line that was half typed may survive, so a `yes` that somebody was typing for something else could still answer a question about a file or a chat, but never about a terminal. The app uses a window of its own whose buttons do not work at once.
 
@@ -255,9 +255,13 @@ v1 does not confine the shell and does not claim to.
 - **An open terminal is a page of its own** that shows nothing from other devices except the terminal. Script in the main page would otherwise be able to type into it.
 - The pages load nothing from the network, have a strict content security policy, and show names, chat and file names as text, never as markup.
 - No page gets the permanent key or the link keys.
-- **Each terminal page gets a random ticket in its address**, and every key press has to carry it. On Android, a script in the main page could pretend to be at another address, but it cannot know the ticket.
-- **Questions need a moment.** An answer within half a second does not count, and the button for yes only works after 0.7 seconds, so that a click meant for something else approves nothing.
-- On Android, taps on a question do not count while another app covers it. From Android 12 on, no app can cover it.
+- **Each terminal page gets a random ticket in its address**, and every key press has to carry it.
+- **On Android, all pages share one web view**, and a script can change its address without loading anything. So Rust does not go by the address. It notes which page it saw being loaded, gives that page a new secret, and refuses every command without the current one. A command that a page sent before it was left does not count any more either.
+- **Questions need a moment.** The button for yes only works after the question has been in front for 0.7 seconds, and that time starts again whenever something else was in front of it. So a click meant for something else approves nothing.
+- **Typing approves nothing.** The button for yes never has the focus when a question opens.
+- **The warning comes first**, right after who asks, and risky files are listed before the others. A long list cannot push them off the screen.
+- On Android 12 and later, other apps cannot cover a question. Before that, no tap counts while another app covers any part of it.
+- **Less protection needs a question as well:** another server or relay, allowing relays again, and longer limits for terminals.
 - Files that another app shares with Punch are only taken by their content address, never by a path, which could point into Punch's own folder.
 - **The local HTTP API gets none of this.** It cannot pair, approve, change permissions, or open or host a terminal. A program with its token is not a person.
 

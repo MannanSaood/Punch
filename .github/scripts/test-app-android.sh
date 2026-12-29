@@ -11,12 +11,19 @@ image='system-images;android-35;google_apis;x86_64'
 yes | "$tools/sdkmanager" --licenses > /dev/null || true
 "$tools/sdkmanager" emulator platform-tools "$image" > /dev/null
 export PATH=$sdk/platform-tools:$PATH
+# The two tools do not look in the same place by themselves.
+export ANDROID_AVD_HOME=${RUNNER_TEMP:-/tmp}/avd
+mkdir -p "$ANDROID_AVD_HOME"
 echo no | "$tools/avdmanager" create avd --force --name punch --package "$image" --device pixel_6
 "$sdk/emulator/emulator" -avd punch -no-window -no-audio -no-boot-anim -no-snapshot \
     -gpu swiftshader_indirect -memory 3072 > emulator.txt 2>&1 &
 trap 'adb emu kill || true' EXIT
-timeout 300 adb wait-for-device shell \
-    'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+if ! timeout 300 adb wait-for-device shell \
+    'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'; then
+    tail -50 emulator.txt
+    df -h .
+    exit 1
+fi
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 

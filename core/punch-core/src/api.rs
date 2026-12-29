@@ -6,7 +6,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use tokio::sync::{broadcast, oneshot, Notify};
+use tokio::sync::{broadcast, mpsc, oneshot, Notify};
 
 /// A caller-owned decision for an operation that requires explicit consent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,6 +245,7 @@ pub struct OperationContext {
     cancellation: CancellationToken,
     direct_only: bool,
     watcher: Option<Watcher>,
+    terminals: Option<mpsc::UnboundedSender<SessionEvent>>,
 }
 
 /// `1` makes every operation direct-only, unless its context says otherwise.
@@ -276,6 +277,7 @@ impl Default for OperationContext {
             cancellation: CancellationToken::new(),
             direct_only: std::env::var(DIRECT_ONLY_VARIABLE).is_ok_and(|value| value == "1"),
             watcher: None,
+            terminals: None,
         }
     }
 }
@@ -293,6 +295,14 @@ impl OperationContext {
     pub fn with_watcher(mut self, show: impl Fn(String) + Send + Sync + 'static) -> Self {
         self.watcher = Some(Watcher(Arc::new(show)));
         self
+    }
+
+    /// Terminals that open and close, without ever missing one. A paired device
+    /// can cause many other events, and [`Self::subscribe`] drops old ones.
+    pub fn terminals(&mut self) -> mpsc::UnboundedReceiver<SessionEvent> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        self.terminals = Some(sender);
+        receiver
     }
 
     pub(crate) fn watcher(&self) -> Option<Arc<dyn Fn(String) + Send + Sync>> {
@@ -322,6 +332,13 @@ impl OperationContext {
     }
 
     pub fn emit(&self, event: SessionEvent) {
+        let terminal = matches!(
+            event,
+            SessionEvent::TerminalOpened { .. } | SessionEvent::TerminalClosed { .. }
+        );
+        if let (true, Some(terminals)) = (terminal, &self.terminals) {
+            let _ = terminals.send(event.clone());
+        }
         let _ = self.events.send(event);
     }
 

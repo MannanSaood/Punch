@@ -42,19 +42,18 @@ impl Side {
         setup();
         let folder = std::env::temp_dir().join(format!("punch-app-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&folder).unwrap();
+        // What a person set earlier.
+        let home = folder.join("home");
+        punch_core::private_fs::ensure_directory(&home).unwrap();
+        let settings = format!(r#"{{"server":"{server}","chat_log":true}}"#);
+        std::fs::write(home.join("app.json"), settings).unwrap();
         let app = App::new(Options {
             downloads: folder.join("downloads"),
-            home: Some(folder.join("home")),
+            home: Some(home),
             deliver,
             ..Options::default()
         })
         .unwrap();
-        let change = Change {
-            server: Some(server.into()),
-            chat_log: Some(true),
-            ..Change::default()
-        };
-        app.change_settings(change).await.unwrap();
         app.set_name(name).await.unwrap();
         Self {
             events: app.subscribe(),
@@ -543,4 +542,68 @@ async fn services_are_listed_by_port() {
     let own = found.iter().find(|it| it.port == port);
     assert!(own.is_some_and(|it| !it.program.is_empty()), "{found:?}");
     let _ = std::fs::remove_dir_all(folder);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn less_protection_needs_a_person() {
+    within(async {
+        let mut side = Side::new("ws://127.0.0.1:1", "computer").await;
+        let direct = |on| Change {
+            direct_only: Some(on),
+            ..Change::default()
+        };
+        // More protection needs nobody.
+        assert!(side.app.change_settings(direct(true)).await.unwrap());
+        assert!(side.app.set_terminal_limits(5, 30).await.unwrap());
+
+        let app = side.app.clone();
+        let no = side.answer(Answer::default());
+        let (changed, _) = tokio::join!(app.change_settings(direct(false)), no);
+        assert!(!changed.unwrap());
+        assert!(app.settings().direct_only);
+
+        let (changed, question) = tokio::join!(app.set_terminal_limits(5, 480), side.yes());
+        assert!(changed.unwrap());
+        assert!(matches!(
+            question.ask,
+            Ask::Limits {
+                max_minutes: 480,
+                ..
+            }
+        ));
+        assert_eq!(app.this_device().await.unwrap().max_minutes, 480);
+
+        let other = Change {
+            server: Some("wss://elsewhere.example".into()),
+            ..Change::default()
+        };
+        let (changed, question) = tokio::join!(app.change_settings(other), side.yes());
+        assert!(changed.unwrap());
+        assert!(question.sheet().lines[0].contains("wss://elsewhere.example"));
+        assert_eq!(app.settings().server, "wss://elsewhere.example");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn files_that_could_not_be_saved_are_tried_again() {
+    let taken = Arc::new(Mutex::new(vec![]));
+    let list = Arc::clone(&taken);
+    let deliver: Deliver = Arc::new(move |path| {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        list.lock().unwrap().push(name.clone());
+        std::fs::remove_file(path)?;
+        Ok(name)
+    });
+    let side = Side::with("ws://127.0.0.1:1", "phone", Some(deliver)).await;
+    let folder = side.folder.join("downloads");
+    std::fs::create_dir(&folder).unwrap();
+    for name in ["photo.jpg", "film.mp4.0123.punch_partial"] {
+        std::fs::write(folder.join(name), b"data").unwrap();
+    }
+    side.app.start().await.unwrap();
+    assert_eq!(*taken.lock().unwrap(), ["photo.jpg"]);
+    std::fs::write(folder.join("later.jpg"), b"data").unwrap();
+    side.app.start().await.unwrap();
+    assert_eq!(taken.lock().unwrap().len(), 1);
 }

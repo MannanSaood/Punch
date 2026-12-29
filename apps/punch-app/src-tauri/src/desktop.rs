@@ -98,8 +98,26 @@ fn window<'a>(
     label: &str,
     page: &str,
 ) -> WebviewWindowBuilder<'a, Wry, AppHandle> {
-    WebviewWindowBuilder::new(handle, label, WebviewUrl::App(page.into()))
-        .on_navigation(pages::is_own)
+    let window = WebviewWindowBuilder::new(handle, label, WebviewUrl::App(page.into()))
+        .on_navigation(pages::is_own);
+    #[cfg(all(windows, debug_assertions))]
+    let window = for_tests(window);
+    window
+}
+
+/// Lets `test/drive.ts` in. Never part of a release. The variables of WebView2
+/// itself do not count when the app runs as Administrator, as on CI.
+#[cfg(all(windows, debug_assertions))]
+fn for_tests(
+    window: WebviewWindowBuilder<'_, Wry, AppHandle>,
+) -> WebviewWindowBuilder<'_, Wry, AppHandle> {
+    let (port, folder) = ("PUNCH_TEST_PORT", "PUNCH_TEST_WEBVIEW");
+    let (Ok(port), Some(folder)) = (std::env::var(port), std::env::var_os(folder)) else {
+        return window;
+    };
+    window
+        .additional_browser_args(&format!("--remote-debugging-port={port}"))
+        .data_directory(folder.into())
 }
 
 fn app(handle: &AppHandle) -> App {

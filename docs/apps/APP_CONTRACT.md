@@ -28,12 +28,14 @@ Set `PUNCH_HOME` to a temporary folder and `PUNCH_KEY_STORE` to `file` first, so
 
 1. **The main page never approves anything.** Accepting files, ports, chats, terminals and pairing, giving permissions, removing a device and clearing the history are questions. Rust opens them outside the page: a window of its own on the desktop, a native dialog on Android. The main page only gets to know that a question is open. Do not try to rebuild the accept screens of the mockups inside the main page.
 2. **Every question comes from `core/punch-app/src/sheet.rs`.** It has the words, the order and which answer is the safe one. Design the window or dialog around it, and do not write other words.
-3. **Every new command** has to be in `commands.in`, `commands.rs`, `lib.rs` and one file in `capabilities/`, and starts with `only(Page::…)`. A test fails otherwise.
-4. **Names, file names, messages and output are text from strangers.** Show names only through `visible()` or `ending()`. Never use `{@html}`, `innerHTML` or an attribute that takes a link or code.
-5. **Nothing is loaded from the network.** The content security policy blocks it. Do not loosen it. Fonts and icons are packaged.
-6. **A terminal has a page of its own** (`terminal.html`). Do not show anything else from another device there, and do not put a terminal into the main page.
-7. **Use the words of [DESIGN.md](DESIGN.md)** for connections. `connection()` in `format.ts` has them.
-8. Closing, timing out or losing a question always means no.
+3. **Call Rust only through `src/shared/api.ts`.** On Android it adds the secret that shows which page is calling.
+4. **Every new command** has to be in `commands.in`, `commands.rs`, `lib.rs` and one file in `capabilities/`, and starts with `only(Page::…)`. A test fails otherwise.
+5. **Names, file names, messages and output are text from strangers.** Show names only through `visible()` or `ending()`. Never use `{@html}`, `innerHTML` or an attribute that takes a link or code.
+6. **Nothing is loaded from the network.** The content security policy blocks it. Do not loosen it. Fonts and icons are packaged.
+7. **A terminal has a page of its own** (`terminal.html`). Do not show anything else from another device there, and do not put a terminal into the main page.
+8. **Use the words of [DESIGN.md](DESIGN.md)** for connections. `connection()` in `format.ts` has them.
+9. **A question never puts the focus on yes**, keeps the warning directly below the title, and waits 0.7 seconds each time it gets to the front. Keep all three when you design it.
+10. Closing, timing out or losing a question always means no.
 
 ## Commands
 
@@ -58,10 +60,10 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `devices()`, `online()`, `look(device)` | The list, who is reachable now, and what this device may do there |
 | `askPermissions`, `askUnattended`, `askHosting`, `askRemove`, `askClearHistory` | Open a question. They return `false` if nothing was changed |
 | `deny(device, permission)`, `denyUnattended(device)`, `stopHosting()` | Taking something away needs no question |
-| `thisDevice()`, `setName(name)`, `setTerminalLimits(idle, max)` | This device |
+| `thisDevice()`, `setName(name)`, `setTerminalLimits(idle, max)` | This device. Longer limits open a question |
 | `services()` | Programs that run here and their ports, for "Share a port". Takes up to a second |
 | `history()`, `checkNetwork()` | The lists for these screens. The check takes several seconds |
-| `settings()`, `changeSettings({…})`, `chooseFolder()` | Settings. `relay` counts from the next start |
+| `settings()`, `changeSettings({…})`, `chooseFolder()` | Settings. Another server or relay, or turning `direct_only` off, opens a question, and `false` means that nothing was changed. `relay` counts from the next start |
 | `showSaved(session, index)` | Desktop: shows the file in its folder. Android: opens the list of downloads |
 | `copy(text)` | Copies. Call it from a click |
 | `shareCode(session)` | Android only: the share menu with the code |
@@ -113,7 +115,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | Enter a code, Wrong code, Nobody waiting, Checking the code | `openCode`, then the problems above and the state `calling` |
 | Accept (all kinds), Name already exists, Accept a port, Remove device, compare words, permissions | Native dialogs from `Question.kt`. **B2 designs them.** Choosing between several files works |
 | Trying a direct connection, Direct, Through a relay, Done | States and `progress`. Speed and time left: work them out from `progress` |
-| Direct only: refused | Problem `no_direct_path`. "Use the relay once" does not exist: turn the setting off, say so, and send again |
+| Direct only: refused | Problem `no_direct_path`. "Use the relay once" does not exist: turn the setting off (this opens a question), and send again |
 | Connection lost | State `lost`. The other device enters the code again. "Discard" is `stop` |
 | Devices, No devices, One device | `Punch.devices`, `online()`, `look()` for what this phone may do there. "Words compared on" is `paired_at` |
 | Pair: enter code | `openCode`, or `pair()` for "Show a code instead" |
@@ -164,14 +166,14 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 `Bridge.kt` can be called by Rust only. It has no permission entry, so Tauri refuses every page.
 
 - **Files to send** are opened from their content address and handed to Rust as an open file. Anything that is not a normal file is copied to the cache first and removed at once.
-- **Received files** arrive in the private folder of the app, then move to Downloads/Punch. While that happens they need twice the space. The system adds a number if the name exists; `session.saved` has the final name.
+- **Received files** arrive in the private folder of the app, then move to Downloads/Punch. While that happens they need twice the space. The system adds a number if the name exists; `session.saved` has the final name. If a file cannot be moved, for example because the phone is full, it stays in the private folder, the session says so, and the app tries again at its next start.
 - **The key of the device** is encrypted with a key from Android Keystore, and in no backup. If Android loses that key, the app says so and does not make a new one quietly.
 - **Unlocking** uses a second key that signs once for each finger, face or screen lock. A phone without a screen lock can pair, and the computer then says that nobody proved to be there.
 - **No other app can cover a question** from Android 12 on. Before that, taps through another window are ignored.
 
 ## Limits that remain
 
-- A script that got into the main page could send files that are already picked, share a port with a code, write in open chats, and turn protections on this device lower only through questions. Sharing with a code has no question of its own. The content security policy is what stops such a script.
+- A script that got into the main page could send files that are already picked, share a port with a code, read and write open chats, and turn off the list of what the app did. None of that has a question of its own. Terminals that this computer gave are always listed. The content security policy is what has to stop such a script.
 - On Android, questions need the app to be visible until B2 adds the notification.
 - iOS is not prepared at all.
 

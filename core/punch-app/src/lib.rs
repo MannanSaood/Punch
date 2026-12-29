@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, oneshot, Semaphore};
@@ -86,6 +86,7 @@ struct Inner {
     events: broadcast::Sender<Event>,
     list: Mutex<List>,
     numbers: AtomicU64,
+    started: AtomicBool,
     /// Counts how often this device became reachable, so that an earlier time
     /// does not say anything about the current one.
     turn: AtomicU64,
@@ -160,6 +161,7 @@ impl App {
             events: broadcast::channel(4096).0,
             list: Mutex::default(),
             numbers: AtomicU64::new(1),
+            started: AtomicBool::new(false),
             turn: AtomicU64::new(0),
             watched: Mutex::default(),
         })))
@@ -168,6 +170,10 @@ impl App {
     /// Be reachable for paired devices, if there are any. Call it once the app
     /// is on the screen, and again when it comes back to it.
     pub async fn start(&self) -> Result<()> {
+        // Later, files could be there that are only just arriving.
+        if !self.0.started.swap(true, Ordering::SeqCst) {
+            self.deliver_rest().await;
+        }
         let known = match &self.0.options.home {
             Some(home) => home.join("devices.json").exists(),
             None => Devices::exist()?,
@@ -368,7 +374,14 @@ impl App {
         lock(&self.0.settings).clone()
     }
 
-    pub async fn change_settings(&self, change: Change) -> Result<()> {
+    /// Asks first if this gives up some protection. `false` if the person did
+    /// not want that, and then nothing at all is changed.
+    pub async fn change_settings(&self, change: Change) -> Result<bool> {
+        if let Some(ask) = self.settings().weaker(&change)? {
+            if self.ask_here(None, ask).await?.is_none() {
+                return Ok(false);
+            }
+        }
         let old = self.settings();
         let new = old.changed(change)?;
         let elsewhere = new.server != old.server || new.direct_only != old.direct_only;
@@ -377,7 +390,7 @@ impl App {
             *self.reachable() = None;
             self.listen().await?;
         }
-        Ok(())
+        Ok(true)
     }
 
     async fn save(&self, settings: Settings) -> Result<()> {
@@ -413,8 +426,22 @@ impl App {
         Ok(self.devices().await?.set_name(name).await?)
     }
 
-    pub async fn set_terminal_limits(&self, idle: u32, max: u32) -> Result<()> {
-        Ok(self.devices().await?.set_terminal_limits(idle, max).await?)
+    /// Asks first if terminals can stay open longer than before. `false` if
+    /// nothing was changed.
+    pub async fn set_terminal_limits(&self, idle: u32, max: u32) -> Result<bool> {
+        let devices = self.devices().await?;
+        let now = devices.settings()?;
+        if idle > now.idle_minutes || max > now.max_minutes {
+            let ask = Ask::Limits {
+                idle_minutes: idle,
+                max_minutes: max,
+            };
+            if self.ask_here(None, ask).await?.is_none() {
+                return Ok(false);
+            }
+        }
+        devices.set_terminal_limits(idle, max).await?;
+        Ok(true)
     }
 
     /// Taking something away needs no question, and works at once.

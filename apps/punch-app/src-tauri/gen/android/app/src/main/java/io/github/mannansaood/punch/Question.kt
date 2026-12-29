@@ -7,7 +7,9 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
+import android.view.MotionEvent
 import android.view.View
+import android.view.Window
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -45,17 +47,32 @@ class Question(
     dialog.window?.let {
       it.setTitle(sheet.getString("title"))
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) it.setHideOverlayWindows(true)
-      // Something else is on top of it, so the person may not see this.
-      it.decorView.filterTouchesWhenObscured = true
+      else it.callback = Uncovered(it.callback)
     }
     dialog.show()
-    if (sheet.getBoolean("careful")) {
-      dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.requestFocus()
-    }
-    // Whoever was about to tap something else must not accept this.
+    // Whoever was about to tap something else must not accept this. So the time
+    // starts again whenever this gets in front of something.
     val yes = dialog.getButton(AlertDialog.BUTTON_POSITIVE) ?: return
-    yes.isEnabled = false
-    yes.postDelayed({ yes.isEnabled = true }, PAUSE)
+    val ready = Runnable { yes.isEnabled = true }
+    val front = { focused: Boolean ->
+      yes.removeCallbacks(ready)
+      yes.isEnabled = false
+      if (focused) yes.postDelayed(ready, PAUSE)
+    }
+    front(yes.hasWindowFocus())
+    yes.viewTreeObserver.addOnWindowFocusChangeListener { front(it) }
+  }
+
+  /**
+   * Before Android 12, other apps can cover a part of this, for example the
+   * warning. Then no touch counts.
+   */
+  private class Uncovered(private val own: Window.Callback) : Window.Callback by own {
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+      val covered =
+        MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED
+      return event.flags and covered != 0 || own.dispatchTouchEvent(event)
+    }
   }
 
   fun decline() = finish(JSObject().put("yes", false))
@@ -83,7 +100,14 @@ class Question(
     val title = text(sheet.getString("title"), 20f)
     title.typeface = Typeface.DEFAULT_BOLD
     title.isAccessibilityHeading = true
+    // Not a button: whoever is typing must not answer this with a space.
+    title.isFocusableInTouchMode = true
     list.addView(title)
+    if (!sheet.isNull("warning")) {
+      val warning = text(sheet.getString("warning"), 16f)
+      warning.setTextColor(activity.getColor(R.color.warn))
+      list.addView(warning)
+    }
     for (word in strings("words")) {
       list.addView(text(word, 26f).apply { typeface = Typeface.MONOSPACE })
     }
@@ -94,11 +118,7 @@ class Question(
       list.addView(box)
     }
     for (line in strings("lines")) list.addView(text(line, 16f))
-    if (!sheet.isNull("warning")) {
-      val warning = text(sheet.getString("warning"), 16f)
-      warning.setTextColor(activity.getColor(R.color.warn))
-      list.addView(warning)
-    }
+    title.post { title.requestFocus() }
     return ScrollView(activity).apply { addView(list) }
   }
 

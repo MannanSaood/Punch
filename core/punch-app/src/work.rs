@@ -18,7 +18,7 @@ use punch_core::{
 use std::fs::File;
 use std::future::Future;
 use std::io::Seek;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
@@ -502,7 +502,11 @@ impl App {
 
     /// A question that the person here started. One of a kind at a time, so
     /// that a page cannot pile them up.
-    async fn ask_here(&self, device: Option<&DeviceInfo>, ask: Ask) -> Result<Option<Answer>> {
+    pub(crate) async fn ask_here(
+        &self,
+        device: Option<&DeviceInfo>,
+        ask: Ask,
+    ) -> Result<Option<Answer>> {
         let same = |it: &crate::Open| {
             it.question.session.is_none()
                 && std::mem::discriminant(&it.question.ask) == std::mem::discriminant(&ask)
@@ -523,8 +527,8 @@ impl App {
 
     pub(crate) async fn listen(&self) -> Result<()> {
         let devices = self.devices().await?;
-        let context = self.context().with_watcher(watcher(&self.0));
-        let events = context.subscribe();
+        let mut context = self.context().with_watcher(watcher(&self.0));
+        let terminals = context.terminals();
         let server = self.settings().server;
         let mut reachable = self.reachable();
         if reachable.is_some() {
@@ -544,7 +548,7 @@ impl App {
             turn,
             questions,
             online,
-            events,
+            terminals,
         ));
         Ok(())
     }
@@ -789,14 +793,47 @@ impl App {
             return Ok(());
         };
         let arrived = self.with_entry(id, |it| std::mem::take(&mut it.arrived));
+        let mut failed = None;
         for path in arrived.unwrap_or_default() {
-            let deliver = Arc::clone(&deliver);
-            let moved = tokio::task::spawn_blocking(move || deliver(&path)).await;
-            let name = moved.map_err(anyhow::Error::from)??;
-            self.update(id, |it| it.saved.push(name));
+            match deliver_one(&deliver, path).await {
+                Ok(name) => self.update(id, |it| it.saved.push(name)),
+                // The others may still fit.
+                Err(error) => failed = Some(error),
+            }
         }
-        Ok(())
+        failed.map_or(Ok(()), |error| {
+            let message = format!(
+                "a file arrived but could not be saved: {error}. Punch tries again when it starts"
+            );
+            Err(Error::new(Code::Other, message))
+        })
     }
+
+    /// Files that arrived earlier and could not be taken to their place.
+    pub(crate) async fn deliver_rest(&self) {
+        let Some(deliver) = &self.0.options.deliver else {
+            return;
+        };
+        let Ok(folder) = std::fs::read_dir(self.folder()) else {
+            return;
+        };
+        let work = |path: &PathBuf| {
+            let ending = path.extension().and_then(|it| it.to_str());
+            ending.is_some_and(|it| it.starts_with("punch_"))
+        };
+        let files = folder.flatten().map(|it| it.path());
+        let files: Vec<_> = files.filter(|it| it.is_file() && !work(it)).collect();
+        for path in files {
+            if let Err(error) = deliver_one(deliver, path).await {
+                tracing::warn!("a received file could not be saved: {error}");
+            }
+        }
+    }
+}
+
+async fn deliver_one(deliver: &crate::Deliver, path: PathBuf) -> anyhow::Result<String> {
+    let deliver = Arc::clone(deliver);
+    tokio::task::spawn_blocking(move || deliver(&path)).await?
 }
 
 impl Run {
@@ -1098,7 +1135,7 @@ async fn receive(
     turn: u64,
     mut questions: mpsc::Receiver<Incoming>,
     mut online: watch::Receiver<bool>,
-    mut events: broadcast::Receiver<SessionEvent>,
+    mut terminals: mpsc::UnboundedReceiver<SessionEvent>,
 ) {
     let (mut asking, mut telling) = (true, true);
     // Terminals that nobody here was asked about, with their sessions.
@@ -1126,14 +1163,14 @@ async fn receive(
                     }
                 }
             }
-            event = events.recv() => {
+            event = terminals.recv() => {
                 let Some(app) = app.upgrade().map(App) else { return };
                 match event {
-                    Ok(SessionEvent::TerminalOpened { id, device, .. }) => {
+                    Some(SessionEvent::TerminalOpened { id, device, .. }) => {
                         let session = app.unattended(&device).await;
                         unattended.push((id, session));
                     }
-                    Ok(SessionEvent::TerminalClosed { id, end }) => {
+                    Some(SessionEvent::TerminalClosed { id, end }) => {
                         let found = unattended.iter().position(|(it, _)| *it == id);
                         if let Some(found) = found {
                             let (_, session) = unattended.swap_remove(found);
@@ -1146,8 +1183,8 @@ async fn receive(
                             });
                         }
                     }
-                    Ok(_) | Err(RecvError::Lagged(_)) => {}
-                    Err(RecvError::Closed) => return,
+                    Some(_) => {}
+                    None => return,
                 }
             }
         }

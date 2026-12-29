@@ -1,6 +1,6 @@
 //! The words of every question, so that the question window of the desktop and
-//! the native dialogs of Android say the same. In the order of the design
-//! rules: who, what, the risk, and then the answers.
+//! the native dialogs of Android say the same. The warning comes right after the
+//! title, so that a long list of files cannot push it off the screen.
 
 use crate::model::*;
 use crate::{Answer, Error, Result};
@@ -20,11 +20,13 @@ pub struct Sheet {
     /// Shown one below the other and large: verification words.
     pub words: Vec<String>,
     pub choices: Vec<Choice>,
-    /// Shown in the warning colour, after a word that says what it is.
+    /// Shown directly below the title, in the warning colour. Starts with a word
+    /// that says what it is.
     pub warning: Option<String>,
     pub yes: String,
     pub no: String,
-    /// "No" has the focus, and Enter never means yes.
+    /// "No" is the button that stands out. "Yes" never has the focus, not even
+    /// when this is `false`: whoever is typing must not accept anything.
     pub careful: bool,
 }
 
@@ -97,6 +99,17 @@ fn port(port: &Port) -> String {
     }
 }
 
+fn is_careful(file: &FileInfo) -> bool {
+    file.disguised || file.risk == Risk::High
+}
+
+/// The files that need care come first, so that nobody overlooks them.
+fn in_order(files: &[FileInfo]) -> Vec<usize> {
+    let mut order: Vec<_> = (0..files.len()).collect();
+    order.sort_by_key(|index| !is_careful(&files[*index]));
+    order
+}
+
 impl Question {
     /// What a device can do here at all, for the choices of
     /// [`Ask::Permissions`].
@@ -113,7 +126,8 @@ impl Question {
     fn sheet_on(&self, can_host: bool) -> Sheet {
         let who = match &self.peer {
             Some(peer) => visible(&peer.name),
-            None => "Someone with your code".to_string(),
+            // Whoever typed a code here got it from there.
+            None => "The person who gave you this code".to_string(),
         };
         let mut sheet = Sheet {
             id: self.id.clone(),
@@ -140,7 +154,8 @@ impl Question {
                     format!("Saved in: {}", visible(folder)),
                     "The sender should see the same file fingerprints.".into(),
                 ];
-                for (index, file) in files.iter().enumerate() {
+                for index in in_order(files) {
+                    let file = &files[index];
                     let risk = match file.risk {
                         Risk::High => "High risk",
                         Risk::Medium => "Some risk",
@@ -160,7 +175,7 @@ impl Question {
                     if existing.contains(&index) {
                         detail.push("A file with this name exists. Both are kept.".into());
                     }
-                    let careful = file.disguised || file.risk == Risk::High;
+                    let careful = is_careful(file);
                     sheet.choices.push(Choice {
                         text: visible(&file.name),
                         detail: detail.join("\n"),
@@ -269,7 +284,7 @@ impl Question {
                 }
                 sheet.yes = "Save".into();
                 sheet.no = "Cancel".into();
-                sheet.careful = wanted.contains(&Permission::Terminal);
+                sheet.careful = wanted.iter().any(|it| !now.contains(it));
             }
             Ask::Hosting { administrator } => {
                 sheet.title = "Let paired devices ask for a terminal?".into();
@@ -318,6 +333,50 @@ impl Question {
                 sheet.no = "Keep device".into();
                 sheet.careful = true;
             }
+            Ask::Settings {
+                server,
+                relay,
+                allow_relay,
+            } => {
+                sheet.title = "Change how this device connects?".into();
+                if let Some(server) = server {
+                    sheet.lines.push(format!(
+                        "New server: {}. It learns which devices look for each other and when, \
+                         but not what you send.",
+                        visible(server)
+                    ));
+                }
+                match relay.as_deref() {
+                    None => {}
+                    Some("") => sheet.lines.push("The public relays are used again.".into()),
+                    Some("disabled") => sheet.lines.push("No relay is used any more.".into()),
+                    Some(relay) => sheet.lines.push(format!("New relay: {}.", visible(relay))),
+                }
+                if *allow_relay {
+                    let text = "Sessions may go through a relay again if there is no direct way.";
+                    sheet.lines.push(text.into());
+                }
+                if *allow_relay || relay.as_deref().is_some_and(|it| it != "disabled") {
+                    let text = "A relay learns how much you send and when, but not what.";
+                    sheet.lines.push(text.into());
+                }
+                sheet.yes = "Change".into();
+                sheet.no = "Keep as it is".into();
+                sheet.careful = true;
+            }
+            Ask::Limits {
+                idle_minutes,
+                max_minutes,
+            } => {
+                sheet.title = "Let terminals stay open longer?".into();
+                sheet.lines = vec![format!(
+                    "Every terminal of this computer then ends after {idle_minutes} minutes \
+                     without use, or {max_minutes} minutes in total."
+                )];
+                sheet.yes = "Change".into();
+                sheet.no = "Keep as it is".into();
+                sheet.careful = true;
+            }
             Ask::ClearHistory => {
                 sheet.title = "Clear the history?".into();
                 sheet.lines = vec![
@@ -349,9 +408,10 @@ impl Question {
             yes: reply.yes,
             ..Answer::default()
         };
-        match self.ask {
-            Ask::Files { .. } => {
-                answer.files = Some(reply.chosen.clone());
+        match &self.ask {
+            Ask::Files { files, .. } => {
+                let order = in_order(files);
+                answer.files = Some(reply.chosen.iter().map(|it| order[*it]).collect());
                 // Nothing chosen is a no.
                 answer.yes &= !reply.chosen.is_empty();
             }
@@ -382,15 +442,18 @@ mod tests {
 
     #[test]
     fn a_disguised_program_is_not_accepted_by_accident() {
-        let files = ["invoice\u{202e}fdp.exe", "photo.jpg"];
+        let files = ["photo.jpg", "invoice\u{202e}fdp.exe"];
         let asked = question(Ask::Files {
             files: files.map(|it| FileInfo::new(it, 2_400_000, None)).to_vec(),
             folder: "Downloads".into(),
-            existing: vec![1],
+            existing: vec![0],
         });
         let sheet = asked.sheet_on(true);
         assert!(sheet.careful && sheet.warning.is_some());
-        assert_eq!(sheet.title, "Someone with your code sends you 2 files");
+        assert_eq!(
+            sheet.title,
+            "The person who gave you this code sends you 2 files"
+        );
         assert_eq!(sheet.choices[0].text, "invoice\u{fffd}fdp.exe");
         assert!(sheet.choices[0]
             .detail
@@ -402,7 +465,9 @@ mod tests {
             let chosen = chosen.to_vec();
             asked.answer_on(true, &Reply { yes, chosen })
         };
-        assert_eq!(reply(true, &[1]).unwrap().files, Some(vec![1]));
+        // The first one in the question is the second one that was offered.
+        assert_eq!(reply(true, &[1]).unwrap().files, Some(vec![0]));
+        assert_eq!(reply(true, &[0]).unwrap().files, Some(vec![1]));
         assert!(!reply(true, &[]).unwrap().yes);
         assert!(!reply(false, &[0]).unwrap().yes);
         assert!(reply(true, &[2]).is_err());

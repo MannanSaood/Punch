@@ -294,6 +294,17 @@ pub enum Ask {
     },
     /// Remove this device, with everything it may do? Undone only by pairing.
     Remove,
+    /// Use another server or relay, or relays at all again?
+    Settings {
+        server: Option<String>,
+        relay: Option<String>,
+        allow_relay: bool,
+    },
+    /// Let terminals of this computer stay open longer?
+    Limits {
+        idle_minutes: u32,
+        max_minutes: u32,
+    },
     /// Delete the history of the app and of the `punch` command?
     ClearHistory,
 }

@@ -1,6 +1,7 @@
 //! The settings of the app, in `app.json` of the Punch folder. What paired
 //! devices may do is not among them; see [`punch_core::devices`].
 
+use crate::model::Ask;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -68,6 +69,20 @@ impl Settings {
     pub(crate) async fn write(&self, folder: &Path) -> anyhow::Result<()> {
         let raw = serde_json::to_vec_pretty(self)?;
         punch_core::private_fs::replace(&folder.join(FILE), &raw).await
+    }
+
+    /// What to ask before `change`, if this device is less protected after it.
+    pub(crate) fn weaker(&self, change: &Change) -> anyhow::Result<Option<Ask>> {
+        let new = self.changed(change.clone())?;
+        let server = (new.server != self.server).then_some(new.server);
+        let relay = (new.relay != self.relay).then_some(new.relay);
+        let allow_relay = self.direct_only && !new.direct_only;
+        let asked = server.is_some() || relay.is_some() || allow_relay;
+        Ok(asked.then_some(Ask::Settings {
+            server,
+            relay,
+            allow_relay,
+        }))
     }
 
     pub(crate) fn changed(&self, change: Change) -> anyhow::Result<Self> {
