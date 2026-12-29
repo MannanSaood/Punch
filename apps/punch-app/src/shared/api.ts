@@ -39,6 +39,9 @@ export const showSaved = (session: string, index: number) =>
 export const shareCode = (id: string) => invoke<void>('share_code', { id })
 /** Opens a port of another device in the browser, as http://localhost. */
 export const openPort = (id: string) => invoke<void>('open_port', { id })
+/** The code that was copied, on Android. Throws if there is none, because a page
+ * gets nothing else from the clipboard. */
+export const pasteCode = () => invoke<string>('paste_code')
 export const isMetered = () => invoke<boolean>('is_metered')
 /** Call it from a click. */
 export async function copy(text: string) {

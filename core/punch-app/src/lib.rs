@@ -13,6 +13,7 @@
 mod error;
 mod history;
 mod model;
+mod notice;
 mod services;
 mod settings;
 mod sheet;
@@ -21,6 +22,7 @@ mod work;
 pub use error::{Code, Error, Result};
 pub use history::{Outcome, Past, PastFile};
 pub use model::*;
+pub use notice::Notice;
 pub use settings::{Change, Settings, DEFAULT_SERVER};
 pub use sheet::{size, Choice, Reply, Sheet};
 pub use work::{Screen, SharePort};

@@ -30,6 +30,7 @@
     "allow-open-terminal",
     "allow-overview",
     "allow-pair",
+    "allow-paste-code",
     "allow-retry",
     "allow-say",
     "allow-send",

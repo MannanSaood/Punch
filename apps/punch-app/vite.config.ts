@@ -12,7 +12,12 @@ if (!android) pages.question = at('question.html')
 
 export default defineConfig({
   plugins: [svelte()],
-  resolve: { alias: { '#main': at(android ? 'src/mobile/Main.svelte' : 'src/desktop/Main.svelte') } },
+  resolve: {
+    alias: {
+      '#main': at(android ? 'src/mobile/Main.svelte' : 'src/desktop/Main.svelte'),
+      '#terminal': at('src/shared/Terminal.svelte'),
+    },
+  },
   clearScreen: false,
   envPrefix: ['VITE_', 'TAURI_ENV_PLATFORM'],
   // Tauri looks here. On a phone, it sets the address of this computer.

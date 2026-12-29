@@ -2,6 +2,7 @@ package io.github.mannansaood.punch
 
 import android.app.Activity
 import android.app.DownloadManager
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -227,6 +228,15 @@ class Bridge(first: Activity) : Plugin(first) {
     val address = Uri.parse(invoke.getArgs().getString("value"))
     answer(invoke) { activity().startActivity(Intent(Intent.ACTION_VIEW, address)) }
   }
+
+  /** Rust only passes it on if it is a code. */
+  @Command
+  fun clipboard(invoke: Invoke) =
+    answer(invoke) {
+      val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
+      val first = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+      value(first?.text?.take(100)?.toString().orEmpty())
+    }
 
   @Command
   fun isMetered(invoke: Invoke) =

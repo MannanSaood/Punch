@@ -56,6 +56,7 @@ pub fn run() {
             commands::open_terminal,
             commands::overview,
             commands::pair,
+            commands::paste_code,
             commands::question,
             commands::retry,
             commands::say,
