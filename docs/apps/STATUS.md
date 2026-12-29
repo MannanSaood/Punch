@@ -27,7 +27,7 @@ On 29 December 2026 the owner chose **"No stops"**: the recommended security des
 | Track | Branch | Owns | Now |
 |---|---|---|---|
 | N: direct connections | `feat/direct-first` | `core/`, `server/` until it is merged, `CONNECTIVITY.md` | Merged on 29 December 2026 ([pull request](https://github.com/MannanSaood/Punch/pull/13)). The real network tests (N4) are open |
-| A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | Done: A1 to A3 ([pull request](https://github.com/MannanSaood/Punch/pull/14)), A4 (branch `feat/app-core`) |
+| A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | Done: A1 to A3 ([pull request](https://github.com/MannanSaood/Punch/pull/14)), A4 ([pull request](https://github.com/MannanSaood/Punch/pull/15)) |
 | B: Android | `feat/android` | `docs/apps/mockups/mobile/`, then `apps/punch-app/src/mobile` and Android files | B1 approved (M1). B2 can start |
 | C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 approved (D1). C2 can start |
 
@@ -60,10 +60,10 @@ Read at commit `eee33d4`. This table was read, not run.
 1. **Direct connections are not proven.** Nothing has been tested between two networks, and the PC used for development sits behind a NAT that Iroh cannot punch over IPv4 unless the other side is open. See [CONNECTIVITY.md](CONNECTIVITY.md).
 2. **Public relays.** Hole punching depends on them too, not only the fallback. Iroh calls its public relays suitable for development and testing. Punch uses them by default. Needs a decision before a public release of the apps.
 3. **The server cannot track paired devices as it is.** It has 9,000 slots, allows 1,000 sessions by default and drops a host after 24 hours. Finding paired devices needs something else (A1).
-4. **One code, one purpose.** Files, ports, pipes and chat each use a separate code and connection. A1 has to decide how one paired device uses several of them.
+4. **One code, one purpose.** Files, ports, pipes and chat each use a separate code and connection. A1 has to decide how one paired device uses several of them. *Solved: paired devices need no codes, and the apps have one field for every kind of code.*
 5. **Two keys for each phone.** Iroh's identity key is Ed25519. A key that needs a fingerprint for each use should be a separate P-256 key in Android Keystore.
 6. **File names can hide their type.** Control characters are refused, but right-to-left marks are not.
-7. **Received names collide.** If a file with that name exists, the transfer fails after it was accepted.
+7. **Received names collide.** If a file with that name exists, the transfer fails after it was accepted. *Solved for the apps and paired devices: both files are kept.*
 8. **The Android app must not target Android 17 yet.** From target 37 on, it has to ask for `ACCESS_LOCAL_NETWORK`, or devices in the same Wi-Fi do not find each other. It targets 36.
 9. **v0.10.0 is not released.** The newest download is v0.9.2, which cannot connect to the current server. App tests against the CLI need v0.10.0 or a build from source.
 

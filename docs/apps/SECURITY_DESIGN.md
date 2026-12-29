@@ -256,7 +256,7 @@ v1 does not confine the shell and does not claim to.
 - The pages load nothing from the network, have a strict content security policy, and show names, chat and file names as text, never as markup.
 - No page gets the permanent key or the link keys.
 - **Each terminal page gets a random ticket in its address**, and every key press has to carry it.
-- **On Android, all pages share one web view**, and a script can change its address without loading anything. So Rust does not go by the address. It notes which page it saw being loaded, gives that page a new secret, and refuses every command without the current one. A command that a page sent before it was left does not count any more either.
+- **On Android, all pages share one web view**, and a script can change its address without loading anything. So Rust does not go by the address. It notes which page it saw being loaded, gives that page a new secret, and refuses every command without the current one. Page and secret are checked together at the moment that a command arrives, so a page that is gone cannot use what the next one may do.
 - **Questions need a moment.** The button for yes only works after the question has been in front for 0.7 seconds, and that time starts again whenever something else was in front of it. So a click meant for something else approves nothing.
 - **Typing approves nothing.** The button for yes never has the focus when a question opens.
 - **The warning comes first**, right after who asks, and risky files are listed before the others. A long list cannot push them off the screen.
