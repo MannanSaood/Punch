@@ -39,6 +39,8 @@ impl Drop for Scene {
 }
 
 const LINK: [u8; 32] = [7; 32];
+/// A computer offers one terminal at a time, and the tests are one computer.
+static TERMINAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn entry(name: &str, of: &Devices, unlock: Option<Vec<u8>>) -> NewDevice {
     NewDevice {
@@ -180,40 +182,100 @@ async fn a_proof_works_once_for_one_side_of_one_connection() {
     .await;
 }
 
+/// What `write` sends ends the call, asks nobody, and leaves the computer
+/// reachable. A failed call costs a pause of two seconds.
+///
+/// Each runs as a task of its own: together they are too large for one stack.
+fn is_refused<F>(
+    write: impl FnOnce(String, SendStream) -> F + Send + 'static,
+) -> tokio::task::JoinHandle<()>
+where
+    F: std::future::Future<Output = SendStream> + Send + 'static,
+{
+    tokio::spawn(check_refusal(write))
+}
+
+async fn check_refusal<F>(write: impl FnOnce(String, SendStream) -> F)
+where
+    F: std::future::Future<Output = SendStream>,
+{
+    let (mut scene, phone) = Scene::new(None).await;
+    let (connection, send, mut recv, joined) = dial(&phone).await;
+    let _send = write(proof(&phone, &connection), send).await;
+    is_thrown_out(&mut recv).await;
+    drop(joined);
+    assert!(scene.questions.try_recv().is_err(), "somebody was asked");
+    phone.look("computer").await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn nonsense_ends_the_call_and_nothing_else() {
-    within(async {
-        let (mut scene, phone) = Scene::new(None).await;
-        let one_file = serde_json::json!({"name": "../x", "size": 1, "checksum": "0"});
-        let nonsense = [
-            serde_json::json!({"want": "everything"}),
-            serde_json::json!({"want": "port", "port": 70000}),
-            serde_json::json!({"want": "port", "port": 1, "host": "10.0.0.1"}),
-            serde_json::json!({"want": "terminal", "columns": 80, "rows": 24, "program": "x"}),
-            serde_json::json!({"want": "files", "files": []}),
-            serde_json::json!({"want": "files", "files": [one_file]}),
-            serde_json::json!(null),
-        ];
-        for request in nonsense {
-            let (connection, mut send, mut recv, joined) = dial(&phone).await;
-            let proof = proof(&phone, &connection);
+    let one_file = serde_json::json!({"name": "../x", "size": 1, "checksum": "0"});
+    let nonsense = [
+        serde_json::json!({"want": "everything"}),
+        serde_json::json!({"want": "port", "port": 70000}),
+        serde_json::json!({"want": "port", "port": 1, "host": "10.0.0.1"}),
+        serde_json::json!({"want": "terminal", "columns": 80, "rows": 24, "program": "x"}),
+        serde_json::json!({"want": "files", "files": []}),
+        serde_json::json!({"want": "files", "files": [one_file]}),
+        serde_json::json!(null),
+    ];
+    let requests = nonsense.map(|request| {
+        is_refused(|proof, mut send| async move {
             let call = serde_json::json!({"proof": proof, "request": request});
             wire::send(&mut send, &call).await.unwrap();
-            is_thrown_out(&mut recv).await;
-            drop(joined);
-        }
-        for bytes in [
-            &[255; 4][..],
-            &[0, 0, 0, 3, b'{', b'{', 0xff],
-            &[0, 0, 0, 0],
-        ] {
-            let (_connection, mut send, mut recv, joined) = dial(&phone).await;
+            send
+        })
+    });
+    let damaged: [&[u8]; 3] = [&[255; 4], &[0, 0, 0, 3, b'{', b'{', 0xff], &[0, 0, 0, 0]];
+    let damaged = damaged.map(|bytes| {
+        is_refused(move |_, mut send| async move {
             send.write_all(bytes).await.unwrap();
-            is_thrown_out(&mut recv).await;
-            drop(joined);
+            send
+        })
+    });
+    let all = async {
+        for checking in requests.into_iter().chain(damaged) {
+            checking.await.unwrap();
         }
-        assert!(scene.questions.try_recv().is_err(), "somebody was asked");
-        phone.look("computer").await.unwrap();
+    };
+    within(all).await;
+}
+
+/// The computer is told about an accepted terminal, but its stream never comes.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approval_cannot_be_saved_up() {
+    use super::terminal::End;
+    if super::shell::availability().unwrap() == super::shell::Availability::No {
+        return; // Nobody gets that far.
+    }
+    let _turn = TERMINAL.lock().await;
+    within(async {
+        let (mut scene, phone) = Scene::new(None).await;
+        let ask = Request::Terminal {
+            columns: 80,
+            rows: 24,
+        };
+        let mut called = phone.call("computer", ask).await.unwrap();
+        let Some(Incoming::Terminal(request)) = scene.questions.recv().await else {
+            panic!("not a terminal")
+        };
+        let context = OperationContext::default();
+        let mut events = context.subscribe();
+        let hosting = tokio::spawn(async move { request.accept(&context).await });
+        assert!(matches!(
+            called.reply(&phone.context).await.unwrap(),
+            Reply::Accepted
+        ));
+        while !matches!(
+            events.recv().await.unwrap(),
+            crate::SessionEvent::TerminalOpened { .. }
+        ) {}
+        // It still waits for the stream, and does not have to.
+        let began = std::time::Instant::now();
+        scene.computer.stop_terminals().await.unwrap();
+        assert_eq!(hosting.await.unwrap().unwrap(), End::Revoked);
+        assert!(began.elapsed() < Duration::from_secs(8));
     })
     .await;
 }
@@ -222,6 +284,7 @@ async fn nonsense_ends_the_call_and_nothing_else() {
 async fn a_terminal_needs_the_unlock_it_was_paired_with() {
     let finger = Arc::new(Finger::new());
     let key = finger.public_key().unwrap();
+    let _turn = TERMINAL.lock().await;
     within(async {
         if super::shell::availability().unwrap() == super::shell::Availability::No {
             return; // Nobody gets that far.

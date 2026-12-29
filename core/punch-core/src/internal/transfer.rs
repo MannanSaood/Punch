@@ -278,6 +278,13 @@ fn validate_portable_filename(filename: &str) -> anyhow::Result<()> {
         !reserved && !filename.ends_with(['.', ' ']),
         "filename is a reserved platform alias"
     );
+    // Punch's own, which it would continue or delete.
+    let lower = filename.to_ascii_lowercase();
+    let own = [".punch_partial", ".punch_state", ".punch_tmp"];
+    anyhow::ensure!(
+        !own.iter().any(|ending| lower.ends_with(ending)),
+        "filename is used by Punch itself"
+    );
     let invalid_char = filename.chars().any(|ch| {
         ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
     });
@@ -724,6 +731,12 @@ pub struct FileReceiver {
 }
 
 impl FileReceiver {
+    /// Whether accepting would continue something that was interrupted.
+    pub fn resumes_in(&self, folder: &Path) -> bool {
+        let mut files = self.files().iter();
+        files.any(|meta| work_file(folder, meta, &[]).exists())
+    }
+
     pub async fn open(server: &str, code: &str, context: OperationContext) -> anyhow::Result<Self> {
         Self::new(
             Joined::open(server, code, Purpose::File, &context).await?,
@@ -784,6 +797,8 @@ pub(crate) struct Wanted {
     files: Vec<(u32, TransferMeta)>,
     folder: PathBuf,
     conflict: OnConflict,
+    /// The permanent key of the device they come from, if it is paired.
+    sender: Vec<u8>,
 }
 
 impl Wanted {
@@ -805,12 +820,34 @@ impl Wanted {
             files: files.collect::<anyhow::Result<_>>()?,
             folder: folder.to_path_buf(),
             conflict,
+            sender: vec![],
         })
+    }
+
+    pub fn sent_by(mut self, key: &[u8; 32]) -> Self {
+        self.sender = key.to_vec();
+        self
     }
 
     fn total_size(&self) -> u64 {
         self.files.iter().map(|(_, meta)| meta.total_size).sum()
     }
+}
+
+/// Where a file grows until it is complete. No other device, and no other file
+/// with the same name, gets the same place.
+fn work_file(folder: &Path, meta: &TransferMeta, sender: &[u8]) -> PathBuf {
+    let mut hash = Sha256::new();
+    hash.update(sender);
+    hash.update(meta.file_checksum.to_ascii_lowercase());
+    hash.update(&meta.filename);
+    let hash = data_encoding::HEXLOWER.encode(&hash.finalize()[..8]);
+    // The longest names would leave no room for the rest.
+    let mut end = meta.filename.len().min(150);
+    while !meta.filename.is_char_boundary(end) {
+        end -= 1;
+    }
+    folder.join(format!("{}.{hash}.punch_partial", &meta.filename[..end]))
 }
 
 /// Fetch, verify and save the files, then tell the sender that they arrived.
@@ -905,7 +942,7 @@ async fn fetch_chunks(
     meta.validate()?;
     let dest_dir = &wanted.folder;
     let dest = dest_dir.join(&meta.filename);
-    let partial = dest_dir.join(format!("{}.punch_partial", meta.filename));
+    let partial = work_file(dest_dir, meta, &wanted.sender);
     ensure_regular_or_absent(&partial).await?;
     ensure_regular_or_absent(&partial.with_extension("punch_state")).await?;
 
@@ -916,11 +953,11 @@ async fn fetch_chunks(
     );
     tracing::debug!("📂 Saving to: {}", dest.display());
 
+    // Before anything about it is read: nobody else may be writing to it.
+    let partial_file = open_work_file(&partial).await?;
     let chunk_states = Arc::new(Mutex::new(
         load_or_create_chunk_states(&partial, meta).await?,
     ));
-
-    let partial_file = open_regular_no_follow(&partial, true, true, true).await?;
     partial_file.set_len(meta.total_size).await?;
     let partial_file = Arc::new(partial_file.into_std().await);
 
@@ -1016,8 +1053,7 @@ async fn fetch_chunks(
 
     let dest =
         finalize_received_file(&partial, &dest, &meta.file_checksum, wanted.conflict).await?;
-    let state_file = dest_dir.join(format!("{}.punch_state", meta.filename));
-    let _ = tokio::fs::remove_file(state_file).await;
+    let _ = tokio::fs::remove_file(partial.with_extension("punch_state")).await;
     total_bar.finish_with_message("Complete");
     tracing::debug!("Saved to: {}", dest.display());
 
@@ -1562,6 +1598,12 @@ async fn finalize_received_file(
             }
         }
     }
+    // At once: as long as both names exist, whoever continues the work file
+    // would write into the finished one.
+    match tokio::fs::remove_file(partial).await {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
     let verified = match open_regular_no_follow(&place, true, false, false).await {
         Ok(file) => checksum_handle(&file).await? == expected_checksum,
         Err(_) => false,
@@ -1570,10 +1612,7 @@ async fn finalize_received_file(
         let _ = tokio::fs::remove_file(&place).await;
         anyhow::bail!("receive work file changed before finalization");
     }
-    match tokio::fs::remove_file(partial).await {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-        _ => Ok(place),
-    }
+    Ok(place)
 }
 
 /// Fails if `place` is taken.
@@ -1622,6 +1661,57 @@ async fn ensure_regular_or_absent(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Open the work file so that no other transfer can write to it, in this program
+/// or another one, until it is closed.
+async fn open_work_file(path: &Path) -> anyhow::Result<tokio::fs::File> {
+    const BUSY: &str = "this file is being received already";
+    for _ in 0..2 {
+        let file = open_regular_no_follow(path, true, true, true).await;
+        // Windows keeps others out by itself, see the options there.
+        #[cfg(windows)]
+        if let Err(error) = &file {
+            const ERROR_SHARING_VIOLATION: i32 = 32;
+            let cause = error.downcast_ref::<std::io::Error>();
+            let code = cause.and_then(std::io::Error::raw_os_error);
+            anyhow::ensure!(code != Some(ERROR_SHARING_VIOLATION), BUSY);
+        }
+        let file = file?.into_std().await;
+        #[cfg(not(windows))]
+        match file.try_lock() {
+            Err(std::fs::TryLockError::WouldBlock) => anyhow::bail!(BUSY),
+            // Some file systems have no locks. The name is still its own.
+            Ok(()) | Err(std::fs::TryLockError::Error(_)) => {}
+        }
+        if names_of(&file)? < 2 {
+            return Ok(tokio::fs::File::from_std(file));
+        }
+        // An interrupted end left it as a second name of a finished file.
+        drop(file);
+        tokio::fs::remove_file(path).await?;
+    }
+    anyhow::bail!("the receive work file has several names")
+}
+
+#[cfg(unix)]
+fn names_of(file: &std::fs::File) -> std::io::Result<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(file.metadata()?.nlink())
+}
+
+#[cfg(windows)]
+fn names_of(file: &std::fs::File) -> std::io::Result<u64> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    let mut about = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is open, and the structure is written on success.
+    match unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut about) } {
+        0 => Err(std::io::Error::last_os_error()),
+        _ => Ok(about.nNumberOfLinks.into()),
+    }
+}
+
 /// Open the final path component without following a symlink/reparse point.
 /// Creation is exclusive first, so an attacker cannot substitute a link between
 /// an existence check and creation. Existing files are validated through the
@@ -1647,6 +1737,11 @@ async fn open_regular_no_follow(
                 use std::os::windows::fs::OpenOptionsExt;
                 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
                 options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+                if write {
+                    // Others may read, rename and delete it, but not write.
+                    const FILE_SHARE_READ_AND_DELETE: u32 = 1 | 4;
+                    options.share_mode(FILE_SHARE_READ_AND_DELETE);
+                }
             }
             options
         }
@@ -1767,6 +1862,39 @@ mod metadata_tests {
     use crate::peer::testing::connected;
 
     #[tokio::test]
+    async fn a_work_file_has_one_writer_and_one_name() {
+        let folder = std::env::temp_dir().join(format!("punch-work-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&folder).unwrap();
+        let mut meta = TransferMeta::new("report.pdf".into(), 3, "a".repeat(64));
+        let place = work_file(&folder, &meta, &[1; 32]);
+        assert_ne!(place, work_file(&folder, &meta, &[2; 32]));
+        meta.filename = "ü".repeat(127);
+        assert_ne!(place, work_file(&folder, &meta, &[1; 32]));
+        let name = work_file(&folder, &meta, &[]);
+        assert!(name.file_name().unwrap().len() + 50 < 255);
+        for ending in ["punch_partial", "PUNCH_STATE", "punch_tmp"] {
+            meta.filename = format!("a.txt.{ending}");
+            assert!(meta.validate().is_err());
+        }
+
+        let first = open_work_file(&place).await.unwrap();
+        let second = open_work_file(&place).await.unwrap_err();
+        assert!(second.to_string().contains("already"), "{second:#}");
+        drop(first.into_std().await);
+
+        // An interrupted end leaves the finished file with two names.
+        std::fs::write(&place, b"one").unwrap();
+        let finished = folder.join("report.pdf");
+        if std::fs::hard_link(&place, &finished).is_ok() {
+            let file = open_work_file(&place).await.unwrap();
+            file.set_len(0).await.unwrap();
+            assert_eq!(std::fs::read(&finished).unwrap(), b"one");
+            drop(file.into_std().await);
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[tokio::test]
     async fn oversized_resume_manifest_is_rejected_before_parsing() {
         let directory =
             std::env::temp_dir().join(format!("punch-manifest-limit-{}", uuid::Uuid::new_v4()));
@@ -1862,7 +1990,7 @@ mod metadata_tests {
         }
 
         fn partial(&self) -> PathBuf {
-            self.destination.join("received.bin.punch_partial")
+            work_file(&self.destination, &self.meta, &[])
         }
 
         /// One connection, with a caller-supplied receiver.

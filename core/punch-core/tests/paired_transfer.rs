@@ -100,7 +100,8 @@ async fn one_code_serves_several_receivers_and_survives_an_interruption() {
             result = &mut accepting => panic!("it was not stopped: {result:?}"),
         }
         assert!(accepting.await.is_err());
-        assert!(first.join("movie.bin.punch_partial").exists());
+        let mut left = std::fs::read_dir(&first).unwrap().flatten();
+        assert!(left.any(|it| it.file_name().to_string_lossy().ends_with(".punch_partial")));
 
         for destination in [first, folder.sub("second")] {
             let paths = open(&url, &code).await.accept(&destination).await.unwrap();

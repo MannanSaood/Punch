@@ -16,6 +16,25 @@ pub enum Account {
     Elevated,
 }
 
+/// Call this before the first terminal is opened. The library that opens them
+/// looks for a `conpty.dll`, which Windows would also take from the current
+/// folder, where a file from another device may be.
+pub fn only_load_trusted_libraries() -> anyhow::Result<()> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::LibraryLoader::{
+            SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+        };
+        // SAFETY: only takes a number.
+        let set = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) };
+        anyhow::ensure!(
+            set != 0,
+            "the folders for system libraries could not be set"
+        );
+    }
+    Ok(())
+}
+
 /// The user's own shell in their home folder. The other device cannot choose
 /// any of it.
 pub fn shell() -> anyhow::Result<CommandBuilder> {
@@ -98,11 +117,28 @@ mod system {
     pub fn account() -> anyhow::Result<Account> {
         // SAFETY: these cannot fail and touch no memory.
         let (real, effective) = unsafe { (libc::getuid(), libc::geteuid()) };
-        Ok(if real == 0 || effective == 0 {
+        Ok(if real == 0 || effective == 0 || has_capabilities() {
             Account::Elevated
         } else {
             Account::Ordinary
         })
+    }
+
+    /// Linux can give single rights of root to other accounts, which programs
+    /// that they start would inherit.
+    #[cfg(not(target_os = "macos"))]
+    fn has_capabilities() -> bool {
+        let about = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        about
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .filter(|(name, _)| ["CapPrm", "CapEff", "CapAmb"].contains(name))
+            .any(|(_, value)| value.trim().chars().any(|digit| digit != '0'))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn has_capabilities() -> bool {
+        false
     }
 
     /// Everything in the session that the shell leads. A program can leave it,
@@ -177,15 +213,17 @@ mod system {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::Foundation::HANDLE;
     use windows_sys::Win32::Security::{
-        GetTokenInformation, IsWellKnownSid, TokenElevation, TokenElevationType,
-        TokenElevationTypeLimited, TokenUser, WinLocalServiceSid, WinLocalSystemSid,
-        WinNetworkServiceSid, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER,
+        CheckTokenMembership, CreateWellKnownSid, GetTokenInformation, IsWellKnownSid,
+        TokenElevation, TokenElevationType, TokenElevationTypeLimited, TokenUser,
+        WinLocalServiceSid, WinLocalSystemSid, WinNetworkServiceSid, WinServiceSid,
+        SECURITY_MAX_SID_SIZE, TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER,
     };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
         SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
         JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
     pub fn shell() -> CommandBuilder {
@@ -222,6 +260,7 @@ mod system {
             let value = query(&token, class, size_of::<i32>()).context(failed)?;
             anyhow::Ok((value[0] & 0xffff_ffff) as i32)
         };
+        let service = service || is_service().context(failed)?;
         Ok(if service || number(TokenElevation)? != 0 {
             Account::Elevated
         } else if number(TokenElevationType)? == TokenElevationTypeLimited {
@@ -229,6 +268,31 @@ mod system {
         } else {
             Account::Ordinary
         })
+    }
+
+    /// Any account can run a service, and services can often become the system.
+    /// They are in a group of their own, and in the session without a screen.
+    fn is_service() -> Option<bool> {
+        let mut group = [0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
+        let mut length = size_of_val(&group) as u32;
+        let (mut member, mut session) = (0, 0);
+        // SAFETY: the buffer is as long as it is said to be and holds a SID
+        // once the first call has succeeded. The numbers are only written.
+        let known = unsafe {
+            CreateWellKnownSid(
+                WinServiceSid,
+                std::ptr::null_mut(),
+                group.as_mut_ptr().cast(),
+                &mut length,
+            ) != 0
+                && CheckTokenMembership(
+                    std::ptr::null_mut(),
+                    group.as_mut_ptr().cast(),
+                    &mut member,
+                ) != 0
+                && ProcessIdToSessionId(std::process::id(), &mut session) != 0
+        };
+        known.then_some(member != 0 || session == 0)
     }
 
     /// For numbers, `size` has to be exactly theirs.

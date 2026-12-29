@@ -147,7 +147,7 @@ pub async fn receive(
     }
     if !accepted {
         if let Err(error) = receiver.decline().await {
-            eprintln!("Could not tell the sender: {error:#}");
+            eprintln!("Could not tell the sender: {}", safety::explain(&error));
         }
         println!("Transfer rejected.");
         return Ok(());

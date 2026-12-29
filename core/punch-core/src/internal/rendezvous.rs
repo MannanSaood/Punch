@@ -168,7 +168,7 @@ fn server_error(reason: String) -> RendezvousError {
         "no_host" => RendezvousError::NoHost,
         "busy" => RendezvousError::Busy,
         "guest_timeout" => RendezvousError::PeerLeft,
-        _ => RendezvousError::Server(reason),
+        _ => RendezvousError::Server(crate::safety::visible(&reason)),
     }
 }
 

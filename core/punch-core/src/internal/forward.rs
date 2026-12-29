@@ -350,7 +350,7 @@ async fn accept_tunnel(
     match connect_loopback(port).await {
         Ok(tcp) => tunnel(tcp, send, recv, traffic, context).await,
         Err(error) => {
-            tracing::warn!("{error:#}");
+            tracing::warn!("{}", crate::safety::explain(&error));
             break_streams(send, recv);
         }
     }

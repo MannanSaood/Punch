@@ -82,9 +82,18 @@ impl Window {
 
     fn answer(&mut self, text: &str) {
         self.see("(yes/no):");
-        // Whatever is typed before the question does not count.
-        std::thread::sleep(Duration::from_millis(100));
+        // An answer that comes faster than anybody can read does not count.
+        std::thread::sleep(Duration::from_millis(1200));
         self.type_line(text);
+    }
+
+    /// Type the number that a question for a terminal shows.
+    fn approve(&mut self) {
+        self.see("type ");
+        let number = self.see(" to give it a terminal");
+        self.see("means no:");
+        std::thread::sleep(Duration::from_millis(1200));
+        self.type_line(&number);
     }
 
     fn ends(&mut self) -> bool {
@@ -191,7 +200,7 @@ fn two_devices_pair_and_one_controls_the_other() {
         return;
     }
     listening.see("phone wants a TERMINAL");
-    listening.answer("yes");
+    listening.approve();
     listening.see("phone HAS A TERMINAL");
     shell.see("To leave");
     // What is typed is echoed, so the answer has to look different.
@@ -206,7 +215,7 @@ fn two_devices_pair_and_one_controls_the_other() {
     listening.see("The terminal is closed");
 
     let mut stopped = on(&phone, &["shell", "computer"]);
-    listening.answer("yes");
+    listening.approve();
     stopped.see("To leave");
     listening.see("HAS A TERMINAL");
     let mut stop = on(&computer, &["stop"]);

@@ -58,7 +58,7 @@ punch forward use "My laptop" 3000
 punch shell "My laptop"
 ```
 
-If a file of the same name exists, `punch listen` keeps both.
+If a file of the same name exists, `punch listen` keeps both. After a no, the device has to wait 30 seconds before it can ask for the same thing again.
 
 ## Terminals
 
@@ -72,7 +72,7 @@ punch devices allow "My phone" terminal    # for this device
 punch listen                               # and approve each one here
 ```
 
-- Every terminal is asked about. No answer within two minutes means no.
+- Every terminal is asked about. To allow it, type the number that the question shows. No answer within two minutes means no.
 - It ends after 10 minutes without typing and after 60 minutes in total. Change that with `--idle-minutes` and `--max-minutes`, up to 8 hours.
 - Only one can be open at a time.
 - `punch stop` ends it at once, and so does Ctrl+C in `punch listen`.
@@ -80,7 +80,7 @@ punch listen                               # and approve each one here
 - `punch devices history` shows who had a terminal, when and for how long. What was typed is never recorded.
 - Android can control a computer, but can never be controlled.
 
-**Punch refuses to offer a terminal as root, as Administrator or as a system service.** There is no way around that, on purpose. Two things still lead there:
+**Punch refuses to offer a terminal as root, as Administrator or as a Windows service.** There is no way around that, on purpose. Two things still lead there:
 
 - **`sudo` without a password** makes the terminal a root terminal. Punch cannot see that reliably.
 - **On Windows, an administrator account** can become Administrator without anybody at the screen noticing. Punch warns about it. A standard account avoids it.

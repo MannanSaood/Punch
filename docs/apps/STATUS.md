@@ -27,7 +27,7 @@ On 29 December 2026 the owner chose **"No stops"**: the recommended security des
 | Track | Branch | Owns | Now |
 |---|---|---|---|
 | N: direct connections | `feat/direct-first` | `core/`, `server/` until it is merged, `CONNECTIVITY.md` | Merged on 29 December 2026 ([pull request](https://github.com/MannanSaood/Punch/pull/13)). The real network tests (N4) are open |
-| A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | A1 done, A2 being built |
+| A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | A1, A2 and A3 done ([pull request](https://github.com/MannanSaood/Punch/pull/14)). A4 being built |
 | B: Android | `feat/android` | `docs/apps/mockups/mobile/`, then `apps/punch-app/src/mobile` and Android files | B1 approved (M1). B2 waits for A4 |
 | C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 approved (D1). C2 waits for A4 |
 
@@ -115,6 +115,9 @@ For other tracks:
 ### Track A
 
 - **30 December 2026, A1.** [SECURITY_DESIGN.md](SECURITY_DESIGN.md) is written. A reviewer without the author's context attacked it and found 21 problems; the file lists them and what changed. The owner has not reviewed it.
+- **30 December 2026, A2.** Pairing, permissions, removing and terminals work in `core/punch-core` (`internal/devices`) and the command line. [PAIRED_DEVICES.md](../PAIRED_DEVICES.md) explains them to users.
+- **30 December 2026, A3.** Two AI reviewers read the finished code and found 3 high, 7 medium and 13 low problems. All but one low one are fixed. What was found and what remains is in [SECURITY_DESIGN.md](SECURITY_DESIGN.md#what-a3-found). The owner chose to go ahead without reviewing it.
+- **Not tested:** two devices on two real networks, and anything with a real phone.
 
 ### Track B
 

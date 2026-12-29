@@ -8,14 +8,19 @@ use punch_core::devices::screen::RESTORE;
 use punch_core::devices::shell::{self, ApprovedBy, Availability};
 use punch_core::devices::terminal::{End, TerminalInput};
 use punch_core::devices::{DeviceInfo, Devices, KeyProtection, Permission};
+use punch_core::safety::explain;
 use punch_core::transfer::OnConflict;
 use punch_core::{ForwardProtocol, OperationContext, SessionEvent};
+use std::collections::VecDeque;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::sync::{broadcast::error::RecvError, mpsc};
 use tokio::task::JoinSet;
+
+/// Nobody reads a question faster than this.
+const READING: Duration = Duration::from_secs(1);
 
 const NONE_PAIRED: &str = "No devices are paired yet. Run `punch pair` on one device, and \
                            `punch pair <code>` on the other.";
@@ -48,36 +53,64 @@ impl Keyboard {
         Self(lines)
     }
 
-    /// Only the word "yes" means yes. No answer in time, or no keyboard, means
-    /// no. `None` means that `gone` came first.
+    /// Only exactly `yes` means yes. No answer in time, or no keyboard, means
+    /// no. `None` means that `gone` came first. For questions that another device causes: it chooses the
+    /// moment, so that somebody could be typing something else.
     async fn ask(
         &mut self,
         question: &str,
+        yes: &str,
         limit: Duration,
         gone: impl std::future::Future<Output = ()>,
     ) -> Option<bool> {
-        // Nothing that was typed before the question can be an answer to it.
+        console::forget_typed();
         while self.0.try_recv().is_ok() {}
-        print!("{question} (yes/no): ");
-        let _ = std::io::stdout().flush();
-        tokio::select! {
-            line = self.0.recv() => {
-                Some(line.is_some_and(|line| line.trim().eq_ignore_ascii_case("yes")))
-            }
-            () = tokio::time::sleep(limit) => {
-                println!("\nNo answer in time, which means no.");
-                Some(false)
-            }
-            () = gone => {
-                println!("\nThe question is over: the other device left, or may no longer ask.");
-                None
+        let show = || {
+            print!("{question}: ");
+            let _ = std::io::stdout().flush();
+        };
+        show();
+        let shown = tokio::time::Instant::now();
+        let limit = tokio::time::sleep(limit);
+        tokio::pin!(gone, limit);
+        loop {
+            tokio::select! {
+                line = self.0.recv() => match line {
+                    Some(_) if shown.elapsed() < READING => {
+                        println!("That came too fast to be an answer. Please read this first.");
+                        show();
+                    }
+                    line => {
+                        return Some(line.is_some_and(|it| it.trim().eq_ignore_ascii_case(yes)))
+                    }
+                },
+                () = &mut limit => {
+                    println!("\nNo answer in time, which means no.");
+                    return Some(false);
+                }
+                () = &mut gone => {
+                    println!(
+                        "\nThe question is over: the other device left, or may no longer ask."
+                    );
+                    return None;
+                }
             }
         }
     }
 
+    /// For what the person here has just started.
     async fn confirm(&mut self, question: &str) -> bool {
-        let limit = pair::APPROVAL_TIMEOUT;
-        self.ask(question, limit, std::future::pending()).await == Some(true)
+        // Nothing that was typed before the question can be an answer to it.
+        while self.0.try_recv().is_ok() {}
+        print!("{question} (yes/no): ");
+        let _ = std::io::stdout().flush();
+        match tokio::time::timeout(pair::APPROVAL_TIMEOUT, self.0.recv()).await {
+            Ok(line) => line.is_some_and(|line| line.trim().eq_ignore_ascii_case("yes")),
+            Err(_) => {
+                println!("\nNo answer in time, which means no.");
+                false
+            }
+        }
     }
 }
 
@@ -111,10 +144,11 @@ async fn meet(
     };
     show_introduction(&introduction);
     let mut keyboard = Keyboard::new();
-    let question = "Did you start this, and are the four words the same on both devices?";
+    let question = "Did you start this, and are the four words the same on both devices? (yes/no)";
     let gone = introduction.gone();
-    let asking = context
-        .cancellable(async { Ok(keyboard.ask(question, pair::APPROVAL_TIMEOUT, gone).await) });
+    let limit = pair::APPROVAL_TIMEOUT;
+    let asking =
+        context.cancellable(async { Ok(keyboard.ask(question, "yes", limit, gone).await) });
     match asking.await? {
         Some(true) => {
             println!("Waiting for the other person to agree...");
@@ -495,6 +529,10 @@ pub async fn shell(server: String, name: String) -> anyhow::Result<()> {
     };
     println!("This is {name}. To leave, type exit or press Ctrl+].\n");
 
+    // First this, which also drops what was typed while waiting: that was not
+    // meant for the other computer.
+    let raw = console::RawMode::start()?;
+    console::forget_typed();
     let (sender, input) = mpsc::channel(64);
     let typing = tokio::spawn(async move {
         let mut keys = console::keys();
@@ -518,7 +556,6 @@ pub async fn shell(server: String, name: String) -> anyhow::Result<()> {
             }
         }
     });
-    let raw = console::RawMode::start()?;
     let ended = terminal.run(input, tokio::io::stdout()).await;
     typing.abort();
     print!("{RESTORE}");
@@ -582,9 +619,8 @@ pub async fn listen(
     let context = OperationContext::default();
     let stopping = context.cancellation_token();
     tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            stopping.cancel();
-        }
+        asked_to_stop().await;
+        stopping.cancel();
     });
     let messages = tokio::spawn(show_events(context.clone()));
     let (reachable, mut questions) =
@@ -594,18 +630,18 @@ pub async fn listen(
 
     let mut keyboard = Keyboard::new();
     let mut sessions = JoinSet::new();
+    let mut waiting = VecDeque::new();
     let stopped = context.cancellation_token();
     loop {
         let question = tokio::select! {
             () = stopped.cancelled() => break,
             Some(ended) = sessions.join_next() => {
                 if let Ok(Err(error)) = ended {
-                    let error: anyhow::Error = error;
-                    println!("{error:#}");
+                    println!("{}", explain(&error));
                 }
                 continue;
             }
-            question = questions.recv() => match question {
+            question = next(&mut waiting, &mut questions) => match question {
                 Some(question) => question,
                 None => break,
             },
@@ -614,6 +650,7 @@ pub async fn listen(
             question,
             &mut keyboard,
             &mut sessions,
+            (&mut waiting, &mut questions),
             &folder,
             log,
             &context,
@@ -621,13 +658,16 @@ pub async fn listen(
         tokio::select! {
             () = stopped.cancelled() => break,
             answered = answering => if let Err(error) = answered {
-                println!("{error:#}");
+                println!("{}", explain(&error));
             }
         }
     }
-    drop(reachable);
+    drop((waiting, questions));
     // Each of them ends what it runs, and writes that down.
-    let ending = async { while sessions.join_next().await.is_some() {} };
+    let ending = async {
+        while sessions.join_next().await.is_some() {}
+        reachable.finish().await;
+    };
     let _ = tokio::time::timeout(Duration::from_secs(8), ending).await;
     watching.abort();
     messages.abort();
@@ -635,10 +675,52 @@ pub async fn listen(
     Ok(())
 }
 
+type Waiting<'a> = (&'a mut VecDeque<Incoming>, &'a mut mpsc::Receiver<Incoming>);
+
+/// The next question that somebody still wants an answer to.
+async fn next(
+    waiting: &mut VecDeque<Incoming>,
+    questions: &mut mpsc::Receiver<Incoming>,
+) -> Option<Incoming> {
+    loop {
+        let question = match waiting.pop_front() {
+            Some(question) => question,
+            None => questions.recv().await?,
+        };
+        if question.is_open() {
+            return Some(question);
+        }
+    }
+}
+
+/// Ctrl+C, or whatever else ends programs politely.
+async fn asked_to_stop() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let ends = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::hangup()),
+        );
+        if let (Ok(mut terminate), Ok(mut hangup)) = ends {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+                _ = hangup.recv() => {}
+            }
+            return;
+        }
+    }
+    if tokio::signal::ctrl_c().await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
 async fn answer(
     question: Incoming,
     keyboard: &mut Keyboard,
     sessions: &mut JoinSet<anyhow::Result<()>>,
+    (waiting, questions): Waiting<'_>,
     folder: &std::path::Path,
     log: bool,
     context: &OperationContext,
@@ -648,10 +730,9 @@ async fn answer(
         Incoming::Files(request) => {
             println!("\n{} wants to send:", request.device().name);
             show_files(request.files());
-            let accepted = keyboard
-                .ask("Accept?", QUESTION_TIMEOUT, request.gone())
-                .await;
-            if accepted != Some(true) {
+            let accepted =
+                keyboard.ask("Accept? (yes/no)", "yes", QUESTION_TIMEOUT, request.gone());
+            if accepted.await != Some(true) {
                 return request.decline().await;
             }
             let folder = folder.to_path_buf();
@@ -669,10 +750,9 @@ async fn answer(
         Incoming::Chat(request) => {
             let name = request.device().name;
             println!("\n{name} wants to chat.");
-            let accepted = keyboard
-                .ask("Accept?", QUESTION_TIMEOUT, request.gone())
-                .await;
-            if accepted != Some(true) {
+            let accepted =
+                keyboard.ask("Accept? (yes/no)", "yes", QUESTION_TIMEOUT, request.gone());
+            if accepted.await != Some(true) {
                 request.decline().await;
                 return Ok(());
             }
@@ -684,9 +764,16 @@ async fn answer(
             let chatting = request.accept(log, input, tokio::io::stdout(), &context);
             tokio::pin!(chatting);
             let mut typing = true;
+            let mut check = tokio::time::interval(Duration::from_secs(1));
             let result = loop {
                 tokio::select! {
                     result = &mut chatting => break result,
+                    Some(question) = questions.recv() => {
+                        println!("({} wants something, which waits.)", question.device().name);
+                        waiting.push_back(question);
+                    }
+                    // Whoever has given up does not keep others from asking.
+                    _ = check.tick() => waiting.retain(Incoming::is_open),
                     line = keyboard.0.recv(), if typing => match line {
                         Some(line) if line.trim() != "/leave" => {
                             let _ = lines.write_all(format!("{line}\n").as_bytes()).await;
@@ -710,11 +797,17 @@ async fn answer(
                 "It would end after {} minutes at the latest.",
                 request.max_minutes()?
             );
-            let question = "Did you start this, and may it have a terminal?";
-            let accepted = keyboard
-                .ask(question, QUESTION_TIMEOUT, request.gone())
-                .await;
-            if accepted != Some(true) {
+            // Not a yes: that could be the answer to something else, such as
+            // the last message of a chat that has just ended.
+            let number = rand::random_range(1000..10_000).to_string();
+            let question = format!(
+                "If you started this, type {number} to give it a terminal. Anything else means no"
+            );
+            if keyboard
+                .ask(&question, &number, QUESTION_TIMEOUT, request.gone())
+                .await
+                != Some(true)
+            {
                 request.decline().await;
                 return Ok(());
             }
@@ -725,7 +818,14 @@ async fn answer(
 }
 
 fn show_terminal_request(device: &DeviceInfo, unlocked: bool) {
-    println!("\n{} wants a TERMINAL on this computer.\n", device.name);
+    println!("\n{} wants a TERMINAL on this computer.", device.name);
+    println!(
+        "You paired it on {}.\n",
+        device
+            .paired_at
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d")
+    );
     println!("{FULL_CONTROL}\n");
     println!(
         "{}",
@@ -810,18 +910,21 @@ mod tests {
         let limit = Duration::from_millis(50);
         sender.send("yes".into()).await.unwrap();
         let never = std::future::pending;
-        assert_eq!(keyboard.ask("?", limit, never()).await, Some(false));
-        for (typed, meaning) in [("yes", true), (" YES ", true), ("y", false), ("", false)] {
-            let answer = keyboard.ask("?", Duration::from_secs(5), never());
+        assert_eq!(keyboard.ask("?", "yes", limit, never()).await, Some(false));
+        for (typed, meaning) in [(" YES ", true), ("y", false), ("4821", false)] {
+            let answer = keyboard.ask("?", "yes", Duration::from_secs(5), never());
             let typing = async {
                 tokio::task::yield_now().await;
+                // Too fast for an answer, whatever it says.
+                sender.send("yes".into()).await.unwrap();
+                tokio::time::sleep(READING).await;
                 sender.send(typed.into()).await.unwrap();
             };
             assert_eq!(tokio::join!(answer, typing).0, Some(meaning), "{typed:?}");
         }
         let over = std::future::ready(());
-        assert_eq!(keyboard.ask("?", limit, over).await, None);
+        assert_eq!(keyboard.ask("?", "yes", limit, over).await, None);
         drop(sender);
-        assert_eq!(keyboard.ask("?", limit, never()).await, Some(false));
+        assert_eq!(keyboard.ask("?", "yes", limit, never()).await, Some(false));
     }
 }

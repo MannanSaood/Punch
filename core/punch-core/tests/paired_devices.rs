@@ -298,8 +298,9 @@ async fn files_go_where_the_person_says() {
         assert!(!target.join("one.txt").exists());
         sending.await.unwrap().unwrap();
 
-        // No is an answer as well, and so is not answering at all.
-        for silent in [false, true] {
+        // No is an answer as well, and so is not answering at all. After a no the
+        // device may not ask again for a while, so that comes last.
+        for silent in [true, false] {
             let source = pair.source("no.txt", b"no").await;
             let caller = pair.caller.clone();
             let sending =

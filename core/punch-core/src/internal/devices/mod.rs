@@ -336,9 +336,10 @@ impl std::fmt::Debug for Devices {
 impl Devices {
     /// Whether this device was ever set up for pairing.
     pub fn exist() -> anyhow::Result<bool> {
-        Ok(private_fs::state_directory(false)?
-            .join(ABOUT_FILE)
-            .exists())
+        let folder = private_fs::state_directory(false)?;
+        Ok([ABOUT_FILE, LIST_FILE]
+            .iter()
+            .any(|file| folder.join(file).exists()))
     }
 
     /// Open the list, or make a new permanent key the first time.
@@ -362,7 +363,10 @@ impl Devices {
         let _lock = private_fs::lock(&folder.join(LOCK_FILE)).await?;
         let about = match private_fs::read(&folder.join(ABOUT_FILE), 4096).await {
             Ok(about) => serde_json::from_slice(&about).context(DAMAGED)?,
-            Err(_) if !folder.join(ABOUT_FILE).exists() => create(&folder, own.clone()).await?,
+            // A list without it is damage, not a device that is new.
+            Err(_) if !folder.join(ABOUT_FILE).exists() && !folder.join(LIST_FILE).exists() => {
+                create(&folder, own.clone()).await?
+            }
             Err(error) => return Err(error).context(DAMAGED),
         };
         let (protection, store) = match (own, about.store) {

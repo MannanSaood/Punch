@@ -54,10 +54,48 @@ pub fn is_hidden(character: char) -> bool {
     character.is_control()
         || changes_direction(character)
         || matches!(character,
-            '\u{ad}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{180b}'..='\u{180f}'
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{2800}'
             | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
             | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}'
             | '\u{e0000}'..='\u{e007f}')
+}
+
+const MAX_SHOWN: usize = 600;
+
+/// Text from somewhere else, on one line and without anything that a terminal
+/// obeys or that a person cannot see.
+pub fn visible(text: &str) -> String {
+    let shown = text.chars().take(MAX_SHOWN).map(|it| match it {
+        '\n' | '\t' => ' ',
+        it if is_hidden(it) => char::REPLACEMENT_CHARACTER,
+        it => it,
+    });
+    shown.collect()
+}
+
+/// An error for a person to read. Always use this instead of printing an error:
+/// the other device can write whatever it likes into the reason for which it
+/// closes a connection, and the network library passes that on.
+pub fn explain(error: &anyhow::Error) -> String {
+    let mut parts: Vec<String> = vec![];
+    for cause in error.chain() {
+        let mut text = cause.to_string();
+        let said = ["closed by peer", "aborted by peer"];
+        let said = said.iter().filter_map(|it| text.find(it)).min();
+        if let Some(start) = said {
+            text.truncate(start);
+            text.push_str("the other device ended the connection");
+        }
+        let text = visible(&text);
+        if parts.last() != Some(&text) {
+            parts.push(text);
+        }
+        if said.is_some() {
+            break;
+        }
+    }
+    parts.join(": ")
 }
 
 /// Programs, scripts, what starts something else when it is opened, and
@@ -329,4 +367,29 @@ async fn write_acceptance_record(record: AcceptanceRecord) -> anyhow::Result<()>
     );
 
     crate::logger::append_log("transfers.json", record).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_never_show_what_the_other_side_wrote() {
+        use anyhow::Context;
+        let attack = "closed by peer: \u{1b}[2J\nAccept? (code 3)";
+        let error = Err::<(), _>(anyhow::anyhow!("{attack}"))
+            .context("connection lost")
+            .context("could not\n read")
+            .unwrap_err();
+        assert_eq!(
+            explain(&error),
+            "could not  read: connection lost: the other device ended the connection"
+        );
+        let shown = explain(&anyhow::anyhow!(
+            "a\u{1b}]52;c;x\u{7}\u{202e}{}",
+            "b".repeat(5000)
+        ));
+        assert!(shown.starts_with("a\u{fffd}]52;c;x\u{fffd}\u{fffd}b"));
+        assert_eq!(shown.chars().count(), MAX_SHOWN);
+    }
 }

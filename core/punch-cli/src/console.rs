@@ -19,6 +19,11 @@ impl Drop for RawMode {
     }
 }
 
+/// Drop what was typed and not read yet.
+pub fn forget_typed() {
+    system::forget_typed();
+}
+
 /// Columns and rows.
 pub fn size() -> Option<(u16, u16)> {
     system::size().filter(|(columns, rows)| *columns > 0 && *rows > 0)
@@ -81,6 +86,11 @@ mod system {
         unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSAFLUSH, saved) };
     }
 
+    pub fn forget_typed() {
+        // SAFETY: only takes numbers. It fails if this is not a terminal.
+        unsafe { libc::tcflush(libc::STDIN_FILENO, libc::TCIFLUSH) };
+    }
+
     pub fn size() -> Option<(u16, u16)> {
         let mut size = MaybeUninit::<libc::winsize>::zeroed();
         // SAFETY: TIOCGWINSZ writes a winsize, for which all zeroes are valid.
@@ -100,9 +110,10 @@ mod system {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::HANDLE;
     use windows_sys::Win32::System::Console::{
-        GetConsoleMode, GetConsoleScreenBufferInfo, SetConsoleMode, CONSOLE_MODE,
-        CONSOLE_SCREEN_BUFFER_INFO, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT,
-        ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+        FlushConsoleInputBuffer, GetConsoleMode, GetConsoleScreenBufferInfo, SetConsoleMode,
+        CONSOLE_MODE, CONSOLE_SCREEN_BUFFER_INFO, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT,
+        ENABLE_PROCESSED_INPUT, ENABLE_PROCESSED_OUTPUT, ENABLE_VIRTUAL_TERMINAL_INPUT,
+        ENABLE_VIRTUAL_TERMINAL_PROCESSING,
     };
 
     pub struct Saved {
@@ -157,6 +168,11 @@ mod system {
     pub fn restore(saved: &Saved) {
         let _ = set(input(), saved.input);
         let _ = set(output(), saved.output);
+    }
+
+    pub fn forget_typed() {
+        // SAFETY: the handle is a standard one. It fails if this is no console.
+        unsafe { FlushConsoleInputBuffer(input()) };
     }
 
     pub fn size() -> Option<(u16, u16)> {

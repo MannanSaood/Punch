@@ -3226,6 +3226,7 @@ dependencies = [
  "portable-pty",
  "punch-core",
  "punch-sidecar",
+ "rand 0.10.5",
  "serde_json",
  "tokio",
  "tracing-subscriber",

@@ -32,6 +32,7 @@ tokio  = { version = "1", features = ["full"] }
 
 # CLI only — local times in lists
 chrono = "0.4"
+rand = "0.10"
 
 # CLI only — the keyboard and size of the terminal window, for `punch shell`
 [target.'cfg(unix)'.dependencies]

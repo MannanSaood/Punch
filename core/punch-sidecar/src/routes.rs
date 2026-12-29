@@ -949,7 +949,7 @@ fn public_error(error: &anyhow::Error) -> String {
         Some(RendezvousError::Server(_)) | None => {}
         Some(known) => return known.to_string(),
     }
-    let message = error.to_string();
+    let message = punch_core::safety::explain(error);
     if message.to_ascii_lowercase().contains("cancelled") {
         "operation cancelled".into()
     } else {

@@ -50,9 +50,27 @@ pub(crate) struct Link {
     guessed: AtomicU16,
     /// The guest's end of the tunnel, while the host announces it.
     announced: OnceLock<SocketAddr>,
+    /// Whether to guess ports, once that is decided.
+    guessing: watch::Sender<Option<bool>>,
 }
 
 impl Link {
+    /// Guessing sends thousands of packets to an address that the other device
+    /// names, so a paired device first has to be allowed to do something.
+    pub fn decide_guessing(&self, allowed: bool) {
+        self.guessing.send_if_modified(|guessing| {
+            let news = guessing.is_none();
+            guessing.get_or_insert(allowed);
+            news
+        });
+    }
+
+    async fn may_guess(&self) -> bool {
+        let mut guessing = self.guessing.subscribe();
+        let decided = guessing.wait_for(Option::is_some).await;
+        matches!(decided.as_deref(), Ok(Some(true)))
+    }
+
     pub fn set_direct(&self, direct: bool) {
         self.search.send_if_modified(|search| {
             let news = search.direct != direct;
@@ -163,10 +181,14 @@ pub(crate) async fn seek(
     // Holding on to the connection would keep it open.
     drop(connection);
     let guessing = async {
+        let ready = async {
+            sleep(FIRST_ATTEMPT).await;
+            link.may_guess().await
+        };
         tokio::select! {
             () = link.until(true) => {}
-            () = sleep(FIRST_ATTEMPT) => {
-                if let (Some(control), Ok(token)) = (control, token) {
+            allowed = ready => {
+                if let (true, Some(control), Ok(token)) = (allowed, control, token) {
                     let guessed = guess(control, token, &endpoint, &link, hosting).await;
                     if let Err(error) = guessed {
                         tracing::debug!(%error, "no direct path was guessed");

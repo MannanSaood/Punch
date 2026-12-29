@@ -41,6 +41,9 @@ pub(super) const GOODBYE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_SESSIONS: usize = 8;
 const MAX_QUESTIONS: usize = 8;
 const LONGEST_PAUSE: Duration = Duration::from_secs(60);
+/// How often port guessing may start for one device in [`GUESSING_PERIOD`].
+const MAX_GUESSES: usize = 3;
+const GUESSING_PERIOD: Duration = Duration::from_secs(5 * 60);
 /// Another device may be calling at this very moment.
 const BUSY_RETRIES: u32 = 6;
 
@@ -273,8 +276,33 @@ pub enum Incoming {
     Terminal(super::shell::TerminalRequest),
 }
 
+impl Incoming {
+    fn asked(&self) -> &Asked {
+        match self {
+            Self::Files(request) => &request.asked,
+            Self::Chat(request) => &request.asked,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Self::Terminal(request) => request.asked(),
+        }
+    }
+
+    pub fn device(&self) -> DeviceInfo {
+        DeviceInfo::from(&self.asked().session.device)
+    }
+
+    /// Whether an answer still matters. Drop questions that are over: they keep
+    /// others from being asked.
+    pub fn is_open(&self) -> bool {
+        let asked = self.asked();
+        Instant::now() < asked.until
+            && asked.session.pass.holds()
+            && asked.session.connection.close_reason().is_none()
+    }
+}
+
 /// While this exists, paired devices can call this one.
 pub struct Reachable {
+    desk: Arc<Desk>,
     online: watch::Receiver<bool>,
     task: AbortHandle,
 }
@@ -296,26 +324,35 @@ impl Reachable {
     ) -> (Self, mpsc::Receiver<Incoming>) {
         let (questions, receiver) = mpsc::channel(MAX_QUESTIONS);
         let (online, watching) = watch::channel(false);
+        let desk = Arc::new(Desk {
+            devices,
+            shares,
+            context,
+            questions,
+            open: Mutex::default(),
+            running: watch::Sender::new(0),
+        });
         let reception = Reception {
             server: server.to_string(),
-            desk: Arc::new(Desk {
-                devices,
-                shares,
-                context,
-                questions,
-                open: Mutex::default(),
-            }),
+            desk: Arc::clone(&desk),
             online,
-            strikes: HashMap::new(),
         };
         let task = tokio::spawn(reception.run()).abort_handle();
         let online = watching;
-        (Self { online, task }, receiver)
+        let reachable = Self { desk, online, task };
+        (reachable, receiver)
     }
 
     /// Whether the server knows about this device now, and every change of it.
     pub fn online(&self) -> watch::Receiver<bool> {
         self.online.clone()
+    }
+
+    /// Stop listening, and wait until everything has ended that ran without a
+    /// person's answer. Cancel the context first, or it may take long.
+    pub async fn finish(self) {
+        self.task.abort();
+        let _ = self.desk.running.subscribe().wait_for(|it| *it == 0).await;
     }
 }
 
@@ -326,6 +363,24 @@ struct Desk {
     context: OperationContext,
     questions: mpsc::Sender<Incoming>,
     open: Mutex<Open>,
+    /// How many calls are being served.
+    running: watch::Sender<usize>,
+}
+
+/// Counts as one of [`Desk::running`].
+struct Running(Arc<Desk>);
+
+impl Running {
+    fn new(desk: &Arc<Desk>) -> Self {
+        desk.running.send_modify(|it| *it += 1);
+        Self(Arc::clone(desk))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.running.send_modify(|it| *it -= 1);
+    }
 }
 
 #[derive(Default)]
@@ -334,11 +389,38 @@ struct Open {
     sessions: HashMap<String, usize>,
     /// The devices that somebody is being asked about.
     questions: Vec<String>,
+    /// Devices whose calls led to nothing.
+    strikes: HashMap<String, Strikes>,
+    /// When port guessing was started for a device.
+    guesses: HashMap<String, Vec<Instant>>,
 }
 
 impl Desk {
     fn open(&self) -> std::sync::MutexGuard<'_, Open> {
         self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn strike(&self, device: &str) {
+        let mut open = self.open();
+        let strikes = open.strikes.entry(device.to_string()).or_insert(Strikes {
+            count: 0,
+            until: Instant::now(),
+        });
+        strikes.count += 1;
+        let pause = Duration::from_secs(1 << strikes.count.min(6));
+        strikes.until = Instant::now() + pause.min(LONGEST_PAUSE);
+    }
+
+    /// Guessing ports sends thousands of packets to wherever a device says.
+    fn may_guess(&self, device: &str) -> bool {
+        let mut open = self.open();
+        let guesses = open.guesses.entry(device.to_string()).or_default();
+        guesses.retain(|it| it.elapsed() < GUESSING_PERIOD);
+        let allowed = guesses.len() < MAX_GUESSES;
+        if allowed {
+            guesses.push(Instant::now());
+        }
+        allowed
     }
 }
 
@@ -401,8 +483,6 @@ struct Reception {
     server: String,
     desk: Arc<Desk>,
     online: watch::Sender<bool>,
-    /// Devices whose calls led to nothing.
-    strikes: HashMap<String, Strikes>,
 }
 
 impl Reception {
@@ -490,11 +570,11 @@ impl Reception {
         ready: &mut JoinSet<Hosting>,
     ) -> anyhow::Result<()> {
         let id = device.id().to_string();
-        if self
-            .strikes
-            .get(&id)
-            .is_some_and(|it| it.until > Instant::now())
-        {
+        let struck = |open: &Open| {
+            let strikes = open.strikes.get(&id);
+            strikes.is_some_and(|it| it.until > Instant::now())
+        };
+        if struck(&self.desk.open()) {
             return Ok(());
         }
         let Some(place) = Place::session(&self.desk, &id) else {
@@ -512,27 +592,23 @@ impl Reception {
                 .context("no connection is ready")??;
             hosting
                 .insert(taken)
-                .introduce(&mut caller, direct_only)
+                .introduce(&device.name, &mut caller, direct_only)
                 .await
         };
         let met = tokio::time::timeout(PROOF_TIMEOUT, meeting).await;
         match (hosting, met) {
             (Some(hosting), Ok(Ok(()))) => {
-                self.strikes.remove(&id);
-                tokio::spawn(receive(hosting, place));
-            }
-            (unused, failed) => {
-                tracing::debug!(?failed, "a call led to nothing");
-                if let Some(hosting) = unused {
-                    ready.spawn(async { hosting });
-                }
-                let strikes = self.strikes.entry(id).or_insert(Strikes {
-                    count: 0,
-                    until: Instant::now(),
+                let running = Running::new(&self.desk);
+                tokio::spawn(async move {
+                    receive(hosting, place).await;
+                    drop(running);
                 });
-                strikes.count += 1;
-                let pause = Duration::from_secs(1 << strikes.count.min(6));
-                strikes.until = Instant::now() + pause.min(LONGEST_PAUSE);
+            }
+            // The connection that was ready is not used for anybody else: this
+            // device may know its address by now.
+            (_, failed) => {
+                tracing::debug!(?failed, "a call led to nothing");
+                self.desk.strike(&id);
             }
         }
         Ok(())
@@ -573,7 +649,13 @@ async fn receive(hosting: Hosting, place: Place) {
 async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
     let desk = Arc::clone(&place.desk);
     let context = desk.context.clone();
-    let connection = hosting.next(&(), Patience::None, &context).await?;
+    let connection = match hosting.next(&(), Patience::None, &context).await {
+        Ok(connection) => connection,
+        Err(error) => {
+            desk.strike(&place.device);
+            return Err(error);
+        }
+    };
     let greeting = async {
         let (mut send, mut recv) = connection.open_bi().await?;
         desk.devices.refresh().await;
@@ -598,11 +680,13 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
     let (mut send, recv, device, request) = match greeting.await {
         Ok(greeted) => greeted,
         Err(error) => {
+            desk.strike(&place.device);
             connection.close(CLOSE_NOT_ALLOWED.into(), b"not allowed");
             hosting.close().await;
             return Err(error);
         }
     };
+    desk.open().strikes.remove(&place.device);
 
     let permission = match request {
         Request::Look => None,
@@ -647,13 +731,13 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
         }
         Request::Files { files } => {
             let files = check_offer(files)?;
-            ask(&desk, session, |asked| {
+            ask(&desk, session, Permission::Files, |asked| {
                 Incoming::Files(FilesRequest { asked, files })
             })
             .await;
         }
         Request::Chat => {
-            ask(&desk, session, |asked| {
+            ask(&desk, session, Permission::Chat, |asked| {
                 Incoming::Chat(ChatRequest { asked })
             })
             .await;
@@ -667,7 +751,7 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
                     prepared.run_unattended(session).await?;
                 }
                 Ok(prepared) => {
-                    ask(&desk, session, |asked| {
+                    ask(&desk, session, Permission::Terminal, |asked| {
                         Incoming::Terminal(prepared.question(asked))
                     })
                     .await;
@@ -712,13 +796,50 @@ async fn say(send: &mut SendStream, reply: &Reply) -> anyhow::Result<()> {
     tokio::time::timeout(GOODBYE_TIMEOUT, saying).await?
 }
 
+/// How often a person refused a device something, and when it may ask again.
+static REFUSALS: Mutex<Option<HashMap<Refused, (u32, Instant)>>> = Mutex::new(None);
+
+/// A device and what it wanted.
+type Refused = (String, Permission);
+
+fn refusals<T>(work: impl FnOnce(&mut HashMap<Refused, (u32, Instant)>) -> T) -> T {
+    let mut refusals = REFUSALS.lock().unwrap_or_else(PoisonError::into_inner);
+    work(refusals.get_or_insert_default())
+}
+
+/// Nobody should be worn down by questions until they say yes.
+pub(super) fn refused(device: &str, wanted: Permission) {
+    refusals(|all| {
+        let entry = all
+            .entry((device.into(), wanted))
+            .or_insert((0, Instant::now()));
+        entry.0 += 1;
+        let pause = if entry.0 >= 3 { 600 } else { 30 };
+        entry.1 = Instant::now() + Duration::from_secs(pause);
+    });
+}
+
+pub(super) fn may_ask(device: &str, wanted: Permission) -> bool {
+    let key = (device.to_string(), wanted);
+    refusals(|all| all.get(&key).is_none_or(|it| it.1 <= Instant::now()))
+}
+
 /// Put a question to the person, if there is room for one.
-async fn ask(desk: &Arc<Desk>, session: Session, question: impl FnOnce(Asked) -> Incoming) {
+async fn ask(
+    desk: &Arc<Desk>,
+    session: Session,
+    wanted: Permission,
+    question: impl FnOnce(Asked) -> Incoming,
+) {
+    if !may_ask(session.device.id(), wanted) {
+        return session.answer(Reply::Busy).await;
+    }
     let Some(place) = Place::question(desk, session.device.id()) else {
         return session.answer(Reply::Busy).await;
     };
     let asked = Asked {
         session,
+        wanted,
         _question: place,
         until: Instant::now() + QUESTION_TIMEOUT,
     };
@@ -754,6 +875,13 @@ impl Session {
         self.pass.clone()
     }
 
+    /// The device is allowed to do something now, so look for a direct path
+    /// with every means.
+    pub fn guess_ports(&self) {
+        let allowed = self._place.desk.may_guess(self.device.id());
+        self.hosting.decide_guessing(allowed);
+    }
+
     /// Do `work` for as long as the device is allowed to.
     async fn while_allowed<T>(
         &self,
@@ -785,6 +913,7 @@ pub(crate) async fn while_allowed<T>(
 /// A caller that waits for a person's answer.
 pub(crate) struct Asked {
     pub session: Session,
+    wanted: Permission,
     _question: Place,
     until: Instant,
 }
@@ -811,6 +940,9 @@ impl Asked {
         {
             "the other device has left"
         } else {
+            let key = (session.device.id().to_string(), self.wanted);
+            refusals(|all| all.remove(&key));
+            session.guess_ports();
             return Ok(self.session);
         };
         self.session.answer(Reply::Declined).await;
@@ -818,6 +950,7 @@ impl Asked {
     }
 
     pub async fn decline(self) {
+        refused(self.session.device.id(), self.wanted);
         self.session.answer(Reply::Declined).await;
     }
 }
@@ -851,6 +984,7 @@ impl FilesRequest {
         context: &OperationContext,
     ) -> anyhow::Result<Vec<PathBuf>> {
         let wanted = Wanted::new(&self.files, chosen, folder, conflict)?;
+        let wanted = wanted.sent_by(&self.asked.session.device.key);
         self.record(chosen, &folder.to_string_lossy()).await?;
         tokio::fs::create_dir_all(folder).await?;
         let session = self.asked.accept().await?;
@@ -936,6 +1070,7 @@ impl ChatRequest {
 async fn serve_port(mut session: Session, share: Share, shares: &Shares) -> anyhow::Result<()> {
     let protocol = share.protocol;
     wire::send(&mut session.send, &Reply::Port { protocol }).await?;
+    session.guess_ports();
     let offer = ForwardOffer {
         port: share.port,
         protocol,
@@ -1046,7 +1181,12 @@ impl Called {
             Reply::NotAllowed => Err(CallError::NotAllowed.into()),
             Reply::Busy => Err(CallError::Busy.into()),
             Reply::Declined => Err(CallError::Declined.into()),
-            reply => Ok(reply),
+            reply => {
+                if matches!(reply, Reply::Accepted | Reply::Port { .. }) {
+                    self.joined.allow_guessing();
+                }
+                Ok(reply)
+            }
         }
     }
 
@@ -1079,7 +1219,10 @@ pub(super) async fn reach(
     loop {
         attempt += 1;
         let error = match Joined::join(server, &point, Some(Purpose::Paired), context).await {
-            Ok(joined) => return Ok(joined),
+            Ok(mut joined) => {
+                joined.device.clone_from(&device.name);
+                return Ok(joined);
+            }
             Err(error) => error,
         };
         let busy = match error.downcast_ref::<RendezvousError>() {

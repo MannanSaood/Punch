@@ -197,9 +197,11 @@ async fn serve(stream: TcpStream, rooms: Rooms) {
     loop {
         tokio::select! {
             Some(message) = lines.recv() => {
-                if message["type"] == "hang up" { break }
                 write(&mut socket, message.clone()).await;
-                if message["type"] == "error" { break }
+                // As the real server does for a guest that has to go.
+                if message["type"] == "error" || (host.is_some() && message["type"] == "peer_left") {
+                    break;
+                }
             }
             message = read(&mut socket) => {
                 let Some(message) = message else { break };
@@ -213,7 +215,7 @@ async fn serve(stream: TcpStream, rooms: Rooms) {
                         let _ = guest.send(json!({"type": "data", "payload": message["payload"]}));
                     },
                     ("next", None) => if let Some((_, guest)) = rooms.guests.remove(&own) {
-                        let _ = guest.send(json!({"type": "hang up"}));
+                        let _ = guest.send(json!({"type": "peer_left"}));
                     },
                     ("listen", None) => {
                         rooms.names.retain(|_, (id, _)| *id != own);
@@ -237,7 +239,7 @@ async fn serve(stream: TcpStream, rooms: Rooms) {
     match host {
         None => {
             if let Some((_, guest)) = rooms.guests.remove(&own) {
-                let _ = guest.send(json!({"type": "hang up"}));
+                let _ = guest.send(json!({"type": "peer_left"}));
             }
         }
         Some((id, host)) => {

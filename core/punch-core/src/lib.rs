@@ -168,8 +168,7 @@ impl PunchClient {
             }
             return Ok(ConsentOutcome::Rejected);
         }
-        let partial = |name: &str| dest.join(format!("{name}.punch_partial"));
-        let resumed = files.iter().any(|meta| partial(&meta.filename).exists());
+        let resumed = receiver.resumes_in(&dest);
         let mut paths = receiver.accept(&dest).await?;
         Ok(ConsentOutcome::Accepted(TransferResult {
             path: match paths.len() {

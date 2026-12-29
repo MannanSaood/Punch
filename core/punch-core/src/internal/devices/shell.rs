@@ -6,20 +6,18 @@
 
 use super::pair::export;
 use super::process::{self, Account, Processes};
-use super::reach::{Asked, Incoming, Reply, Session, Unlocked};
+use super::reach::{may_ask, refused, Asked, Incoming, Reply, Session, Unlocked};
 use super::terminal::{End, FromCaller, FromHost};
-use super::{unlock, wire, DeviceInfo, Need};
+use super::{unlock, wire, DeviceInfo, Need, Permission};
 use crate::internal::private_fs;
 use crate::{OperationContext, SessionEvent};
 use anyhow::Context;
 use chrono::{DateTime, Utc};
 use portable_pty::{MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 /// For the person at the other device to unlock it.
 const UNLOCK_TIMEOUT: Duration = Duration::from_secs(60);
@@ -27,8 +25,12 @@ const LOCK_FILE: &str = "terminal.lock";
 const LOG_FILE: &str = "terminal.json";
 /// Chunks of output that wait for the network. The program waits meanwhile.
 const WAITING: usize = 8;
+/// Enough for a long text that is pasted into a slow program.
+const WAITING_INPUT: usize = 256;
 const CHUNK: usize = 16 * 1024;
 const CHECK: Duration = Duration::from_millis(100);
+/// For the caller to open the stream of the terminal, which it does at once.
+const OPENING_TIMEOUT: Duration = Duration::from_secs(10);
 /// Windows starts by asking where the cursor is, and waits for the answer. The
 /// other device should have no say in that.
 const WHERE: &[u8] = b"\x1b[6n";
@@ -86,23 +88,6 @@ pub async fn history() -> anyhow::Result<Vec<TerminalRecord>> {
     crate::logger::read_log(LOG_FILE).await
 }
 
-/// How often a device was refused, and when it may ask again.
-static REFUSALS: Mutex<Option<HashMap<String, (u32, Instant)>>> = Mutex::new(None);
-
-fn refusals<T>(work: impl FnOnce(&mut HashMap<String, (u32, Instant)>) -> T) -> T {
-    let mut refusals = REFUSALS.lock().unwrap_or_else(PoisonError::into_inner);
-    work(refusals.get_or_insert_default())
-}
-
-fn refused(device: &str) {
-    refusals(|all| {
-        let entry = all.entry(device.into()).or_insert((0, Instant::now()));
-        entry.0 += 1;
-        let pause = if entry.0 >= 3 { 600 } else { 30 };
-        entry.1 = Instant::now() + Duration::from_secs(pause);
-    });
-}
-
 /// A caller that passed every check a machine can make.
 pub(super) struct Prepared {
     size: PtySize,
@@ -137,7 +122,7 @@ pub(super) async fn prepare(
     }
     let size = checked_size(columns, rows).ok_or(Reply::NotAllowed)?;
     let id = session.device.id().to_string();
-    if refusals(|all| all.get(&id).is_some_and(|it| it.1 > Instant::now())) {
+    if !may_ask(&id, Permission::Terminal) {
         return Err(Reply::Busy);
     }
     let only = only_one().map_err(|error| {
@@ -150,7 +135,7 @@ pub(super) async fn prepare(
             Ok(true) => true,
             _ => {
                 tracing::warn!("{} did not prove an unlock", session.device.name);
-                refused(&id);
+                refused(&id, Permission::Terminal);
                 return Err(Reply::NotAllowed);
             }
         },
@@ -208,6 +193,7 @@ impl Prepared {
 
     pub async fn run_unattended(self, mut session: Session) -> anyhow::Result<()> {
         wire::send(&mut session.send, &Reply::Accepted).await?;
+        session.guess_ports();
         let context = session.context.clone();
         host(session, self, ApprovedBy::Unattended, &context)
             .await
@@ -228,6 +214,10 @@ impl From<TerminalRequest> for Incoming {
 }
 
 impl TerminalRequest {
+    pub(super) fn asked(&self) -> &Asked {
+        &self.asked
+    }
+
     pub fn device(&self) -> DeviceInfo {
         DeviceInfo::from(&self.asked.session.device)
     }
@@ -255,13 +245,11 @@ impl TerminalRequest {
     /// Somebody at this computer approved exactly this session. Runs it to its
     /// end. Cancelling the context stops it.
     pub async fn accept(self, context: &OperationContext) -> anyhow::Result<End> {
-        refusals(|all| all.remove(self.asked.session.device.id()));
         let session = self.asked.accept().await?;
         host(session, self.prepared, ApprovedBy::Person, context).await
     }
 
     pub async fn decline(self) {
-        refused(self.asked.session.device.id());
         self.asked.decline().await;
     }
 }
@@ -339,6 +327,7 @@ struct Terminal {
 
 impl Terminal {
     fn open(size: PtySize) -> anyhow::Result<Self> {
+        process::only_load_trusted_libraries()?;
         let pair = portable_pty::native_pty_system().openpty(size)?;
         let mut reader = pair.master.try_clone_reader()?;
         let mut writer = pair.master.take_writer()?;
@@ -364,7 +353,7 @@ impl Terminal {
         if cfg!(windows) {
             writer.write_all(HERE)?;
         }
-        let (input, mut receiver) = mpsc::channel::<Vec<u8>>(WAITING);
+        let (input, mut receiver) = mpsc::channel::<Vec<u8>>(WAITING_INPUT);
         std::thread::spawn(move || {
             while let Some(bytes) = receiver.blocking_recv() {
                 if writer
@@ -392,13 +381,47 @@ async fn run(
     context: &OperationContext,
 ) -> anyhow::Result<End> {
     let pass = session.pass();
-    let mut terminal = Terminal::open(size)?;
     let connection = &session.connection;
-    // Not the stream of the questions: only this one is for the terminal.
-    let (mut send, mut recv) = connection.accept_bi().await?;
-
+    let stopped = context.cancellation_token();
+    let program_stopped = session.context.cancellation_token();
+    // Whatever goes on below, any of these ends it.
+    let interrupted = async {
+        tokio::select! {
+            biased;
+            () = pass.ended() => End::Revoked,
+            () = stopped.cancelled() => End::Stopped,
+            () = program_stopped.cancelled() => End::Stopped,
+            reason = connection.closed() => {
+                tracing::debug!(%reason, "the other device went away");
+                End::Left
+            }
+        }
+    };
+    tokio::pin!(interrupted);
     let finish = Instant::now() + limits.total;
-    let mut last_input = Instant::now();
+
+    // Not the stream of the questions: only this one is for the terminal. The
+    // shell starts after it, so that a yes cannot be saved up for later.
+    let opened = tokio::time::timeout(OPENING_TIMEOUT, connection.accept_bi());
+    let (mut send, mut recv) = tokio::select! {
+        biased;
+        end = &mut interrupted => return Ok(end),
+        opened = opened => opened.context("the other device did not open the terminal")??,
+    };
+    let mut terminal = Terminal::open(size)?;
+    let last_input = watch::Sender::new(Instant::now());
+    let mut typed = last_input.subscribe();
+    // Not part of the work below, which can be stuck when nobody reads.
+    let over = async {
+        loop {
+            let idle = *typed.borrow_and_update() + limits.idle;
+            tokio::select! {
+                () = tokio::time::sleep_until(finish.into()) => return End::TimeUp,
+                () = tokio::time::sleep_until(idle.into()) => return End::Idle,
+                Ok(()) = typed.changed() => {}
+            }
+        }
+    };
     let mut check = tokio::time::interval(CHECK);
     let (frames, mut from_caller) = mpsc::channel(WAITING);
     let reading = async move {
@@ -407,6 +430,9 @@ async fn run(
             // of the big choice below.
             match FromCaller::read(&mut recv).await {
                 Ok(frame) => {
+                    if matches!(frame, FromCaller::Input(_)) {
+                        last_input.send_replace(Instant::now());
+                    }
                     if frames.send(frame).await.is_err() {
                         return std::future::pending::<()>().await;
                     }
@@ -415,8 +441,6 @@ async fn run(
             }
         }
     };
-    let stopped = context.cancellation_token();
-    let program_stopped = session.context.cancellation_token();
     let serving = async {
         loop {
             tokio::select! {
@@ -425,10 +449,11 @@ async fn run(
                 }
                 frame = from_caller.recv() => match frame {
                     Some(FromCaller::Input(bytes)) => {
-                        last_input = Instant::now();
-                        // Never waits for a program that does not read.
+                        // Waiting would make Ctrl+C wait too, and leaving out
+                        // the middle could turn it into another command.
                         if terminal.input.try_send(bytes).is_err() {
-                            tracing::debug!("input was dropped: the program does not read it");
+                            tracing::warn!("ended: a program did not read what was typed");
+                            return Ok(End::Failed);
                         }
                     }
                     Some(FromCaller::Resize { columns, rows }) => {
@@ -443,25 +468,14 @@ async fn run(
                     if terminal.processes.shell_has_ended()? {
                         return Ok(End::Exited);
                     }
-                    if Instant::now() >= finish {
-                        return Ok(End::TimeUp);
-                    }
-                    if last_input.elapsed() >= limits.idle {
-                        return Ok(End::Idle);
-                    }
                 }
             }
         }
     };
     let end = tokio::select! {
         biased;
-        () = pass.ended() => Ok(End::Revoked),
-        () = stopped.cancelled() => Ok(End::Stopped),
-        () = program_stopped.cancelled() => Ok(End::Stopped),
-        reason = connection.closed() => {
-            tracing::debug!(%reason, "the other device went away");
-            Ok(End::Left)
-        }
+        end = &mut interrupted => Ok(end),
+        end = over => Ok(end),
         end = serving => end,
         () = reading => Ok(End::Left),
     };

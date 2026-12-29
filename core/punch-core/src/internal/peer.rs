@@ -37,6 +37,8 @@ pub const PORT_VARIABLE: &str = "PUNCH_UDP_PORT";
 
 /// Long enough for a person to read the consent question first.
 const ARRIVAL_TIMEOUT: Duration = Duration::from_secs(120);
+/// A paired device connects without asking anybody.
+const CALLER_TIMEOUT: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const RELAY_TIMEOUT: Duration = Duration::from_secs(10);
 /// The extra time a relay gets once this device knows its public address. A
@@ -451,6 +453,10 @@ pub(crate) struct Hosting {
     endpoint: Polite,
     purpose: Purpose,
     watches: Watches,
+    /// The path of the latest connection.
+    link: Option<Arc<Link>>,
+    /// The name of the paired device that is calling, for the logs.
+    device: String,
     _port: JoinSet<()>,
 }
 
@@ -471,6 +477,8 @@ impl Hosting {
                     endpoint: Polite(endpoint),
                     purpose,
                     watches: Watches::default(),
+                    link: None,
+                    device: String::new(),
                 })
             })
             .await
@@ -486,15 +494,26 @@ impl Hosting {
             endpoint: Polite(endpoint),
             purpose,
             watches: Watches::default(),
+            link: None,
+            device: String::new(),
         })
+    }
+
+    /// Whether to guess ports for the current connection of a paired device.
+    pub fn decide_guessing(&self, allowed: bool) {
+        if let Some(link) = &self.link {
+            link.decide_guessing(allowed);
+        }
     }
 
     /// Exchange addresses with a caller. [`Hosting::next`] then waits for it.
     pub async fn introduce(
         &mut self,
+        device: &str,
         paired: &mut Paired<'_>,
         direct_only: bool,
     ) -> anyhow::Result<()> {
+        self.device = device.to_string();
         let nothing = serde_json::Value::Null;
         self.introduced =
             exchange(paired, &self.endpoint, self.purpose, nothing, direct_only).await?;
@@ -541,9 +560,13 @@ impl Hosting {
             };
             let direct_only = context.is_direct_only() || guest.direct_only;
             let endpoint = self.endpoint.clone();
+            let limit = match self.purpose {
+                Purpose::Paired => CALLER_TIMEOUT,
+                _ => ARRIVAL_TIMEOUT,
+            };
             let arrival = async {
                 let arrival = accept_from(&endpoint, guest.address.id);
-                let arrival = tokio::time::timeout(ARRIVAL_TIMEOUT, arrival);
+                let arrival = tokio::time::timeout(limit, arrival);
                 tokio::select! {
                     arrived = arrival => arrived,
                     never = async {
@@ -570,11 +593,13 @@ impl Hosting {
                         connect_time: None,
                         control: control.ok().and_then(Result::ok),
                         direct_only,
+                        device: self.device.clone(),
                     };
                     let present = start.control.is_some();
                     let link = self
                         .watches
                         .add(&connection, &self.endpoint, context, start);
+                    self.link = Some(Arc::clone(&link));
                     if present {
                         let waiting =
                             wait_for_direct(&connection, &link, direct_only, patience, context);
@@ -584,7 +609,8 @@ impl Hosting {
                         if let Err(error) = waited {
                             context.emit(SessionEvent::Warning {
                                 message: format!(
-                                    "A device could not connect: {error}. The code still works."
+                                    "A device could not connect: {}. The code still works.",
+                                    crate::safety::explain(&error)
                                 ),
                             });
                             continue;
@@ -669,7 +695,7 @@ async fn exchange(
     let hello = match hello {
         Ok(hello) => hello,
         Err(error) => {
-            tracing::warn!("{error:#}");
+            tracing::warn!("{}", crate::safety::explain(&error));
             // The other side then says the same, the other way round.
             let _ = paired.send(&serde_json::json!({"version": VERSION})).await;
             return Ok(None);
@@ -726,6 +752,8 @@ pub(crate) struct Joined<T> {
     direct_only: bool,
     watches: Mutex<Watches>,
     link: OnceLock<Arc<Link>>,
+    /// The name of the paired device that is called, for the logs.
+    pub device: String,
     _port: JoinSet<()>,
     pub details: T,
 }
@@ -782,6 +810,7 @@ impl<T: DeserializeOwned> Joined<T> {
                     direct_only: context.is_direct_only() || invitation.direct_only,
                     watches: Mutex::default(),
                     link: OnceLock::new(),
+                    device: String::new(),
                     _port: port,
                     details: serde_json::from_slice(&details)
                         .context("the other device sent an invalid invitation")?,
@@ -801,6 +830,7 @@ impl Joined<serde_json::Value> {
             direct_only: self.direct_only,
             watches: self.watches,
             link: self.link,
+            device: self.device,
             _port: self._port,
             details: serde_json::from_value(self.details)
                 .context("the other device sent an invalid invitation")?,
@@ -826,6 +856,7 @@ impl<T> Joined<T> {
             connect_time: Some(began.elapsed()),
             control: Some(Control::open(&connection).await?),
             direct_only: self.direct_only,
+            device: self.device.clone(),
         };
         let link = self
             .watches
@@ -842,6 +873,13 @@ impl<T> Joined<T> {
         context.cancellable(waiting).await?;
         let _ = self.link.set(link);
         Ok(connection)
+    }
+
+    /// Guess ports from now on, because the called device has agreed.
+    pub fn allow_guessing(&self) {
+        if let Some(link) = self.link.get() {
+            link.decide_guessing(true);
+        }
     }
 
     /// Wait a moment for a direct path if there is much to send.

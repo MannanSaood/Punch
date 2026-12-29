@@ -281,7 +281,7 @@ fn main() {
 async fn start(cli: Cli) {
     let result = run(cli).await;
     if let Err(error) = &result {
-        eprintln!("Error: {error:#}");
+        eprintln!("Error: {}", punch_core::safety::explain(error));
     }
     // Returning would wait for any read of standard input to finish, which can
     // take forever: `tail -f log | punch pipe send` would hang after a failure.

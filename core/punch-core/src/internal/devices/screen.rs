@@ -101,7 +101,7 @@ impl Filter {
                     State::Sequence(sequence)
                 }
                 '@'..='~' => {
-                    if sequence_is_harmless(&sequence, it) {
+                    if let Some(sequence) = harmless_part(&sequence, it) {
                         shown.extend([ESC, '[']);
                         shown.push_str(&sequence);
                         shown.push(it);
@@ -175,15 +175,22 @@ fn sequence_is_harmless(sequence: &str, last: char) -> bool {
         return false;
     }
     let private = values.starts_with(['<', '=', '>', '?']);
+    if private {
+        // Erasing, the version of the terminal, and questions about modes. The
+        // others change what keys send, or save modes for later.
+        return match (extra, last) {
+            ("", 'J' | 'K') | ("$", 'p') => values.starts_with('?'),
+            ("", 'c') => values.starts_with(['>', '=']),
+            _ => false,
+        };
+    }
     match (extra, last) {
-        // t: size and title of the window. i: print.
-        ("", 't' | 'i') => false,
-        // Asks for the name of this terminal.
-        ("", 'q') => !private,
-        // Makes keys arrive in a form that only Windows consoles understand, so
-        // that this side would not recognise the key for leaving.
-        ("", 'h' | 'l') if private => !values[1..].split(';').any(|mode| mode == "9001"),
-        ("", '@'..='Z' | '`' | 'a'..='z') => true,
+        // Inserting instead of overwriting. Mode 2 would lock the keyboard.
+        ("", 'h' | 'l') => values == "4",
+        // Moving, erasing, inserting, colours, margins, tabs, and questions
+        // about the cursor and the type of the terminal. Not among them: the
+        // size and title of the window (t), printing (i) and tests (y).
+        ("", '@'..='Z' | '`' | 'a'..='g' | 'm' | 'n' | 'r' | 's' | 'u') => true,
         // The shape of the cursor, a soft reset, and questions about modes.
         (" ", 'q') | ("!", 'p') | ("\"", 'q') | ("$", 'p') => true,
         // Filling, copying and erasing rectangles.
@@ -191,6 +198,32 @@ fn sequence_is_harmless(sequence: &str, last: char) -> bool {
         // Among them: a checksum of what is on the screen.
         _ => false,
     }
+}
+
+/// Private modes that programs need, and that [`RESTORE`] can undo. Not among
+/// them: anything that changes what keys send, which could hide the key for
+/// leaving; anything that makes the terminal report by itself; and the
+/// emulation of other terminals, which would not understand `RESTORE`.
+const MODES: [u16; 24] = [
+    1, 5, 6, 7, 12, 25, 45, 47, 66, 69, 1000, 1002, 1003, 1004, 1005, 1006, 1007, 1015, 1016, 1047,
+    1048, 1049, 2004, 2026,
+];
+
+/// The part of a sequence that may be shown, or nothing.
+fn harmless_part(sequence: &str, last: char) -> Option<String> {
+    let Some(modes) = sequence
+        .strip_prefix('?')
+        .filter(|_| matches!(last, 'h' | 'l'))
+    else {
+        return sequence_is_harmless(sequence, last).then(|| sequence.to_string());
+    };
+    // As numbers, because terminals read 09001 as 9001.
+    let modes = modes.split(';').filter_map(|mode| mode.parse::<u16>().ok());
+    let known: Vec<_> = modes
+        .filter(|mode| MODES.contains(mode))
+        .map(|mode| mode.to_string())
+        .collect();
+    (!known.is_empty()).then(|| format!("?{}", known.join(";")))
 }
 
 fn show_command(command: &str, shown: &mut String) {
@@ -224,8 +257,17 @@ fn show_command(command: &str, shown: &mut String) {
 }
 
 /// Undo what a program may have left switched on when its terminal ended.
-pub const RESTORE: &str = "\u{1b}[!p\u{1b}[?1049l\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\
-                           \u{1b}[?1004l\u{1b}[?1006l\u{1b}[?2004l\u{1b}[?25h\u{1b}>\u{1b}[0m\u{f}";
+///
+/// In this order: a soft reset, the modes, the margins (which moves the cursor,
+/// so its place is kept), the keypad, the character set, the colours, and the
+/// shape of the cursor.
+pub const RESTORE: &str = "\u{1b}[!p\u{1b}[?2026l\u{1b}[?1049l\u{1b}[?1047l\u{1b}[?47l\
+     \u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1004l\u{1b}[?1005l\u{1b}[?1006l\
+     \u{1b}[?1007l\u{1b}[?1015l\u{1b}[?1016l\u{1b}[?2004l\
+     \u{1b}[?1l\u{1b}[?5l\u{1b}[?6l\u{1b}[?45l\u{1b}[?66l\u{1b}[?69l\u{1b}[?7h\u{1b}[4l\
+     \u{1b}7\u{1b}[r\u{1b}8\u{1b}>\u{1b}(B\u{f}\u{1b}[0m\
+     \u{1b}]104\u{7}\u{1b}]110\u{7}\u{1b}]111\u{7}\u{1b}]112\u{7}\u{1b}]117\u{7}\
+     \u{1b}]119\u{7}\u{1b}[0 q\u{1b}[?12l\u{1b}[?25h";
 
 /// Used by the fuzzers: the same comes out however the output is cut, and what
 /// comes out is let through unchanged when it is filtered again.
@@ -273,6 +315,17 @@ mod tests {
             "\u{1b}[1;1;1;1;1;1*y",          // a checksum of the screen
             "\u{1b}[5i",                     // print
             "\u{1b}[?9001h",                 // other codes for keys
+            "\u{1b}[?09001h",                // the same number
+            "\u{1b}[?9001;09001h",           // twice
+            "\u{1b}[>1u",                    // more other codes for keys
+            "\u{1b}[=31;1u",                 // the same
+            "\u{1b}[>4;2m",                  // and more
+            "\u{1b}[2h",                     // lock the keyboard
+            "\u{1b}[?2l",                    // become an older terminal
+            "\u{1b}[?38h",                   // or another one
+            "\u{1b}[?9h",                    // report clicks in an old way
+            "\u{1b}[?2031h\u{1b}[?2048h",    // report by itself
+            "\u{1b}[?1049s\u{1b}[?1049r",    // save modes for later
             "\u{5}",                         // answerback
             "\u{1b}P+q544e\u{1b}\\",         // read settings
             "\u{1b}_Gf=100;AAAA\u{1b}\\",    // pictures
@@ -283,6 +336,21 @@ mod tests {
         ] {
             assert_eq!(whole(&format!("a{text}b")), "ab", "{text:?}");
         }
+    }
+
+    #[test]
+    fn every_mode_that_gets_through_can_be_undone() {
+        for mode in MODES {
+            let undone = [format!("\u{1b}[?{mode}l"), format!("\u{1b}[?{mode}h")];
+            // 1048 only keeps the place of the cursor.
+            let known = undone.iter().any(|it| RESTORE.contains(it)) || mode == 1048;
+            assert!(known, "{mode}");
+        }
+        assert_eq!(whole(RESTORE), RESTORE);
+        assert_eq!(
+            whole("\u{1b}[?1000;9001;1006h\u{1b}[?;1l"),
+            "\u{1b}[?1000;1006h\u{1b}[?1l"
+        );
     }
 
     #[test]

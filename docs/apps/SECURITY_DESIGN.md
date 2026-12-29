@@ -121,7 +121,7 @@ How it works:
 - Then they connect directly. The called device proves its identity first, then the caller proves its own and says what it wants. So nobody learns what a device wants by answering in place of another.
 - **A device is reachable only while the app is open or `punch listen` runs.** Never by default.
 
-- One caller at a time is let in. It has 10 seconds to prove itself. The session itself no longer needs the server.
+- One caller at a time is let in. It has 15 seconds to connect and prove itself. The session itself no longer needs the server.
 - If app and CLI both listen, or an old connection lingers, the newest one gets the calls.
 
 **The server can follow a device.** The names stay the same as long as the pairing exists, so it can see that a name moves from one IP address to another, when it is online, and which names belong to one device. Changing them daily was considered: a device has to list the names of neighbouring days on the same connection, which gives the link away again. Running your own server avoids this.
@@ -171,7 +171,7 @@ Conditions, all needed, all checked by the host in Rust:
 1. Built for a desktop system. Android and iOS builds **do not contain** the hosting code.
 2. The switch "Paired devices may ask for a terminal here" is on. Off by default.
 3. The device has the Terminal permission.
-4. Punch does not run as root, with an elevated token, or as a system service account. There is no override.
+4. Punch does not run as root, with single rights of root (Linux capabilities), with an elevated token, or as a Windows service. There is no override. A systemd service under an ordinary account is allowed: that is how a server without a person is run.
 5. No other terminal is hosted on this computer, by any Punch program of this user.
 6. The other device proved that a person is there, if it has an unlock key.
 7. Someone at this computer approved **this** session, or unattended access is on for this device and has not expired.
@@ -195,7 +195,9 @@ The host sends 32 random bytes. The phone signs them together with the exported 
 
 ### Approval
 
-The request names the device, says how it was confirmed and when the session ends, and warns: full control, did you start this? The safe answer has the focus. No answer in 2 minutes means no. After a refusal the same device has to wait 30 seconds, and 10 minutes after three refusals in a row.
+The request names the device, says how it was confirmed and when the session ends, and warns: full control, did you start this? The safe answer has the focus. No answer in 2 minutes means no. After a refusal the same device has to wait 30 seconds before it may ask for the same thing again, and 10 minutes after three refusals in a row. This counts for files and chats too.
+
+The other device chooses the moment of a question, so an answer to something else must not fit. In a terminal, `punch listen` asks for a random number that is shown in the question, forgets what was typed before it, and does not take an answer in the first second. The app uses a window of its own whose buttons do not work at once.
 
 ### Without a person
 
@@ -212,13 +214,14 @@ Turning off the permission or removing the device ends it too.
 - Variables starting with `PUNCH_` are removed from its environment.
 - Ends after 10 minutes without input and after 60 minutes in total. The host can change both, up to 8 hours.
 - One session at a time.
+- The shell starts only after the other device has opened the stream for it, within 10 seconds of the approval. An approval cannot be saved for later.
 - While it runs, the host shows who is connected and for how long, and can stop it: in the app, with a shortcut, with `punch stop`, or with Ctrl+C in `punch listen`.
 - Ending it ends the programs in it. Programs that deliberately detach **survive**, as they do with SSH: `setsid` or `systemd-run` on Linux and macOS, scheduled tasks, services and WMI on Windows. A job object covers the rest there.
 - The log keeps who, when, how long, how it was approved and how it ended. Never what was typed or shown. The start is written before the shell starts, and without it there is no session. Whoever has the terminal can change the log.
 
 ### What the terminal shows
 
-The computer that is controlled may be the attacker. What it sends is not just text: terminals obey codes in it. Before the controlling side sees it, Punch removes codes that read or write the clipboard, move or measure the window, make the terminal answer with its title or name, show notifications, or are unknown long commands. Colours, cursor movement and window titles stay. The amount waiting to be shown is limited. Links still need a tap, and the app shows the address first.
+The computer that is controlled may be the attacker. What it sends is not just text: terminals obey codes in it. Before the controlling side sees it, Punch removes codes that read or write the clipboard, move or measure the window, make the terminal answer with its title, show notifications, or are unknown long commands. Of the modes that a program can switch on, only a known list gets through, and all of them are switched off again at the end. Colours, cursor movement and window titles stay. The amount waiting to be shown is limited. Errors never repeat text that the other device or the server wrote. Links still need a tap, and the app shows the address first.
 
 ### Limiting the shell
 
@@ -262,8 +265,9 @@ v1 does not confine the shell and does not claim to.
 | Reachable devices on the server | Counted separately from codes, so codes keep working when it is full |
 | Messages the called device has not read yet | 8. After that the caller is dropped, never the called device |
 | Messages for one call on the server | 64, 16 KB each (as today) |
-| Time for a caller to prove itself | 10 seconds |
+| Time for a caller to connect and prove itself | 15 seconds |
 | Failed or abandoned calls from one device | Growing pause, up to a minute |
+| Guessing ports, which sends thousands of packets | Only after a session was allowed, 3 times in 5 minutes for one device |
 | Sessions at once for one device | 8 |
 | Questions at once | One for each device, 8 in total |
 
@@ -285,6 +289,8 @@ There is one version of the paired protocol. It is part of the name of the proto
 | The other device learns this device's IP address | Direct connections cannot avoid it |
 | A stolen unlocked phone can send files, use shared ports and chat until it is removed | Asking for an unlock each time was judged too annoying. The receiving side is still asked about files and chats |
 | Detached programs survive the end of a terminal | Same as SSH |
+| A paired device can make this one send a few packets to up to 16 addresses, and thousands to one address once a session was allowed | Direct connections need addresses from the other side. The number is limited |
+| A terminal window that does not use UTF-8 may read some characters as codes | Punch cannot see that setting. Consoles on Windows get Unicode in any case |
 | On Windows, a terminal on an administrator account can become Administrator | UAC is not a boundary. Use a standard account, or a separate one |
 | Script in the page of an open terminal can type into it | The page has to be able to type. It is kept apart from everything else |
 | The server can follow a device by its names, and a network can see that Punch is used | See [Finding a paired device](#finding-a-paired-device). Your own server avoids the first |
@@ -316,4 +322,31 @@ The review of the finished code is in [What A3 found](#what-a3-found).
 
 ## What A3 found
 
-Filled in after step A3.
+**30 December 2026, before the code was merged.** Two reviewers read the finished code for pairing, permissions, terminals, the server and port guessing, without the author's explanations. **They were AI reviewers who only read the code. No outside party has audited it, and the owner has not reviewed it.**
+
+They found no way in without the keys, no way to pass for another device or to repeat an old message, and no way to use one permission for something else. They found 3 high, 7 medium and 13 low problems. All high and medium ones are fixed, and all low ones but one.
+
+| Found | Changed |
+|---|---|
+| High: the reason the other device gives for hanging up was printed as it came, so it could draw a false question on the screen | Errors no longer contain text from the other device or the server |
+| High: the shell started before the other device opened its stream, and until then nothing could end it | The stream comes first, within 10 seconds, and removing, stopping and all limits work from the start |
+| High: a `yes` typed for a chat or a file could approve a terminal that was asked about at that moment | A random number has to be typed for a terminal, and early or old input does not count |
+| Medium (2): some modes of terminals got through the filter or stayed on afterwards | A list of allowed modes, all undone at the end |
+| Medium: a device that did not read the output stopped the clock of the limits | The limits run on their own |
+| Medium: ending `punch listen` could leave programs of an unattended terminal running, without an entry in the log | Punch waits for them, also when the system ends it |
+| Medium: Windows would have taken a `conpty.dll` from the current folder, which can be the download folder | Only system folders and Punch's own are searched |
+| Medium: a file that was being received had a name that another device could reuse, and so overwrite it | The name depends on the device and the content, and only one transfer can have it open |
+| Medium: port guessing started before a caller had proved itself | Only after a session was allowed, and not often |
+| Low: services were not always recognised | More signs are checked. See the terminal's conditions for what is allowed on purpose |
+| Low: keys typed while waiting went to the other computer | They are dropped |
+| Low: input that a program did not read was left out, which could join two commands | The session ends instead |
+| Low: a question that waited behind a chat kept others from asking | Questions that are over are dropped |
+| Low: a caller that never connected kept the others waiting for two minutes | 15 seconds, and a growing pause |
+| Low: a connection that failed was used for the next caller | Always a new one |
+| Low: only terminals had a pause after a refusal | Files and chats too |
+| Low: one device could push everybody else's entries out of the log | Each one pushes out its own first |
+| Low: a missing settings file started an empty list | It counts as damaged |
+| Low (3): invisible characters in names, names like Punch's own files, and codes in error texts of the server | Refused or removed. The question for a terminal also shows when the device was paired |
+| Low: terminals that do not use UTF-8 | Not fixed, see [What remains](#what-remains) |
+
+Tests cover the fixes where a test can cause the problem. Not covered by a test: the search for `conpty.dll`, ending through the system's own signals, and recognising a service.

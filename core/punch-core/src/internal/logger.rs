@@ -75,6 +75,19 @@ async fn read_json<T: DeserializeOwned>(path: &std::path::Path) -> anyhow::Resul
     }
 }
 
+/// Forget the oldest entry of the device that has the most of them. Otherwise a
+/// device could push out what the log says about it, or about others.
+fn make_room(logs: &mut Vec<serde_json::Value>) {
+    let device = |entry: &serde_json::Value| entry["device"].as_str().unwrap_or("").to_string();
+    let mut counts = std::collections::HashMap::new();
+    for entry in logs.iter() {
+        *counts.entry(device(entry)).or_insert(0usize) += 1;
+    }
+    let most = counts.into_iter().max_by_key(|(_, count)| *count);
+    let oldest = most.and_then(|(most, _)| logs.iter().position(|it| device(it) == most));
+    logs.remove(oldest.unwrap_or(0));
+}
+
 /// Append to a JSON-array log using one serialized, flushed replacement write.
 async fn append_json<T>(path: PathBuf, entry: T) -> anyhow::Result<()>
 where
@@ -85,12 +98,12 @@ where
         .lock()
         .await;
     let _file_lock = private_fs::lock(&path.with_extension("lock")).await?;
-    let mut logs: Vec<T> = read_json(&path).await?;
-    if logs.len() >= MAX_LOG_ENTRIES {
-        logs.drain(..=logs.len() - MAX_LOG_ENTRIES);
+    let mut logs: Vec<serde_json::Value> = read_json(&path).await?;
+    while logs.len() >= MAX_LOG_ENTRIES {
+        make_room(&mut logs);
     }
-    logs.push(entry);
-    let json = serde_json::to_vec_pretty(&redact_sensitive_fields(serde_json::to_value(&logs)?))?;
+    logs.push(serde_json::to_value(entry)?);
+    let json = serde_json::to_vec_pretty(&redact_sensitive_fields(logs.into()))?;
     anyhow::ensure!(
         json.len() as u64 <= MAX_LOG_BYTES,
         "log entry exceeds retention limit"
@@ -134,6 +147,21 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("punch-log-{}", uuid::Uuid::new_v4()));
         private_fs::ensure_directory(&folder).unwrap();
         folder
+    }
+
+    #[test]
+    fn a_device_only_pushes_out_its_own_entries() {
+        let entry =
+            |device: &str, number: usize| serde_json::json!({"device": device, "number": number});
+        let mut logs = vec![entry("phone", 0), entry("phone", 1)];
+        logs.extend((0..10).map(|number| entry("noisy", number)));
+        for _ in 0..8 {
+            make_room(&mut logs);
+        }
+        let phones = logs.iter().filter(|it| it["device"] == "phone").count();
+        assert_eq!((phones, logs.len()), (2, 4));
+        assert_eq!(logs[2]["number"], 8);
+        make_room(&mut vec![serde_json::json!({"no": "device"})]);
     }
 
     #[tokio::test]
