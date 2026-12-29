@@ -165,7 +165,7 @@ async fn run_device(arguments: &[String]) -> Result<()> {
             last_record().await?
         }
         ["paired-host", server] => {
-            let devices = Devices::open_in(home()?.join("devices")).await?;
+            let devices = devices().await?;
             let context = OperationContext::default();
             let host = PairingHost::open(server, devices.clone(), None, context.clone()).await?;
             println!("{}", *host.code().reveal());
@@ -185,7 +185,7 @@ async fn run_device(arguments: &[String]) -> Result<()> {
             last_record().await?
         }
         ["paired-guest", server, code] => {
-            let devices = Devices::open_in(home()?.join("devices")).await?;
+            let devices = devices().await?;
             let context = OperationContext::default();
             // Pairing itself does not have to be direct here.
             let pairing = context.clone().with_direct_only(false);
@@ -220,6 +220,12 @@ async fn run_device(arguments: &[String]) -> Result<()> {
 
 fn home() -> Result<PathBuf> {
     Ok(std::env::var_os("PUNCH_HOME").context("no home")?.into())
+}
+
+/// The keys and paired devices of this one.
+async fn devices() -> Result<Devices> {
+    std::fs::create_dir_all(home()?)?;
+    Devices::open_in(home()?.join("devices")).await
 }
 
 async fn last_record() -> Result<String> {
