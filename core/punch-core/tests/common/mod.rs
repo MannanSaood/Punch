@@ -116,18 +116,20 @@ pub async fn honest() -> (String, Option<Seen>) {
 pub async fn switchboard() -> String {
     match std::env::var("PUNCH_TEST_SERVER") {
         Ok(url) => url,
-        Err(_) => {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let url = format!("ws://{}", listener.local_addr().unwrap());
-            tokio::spawn(async move {
-                let rooms = Rooms::default();
-                while let Ok((stream, _)) = listener.accept().await {
-                    tokio::spawn(serve(stream, rooms.clone()));
-                }
-            });
-            url
-        }
+        Err(_) => switchboard_at("127.0.0.1:0").await,
     }
+}
+
+pub async fn switchboard_at(address: &str) -> String {
+    let listener = TcpListener::bind(address).await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let rooms = Rooms::default();
+        while let Ok((stream, _)) = listener.accept().await {
+            tokio::spawn(serve(stream, rooms.clone()));
+        }
+    });
+    url
 }
 
 type Line = tokio::sync::mpsc::UnboundedSender<Value>;

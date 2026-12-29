@@ -1,6 +1,6 @@
 //! The programs of a hosted terminal, and the account they run in.
 
-use portable_pty::{Child, CommandBuilder};
+use portable_pty::{Child, CommandBuilder, PtyPair, PtySize};
 use std::time::Duration;
 
 /// For programs to save their work when their terminal goes away.
@@ -16,23 +16,28 @@ pub enum Account {
     Elevated,
 }
 
-/// Call this before the first terminal is opened. The library that opens them
-/// looks for a `conpty.dll`, which Windows would also take from the current
-/// folder, where a file from another device may be.
-pub fn only_load_trusted_libraries() -> anyhow::Result<()> {
+/// Open a terminal. The library that does so looks for a `conpty.dll`, which
+/// Windows would also take from the current folder and from that of Punch, where
+/// a file from another device may be. So until it is open, only the system's own
+/// folder counts, and afterwards never the current one.
+pub fn open_pty(size: PtySize) -> anyhow::Result<PtyPair> {
     #[cfg(windows)]
-    {
-        use windows_sys::Win32::System::LibraryLoader::{
-            SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
-        };
+    let search = |folders| {
         // SAFETY: only takes a number.
-        let set = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) };
+        let set =
+            unsafe { windows_sys::Win32::System::LibraryLoader::SetDefaultDllDirectories(folders) };
         anyhow::ensure!(
             set != 0,
             "the folders for system libraries could not be set"
         );
-    }
-    Ok(())
+        Ok(())
+    };
+    #[cfg(windows)]
+    search(windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_SYSTEM32)?;
+    let pair = portable_pty::native_pty_system().openpty(size);
+    #[cfg(windows)]
+    search(windows_sys::Win32::System::LibraryLoader::LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)?;
+    pair
 }
 
 /// The user's own shell in their home folder. The other device cannot choose
@@ -125,15 +130,34 @@ mod system {
     }
 
     /// Linux can give single rights of root to other accounts, which programs
-    /// that they start would inherit.
+    /// that they start would inherit. Many desktops give everybody the one to
+    /// wake the computer up, which is harmless.
     #[cfg(not(target_os = "macos"))]
     fn has_capabilities() -> bool {
-        let about = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-        about
+        rights_in(&std::fs::read_to_string("/proc/self/status").unwrap_or_default())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn rights_in(status: &str) -> bool {
+        const WAKE_ALARM: u64 = 1 << 35;
+        status
             .lines()
             .filter_map(|line| line.split_once(':'))
             .filter(|(name, _)| ["CapPrm", "CapEff", "CapAmb"].contains(name))
-            .any(|(_, value)| value.trim().chars().any(|digit| digit != '0'))
+            .any(|(_, rights)| {
+                let rights = u64::from_str_radix(rights.trim(), 16);
+                rights.map_or(true, |rights| rights & !WAKE_ALARM != 0)
+            })
+    }
+
+    #[cfg(all(test, not(target_os = "macos")))]
+    #[test]
+    fn only_rights_that_matter_count() {
+        let status = |rights| format!("Name:\tpunch\nCapInh:\tffff\nCapEff:\t{rights}\n");
+        assert!(!rights_in(&status("0000000000000000")));
+        assert!(!rights_in(&status("0000000800000000")));
+        assert!(rights_in(&status("0000000800000002")));
+        assert!(rights_in(&status("nonsense")));
     }
 
     #[cfg(target_os = "macos")]

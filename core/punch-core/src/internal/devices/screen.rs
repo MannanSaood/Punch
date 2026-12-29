@@ -187,10 +187,11 @@ fn sequence_is_harmless(sequence: &str, last: char) -> bool {
     match (extra, last) {
         // Inserting instead of overwriting. Mode 2 would lock the keyboard.
         ("", 'h' | 'l') => values == "4",
-        // Moving, erasing, inserting, colours, margins, tabs, and questions
-        // about the cursor and the type of the terminal. Not among them: the
-        // size and title of the window (t), printing (i) and tests (y).
-        ("", '@'..='Z' | '`' | 'a'..='g' | 'm' | 'n' | 'r' | 's' | 'u') => true,
+        // Moving, erasing, inserting, colours, margins, and questions about the
+        // cursor and the type of the terminal. Not among them: the size and
+        // title of the window (t), printing (i), tests (y) and clearing the tab
+        // stops (g), which cannot be undone everywhere.
+        ("", '@'..='Z' | '`' | 'a'..='f' | 'm' | 'n' | 'r' | 's' | 'u') => true,
         // The shape of the cursor, a soft reset, and questions about modes.
         (" ", 'q') | ("!", 'p') | ("\"", 'q') | ("$", 'p') => true,
         // Filling, copying and erasing rectangles.
@@ -258,14 +259,16 @@ fn show_command(command: &str, shown: &mut String) {
 
 /// Undo what a program may have left switched on when its terminal ended.
 ///
-/// In this order: a soft reset, the modes, the margins (which moves the cursor,
-/// so its place is kept), the keypad, the character set, the colours, and the
-/// shape of the cursor.
-pub const RESTORE: &str = "\u{1b}[!p\u{1b}[?2026l\u{1b}[?1049l\u{1b}[?1047l\u{1b}[?47l\
+/// In this order: a soft reset, the second screen, the modes, the margins, the
+/// keypad, the character set, the colours, an open link, and the shape of the
+/// cursor. Leaving the second screen and some of the modes move the cursor, so
+/// its place is kept: once for each screen.
+pub const RESTORE: &str =
+    "\u{1b}[!p\u{1b}7\u{1b}[?2026l\u{1b}[?1049l\u{1b}[?1047l\u{1b}[?47l\u{1b}7\
      \u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1004l\u{1b}[?1005l\u{1b}[?1006l\
      \u{1b}[?1007l\u{1b}[?1015l\u{1b}[?1016l\u{1b}[?2004l\
      \u{1b}[?1l\u{1b}[?5l\u{1b}[?6l\u{1b}[?45l\u{1b}[?66l\u{1b}[?69l\u{1b}[?7h\u{1b}[4l\
-     \u{1b}7\u{1b}[r\u{1b}8\u{1b}>\u{1b}(B\u{f}\u{1b}[0m\
+     \u{1b}[r\u{1b}>\u{1b}(B\u{f}\u{1b}8\u{1b}[0m\u{1b}]8;;\u{7}\
      \u{1b}]104\u{7}\u{1b}]110\u{7}\u{1b}]111\u{7}\u{1b}]112\u{7}\u{1b}]117\u{7}\
      \u{1b}]119\u{7}\u{1b}[0 q\u{1b}[?12l\u{1b}[?25h";
 

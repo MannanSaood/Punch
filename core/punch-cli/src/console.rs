@@ -19,7 +19,18 @@ impl Drop for RawMode {
     }
 }
 
-/// Drop what was typed and not read yet.
+#[cfg(unix)]
+pub fn ignores_hangup() -> bool {
+    let mut now = std::mem::MaybeUninit::<libc::sigaction>::uninit();
+    // SAFETY: only asks, and fills the buffer unless it fails.
+    unsafe {
+        libc::sigaction(libc::SIGHUP, std::ptr::null(), now.as_mut_ptr()) == 0
+            && now.assume_init().sa_sigaction == libc::SIG_IGN
+    }
+}
+
+/// Drop what was typed and not read yet. On Windows, a line that is half typed
+/// may survive this.
 pub fn forget_typed() {
     system::forget_typed();
 }

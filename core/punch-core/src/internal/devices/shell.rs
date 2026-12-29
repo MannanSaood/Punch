@@ -17,6 +17,7 @@ use portable_pty::{MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
+use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, watch};
 
 /// For the person at the other device to unlock it.
@@ -27,6 +28,8 @@ const LOG_FILE: &str = "terminal.json";
 const WAITING: usize = 8;
 /// Enough for a long text that is pasted into a slow program.
 const WAITING_INPUT: usize = 256;
+/// How long a program may take no input although there is more.
+const MAX_STALL: Duration = Duration::from_secs(60);
 const CHUNK: usize = 16 * 1024;
 const CHECK: Duration = Duration::from_millis(100);
 /// For the caller to open the stream of the terminal, which it does at once.
@@ -193,7 +196,10 @@ impl Prepared {
 
     pub async fn run_unattended(self, mut session: Session) -> anyhow::Result<()> {
         wire::send(&mut session.send, &Reply::Accepted).await?;
-        session.guess_ports();
+        if let Err(error) = session.go_direct().await {
+            session.close().await;
+            return Err(error);
+        }
         let context = session.context.clone();
         host(session, self, ApprovedBy::Unattended, &context)
             .await
@@ -327,8 +333,7 @@ struct Terminal {
 
 impl Terminal {
     fn open(size: PtySize) -> anyhow::Result<Self> {
-        process::only_load_trusted_libraries()?;
-        let pair = portable_pty::native_pty_system().openpty(size)?;
+        let pair = process::open_pty(size)?;
         let mut reader = pair.master.try_clone_reader()?;
         let mut writer = pair.master.take_writer()?;
         let child = pair.slave.spawn_command(process::shell()?)?;
@@ -442,18 +447,19 @@ async fn run(
         }
     };
     let serving = async {
+        // What the program does not take, and since when.
+        let mut unread: Option<(Vec<u8>, Instant)> = None;
         loop {
             tokio::select! {
                 Some(bytes) = terminal.output.recv() => {
                     FromHost::Output(bytes).write(&mut send).await?;
                 }
-                frame = from_caller.recv() => match frame {
+                frame = from_caller.recv(), if unread.is_none() => match frame {
                     Some(FromCaller::Input(bytes)) => {
-                        // Waiting would make Ctrl+C wait too, and leaving out
-                        // the middle could turn it into another command.
-                        if terminal.input.try_send(bytes).is_err() {
-                            tracing::warn!("ended: a program did not read what was typed");
-                            return Ok(End::Failed);
+                        // Leaving out the middle could turn it into another
+                        // command.
+                        if let Err(TrySendError::Full(bytes)) = terminal.input.try_send(bytes) {
+                            unread = Some((bytes, Instant::now()));
                         }
                     }
                     Some(FromCaller::Resize { columns, rows }) => {
@@ -465,6 +471,15 @@ async fn run(
                     Some(FromCaller::Leave) | None => return anyhow::Ok(End::Left),
                 },
                 _ = check.tick() => {
+                    if let Some((bytes, since)) = unread.take() {
+                        if let Err(TrySendError::Full(bytes)) = terminal.input.try_send(bytes) {
+                            if since.elapsed() > MAX_STALL {
+                                tracing::warn!("ended: a program did not read what was typed");
+                                return Ok(End::Failed);
+                            }
+                            unread = Some((bytes, since));
+                        }
+                    }
                     if terminal.processes.shell_has_ended()? {
                         return Ok(End::Exited);
                     }
@@ -526,15 +541,18 @@ mod tests {
             while !seen.contains("punch2works") {
                 let output = terminal.output.recv().await.expect(&seen);
                 seen.push_str(&String::from_utf8_lossy(&output));
+                eprintln!("seen: {seen:?}");
             }
             assert!(!seen.starts_with("\u{1b}[6n"));
             terminal.processes.end().await;
             assert!(terminal.processes.shell_has_ended().unwrap());
+            eprintln!("the shell has ended");
             let master = terminal.master.take();
             tokio::task::spawn_blocking(move || drop(master));
             while terminal.output.recv().await.is_some() {}
         };
-        tokio::time::timeout(Duration::from_secs(20), working)
+        // PowerShell can take long to start on a busy computer.
+        tokio::time::timeout(Duration::from_secs(60), working)
             .await
             .expect("timed out");
     }

@@ -294,9 +294,7 @@ impl Incoming {
     /// others from being asked.
     pub fn is_open(&self) -> bool {
         let asked = self.asked();
-        Instant::now() < asked.until
-            && asked.session.pass.holds()
-            && asked.session.connection.close_reason().is_none()
+        Instant::now() < asked.until && !asked.is_over()
     }
 }
 
@@ -583,31 +581,36 @@ impl Reception {
         let own = *self.desk.devices.public_key().as_bytes();
         let point = meeting_point(device.link(), &own);
         let direct_only = self.desk.context.is_direct_only();
-        let mut hosting = None;
+        // Not the caller's fault if this takes long, for example because an
+        // earlier session still uses the only port.
+        let taken = tokio::time::timeout(PROOF_TIMEOUT, ready.join_next()).await;
+        let Ok(Some(Ok(mut hosting))) = taken else {
+            tracing::debug!("a call came before a connection was ready");
+            return Ok(());
+        };
+        let mut told = false;
         let meeting = async {
             let mut caller = listener.answer(&point).await?.context("wrong secret")?;
-            let taken = ready
-                .join_next()
-                .await
-                .context("no connection is ready")??;
+            told = true;
             hosting
-                .insert(taken)
                 .introduce(&device.name, &mut caller, direct_only)
                 .await
         };
-        let met = tokio::time::timeout(PROOF_TIMEOUT, meeting).await;
-        match (hosting, met) {
-            (Some(hosting), Ok(Ok(()))) => {
+        match tokio::time::timeout(PROOF_TIMEOUT, meeting).await {
+            Ok(Ok(())) => {
                 let running = Running::new(&self.desk);
                 tokio::spawn(async move {
                     receive(hosting, place).await;
                     drop(running);
                 });
             }
-            // The connection that was ready is not used for anybody else: this
-            // device may know its address by now.
-            (_, failed) => {
+            failed => {
                 tracing::debug!(?failed, "a call led to nothing");
+                // If the device may know its address by now, the connection is
+                // not used for anybody else.
+                if !told {
+                    ready.spawn(async { hosting });
+                }
                 self.desk.strike(&id);
             }
         }
@@ -877,9 +880,14 @@ impl Session {
 
     /// The device is allowed to do something now, so look for a direct path
     /// with every means.
-    pub fn guess_ports(&self) {
+    /// If only direct connections are allowed, wait for that. Call this before
+    /// anything of the session is sent.
+    pub async fn go_direct(&self) -> anyhow::Result<()> {
         let allowed = self._place.desk.may_guess(self.device.id());
         self.hosting.decide_guessing(allowed);
+        let direct = self.hosting.require_direct(&self.connection, &self.context);
+        let direct = self.context.cancellable(direct);
+        while_allowed(&self.pass, &self.connection, direct).await
     }
 
     /// Do `work` for as long as the device is allowed to.
@@ -942,15 +950,28 @@ impl Asked {
         } else {
             let key = (session.device.id().to_string(), self.wanted);
             refusals(|all| all.remove(&key));
-            session.guess_ports();
-            return Ok(self.session);
+            return match session.go_direct().await {
+                Ok(()) => Ok(self.session),
+                Err(error) => {
+                    self.session.close().await;
+                    Err(error)
+                }
+            };
         };
         self.session.answer(Reply::Declined).await;
         anyhow::bail!(refusal)
     }
 
+    /// The device itself gave up, or may not ask any more. No answer is not a
+    /// refusal then.
+    fn is_over(&self) -> bool {
+        self.session.connection.close_reason().is_some() || !self.session.pass.holds()
+    }
+
     pub async fn decline(self) {
-        refused(self.session.device.id(), self.wanted);
+        if !self.is_over() {
+            refused(self.session.device.id(), self.wanted);
+        }
         self.session.answer(Reply::Declined).await;
     }
 }
@@ -996,7 +1017,10 @@ impl FilesRequest {
     }
 
     pub async fn decline(self) -> anyhow::Result<()> {
-        let recorded = self.record(&[], "").await;
+        let recorded = match self.asked.is_over() {
+            true => Ok(()),
+            false => self.record(&[], "").await,
+        };
         self.asked.decline().await;
         recorded
     }
@@ -1070,7 +1094,10 @@ impl ChatRequest {
 async fn serve_port(mut session: Session, share: Share, shares: &Shares) -> anyhow::Result<()> {
     let protocol = share.protocol;
     wire::send(&mut session.send, &Reply::Port { protocol }).await?;
-    session.guess_ports();
+    if let Err(error) = session.go_direct().await {
+        session.close().await;
+        return Err(error);
+    }
     let offer = ForwardOffer {
         port: share.port,
         protocol,
@@ -1184,6 +1211,10 @@ impl Called {
             reply => {
                 if matches!(reply, Reply::Accepted | Reply::Port { .. }) {
                     self.joined.allow_guessing();
+                    let direct =
+                        self.joined
+                            .prefer_direct(&self.connection, Patience::None, context);
+                    while_allowed(&self.pass, &self.connection, direct).await?;
                 }
                 Ok(reply)
             }

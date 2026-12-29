@@ -128,3 +128,4 @@ If the list is damaged or an old copy is put back, no paired device can connect.
 - The local HTTP API cannot pair, change permissions or open terminals.
 - The signalling server can see when a device is reachable and from which address, but not what for, and not who it is. Your own server avoids that.
 - An outside party has not audited this. The design, its limits and what remains risky are in [SECURITY_DESIGN.md](apps/SECURITY_DESIGN.md).
+- With `--direct-only`, paired devices may still use an encrypted relay to prove who they are and to say what they want, such as the names of the files. Everything after that waits for a direct connection, or fails.

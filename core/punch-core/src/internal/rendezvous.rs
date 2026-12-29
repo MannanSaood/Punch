@@ -32,7 +32,7 @@ pub enum RendezvousError {
     TooManyWrongCodes,
     /// The other device left or stopped answering.
     PeerLeft,
-    Server(String),
+    Server(&'static str),
 }
 
 impl std::fmt::Display for RendezvousError {
@@ -120,7 +120,11 @@ impl Room {
     async fn recv(&mut self) -> anyhow::Result<RoomMessage> {
         loop {
             match self.ws.next().await {
-                Some(Ok(Message::Text(text))) => return Ok(serde_json::from_str(&text)?),
+                Some(Ok(Message::Text(text))) => {
+                    // The error of the parser would repeat parts of it.
+                    return serde_json::from_str(&text)
+                        .map_err(|_| anyhow::anyhow!("unexpected server message"));
+                }
                 Some(Ok(Message::Close(_))) | None => {
                     anyhow::bail!("the server closed the connection")
                 }
@@ -168,7 +172,12 @@ fn server_error(reason: String) -> RendezvousError {
         "no_host" => RendezvousError::NoHost,
         "busy" => RendezvousError::Busy,
         "guest_timeout" => RendezvousError::PeerLeft,
-        _ => RendezvousError::Server(crate::safety::visible(&reason)),
+        "server_full" => RendezvousError::Server("it is full; try again later"),
+        "bad_request" => RendezvousError::Server("it did not understand this version of Punch"),
+        "message_limit" => RendezvousError::Server("there were too many messages"),
+        "host_timeout" => RendezvousError::Server("it took too long"),
+        // Never its own words, which could say anything.
+        _ => RendezvousError::Server("no known reason"),
     }
 }
 

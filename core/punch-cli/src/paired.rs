@@ -695,24 +695,53 @@ async fn next(
 
 /// Ctrl+C, or whatever else ends programs politely.
 async fn asked_to_stop() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        let ends = (
-            signal(SignalKind::terminate()),
-            signal(SignalKind::hangup()),
-        );
-        if let (Ok(mut terminate), Ok(mut hangup)) = ends {
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = terminate.recv() => {}
-                _ = hangup.recv() => {}
-            }
-            return;
+    let interrupted = async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::select! {
+        () = interrupted => {}
+        () = told_by_the_system() => {}
+    }
+}
+
+#[cfg(unix)]
+async fn told_by_the_system() {
+    use tokio::signal::unix::{signal, SignalKind};
+    async fn heard(kind: SignalKind) {
+        if let Ok(mut signal) = signal(kind) {
+            signal.recv().await;
+        } else {
+            std::future::pending::<()>().await;
         }
     }
-    if tokio::signal::ctrl_c().await.is_err() {
-        std::future::pending::<()>().await;
+    // `nohup` ignores it on purpose, which listening to it would undo.
+    let closing = async {
+        if console::ignores_hangup() {
+            std::future::pending::<()>().await;
+        }
+        heard(SignalKind::hangup()).await;
+    };
+    tokio::select! {
+        () = heard(SignalKind::terminate()) => {}
+        () = closing => {}
+    }
+}
+
+/// The window was closed, or the person logs off. Windows waits a few seconds.
+#[cfg(windows)]
+async fn told_by_the_system() {
+    use tokio::signal::windows::{ctrl_break, ctrl_close, ctrl_logoff, ctrl_shutdown};
+    let all = (ctrl_break(), ctrl_close(), ctrl_logoff(), ctrl_shutdown());
+    let (Ok(mut stop), Ok(mut close), Ok(mut logoff), Ok(mut shutdown)) = all else {
+        return std::future::pending().await;
+    };
+    tokio::select! {
+        _ = stop.recv() => {}
+        _ = close.recv() => {}
+        _ = logoff.recv() => {}
+        _ = shutdown.recv() => {}
     }
 }
 

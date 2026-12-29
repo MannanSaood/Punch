@@ -197,7 +197,7 @@ The host sends 32 random bytes. The phone signs them together with the exported 
 
 The request names the device, says how it was confirmed and when the session ends, and warns: full control, did you start this? The safe answer has the focus. No answer in 2 minutes means no. After a refusal the same device has to wait 30 seconds before it may ask for the same thing again, and 10 minutes after three refusals in a row. This counts for files and chats too.
 
-The other device chooses the moment of a question, so an answer to something else must not fit. In a terminal, `punch listen` asks for a random number that is shown in the question, forgets what was typed before it, and does not take an answer in the first second. The app uses a window of its own whose buttons do not work at once.
+The other device chooses the moment of a question, so an answer to something else must not fit. In a terminal, `punch listen` asks for a random number that is shown in the question, drops what was typed before it, and does not take an answer in the first second. On Windows a line that was half typed may survive, so a `yes` that somebody was typing for something else could still answer a question about a file or a chat, but never about a terminal. The app uses a window of its own whose buttons do not work at once.
 
 ### Without a person
 
@@ -334,7 +334,7 @@ They found no way in without the keys, no way to pass for another device or to r
 | Medium (2): some modes of terminals got through the filter or stayed on afterwards | A list of allowed modes, all undone at the end |
 | Medium: a device that did not read the output stopped the clock of the limits | The limits run on their own |
 | Medium: ending `punch listen` could leave programs of an unattended terminal running, without an entry in the log | Punch waits for them, also when the system ends it |
-| Medium: Windows would have taken a `conpty.dll` from the current folder, which can be the download folder | Only system folders and Punch's own are searched |
+| Medium: Windows would have taken a `conpty.dll` from the current folder, which can be the download folder | Only the system's own folder is searched while a terminal is opened |
 | Medium: a file that was being received had a name that another device could reuse, and so overwrite it | The name depends on the device and the content, and only one transfer can have it open |
 | Medium: port guessing started before a caller had proved itself | Only after a session was allowed, and not often |
 | Low: services were not always recognised | More signs are checked. See the terminal's conditions for what is allowed on purpose |
@@ -348,5 +348,19 @@ They found no way in without the keys, no way to pass for another device or to r
 | Low: a missing settings file started an empty list | It counts as damaged |
 | Low (3): invisible characters in names, names like Punch's own files, and codes in error texts of the server | Refused or removed. The question for a terminal also shows when the device was paired |
 | Low: terminals that do not use UTF-8 | Not fixed, see [What remains](#what-remains) |
+
+A third AI reviewer then checked the fixes, before the merge. It found two that had broken something, and several that were not complete. All of this is fixed as well:
+
+| Found | Changed |
+|---|---|
+| Medium: many Linux desktops give everybody the right to wake the computer, which counted as rights of root | That one is ignored |
+| Medium: with "direct only", paired devices could no longer guess ports, because each side waited for the other | They agree first, possibly over a relay and always encrypted, and send nothing of the session before the direct connection is there |
+| Low: a device that gave up a question counted as refused | Only a no, or no answer, counts |
+| Low: a link and the tab stops could stay changed after a terminal, and the cursor moved | Undone, kept, or not let through |
+| Low: closing the window on Windows left the end of a terminal out of the log | Punch notices this too |
+| Low: a device could get a pause although it did nothing wrong | Only its own failures count |
+| Low: a very long paste into a slow program ended the terminal | It waits up to a minute |
+| Low: errors could still repeat readable words of the server or the other device | Fixed texts only |
+| Low: two names could differ only in the kind of a space | Spaces are made equal |
 
 Tests cover the fixes where a test can cause the problem. Not covered by a test: the search for `conpty.dll`, ending through the system's own signals, and recognising a service.

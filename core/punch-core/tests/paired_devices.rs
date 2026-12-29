@@ -327,6 +327,52 @@ async fn files_go_where_the_person_says() {
     .await;
 }
 
+/// Both wait for the direct path only after they agreed.
+#[tokio::test(flavor = "multi_thread")]
+async fn direct_only_works_between_paired_devices() {
+    within(async {
+        let mut pair = paired().await;
+        pair.allow(Permission::Files).await;
+        pair.caller.context = OperationContext::default().with_direct_only(true);
+        let view = pair.caller.look("computer").await.unwrap();
+        assert_eq!(view.permissions, [Permission::Files]);
+        let source = pair.source("a.txt", b"direct").await;
+        let caller = pair.caller.clone();
+        let sending =
+            tokio::spawn(async move { caller.send_files("computer", vec![source]).await });
+        let Some(Incoming::Files(request)) = pair.questions.recv().await else {
+            panic!("not a file request")
+        };
+        let target = pair.folder.0.join("received");
+        let context = OperationContext::default();
+        let saved = request
+            .accept(&target, &[0], OnConflict::Refuse, &context)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&saved[0]).unwrap(), b"direct");
+        sending.await.unwrap().unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn names_differ_in_something_that_can_be_seen() {
+    setup();
+    let folder = Folder::new();
+    let devices = folder.device("one").await;
+    for (name, kept) in [
+        (" My\u{a0} phone ", "My phone"),
+        ("My\u{3000}phone", "My phone"),
+        ("\u{2764}\u{fe0f} phone", "\u{2764} phone"),
+    ] {
+        devices.set_name(name).await.unwrap();
+        assert_eq!(devices.settings().unwrap().name, kept);
+    }
+    for name in ["", " \u{a0}", "a\u{200b}b", "a\u{202e}b", "a\nb\u{1b}"] {
+        assert!(devices.set_name(name).await.is_err(), "{name:?}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn one_question_at_a_time_and_only_while_somebody_waits() {
     within(async {
@@ -346,6 +392,15 @@ async fn one_question_at_a_time_and_only_while_somebody_waits() {
             .accept(false, input, output, &context)
             .await
             .is_err());
+
+        // Giving up is not being refused: it may ask again at once.
+        let given_up = pair.chat();
+        let Some(Incoming::Chat(request)) = pair.questions.recv().await else {
+            panic!("not a chat")
+        };
+        given_up.task.abort();
+        request.gone().await;
+        request.decline().await;
 
         // Taking the permission away withdraws the question.
         let second = pair.chat();

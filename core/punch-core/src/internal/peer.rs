@@ -120,9 +120,14 @@ struct Versioned {
 /// Read a message only if the other device speaks the same version.
 fn same_version<T: DeserializeOwned>(message: serde_json::Value) -> anyhow::Result<T> {
     let strange = "the other device sent something this version of Punch does not know";
-    let theirs = Versioned::deserialize(&message).context(strange)?.version;
+    let theirs = Versioned::deserialize(&message)
+        .map_err(|_| anyhow::anyhow!(strange))?
+        .version;
     let advice = match theirs.cmp(&VERSION) {
-        std::cmp::Ordering::Equal => return serde_json::from_value(message).context(strange),
+        // The error of the parser would repeat parts of the message.
+        std::cmp::Ordering::Equal => {
+            return serde_json::from_value(message).map_err(|_| anyhow::anyhow!(strange))
+        }
         std::cmp::Ordering::Less => "the other device has an older version of Punch; update it",
         std::cmp::Ordering::Greater => {
             "the other device has a newer version of Punch; update this one"
@@ -455,6 +460,8 @@ pub(crate) struct Hosting {
     watches: Watches,
     /// The path of the latest connection.
     link: Option<Arc<Link>>,
+    /// One of the two devices accepts only direct connections.
+    direct_only: bool,
     /// The name of the paired device that is calling, for the logs.
     device: String,
     _port: JoinSet<()>,
@@ -478,6 +485,7 @@ impl Hosting {
                     purpose,
                     watches: Watches::default(),
                     link: None,
+                    direct_only: false,
                     device: String::new(),
                 })
             })
@@ -495,6 +503,7 @@ impl Hosting {
             purpose,
             watches: Watches::default(),
             link: None,
+            direct_only: false,
             device: String::new(),
         })
     }
@@ -504,6 +513,20 @@ impl Hosting {
         if let Some(link) = &self.link {
             link.decide_guessing(allowed);
         }
+    }
+
+    /// Paired devices agree on what they want first, possibly over a relay,
+    /// because guessing ports has to wait for that. Call this before anything
+    /// else is sent.
+    pub async fn require_direct(
+        &self,
+        connection: &Connection,
+        context: &OperationContext,
+    ) -> anyhow::Result<()> {
+        let Some(link) = &self.link else {
+            return Ok(());
+        };
+        wait_for_direct(connection, link, self.direct_only, Patience::None, context).await
     }
 
     /// Exchange addresses with a caller. [`Hosting::next`] then waits for it.
@@ -600,7 +623,9 @@ impl Hosting {
                         .watches
                         .add(&connection, &self.endpoint, context, start);
                     self.link = Some(Arc::clone(&link));
-                    if present {
+                    self.direct_only = direct_only;
+                    // See `require_direct` for paired devices.
+                    if present && self.purpose != Purpose::Paired {
                         let waiting =
                             wait_for_direct(&connection, &link, direct_only, patience, context);
                         let waited = context
@@ -863,14 +888,17 @@ impl<T> Joined<T> {
             .lock()
             .map_err(|_| anyhow::anyhow!("connection watches poisoned"))?
             .add(&connection, &self.endpoint, context, start);
-        let waiting = wait_for_direct(
-            &connection,
-            &link,
-            self.direct_only,
-            Patience::None,
-            context,
-        );
-        context.cancellable(waiting).await?;
+        // Paired devices do this once they agree, see `Joined::prefer_direct`.
+        if self.purpose != Purpose::Paired {
+            let waiting = wait_for_direct(
+                &connection,
+                &link,
+                self.direct_only,
+                Patience::None,
+                context,
+            );
+            context.cancellable(waiting).await?;
+        }
         let _ = self.link.set(link);
         Ok(connection)
     }

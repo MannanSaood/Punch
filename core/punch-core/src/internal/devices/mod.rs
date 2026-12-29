@@ -975,7 +975,13 @@ fn free_name(wanted: &str, devices: &[Device]) -> String {
 
 /// A name that looks like what it is, on every screen.
 pub fn checked_name(name: &str) -> anyhow::Result<String> {
-    let name = name.trim();
+    // Two names must not differ only in things that nobody can see: the kind of
+    // a space, or how an emoji is drawn.
+    let drawn = |it: &char| !matches!(it, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}');
+    let name: String = name.chars().filter(drawn).collect();
+    let name = name.split(char::is_whitespace);
+    let name = name.filter(|it| !it.is_empty()).collect::<Vec<_>>();
+    let name = name.join(" ");
     anyhow::ensure!(
         !name.is_empty() && name.chars().count() <= MAX_NAME,
         "a device name has 1 to {MAX_NAME} characters"
@@ -984,7 +990,7 @@ pub fn checked_name(name: &str) -> anyhow::Result<String> {
         !name.chars().any(is_hidden),
         "a device name cannot contain invisible characters"
     );
-    Ok(name.to_string())
+    Ok(name)
 }
 
 fn default_name() -> String {

@@ -23,6 +23,9 @@ use iroh_relay::server::{RelayConfig as RelayServerConfig, ServerConfig};
 use patchbay::{Device, IfaceConfig, IpSupport, Ipv6Profile, Lab, LinkCondition, LinkDirection};
 use patchbay::{Nat as Router, RouterPreset};
 use punch_core::chat::{self, ChatHost};
+use punch_core::devices::pair::{self, PairingHost};
+use punch_core::devices::reach::{Caller, Incoming, Reachable, Shares};
+use punch_core::devices::{Devices, Permission};
 use punch_core::doctor::{self, Diagnosis, Nat, PortMapping};
 use punch_core::path::{self, IpVersion, PathRecord, Reach, RelayReason};
 use punch_core::peer::PORT_VARIABLE;
@@ -161,6 +164,54 @@ async fn run_device(arguments: &[String]) -> Result<()> {
             receiver.accept(&folder).await?;
             last_record().await?
         }
+        ["paired-host", server] => {
+            let devices = Devices::open_in(home()?.join("devices")).await?;
+            let context = OperationContext::default();
+            let host = PairingHost::open(server, devices.clone(), None, context.clone()).await?;
+            println!("{}", *host.code().reveal());
+            let phone = host.wait().await?.approve().await?;
+            devices.allow(&phone.id, Permission::Chat).await?;
+            let shares = Shares::default();
+            let (_reachable, mut questions) =
+                Reachable::start(server, devices, shares, context.clone());
+            let Some(Incoming::Chat(request)) = questions.recv().await else {
+                bail!("not a chat");
+            };
+            let (_keyboard, input) = tokio::io::duplex(64);
+            let input = BufReader::new(input);
+            request
+                .accept(false, input, tokio::io::sink(), &context)
+                .await?;
+            last_record().await?
+        }
+        ["paired-guest", server, code] => {
+            let devices = Devices::open_in(home()?.join("devices")).await?;
+            let context = OperationContext::default();
+            // Pairing itself does not have to be direct here.
+            let pairing = context.clone().with_direct_only(false);
+            let met = pair::join(server, code, devices.clone(), None, pairing).await?;
+            let computer = met.approve().await?;
+            let caller = Caller {
+                server: server.to_string(),
+                devices,
+                context,
+            };
+            // The other side needs a moment until it can be called.
+            while caller.look(&computer.name).await.is_err() {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            let (keyboard, input) = tokio::io::duplex(64);
+            tokio::spawn(async move {
+                // The chat only begins once the connection is direct.
+                tokio::time::sleep(PATIENCE).await;
+                drop(keyboard);
+            });
+            let input = BufReader::new(input);
+            caller
+                .chat(&computer.name, false, input, tokio::io::sink())
+                .await?;
+            last_record().await?
+        }
         _ => bail!("unknown arguments"),
     };
     println!("{answer}");
@@ -267,6 +318,8 @@ enum Special {
     /// Somebody has forwarded this port in the router, and told Punch.
     FixedPort,
     DirectOnly,
+    /// The same, but the devices are paired and need no code.
+    Paired,
     /// Neither side has a server that would relay anything.
     DiscoveryOnly,
     /// Sends a file instead of chatting.
@@ -385,6 +438,13 @@ fn pairs() -> Vec<Pair> {
             strict,
             Guessed,
             Special::DirectOnly,
+        ),
+        special(
+            "paired and direct only, moderate + strict",
+            moderate,
+            strict,
+            Guessed,
+            Special::Paired,
         ),
         special(
             "direct only, strict + strict",
@@ -523,15 +583,20 @@ async fn meet(site: &Site, homes: &Path, id: usize) -> Result<Records> {
         .signal
         .ip()
         .context("the signalling server has no address")?;
+    let paired = site.special == Special::Paired;
     // Office networks often allow no other ports than those of websites.
-    let server = site
-        .signal
-        .spawn(async move |_| common::server_at("0.0.0.0:80", honest).await)?;
-    let server = server.await?.0.replace("0.0.0.0", &address.to_string());
+    let server = site.signal.spawn(async move |_| match paired {
+        true => common::switchboard_at("0.0.0.0:80").await,
+        false => common::server_at("0.0.0.0:80", honest).await.0,
+    })?;
+    let server = server.await?.replace("0.0.0.0", &address.to_string());
 
     let home = |side: &str| homes.join(format!("{id}-{side}"));
     let (for_host, for_guest): (&[_], &[_]) = match site.special {
         Special::FixedPort => (&[(PORT_VARIABLE, FIXED_PORT)], &[]),
+        // The one who calls asks for it, because the other one would then also
+        // want it for pairing.
+        Special::Paired => (&[], &[(DIRECT_ONLY_VARIABLE, "1")]),
         Special::DirectOnly => (
             &[(DIRECT_ONLY_VARIABLE, "1")],
             // It is enough if one side asks for it.
@@ -542,6 +607,7 @@ async fn meet(site: &Site, homes: &Path, id: usize) -> Result<Records> {
     };
     let (hosting, joining) = match site.special {
         Special::File => ("send", "receive"),
+        Special::Paired => ("paired-host", "paired-guest"),
         _ => ("host", "guest"),
     };
     let mut host = Program::start(&site.host, &home("host"), &[hosting, &server], for_host)?;
