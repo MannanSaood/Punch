@@ -28,7 +28,7 @@ rand              = "0.10"
 uuid              = { version = "1", features = ["v4"] }
 chrono            = { version = "0.4", features = ["serde"] }
 futures-util      = "0.3"
-axum              = { version = "0.7", features = ["ws"] }
+axum              = { version = "0.8", features = ["ws"] }
 sha2              = "0.11"
 # The unstable feature only adds Endpoint::net_report, which says what kind of
 # network this is. It may change in any release, so check it when updating.
