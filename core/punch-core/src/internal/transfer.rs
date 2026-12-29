@@ -29,7 +29,7 @@ use super::peer::{
     check_uses, Hosting, Joined, Patience, Purpose, CLOSE_DECLINED, CLOSE_DONE, CLOSE_FAILED,
 };
 use crate::code::PairingCode;
-use crate::{OperationContext, SessionEvent, TransferProgress};
+use crate::{Failure, FailureKind, OperationContext, SessionEvent, TransferProgress};
 
 #[derive(Clone)]
 struct ProgressTracker {
@@ -465,13 +465,21 @@ impl FileSender {
             match self.hosting.while_hosting(serving).await? {
                 Delivery::Delivered => remaining -= 1,
                 Delivery::Declined if copies == 1 => {
-                    anyhow::bail!("the receiver declined the file")
+                    anyhow::bail!(Failure::new(
+                        FailureKind::Declined,
+                        "the receiver declined the file"
+                    ))
                 }
                 Delivery::Declined => self.warn("A receiver declined the file."),
-                Delivery::Interrupted => self.warn(
-                    "The connection was lost. The code still works: the receiver can run the \
-                     same command again to continue where it stopped.",
-                ),
+                Delivery::Interrupted => {
+                    self.context.emit(SessionEvent::State {
+                        state: "connection_lost".into(),
+                    });
+                    self.warn(
+                        "The connection was lost. The code still works: the receiver can run \
+                         the same command again to continue where it stopped.",
+                    );
+                }
             }
         }
         Ok(())
@@ -1085,7 +1093,10 @@ async fn receive_chunk_stream(
             // Progress is saved. A new connection needs the code again.
             anyhow::ensure!(
                 conn.close_reason().is_none(),
-                "the connection was lost; run the same command again to continue"
+                Failure::new(
+                    FailureKind::Lost,
+                    "the connection was lost; run the same command again to continue"
+                )
             );
             pb.retrying(attempt);
             tracing::debug!(

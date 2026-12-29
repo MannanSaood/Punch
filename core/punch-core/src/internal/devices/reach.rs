@@ -18,7 +18,7 @@ use crate::transfer::{
     check_offer, fetch_files, offer, serve_files, Delivery, FileOffer, OnConflict, Outgoing,
     Source, TransferMeta, Wanted,
 };
-use crate::{ConnectionResult, OperationContext, SessionEvent};
+use crate::{ConnectionResult, Failure, FailureKind, OperationContext, SessionEvent};
 use anyhow::Context;
 use iroh::endpoint::{Connection, ConnectionError, RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
@@ -208,7 +208,14 @@ pub struct Share {
 
 /// What is being shared right now. Ends with the program.
 #[derive(Debug, Clone, Default)]
-pub struct Shares(Arc<watch::Sender<Vec<Share>>>);
+pub struct Shares(Arc<Sharing>);
+
+#[derive(Debug, Default)]
+struct Sharing {
+    all: watch::Sender<Vec<Share>>,
+    /// How many calls use each of them.
+    used: watch::Sender<HashMap<String, u32>>,
+}
 
 impl Shares {
     /// Share one port with one device. It also needs the permission.
@@ -232,7 +239,7 @@ impl Shares {
             name,
         };
         let mut result = Ok(share.clone());
-        self.0.send_if_modified(|all| {
+        self.0.all.send_if_modified(|all| {
             let same = |it: &Share| it.device == share.device && it.port == port;
             if all.iter().any(same) {
                 result = Err(anyhow::anyhow!("that port is already shared with it"));
@@ -248,21 +255,29 @@ impl Shares {
 
     /// Stop sharing, which also ends what uses the port.
     pub fn remove(&self, id: &str) {
-        self.0.send_modify(|all| all.retain(|share| share.id != id));
+        self.0
+            .all
+            .send_modify(|all| all.retain(|share| share.id != id));
     }
 
     pub fn list(&self) -> Vec<Share> {
-        self.0.borrow().clone()
+        self.0.all.borrow().clone()
+    }
+
+    /// How many connected devices use each share, by [`Share::id`]. One that
+    /// nobody uses is missing.
+    pub fn used(&self) -> watch::Receiver<HashMap<String, u32>> {
+        self.0.used.subscribe()
     }
 
     fn with(&self, device: &str) -> Vec<Share> {
-        let all = self.0.borrow();
+        let all = self.0.all.borrow();
         let shares = all.iter().filter(|share| share.device == device);
         shares.cloned().collect()
     }
 
     async fn ended(&self, id: &str) {
-        let mut all = self.0.subscribe();
+        let mut all = self.0.all.subscribe();
         let gone = all.wait_for(|all| !all.iter().any(|share| share.id == id));
         let _ = gone.await;
     }
@@ -645,7 +660,7 @@ pub(crate) struct Session {
 }
 
 async fn receive(hosting: Hosting, place: Place) {
-    if let Err(error) = serve(hosting, place).await {
+    if let Err(error) = Box::pin(serve(hosting, place)).await {
         tracing::debug!("a call ended: {error:#}");
     }
 }
@@ -730,7 +745,7 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
         Request::Port { port } => {
             let shares = desk.shares.with(session.device.id());
             match shares.into_iter().find(|share| share.port == port) {
-                Some(share) => serve_port(session, share, &desk.shares).await?,
+                Some(share) => Box::pin(serve_port(session, share, &desk.shares)).await?,
                 None => session.answer(Reply::NotAllowed).await,
             }
         }
@@ -753,7 +768,7 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
             match prepared {
                 Err(reply) => session.answer(reply).await,
                 Ok(prepared) if prepared.unattended => {
-                    prepared.run_unattended(session).await?;
+                    Box::pin(prepared.run_unattended(session)).await?;
                 }
                 Ok(prepared) => {
                     ask(&desk, session, Permission::Terminal, |asked| {
@@ -1093,6 +1108,31 @@ impl ChatRequest {
     }
 }
 
+/// Counts one use of a share while it exists.
+struct InUse<'a>(&'a Shares, String);
+
+impl<'a> InUse<'a> {
+    fn new(shares: &'a Shares, id: &str) -> Self {
+        shares
+            .0
+            .used
+            .send_modify(|used| *used.entry(id.into()).or_default() += 1);
+        Self(shares, id.into())
+    }
+}
+
+impl Drop for InUse<'_> {
+    fn drop(&mut self) {
+        self.0 .0.used.send_modify(|used| {
+            let count = used.entry(self.1.clone()).or_default();
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                used.remove(&self.1);
+            }
+        });
+    }
+}
+
 async fn serve_port(mut session: Session, share: Share, shares: &Shares) -> anyhow::Result<()> {
     let protocol = share.protocol;
     wire::send(&mut session.send, &Reply::Port { protocol }).await?;
@@ -1100,6 +1140,7 @@ async fn serve_port(mut session: Session, share: Share, shares: &Shares) -> anyh
         session.close().await;
         return Err(error);
     }
+    let _in_use = InUse::new(shares, &share.id);
     let offer = ForwardOffer {
         port: share.port,
         protocol,
@@ -1205,6 +1246,9 @@ impl Called {
 
     /// What the other device says to that, once a person there has decided.
     pub async fn reply(&mut self, context: &OperationContext) -> anyhow::Result<Reply> {
+        context.emit(SessionEvent::State {
+            state: "asking".into(),
+        });
         let waiting = async {
             tokio::time::timeout(ANSWER_TIMEOUT, wire::recv(&mut self.recv))
                 .await
@@ -1219,6 +1263,9 @@ impl Called {
             Reply::Declined => Err(CallError::Declined.into()),
             reply => {
                 if matches!(reply, Reply::Accepted | Reply::Port { .. }) {
+                    context.emit(SessionEvent::State {
+                        state: "accepted".into(),
+                    });
                     self.joined.allow_guessing();
                     let direct =
                         self.joined
@@ -1297,6 +1344,9 @@ pub struct Caller {
 
 impl Caller {
     pub(crate) async fn call(&self, name: &str, request: Request) -> anyhow::Result<Called> {
+        self.context.emit(SessionEvent::State {
+            state: "calling".into(),
+        });
         Called::place(&self.server, &self.devices, name, request, &self.context).await
     }
 
@@ -1335,10 +1385,11 @@ impl Caller {
             match while_allowed(&called.pass, &called.connection, serving).await? {
                 Delivery::Delivered => Ok(()),
                 Delivery::Declined => Err(CallError::Declined.into()),
-                Delivery::Interrupted => anyhow::bail!(
+                Delivery::Interrupted => anyhow::bail!(Failure::new(
+                    FailureKind::Lost,
                     "the connection was lost; send the same files again to continue where it \
                      stopped"
-                ),
+                )),
             }
         }
         .await;

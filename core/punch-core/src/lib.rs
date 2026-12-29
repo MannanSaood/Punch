@@ -34,6 +34,11 @@
 //!
 //! To look at what is offered before deciding, use [`transfer::FileReceiver`]
 //! or [`forward::ForwardGuest`].
+// Phones never give a terminal, so everything for that is unused there.
+#![cfg_attr(
+    any(target_os = "android", target_os = "ios"),
+    allow(dead_code, unused_mut)
+)]
 
 mod api;
 mod internal;
@@ -44,14 +49,16 @@ extern crate self as punch_core;
 
 pub use api::{
     CancellationToken, ConnectionKind, ConnectionResult, ConsentDecision, ConsentOutcome,
-    ConsentRequest, ConsentResponder, ForwardResult, OperationContext, OperationHandle,
-    PunchClient, SessionEvent, TransferProgress, TransferResult, DIRECT_ONLY_VARIABLE,
+    ConsentRequest, ConsentResponder, Failure, FailureKind, ForwardResult, OperationContext,
+    OperationHandle, PunchClient, SessionEvent, TransferProgress, TransferResult,
+    DIRECT_ONLY_VARIABLE,
 };
 
+pub use internal::logger::{append_log, clear_history, read_log, HISTORY};
 pub(crate) use internal::{active_state, logger};
 pub use internal::{
     chat, code, dashboard_server, devices, doctor, forward, opened, pairing, path, peer, pipe,
-    rendezvous, safety, transfer,
+    private_fs, rendezvous, safety, transfer,
 };
 
 pub use forward::{ForwardOffer, ForwardProtocol};

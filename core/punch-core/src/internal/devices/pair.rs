@@ -9,7 +9,7 @@ use crate::code::PairingCode;
 use crate::internal::peer::{
     Hosting, Joined, Patience, Purpose, CLOSE_DECLINED, CLOSE_DONE, CLOSE_FAILED,
 };
-use crate::OperationContext;
+use crate::{Failure, FailureKind, OperationContext};
 use anyhow::Context;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::{PublicKey, SecretKey, Signature};
@@ -397,7 +397,10 @@ impl Introduction {
                     .await
                     .context("the other person did not answer in time")?
                     .context("the other device did not approve")?;
-                anyhow::ensure!(answer.approved, "the other device did not approve");
+                anyhow::ensure!(
+                    answer.approved,
+                    Failure::new(FailureKind::Declined, "the other device did not approve")
+                );
                 self.devices
                     .add(NewDevice {
                         name: self.card.name.clone(),

@@ -13,7 +13,7 @@ pub mod pairing;
 pub mod path;
 pub mod peer;
 pub mod pipe;
-pub(crate) mod private_fs;
+pub mod private_fs;
 pub mod rendezvous;
 pub mod safety;
 pub mod transfer;

@@ -220,7 +220,7 @@ fn two_devices_pair_and_one_controls_the_other() {
     listening.see("HAS A TERMINAL");
     let mut stop = on(&computer, &["stop"]);
     assert!(stop.ends());
-    stopped.see("Back on this computer: the device may no longer do this");
+    stopped.see("Back on this computer: it was stopped on the computer");
     assert!(stopped.ends());
 
     let mut history = on(&computer, &["devices", "history"]);

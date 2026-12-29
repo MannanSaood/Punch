@@ -5,15 +5,17 @@
 
 use super::code::PairingCode;
 use super::pairing::{GuestPairing, HostPairing, SecureChannel};
+use crate::{Failure, FailureKind};
 use data_encoding::BASE64;
 use futures_util::{SinkExt, StreamExt};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio_tungstenite::{
-    connect_async_with_config,
+    connect_async_tls_with_config,
     tungstenite::{protocol::WebSocketConfig, Message},
-    MaybeTlsStream, WebSocketStream,
+    Connector, MaybeTlsStream, WebSocketStream,
 };
 
 /// Wrong codes a host tolerates before the code is destroyed. An attacker, the
@@ -89,6 +91,44 @@ enum PeerMessage {
     Sealed { data: String },
 }
 
+fn offline(message: impl Into<String>) -> anyhow::Error {
+    Failure::new(FailureKind::Offline, message).into()
+}
+
+/// Which certificates of servers are trusted.
+fn tls() -> anyhow::Result<Connector> {
+    static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+    if let Some(config) = CONFIG.get() {
+        return Ok(Connector::Rustls(Arc::clone(config)));
+    }
+    // Deprecated for not being safe against future quantum computers. Nothing
+    // that has to stay secret depends on this connection: whatever goes through
+    // the server is encrypted between the two devices. The other choice needs a
+    // large C library.
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let builder = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
+        .with_safe_default_protocol_versions()?;
+    #[cfg(not(target_os = "android"))]
+    let config = {
+        // Named dangerous because any verifier could be put here. This one asks
+        // the system.
+        let verifier = rustls_platform_verifier::Verifier::new(provider)?;
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier))
+            .with_no_client_auth()
+    };
+    #[cfg(target_os = "android")]
+    let config = builder
+        .with_root_certificates(rustls::RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        })
+        .with_no_client_auth();
+    let config = CONFIG.get_or_init(|| Arc::new(config));
+    Ok(Connector::Rustls(Arc::clone(config)))
+}
+
 struct Room {
     ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
     /// The current guest's number. Always zero on the guest's side.
@@ -103,11 +143,11 @@ impl Room {
             ..Default::default()
         };
         let url = format!("{}/v2/ws", server.trim_end_matches('/'));
-        let connecting = connect_async_with_config(&url, Some(config), false);
+        let connecting = connect_async_tls_with_config(&url, Some(config), false, Some(tls()?));
         let (ws, _) = tokio::time::timeout(CONNECT_TIMEOUT, connecting)
             .await
-            .map_err(|_| anyhow::anyhow!("the server did not answer in time"))?
-            .map_err(|error| anyhow::anyhow!("could not reach the server: {error}"))?;
+            .map_err(|_| offline("the server did not answer in time"))?
+            .map_err(|error| offline(format!("could not reach the server: {error}")))?;
         Ok(Self { ws, guest: 0 })
     }
 
@@ -126,10 +166,12 @@ impl Room {
                         .map_err(|_| anyhow::anyhow!("unexpected server message"));
                 }
                 Some(Ok(Message::Close(_))) | None => {
-                    anyhow::bail!("the server closed the connection")
+                    return Err(offline("the server closed the connection"))
                 }
                 Some(Ok(_)) => continue, // pings are answered by the library
-                Some(Err(error)) => anyhow::bail!("lost the server connection: {error}"),
+                Some(Err(error)) => {
+                    return Err(offline(format!("lost the server connection: {error}")))
+                }
             }
         }
     }

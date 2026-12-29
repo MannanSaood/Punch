@@ -2,6 +2,7 @@
 members = [
     "punch-cli",
     "punch-core",
+    "punch-app",
     "punch-sidecar"
 ]
 resolver = "2"

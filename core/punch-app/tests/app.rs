@@ -1,0 +1,547 @@
+//! Two apps on one computer do everything that their pages can ask for.
+
+#[path = "../../punch-core/tests/common/mod.rs"]
+#[allow(dead_code)]
+mod common;
+use common::{setup, switchboard};
+
+use punch_app::*;
+use punch_core::devices::terminal::End;
+use punch_core::devices::Permission;
+use punch_core::ForwardProtocol;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::broadcast;
+
+/// One device with a person who answers its questions.
+struct Side {
+    app: App,
+    events: broadcast::Receiver<Event>,
+    folder: PathBuf,
+}
+
+impl Drop for Side {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+async fn within<T>(work: impl std::future::Future<Output = T>) -> T {
+    let limit = Duration::from_secs(80);
+    tokio::time::timeout(limit, work).await.expect("timed out")
+}
+
+impl Side {
+    async fn new(server: &str, name: &str) -> Self {
+        Self::with(server, name, None).await
+    }
+
+    async fn with(server: &str, name: &str, deliver: Option<Deliver>) -> Self {
+        setup();
+        let folder = std::env::temp_dir().join(format!("punch-app-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&folder).unwrap();
+        let app = App::new(Options {
+            downloads: folder.join("downloads"),
+            home: Some(folder.join("home")),
+            deliver,
+            ..Options::default()
+        })
+        .unwrap();
+        let change = Change {
+            server: Some(server.into()),
+            chat_log: Some(true),
+            ..Change::default()
+        };
+        app.change_settings(change).await.unwrap();
+        app.set_name(name).await.unwrap();
+        Self {
+            events: app.subscribe(),
+            app,
+            folder,
+        }
+    }
+
+    async fn session(&mut self, id: &str, wanted: impl Fn(&Session) -> bool) -> Session {
+        loop {
+            let now = self.app.session(id).unwrap();
+            if wanted(&now) {
+                return now;
+            }
+            assert!(!now.state.is_over(), "{now:?}");
+            match self.events.recv().await {
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(error) => panic!("{error}"),
+            }
+        }
+    }
+
+    async fn over(&mut self, id: &str) -> Session {
+        self.session(id, |it| it.state.is_over()).await
+    }
+
+    async fn code(&mut self, id: &str) -> String {
+        let session = self.session(id, |it| matches!(it.state, State::Code { .. }));
+        match session.await.state {
+            State::Code { code } => code,
+            state => panic!("{state:?}"),
+        }
+    }
+
+    async fn running(&mut self, id: &str) -> Session {
+        self.session(id, |it| it.state == State::Running).await
+    }
+
+    async fn question(&mut self) -> Question {
+        loop {
+            if let Some(question) = self.app.overview().questions.into_iter().next() {
+                return question;
+            }
+            self.events.recv().await.unwrap();
+        }
+    }
+
+    /// Read the question, and then say this.
+    async fn answer(&mut self, answer: Answer) -> Question {
+        let question = self.question().await;
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        self.app.answer(&question.id, answer).unwrap();
+        question
+    }
+
+    async fn yes(&mut self) -> Question {
+        self.answer(yes()).await
+    }
+
+    async fn pick(&self, name: &str, content: &[u8]) -> String {
+        let path = self.folder.join(name);
+        std::fs::write(&path, content).unwrap();
+        self.app.pick_path(path).await.unwrap().id
+    }
+
+    fn downloaded(&self, name: &str) -> Vec<u8> {
+        std::fs::read(self.folder.join("downloads").join(name)).unwrap()
+    }
+}
+
+fn yes() -> Answer {
+    Answer {
+        yes: true,
+        ..Answer::default()
+    }
+}
+
+fn device(id: &str) -> Target {
+    Target::Device { id: id.into() }
+}
+
+/// Pair the two, and give the second one `permissions` on the first. Returns
+/// how each knows the other.
+async fn pair(
+    computer: &mut Side,
+    phone: &mut Side,
+    permissions: &[Permission],
+) -> (String, String) {
+    let hosting = computer.app.pair();
+    let code = computer.code(&hosting).await;
+    let joining = phone.app.open_code(&code).unwrap();
+    let (one, other) = tokio::join!(computer.yes(), phone.yes());
+    match (one.ask, other.ask) {
+        (Ask::Pair { words, name, .. }, Ask::Pair { words: same, .. }) => {
+            assert_eq!(words, same);
+            assert_eq!(name, "phone");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(computer.over(&hosting).await.state, State::Done);
+    let joined = phone.over(&joining).await;
+    assert_eq!((joined.kind, joined.state), (Kind::Pair, State::Done));
+
+    let chosen = Answer {
+        permissions: Some(permissions.to_vec()),
+        ..yes()
+    };
+    let asked = computer.answer(chosen).await;
+    assert!(matches!(asked.ask, Ask::Permissions { ref now, .. } if now.is_empty()));
+    phone.answer(Answer::default()).await;
+    let known = loop {
+        let known = computer.app.list_devices().await.unwrap().remove(0);
+        if known.permissions.len() == permissions.len() {
+            break known.id;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let there = phone.app.list_devices().await.unwrap().remove(0);
+    assert!(there.permissions.is_empty());
+    while phone.app.online().await.unwrap().is_empty() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    (known, there.id)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_with_a_code_go_where_the_person_says() {
+    within(async {
+        let server = switchboard().await;
+        let mut sender = Side::new(&server, "sender").await;
+        let mut receiver = Side::new(&server, "receiver").await;
+        let picked = [
+            sender.pick("a.txt", b"first").await,
+            sender.pick("b.exe", b"second").await,
+            sender.pick("c.txt", b"third").await,
+        ];
+        let sending = sender.app.send(&picked, &Target::Code, 1).await.unwrap();
+        let used = sender.app.send(&picked, &Target::Code, 1).await;
+        assert_eq!(used.unwrap_err().code, Code::Unknown);
+        let code = sender.code(&sending).await;
+
+        std::fs::create_dir(receiver.folder.join("downloads")).unwrap();
+        std::fs::write(receiver.folder.join("downloads/a.txt"), b"older").unwrap();
+        let receiving = receiver.app.open_code(&code).unwrap();
+        let question = receiver.question().await;
+        let Ask::Files {
+            files, existing, ..
+        } = &question.ask
+        else {
+            panic!("{question:?}")
+        };
+        assert_eq!(existing, &[0]);
+        let risks: Vec<_> = files.iter().map(|it| it.risk).collect();
+        assert_eq!(risks, [Risk::Low, Risk::High, Risk::Low]);
+        assert!(files.iter().all(|it| !it.fingerprint.is_empty()));
+        // Nobody reads that fast.
+        let hasty = receiver.app.answer(&question.id, yes());
+        assert_eq!(hasty.unwrap_err().code, Code::TooSoon);
+        receiver
+            .answer(Answer {
+                files: Some(vec![0, 2, 9]),
+                ..yes()
+            })
+            .await;
+        let late = receiver.app.answer(&question.id, yes());
+        assert_eq!(late.unwrap_err().code, Code::TooLate);
+
+        let received = receiver.over(&receiving).await;
+        assert_eq!(received.state, State::Done);
+        assert_eq!(received.kind, Kind::Receive);
+        assert_eq!(received.saved, ["a (2).txt", "c.txt"]);
+        assert!(received.connection.is_some());
+        assert_eq!(receiver.downloaded("a.txt"), b"older");
+        assert_eq!(receiver.downloaded("a (2).txt"), b"first");
+        assert_eq!(receiver.downloaded("c.txt"), b"third");
+        assert!(!receiver.folder.join("downloads/b.exe").exists());
+        assert!(receiver.app.saved_at(&receiving, 1).unwrap().exists());
+        assert_eq!(sender.over(&sending).await.state, State::Done);
+        assert!(sender.app.retry(&sending).await.is_err());
+        let past = sender.app.history().await.unwrap();
+        assert!(past.iter().any(|it| it.kind == Kind::Send
+            && it.device.is_empty()
+            && it.outcome == Outcome::Done
+            && it.files.len() == 3));
+        receiver.app.dismiss(&receiving).unwrap();
+        assert!(receiver.app.session(&receiving).is_err());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_and_a_wrong_code_are_told_apart() {
+    within(async {
+        let server = switchboard().await;
+        let mut sender = Side::new(&server, "sender").await;
+        let mut receiver = Side::new(&server, "receiver").await;
+        let nonsense = receiver.app.open_code("12").unwrap_err();
+        assert_eq!(nonsense.code, Code::InvalidCode);
+        let nobody = receiver.app.open_code("9999-ABC-DEF").unwrap();
+        match receiver.over(&nobody).await.state {
+            State::Failed { error } => assert_eq!(error.code, Code::NobodyWaiting),
+            state => panic!("{state:?}"),
+        }
+        let picked = sender.pick("a.txt", b"first").await;
+        let sending = sender.app.send(&[picked], &Target::Code, 1).await.unwrap();
+        let code = sender.code(&sending).await;
+        let receiving = receiver.app.open_code(&code).unwrap();
+        receiver.answer(Answer::default()).await;
+        assert_eq!(receiver.over(&receiving).await.state, State::Declined);
+        assert_eq!(sender.over(&sending).await.state, State::Declined);
+
+        // Stopping while the code is shown.
+        let picked = sender.pick("b.txt", b"second").await;
+        let sending = sender.app.send(&[picked], &Target::Code, 1).await.unwrap();
+        sender.code(&sending).await;
+        assert!(sender.app.is_busy());
+        sender.app.stop(&sending).await.unwrap();
+        assert_eq!(sender.over(&sending).await.state, State::Stopped);
+        assert!(!sender.app.is_busy());
+
+        let folder = sender.app.pick_path(sender.folder.clone()).await;
+        assert!(folder.is_err());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn paired_devices_send_chat_and_share_ports() {
+    within(async {
+        let server = switchboard().await;
+        let moved: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
+        let log = Arc::clone(&moved);
+        // As on Android, where the system decides about the name.
+        let deliver: Deliver = Arc::new(move |path| {
+            log.lock().unwrap().push(path.to_path_buf());
+            Ok("photo (7).jpg".into())
+        });
+        let mut computer = Side::with(&server, "computer", Some(deliver)).await;
+        let mut phone = Side::new(&server, "phone").await;
+        let allowed = [Permission::Files, Permission::Ports, Permission::Chat];
+        let (known, there) = pair(&mut computer, &mut phone, &allowed).await;
+
+        let picked = phone.pick("photo.jpg", b"picture").await;
+        let sending = phone.app.send(&[picked], &device(&there), 1).await.unwrap();
+        phone
+            .session(&sending, |it| it.state == State::Asking)
+            .await;
+        let question = computer.yes().await;
+        assert_eq!(question.peer.unwrap().name, "phone");
+        assert_eq!(phone.over(&sending).await.state, State::Done);
+        let receiving = question.session.unwrap();
+        let received = computer.over(&receiving).await;
+        assert_eq!(received.saved, ["photo (7).jpg"]);
+        assert_eq!(moved.lock().unwrap().len(), 1);
+
+        // The other direction was not allowed.
+        let picked = computer.pick("b.txt", b"no").await;
+        let (picked, to) = ([picked], device(&known));
+        let refused = computer.app.send(&picked, &to, 1).await.unwrap();
+        match computer.over(&refused).await.state {
+            State::Failed { error } => assert_eq!(error.code, Code::NotAllowed),
+            state => panic!("{state:?}"),
+        }
+        let again = computer.app.retry(&refused).await.unwrap();
+        computer.over(&again).await;
+
+        let chat = phone.app.chat(&device(&there)).await.unwrap();
+        assert!(phone.app.say(&chat, "too early").is_err());
+        let hosted = computer.yes().await.session.unwrap();
+        phone.running(&chat).await;
+        phone.app.say(&chat, "hello\n\nthere").unwrap();
+        while computer.app.messages(&hosted).unwrap().len() < 2 {
+            computer.events.recv().await.unwrap();
+        }
+        let messages = computer.app.messages(&hosted).unwrap();
+        let texts: Vec<_> = messages.iter().map(|it| (it.mine, &*it.text)).collect();
+        assert_eq!(texts, [(false, "hello"), (false, "there")]);
+        computer.app.stop(&hosted).await.unwrap();
+        assert_eq!(computer.over(&hosted).await.state, State::Stopped);
+        assert_eq!(phone.over(&chat).await.state, State::Done);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let serving = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.write_all(b"served").await.unwrap();
+        });
+        let share = SharePort {
+            port,
+            protocol: ForwardProtocol::Tcp,
+            name: "My site".into(),
+            to: device(&known),
+            uses: 1,
+        };
+        let sharing = computer.app.share_port(share).await.unwrap();
+        computer.running(&sharing).await;
+        let view = phone.app.look(&there).await.unwrap();
+        assert_eq!(view.permissions, allowed);
+        assert_eq!(view.ports[0].name, "My site");
+        let shared = view.ports[0].clone();
+        let using = phone.app.use_port(&there, shared, None).await.unwrap();
+        let open = phone.running(&using).await.port.unwrap();
+        let local = ("127.0.0.1", open.local_port.unwrap());
+        let mut stream = tokio::net::TcpStream::connect(local).await.unwrap();
+        let mut seen = [0; 6];
+        stream.read_exact(&mut seen).await.unwrap();
+        assert_eq!(&seen, b"served");
+        serving.await.unwrap();
+        computer.session(&sharing, |it| it.streams == 1).await;
+        // Taking the permission away ends both sides.
+        let ports = Permission::Ports;
+        computer.app.deny(&known, ports).await.unwrap();
+        assert!(computer.over(&sharing).await.state.is_over());
+        assert!(phone.over(&using).await.state.is_over());
+
+        let share = SharePort {
+            port,
+            protocol: ForwardProtocol::Tcp,
+            name: String::new(),
+            to: device(&known),
+            uses: 1,
+        };
+        let error = computer.app.share_port(share).await.unwrap_err();
+        assert_eq!(error.code, Code::NeedsPermission);
+
+        let past = computer.app.history().await.unwrap();
+        for kind in [Kind::Receive, Kind::Chat, Kind::SharePort] {
+            let found = past
+                .iter()
+                .any(|it| it.kind == kind && it.device == "phone");
+            assert!(found, "{kind:?}: {past:?}");
+        }
+
+        // Removing asks first.
+        let (app, id) = (computer.app.clone(), known.clone());
+        let removing = tokio::spawn(async move { app.ask_remove(&id).await });
+        let question = computer.yes().await;
+        assert_eq!(question.ask, Ask::Remove);
+        assert!(removing.await.unwrap().unwrap());
+        assert!(computer.app.list_devices().await.unwrap().is_empty());
+        let gone = computer.app.chat(&device(&known)).await.unwrap_err();
+        assert_eq!(gone.code, Code::Removed);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_with_a_code_is_asked_about() {
+    within(async {
+        let server = switchboard().await;
+        let mut host = Side::new(&server, "host").await;
+        let mut guest = Side::new(&server, "guest").await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let share = SharePort {
+            port: listener.local_addr().unwrap().port(),
+            protocol: ForwardProtocol::Tcp,
+            name: String::new(),
+            to: Target::Code,
+            uses: 2,
+        };
+        let sharing = host.app.share_port(share).await.unwrap();
+        let code = host.code(&sharing).await;
+        for _ in 0..2 {
+            let using = guest.app.open_code(&code).unwrap();
+            let question = guest.yes().await;
+            assert!(matches!(question.ask, Ask::Port { .. }));
+            let port = guest.running(&using).await.port.unwrap();
+            assert!(port.local_port.is_some());
+            host.running(&sharing).await;
+            guest.app.stop(&using).await.unwrap();
+            assert_eq!(guest.over(&using).await.state, State::Stopped);
+            host.session(&sharing, |it| it.state != State::Running)
+                .await;
+        }
+        assert_eq!(host.over(&sharing).await.state, State::Done);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_terminal_is_asked_about_and_can_be_watched_and_stopped() {
+    within(async {
+        let server = switchboard().await;
+        let mut computer = Side::new(&server, "computer").await;
+        let mut phone = Side::new(&server, "phone").await;
+        let here = computer.app.this_device().await.unwrap();
+        if !here.can_host {
+            // On GitHub, tests on Windows run as Administrator.
+            let refused = computer.app.ask_hosting().await.unwrap_err();
+            assert_eq!(refused.code, Code::CannotHost);
+            return;
+        }
+        let (known, there) = pair(&mut computer, &mut phone, &[Permission::Terminal]).await;
+        let app = computer.app.clone();
+        let hosting = tokio::spawn(async move { app.ask_hosting().await });
+        let question = computer.question().await;
+        assert!(matches!(question.ask, Ask::Hosting { .. }));
+        assert_eq!(
+            computer.app.ask_hosting().await.unwrap_err().code,
+            Code::Busy
+        );
+        computer.yes().await;
+        assert!(hosting.await.unwrap().unwrap());
+
+        let seen: Arc<Mutex<String>> = Arc::default();
+        for unattended in [false, true] {
+            if unattended {
+                let (app, id) = (computer.app.clone(), known.clone());
+                let asking = tokio::spawn(async move { app.ask_unattended(&id, 1).await });
+                computer.yes().await;
+                assert!(asking.await.unwrap().unwrap());
+            }
+            seen.lock().unwrap().clear();
+            let shown = Arc::clone(&seen);
+            let screen: Screen = Box::new(move |text| shown.lock().unwrap().push_str(&text));
+            let opened = phone.app.open_terminal(&there, 100, 30, screen).await;
+            let opened = opened.unwrap();
+            if !unattended {
+                let question = computer.yes().await;
+                assert!(matches!(
+                    question.ask,
+                    Ask::Terminal {
+                        unlocked: false,
+                        ..
+                    }
+                ));
+            }
+            phone.running(&opened).await;
+            phone.app.resize(&opened, 120, 40).unwrap();
+            let typed = match cfg!(windows) {
+                true => "echo punch$(1+1)works\r",
+                false => "echo punch$((1+1))works\r",
+            };
+            phone.app.type_keys(&opened, typed).unwrap();
+            while !seen.lock().unwrap().contains("punch2works") {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert!(computer.app.watched().contains("punch2works"));
+            let sessions = computer.app.overview().sessions.into_iter();
+            let mut hosted =
+                sessions.filter(|it| it.kind == Kind::HostedTerminal && !it.state.is_over());
+            let hosted = hosted.next().expect("the computer shows it").id;
+            // The first one is stopped here, the other one there.
+            if unattended {
+                phone.app.stop(&opened).await.unwrap();
+                assert_eq!(phone.over(&opened).await.state, State::Stopped);
+                assert_eq!(computer.over(&hosted).await.end, Some(End::Left));
+            } else {
+                computer.app.stop(&hosted).await.unwrap();
+                assert_eq!(computer.over(&hosted).await.state, State::Stopped);
+                let ended = phone.over(&opened).await;
+                assert_eq!((ended.state, ended.end), (State::Done, Some(End::Stopped)));
+            }
+        }
+        let past = computer.app.history().await.unwrap();
+        let terminals = past.iter().filter(|it| it.kind == Kind::HostedTerminal);
+        let terminals: Vec<_> = terminals.map(|it| it.unattended).collect();
+        assert_eq!(terminals, [true, false]);
+    })
+    .await;
+}
+
+/// Pages call these from any thread.
+#[test]
+fn everything_can_run_in_the_background() {
+    fn send<T: Send>(_: impl Fn(App) -> T) {}
+    send(|app| async move { app.check_network().await });
+    send(|app| async move { app.start().await });
+    send(|app| async move { app.look("x").await });
+    send(|app| async move { app.ask_permissions("x", vec![]).await });
+    send(|app| async move { app.services().await });
+    send(|app| async move { app.history().await });
+}
+
+#[tokio::test]
+async fn services_are_listed_by_port() {
+    setup();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let folder = std::env::temp_dir().join(format!("punch-app-{}", uuid::Uuid::new_v4()));
+    let app = App::new(Options {
+        home: Some(folder.clone()),
+        ..Options::default()
+    });
+    let found = app.unwrap().services().await.unwrap();
+    let own = found.iter().find(|it| it.port == port);
+    assert!(own.is_some_and(|it| !it.program.is_empty()), "{found:?}");
+    let _ = std::fs::remove_dir_all(folder);
+}

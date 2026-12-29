@@ -33,7 +33,9 @@ fn file_risk_classification_handles_known_and_unknown_extensions() {
         ("bundle.tar", RiskLevel::Medium),
         ("archive.ZIP", RiskLevel::Medium),
         ("report.pdf", RiskLevel::Low),
-        ("README", RiskLevel::Low),
+        ("notes.txt", RiskLevel::Low),
+        // Could be a program on macOS or Linux.
+        ("README", RiskLevel::Medium),
     ];
 
     for (filename, expected_risk) in cases {

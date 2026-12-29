@@ -36,8 +36,8 @@ impl RiskLevel {
     pub fn description(&self) -> &'static str {
         match self {
             RiskLevel::High => "Executable or script — can run code on your system",
-            RiskLevel::Medium => "May contain programs or scripts inside",
-            RiskLevel::Low => "Document or media — generally safe",
+            RiskLevel::Medium => "Could contain programs or scripts",
+            RiskLevel::Low => "No known risk — open it only if you expected it",
         }
     }
 }
@@ -236,11 +236,11 @@ const MEDIUM_RISK_EXTENSIONS: &[&str] = &[
 
 /// Classify the risk level of a file by its extension.
 pub fn classify(filename: &str) -> RiskLevel {
-    let ext = Path::new(filename)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_lowercase();
+    let extension = Path::new(filename).extension().and_then(|e| e.to_str());
+    // Nothing says what it is.
+    let Some(ext) = extension.map(str::to_lowercase).filter(|e| !e.is_empty()) else {
+        return RiskLevel::Medium;
+    };
 
     if HIGH_RISK_EXTENSIONS.contains(&ext.as_str()) {
         RiskLevel::High

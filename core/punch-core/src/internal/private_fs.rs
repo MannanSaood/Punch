@@ -28,7 +28,8 @@ fn check_metadata(metadata: &std::fs::Metadata, directory: bool) -> std::io::Res
     Ok(())
 }
 
-pub(crate) fn ensure_directory(path: &Path) -> std::io::Result<()> {
+/// Make a folder that only this user can use, or check that it is one.
+pub fn ensure_directory(path: &Path) -> std::io::Result<()> {
     let builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     let builder = {
@@ -54,7 +55,8 @@ pub(crate) fn ensure_directory(path: &Path) -> std::io::Result<()> {
 /// A folder to use instead of `~/.punch`. Punch makes it private to this user.
 pub(crate) const HOME_VARIABLE: &str = "PUNCH_HOME";
 
-pub(crate) fn state_directory(logs: bool) -> anyhow::Result<PathBuf> {
+/// Where Punch keeps its state, or the logs in it.
+pub fn state_directory(logs: bool) -> anyhow::Result<PathBuf> {
     let root = match std::env::var_os(HOME_VARIABLE).filter(|value| !value.is_empty()) {
         Some(path) => PathBuf::from(path),
         None => dirs::home_dir()
@@ -133,7 +135,8 @@ pub(crate) async fn read(path: &Path, limit: u64) -> anyhow::Result<Vec<u8>> {
 }
 
 /// Like [`read`], for callers that may block.
-pub(crate) fn read_now(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+/// Read a file that is not longer than `limit`.
+pub fn read_now(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
     let mut data = Vec::new();
     open(path, false)?.take(limit + 1).read_to_end(&mut data)?;
@@ -154,7 +157,8 @@ pub(crate) fn replace_now(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     }
 }
 
-pub(crate) async fn replace(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+/// Write a file as a whole or not at all.
+pub async fn replace(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| anyhow::anyhow!("missing state directory"))?;
