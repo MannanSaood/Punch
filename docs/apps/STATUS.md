@@ -2,18 +2,18 @@
 
 Shared memory for all tracks. **Read the version on the latest `origin/main` before starting any phase.** Your own copy may be old.
 
-Last updated: 29 December 2026
+Last updated: 30 December 2026
 
 ## Gates
 
-Only the project owner approves. A gate is open when its row says **Approved** on `main`, with a date.
+On 29 December 2026 the owner chose **"No stops"**: the recommended security design is used without their review, everything is built and merged when all checks pass, and they test it all at the end. Gates that went ahead this way say so. This does not cover releases, tags, paid certificates, secrets or publishing to a store: ask for those.
 
 | Gate | Status | Date |
 |---|---|---|
 | Phase 0: features and design rules | **Approved** | 29 December 2026 |
-| N: direct connections, tested on real networks | Not started | |
-| A1: security design | Not started | |
-| A4: reimplementation (`REIMPLEMENTATION APPROVED`) | Not started | |
+| N: direct connections, tested on real networks | Code merged. **Not tested on real networks yet** | |
+| A1: security design | **Went ahead without the owner's review** ("No stops") | 30 December 2026 |
+| A4: reimplementation | Not finished | |
 | B1: Android mockup | **Approved**: M1 | 29 December 2026 |
 | C1: desktop mockup | **Approved**: D1, sidebar | 29 December 2026 |
 | Final test run | Not started | |
@@ -26,8 +26,8 @@ Only the project owner approves. A gate is open when its row says **Approved** o
 
 | Track | Branch | Owns | Now |
 |---|---|---|---|
-| N: direct connections | `feat/direct-first` | `core/`, `server/` until it is merged, `CONNECTIVITY.md` | N1 to N3 and N5 to N10 built on the branch, not merged. The real network tests (N4) are open |
-| A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | Not started |
+| N: direct connections | `feat/direct-first` | `core/`, `server/` until it is merged, `CONNECTIVITY.md` | Merged on 29 December 2026 ([pull request](https://github.com/MannanSaood/Punch/pull/13)). The real network tests (N4) are open |
+| A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | A1 done, A2 being built |
 | B: Android | `feat/android` | `docs/apps/mockups/mobile/`, then `apps/punch-app/src/mobile` and Android files | B1 approved (M1). B2 waits for A4 |
 | C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 approved (D1). C2 waits for A4 |
 
@@ -35,9 +35,9 @@ After A4, `apps/punch-app/src/shared` and `core/` change only through small sepa
 
 ## Rules
 
-- Stop at every STOP. Nobody approves their own work.
-- One worktree and one branch for each track. `main` changes only through a pull request that the owner approves.
-- Each track edits only its own row and its own section below. Gate rows change only after the owner's approval.
+- Nobody approves their own work. Work that went ahead without the owner's review says so.
+- One worktree and one branch for each track. `main` changes only through a pull request, and only when every check passes.
+- Each track edits only its own row, its own gate and its own section below.
 - Say what was tested, what was only read, and what is assumed.
 - Changes to `server/**` or `deploy/**` on `main` redeploy the public server. Mention this in the pull request.
 - Never use a real `~/.punch` in tests. Set `PUNCH_HOME` to a temporary folder.
@@ -72,6 +72,7 @@ Read at commit `eee33d4`. This table was read, not run.
 |---|---|
 | 29 December 2026 | Hole punching is the main purpose of Punch. Direct connections come first; the relay is a last resort |
 | 29 December 2026 | Feature lists, design rules and the connectivity plan approved, with changes P1 to P13 |
+| 29 December 2026 | "No stops": the security design is used without the owner's review, and pull requests are merged when all checks pass. The owner tests everything at the end |
 
 ## Open questions for the owner
 
@@ -113,7 +114,7 @@ For other tracks:
 
 ### Track A
 
-Nothing yet.
+- **30 December 2026, A1.** [SECURITY_DESIGN.md](SECURITY_DESIGN.md) is written. A reviewer without the author's context attacked it and found 21 problems; the file lists them and what changed. The owner has not reviewed it.
 
 ### Track B
 
