@@ -1,0 +1,502 @@
+//! The words of every question, so that the question window of the desktop and
+//! the native dialogs of Android say the same. The warning comes right after the
+//! title, so that a long list of files cannot push it off the screen.
+
+use crate::model::*;
+use crate::{Answer, Error, Result};
+use punch_core::devices::Permission;
+use punch_core::safety::visible;
+use punch_core::ForwardProtocol;
+use serde::{Deserialize, Serialize};
+
+/// Everything is plain text. Hidden characters are already replaced.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Sheet {
+    /// The number of the question.
+    pub id: String,
+    pub title: String,
+    /// Paragraphs, in this order.
+    pub lines: Vec<String>,
+    /// Shown one below the other and large: verification words.
+    pub words: Vec<String>,
+    pub choices: Vec<Choice>,
+    /// Shown directly below the title, in the warning colour. Starts with a word
+    /// that says what it is.
+    pub warning: Option<String>,
+    pub yes: String,
+    pub no: String,
+    /// "No" is the button that stands out. "Yes" never has the focus, not even
+    /// when this is `false`: whoever is typing must not accept anything.
+    pub careful: bool,
+}
+
+/// Something to tick.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Choice {
+    pub text: String,
+    pub detail: String,
+    pub chosen: bool,
+    pub careful: bool,
+}
+
+/// What a person answered to a [`Sheet`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reply {
+    pub yes: bool,
+    /// Which of [`Sheet::choices`] were ticked.
+    #[serde(default)]
+    pub chosen: Vec<usize>,
+}
+
+const ADMINISTRATOR: &str =
+    "This account can become Administrator, so the device could control everything on this computer.";
+const WHOLE_ACCOUNT: &str = "It can then do everything that you can do here: read, change and \
+                             delete your files, and start programs.";
+const NO_ANSWER: &str = "Closing this, or not answering in time, means no.";
+
+fn sentence(permission: Permission) -> (&'static str, &'static str) {
+    match permission {
+        Permission::Files => ("Can send files to this device", "You accept each time."),
+        Permission::Ports => (
+            "Can open ports that you share with it",
+            "Only those that you choose, one by one.",
+        ),
+        Permission::Chat => ("Can start a chat with you", "You accept each time."),
+        Permission::Terminal => (
+            "Can ask to open a terminal on this computer",
+            "A terminal can do everything that you can do here.",
+        ),
+    }
+}
+
+/// "2.4 MB", in steps of 1000 like most systems show it.
+pub fn size(bytes: u64) -> String {
+    let mut value = bytes as f64;
+    let mut unit = "bytes";
+    for next in ["KB", "MB", "GB", "TB"] {
+        if value < 999.95 {
+            break;
+        }
+        value /= 1000.0;
+        unit = next;
+    }
+    match unit {
+        "bytes" => format!("{bytes} bytes"),
+        unit => format!("{value:.1} {unit}"),
+    }
+}
+
+fn port(port: &Port) -> String {
+    let protocol = match port.protocol {
+        ForwardProtocol::Tcp => "TCP",
+        ForwardProtocol::Udp => "UDP",
+        ForwardProtocol::Both => "TCP and UDP",
+    };
+    match visible(&port.name) {
+        name if name.is_empty() => format!("Port {} ({protocol})", port.port),
+        name => format!("{name}, port {} ({protocol})", port.port),
+    }
+}
+
+fn is_careful(file: &FileInfo) -> bool {
+    file.disguised || file.risk == Risk::High
+}
+
+/// The files that need care come first, so that nobody overlooks them.
+fn in_order(files: &[FileInfo]) -> Vec<usize> {
+    let mut order: Vec<_> = (0..files.len()).collect();
+    order.sort_by_key(|index| !is_careful(&files[*index]));
+    order
+}
+
+impl Question {
+    /// What a device can do here at all, for the choices of
+    /// [`Ask::Permissions`].
+    fn permissions(can_host: bool) -> Vec<Permission> {
+        let all = Permission::ALL.into_iter();
+        all.filter(|it| can_host || *it != Permission::Terminal)
+            .collect()
+    }
+
+    pub fn sheet(&self) -> Sheet {
+        self.sheet_on(crate::work::hosting_here().0)
+    }
+
+    fn sheet_on(&self, can_host: bool) -> Sheet {
+        let who = match &self.peer {
+            Some(peer) => visible(&peer.name),
+            // Whoever typed a code here got it from there.
+            None => "The person who gave you this code".to_string(),
+        };
+        let mut sheet = Sheet {
+            id: self.id.clone(),
+            title: String::new(),
+            lines: vec![],
+            words: vec![],
+            choices: vec![],
+            warning: None,
+            yes: "Accept".into(),
+            no: "Decline".into(),
+            careful: false,
+        };
+        match &self.ask {
+            Ask::Files {
+                files,
+                folder,
+                existing,
+            } => {
+                sheet.title = match files.len() {
+                    1 => format!("{who} sends you a file"),
+                    count => format!("{who} sends you {count} files"),
+                };
+                sheet.lines = vec![
+                    format!("Saved in: {}", visible(folder)),
+                    "The sender should see the same file fingerprints.".into(),
+                ];
+                for index in in_order(files) {
+                    let file = &files[index];
+                    let risk = match file.risk {
+                        Risk::High => "High risk",
+                        Risk::Medium => "Some risk",
+                        Risk::Low => "Low risk",
+                    };
+                    let mut detail = vec![
+                        size(file.size),
+                        format!("{risk}: {}", file.about),
+                        format!("Fingerprint: {}", file.fingerprint),
+                    ];
+                    if file.disguised {
+                        detail.insert(
+                            1,
+                            "The name has hidden characters, shown as \u{fffd}".into(),
+                        );
+                    }
+                    if existing.contains(&index) {
+                        detail.push("A file with this name exists. Both are kept.".into());
+                    }
+                    let careful = is_careful(file);
+                    sheet.choices.push(Choice {
+                        text: visible(&file.name),
+                        detail: detail.join("\n"),
+                        chosen: true,
+                        careful,
+                    });
+                    sheet.careful |= careful;
+                }
+                if sheet.careful {
+                    let text = "High risk. Accept only if you know the sender and expected this.";
+                    sheet.warning = Some(text.into());
+                }
+            }
+            Ask::Port { port: offered } => {
+                sheet.title = format!("{who} offers you a port");
+                sheet.lines = vec![
+                    port(offered),
+                    "Programs on this device will be able to use that service. The other device \
+                     cannot reach yours."
+                        .into(),
+                ];
+            }
+            Ask::Chat => {
+                sheet.title = format!("{who} wants to chat");
+                sheet.lines = vec!["The chat is not saved on this device.".into()];
+            }
+            Ask::Terminal {
+                unlocked,
+                administrator,
+                idle_minutes,
+                max_minutes,
+            } => {
+                sheet.title = format!("{who} wants to control this computer");
+                sheet.lines = vec![
+                    WHOLE_ACCOUNT.into(),
+                    format!(
+                        "It ends after {idle_minutes} minutes without use, or {max_minutes} \
+                         minutes in total. You can stop it at any time."
+                    ),
+                    match unlocked {
+                        true => "The person there unlocked the device for this just now.",
+                        false => {
+                            "Nobody proved to be at that device. Someone else could be using it."
+                        }
+                    }
+                    .into(),
+                ];
+                sheet.warning = Some(match administrator {
+                    true => format!("Full access. {ADMINISTRATOR}"),
+                    false => "Full access to your account.".into(),
+                });
+                sheet.yes = "Allow this once".into();
+                sheet.careful = true;
+            }
+            Ask::Pair {
+                name,
+                platform,
+                words,
+                replaces,
+            } => {
+                sheet.title = format!("Does {} show the same words?", visible(name));
+                sheet.words = words.iter().map(|word| visible(word)).collect();
+                sheet.lines = vec![
+                    format!(
+                        "The other device calls itself {} ({}).",
+                        visible(name),
+                        visible(platform)
+                    ),
+                    "Compare the words face to face or on a call. Do not send them in a message."
+                        .into(),
+                ];
+                if let Some(old) = replaces {
+                    sheet.lines.push(format!(
+                        "It is paired already, as {}. This replaces it and turns everything it may \
+                         do off.",
+                        visible(old)
+                    ));
+                }
+                sheet.warning = Some(
+                    "Did you start this? The words do not help if you pair with a stranger. If \
+                     someone asked you to do this, stop."
+                        .into(),
+                );
+                sheet.yes = "They match".into();
+                sheet.no = "They do not match".into();
+                sheet.careful = true;
+            }
+            Ask::Permissions {
+                now,
+                wanted,
+                administrator,
+            } => {
+                sheet.title = format!("What may {who} do?");
+                sheet.lines = vec!["You can change this at any time.".into()];
+                for permission in Self::permissions(can_host) {
+                    let (text, detail) = sentence(permission);
+                    sheet.choices.push(Choice {
+                        text: text.into(),
+                        detail: detail.into(),
+                        chosen: now.contains(&permission) || wanted.contains(&permission),
+                        careful: permission == Permission::Terminal,
+                    });
+                }
+                if can_host && *administrator {
+                    sheet.warning = Some(format!("With a terminal: {ADMINISTRATOR}"));
+                }
+                sheet.yes = "Save".into();
+                sheet.no = "Cancel".into();
+                sheet.careful = wanted.iter().any(|it| !now.contains(it));
+            }
+            Ask::Hosting { administrator } => {
+                sheet.title = "Let paired devices ask for a terminal?".into();
+                sheet.lines = vec![
+                    "Only devices that you allowed this as well. You are asked every time.".into(),
+                    WHOLE_ACCOUNT.into(),
+                ];
+                sheet.warning = Some(match administrator {
+                    true => format!("Full access. {ADMINISTRATOR}"),
+                    false => "Full access to your account.".into(),
+                });
+                sheet.yes = "Turn on".into();
+                sheet.no = "Keep off".into();
+                sheet.careful = true;
+            }
+            Ask::Unattended {
+                hours,
+                administrator,
+            } => {
+                sheet.title = format!("Let {who} open terminals without asking?");
+                sheet.lines = vec![
+                    match hours {
+                        1 => "For the next hour, nobody here is asked.".to_string(),
+                        hours => format!("For the next {hours} hours, nobody here is asked."),
+                    },
+                    WHOLE_ACCOUNT.into(),
+                    "Whoever holds that device can do this too.".into(),
+                ];
+                sheet.warning = Some(match administrator {
+                    true => format!("Full access without a question. {ADMINISTRATOR}"),
+                    false => "Full access to your account without a question.".into(),
+                });
+                sheet.yes = "Allow".into();
+                sheet.no = "Keep asking".into();
+                sheet.careful = true;
+            }
+            Ask::Remove => {
+                sheet.title = format!("Remove {who}?");
+                sheet.lines = vec![
+                    "Everything it does here ends at once. It cannot connect again until you pair \
+                     it with a new code."
+                        .into(),
+                    "Files you already received stay.".into(),
+                ];
+                sheet.yes = "Remove device".into();
+                sheet.no = "Keep device".into();
+                sheet.careful = true;
+            }
+            Ask::Settings {
+                server,
+                relay,
+                allow_relay,
+            } => {
+                sheet.title = "Change how this device connects?".into();
+                if let Some(server) = server {
+                    sheet.lines.push(format!(
+                        "New server: {}. It learns which devices look for each other and when, \
+                         but not what you send.",
+                        visible(server)
+                    ));
+                }
+                match relay.as_deref() {
+                    None => {}
+                    Some("") => sheet.lines.push("The public relays are used again.".into()),
+                    Some("disabled") => sheet.lines.push("No relay is used any more.".into()),
+                    Some(relay) => sheet.lines.push(format!("New relay: {}.", visible(relay))),
+                }
+                if *allow_relay {
+                    let text = "Sessions may go through a relay again if there is no direct way.";
+                    sheet.lines.push(text.into());
+                }
+                if *allow_relay || relay.as_deref().is_some_and(|it| it != "disabled") {
+                    let text = "A relay learns how much you send and when, but not what.";
+                    sheet.lines.push(text.into());
+                }
+                sheet.yes = "Change".into();
+                sheet.no = "Keep as it is".into();
+                sheet.careful = true;
+            }
+            Ask::Limits {
+                idle_minutes,
+                max_minutes,
+            } => {
+                sheet.title = "Let terminals stay open longer?".into();
+                sheet.lines = vec![format!(
+                    "Every terminal of this computer then ends after {idle_minutes} minutes \
+                     without use, or {max_minutes} minutes in total."
+                )];
+                sheet.yes = "Change".into();
+                sheet.no = "Keep as it is".into();
+                sheet.careful = true;
+            }
+            Ask::ClearHistory => {
+                sheet.title = "Clear the history?".into();
+                sheet.lines = vec![
+                    "This also clears it for the punch command on this device. It cannot be undone."
+                        .into(),
+                ];
+                sheet.yes = "Clear history".into();
+                sheet.no = "Keep history".into();
+                sheet.careful = true;
+            }
+        }
+        if self.session.is_some() {
+            sheet.lines.push(NO_ANSWER.into());
+        }
+        sheet
+    }
+
+    /// The answer that belongs to what was ticked.
+    pub fn answer(&self, reply: &Reply) -> Result<Answer> {
+        self.answer_on(crate::work::hosting_here().0, reply)
+    }
+
+    fn answer_on(&self, can_host: bool, reply: &Reply) -> Result<Answer> {
+        let count = self.sheet_on(can_host).choices.len();
+        if reply.chosen.iter().any(|index| *index >= count) {
+            return Err(Error::unknown());
+        }
+        let mut answer = Answer {
+            yes: reply.yes,
+            ..Answer::default()
+        };
+        match &self.ask {
+            Ask::Files { files, .. } => {
+                let order = in_order(files);
+                answer.files = Some(reply.chosen.iter().map(|it| order[*it]).collect());
+                // Nothing chosen is a no.
+                answer.yes &= !reply.chosen.is_empty();
+            }
+            Ask::Permissions { .. } => {
+                let all = Self::permissions(can_host);
+                answer.permissions = Some(reply.chosen.iter().map(|it| all[*it]).collect());
+            }
+            _ => {}
+        }
+        Ok(answer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn question(ask: Ask) -> Question {
+        Question {
+            id: "7".into(),
+            session: Some("6".into()),
+            peer: None,
+            ask,
+            asked: chrono::Utc::now(),
+            until: chrono::Utc::now(),
+        }
+    }
+
+    #[test]
+    fn a_disguised_program_is_not_accepted_by_accident() {
+        let files = ["photo.jpg", "invoice\u{202e}fdp.exe"];
+        let asked = question(Ask::Files {
+            files: files.map(|it| FileInfo::new(it, 2_400_000, None)).to_vec(),
+            folder: "Downloads".into(),
+            existing: vec![0],
+        });
+        let sheet = asked.sheet_on(true);
+        assert!(sheet.careful && sheet.warning.is_some());
+        assert_eq!(
+            sheet.title,
+            "The person who gave you this code sends you 2 files"
+        );
+        assert_eq!(sheet.choices[0].text, "invoice\u{fffd}fdp.exe");
+        assert!(sheet.choices[0]
+            .detail
+            .starts_with("2.4 MB\nThe name has hidden"));
+        assert!(sheet.choices[1].detail.ends_with("Both are kept."));
+        assert!(!sheet.choices[1].careful);
+
+        let reply = |yes, chosen: &[usize]| {
+            let chosen = chosen.to_vec();
+            asked.answer_on(true, &Reply { yes, chosen })
+        };
+        // The first one in the question is the second one that was offered.
+        assert_eq!(reply(true, &[1]).unwrap().files, Some(vec![0]));
+        assert_eq!(reply(true, &[0]).unwrap().files, Some(vec![1]));
+        assert!(!reply(true, &[]).unwrap().yes);
+        assert!(!reply(false, &[0]).unwrap().yes);
+        assert!(reply(true, &[2]).is_err());
+    }
+
+    #[test]
+    fn a_phone_is_never_asked_about_its_terminal() {
+        let asked = question(Ask::Permissions {
+            now: vec![Permission::Chat],
+            wanted: vec![],
+            administrator: false,
+        });
+        let phone = asked.sheet_on(false);
+        assert_eq!(phone.choices.len(), 3);
+        assert_eq!(asked.sheet_on(true).choices.len(), 4);
+        let chosen = phone.choices.iter().position(|it| it.chosen).unwrap();
+        let reply = Reply {
+            yes: true,
+            chosen: vec![chosen],
+        };
+        let answer = asked.answer_on(false, &reply).unwrap();
+        assert_eq!(answer.permissions, Some(vec![Permission::Chat]));
+    }
+
+    #[test]
+    fn sizes_are_short() {
+        assert_eq!(size(999), "999 bytes");
+        assert_eq!(size(1000), "1.0 KB");
+        assert_eq!(size(999_999), "1.0 MB");
+        assert_eq!(size(42_000_000), "42.0 MB");
+    }
+}

@@ -7,6 +7,7 @@
 use super::pair::export;
 use super::process::{self, Account, Processes};
 use super::reach::{may_ask, refused, Asked, Incoming, Reply, Session, Unlocked};
+use super::screen::Filter;
 use super::terminal::{End, FromCaller, FromHost};
 use super::{unlock, wire, DeviceInfo, Need, Permission};
 use crate::internal::private_fs;
@@ -298,7 +299,14 @@ async fn host(
             device: record.device.clone(),
             minutes: settings.max_minutes,
         });
-        run(&session, prepared.size, limits, context).await
+        run(
+            &session,
+            prepared.unattended,
+            prepared.size,
+            limits,
+            context,
+        )
+        .await
     }
     .await;
 
@@ -306,14 +314,14 @@ async fn host(
     let end = *result.as_ref().unwrap_or(&End::Failed);
     session.connection.close(end.code(), b"terminal ended");
     session.close().await;
-    context.emit(SessionEvent::TerminalClosed {
-        id: record.id.clone(),
-        end,
-    });
+    let id = record.id.clone();
     record.ended = Some(end);
     record.time = Utc::now();
     record.seconds = began.elapsed().as_secs();
-    crate::logger::append_log(LOG_FILE, record).await?;
+    // First, because an app shows the log once it hears of the end.
+    let written = crate::logger::append_log(LOG_FILE, record).await;
+    context.emit(SessionEvent::TerminalClosed { id, end });
+    written?;
     result
 }
 
@@ -379,8 +387,19 @@ impl Terminal {
     }
 }
 
+/// After [`Devices::stop_terminals`], the device may ask again.
+fn still_allowed(session: &Session, unattended: bool) -> bool {
+    let mut needs = vec![Need::Permission(Permission::Terminal), Need::Hosting];
+    if unattended {
+        needs.push(Need::Unattended);
+    }
+    let (devices, id) = (&session.devices, session.device.id());
+    devices.admit(id, &needs).is_some()
+}
+
 async fn run(
     session: &Session,
+    unattended: bool,
     size: PtySize,
     limits: Limits,
     context: &OperationContext,
@@ -393,7 +412,10 @@ async fn run(
     let interrupted = async {
         tokio::select! {
             biased;
-            () = pass.ended() => End::Revoked,
+            () = pass.ended() => match still_allowed(session, unattended) {
+                true => End::Stopped,
+                false => End::Revoked,
+            },
             () = stopped.cancelled() => End::Stopped,
             () = program_stopped.cancelled() => End::Stopped,
             reason = connection.closed() => {
@@ -427,6 +449,7 @@ async fn run(
             }
         }
     };
+    let mut watching = context.watcher().map(|show| (show, Filter::default()));
     let mut check = tokio::time::interval(CHECK);
     let (frames, mut from_caller) = mpsc::channel(WAITING);
     let reading = async move {
@@ -452,6 +475,9 @@ async fn run(
         loop {
             tokio::select! {
                 Some(bytes) = terminal.output.recv() => {
+                    if let Some((show, filter)) = &mut watching {
+                        show(filter.feed(&bytes));
+                    }
                     FromHost::Output(bytes).write(&mut send).await?;
                 }
                 frame = from_caller.recv(), if unread.is_none() => match frame {

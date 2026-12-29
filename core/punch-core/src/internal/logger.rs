@@ -47,8 +47,40 @@ pub async fn write_log(mut entry: SessionLog) -> anyhow::Result<()> {
     append_log("sessions.json", entry).await
 }
 
-/// Append to one of the logs in the private state folder.
-pub(crate) async fn append_log<T>(name: &str, entry: T) -> anyhow::Result<()>
+/// Every log there is. What they are for is in the documentation of the types
+/// that they contain.
+const LOGS: [&str; 6] = [
+    "sessions.json",
+    "transfers.json",
+    "forward.json",
+    "connections.json",
+    "terminal.json",
+    HISTORY,
+];
+
+/// What the history of the apps shows. The `punch` command does not write it.
+pub const HISTORY: &str = "history.json";
+
+/// Forget what this device did: every log, also of the `punch` command.
+pub async fn clear_history() -> anyhow::Result<()> {
+    let folder = private_fs::state_directory(true)?;
+    let _guard = LOG_WRITE_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    for name in LOGS {
+        let path = folder.join(name);
+        if path.exists() {
+            let _file_lock = private_fs::lock(&path.with_extension("lock")).await?;
+            private_fs::replace(&path, b"[]").await?;
+        }
+    }
+    Ok(())
+}
+
+/// Append to one of the logs in the private state folder. The oldest entry of
+/// the `device` with the most of them goes when it is full.
+pub async fn append_log<T>(name: &str, entry: T) -> anyhow::Result<()>
 where
     T: Serialize + DeserializeOwned,
 {
@@ -57,7 +89,7 @@ where
 
 /// All entries of one of the logs, oldest first. A log that was never written
 /// is empty.
-pub(crate) async fn read_log<T: DeserializeOwned>(name: &str) -> anyhow::Result<Vec<T>> {
+pub async fn read_log<T: DeserializeOwned>(name: &str) -> anyhow::Result<Vec<T>> {
     read_json(&private_fs::state_directory(true)?.join(name)).await
 }
 

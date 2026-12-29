@@ -1,0 +1,19 @@
+{
+  "identifier": "terminal",
+  "description": "The window of one terminal of another computer.",
+  "platforms": [
+    "windows",
+    "macOS",
+    "linux"
+  ],
+  "windows": [
+    "terminal-*"
+  ],
+  "permissions": [
+    "allow-terminal-close",
+    "allow-terminal-resize",
+    "allow-terminal-shown",
+    "allow-terminal-start",
+    "allow-terminal-type"
+  ]
+}

@@ -20,6 +20,10 @@ pub struct PairingCode {
     secret: Zeroizing<String>,
 }
 
+fn invalid(message: &str) -> crate::Failure {
+    crate::Failure::new(crate::FailureKind::InvalidCode, message)
+}
+
 impl PairingCode {
     /// Combine a server-assigned slot with a fresh secret made on this device.
     pub fn generate(slot: &str) -> anyhow::Result<Self> {
@@ -44,17 +48,17 @@ impl PairingCode {
         );
         anyhow::ensure!(
             compact.is_ascii() && compact.len() == SLOT_LEN + SECRET_LEN,
-            "a code has 4 digits and 6 characters, like 7421-K7M-Q2X"
+            invalid("a code has 4 digits and 6 characters, like 7421-K7M-Q2X")
         );
         let (slot, secret) = compact.split_at(SLOT_LEN);
-        anyhow::ensure!(valid_slot(slot), "a code starts with 4 digits");
+        anyhow::ensure!(valid_slot(slot), invalid("a code starts with 4 digits"));
         anyhow::ensure!(
             !secret.contains(['0', '1', 'I', 'O']),
-            "codes never contain 0, 1, I or O; please check the code"
+            invalid("codes never contain 0, 1, I or O; please check the code")
         );
         anyhow::ensure!(
             secret.bytes().all(|b| ALPHABET.contains(&b)),
-            "a code contains only letters and digits"
+            invalid("a code contains only letters and digits")
         );
         Ok(Self {
             slot: slot.to_string(),

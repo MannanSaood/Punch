@@ -1,0 +1,50 @@
+[package]
+name = "punch-gui"
+version = "0.10.0"
+edition = "2021"
+rust-version = "1.92"
+description = "The desktop and Android apps of Punch"
+license = "AGPL-3.0-only"
+repository = "https://github.com/MannanSaood/punch"
+publish = false
+
+# Not part of the workspace in core/: these dependencies are large, and nobody
+# who only wants the command should need them.
+[workspace]
+
+[lib]
+name = "punch_gui"
+# Android loads a library, the desktop starts a program.
+crate-type = ["cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow             = "1"
+punch-app          = { path = "../../../core/punch-app" }
+punch-core         = { path = "../../../core/punch-core" }
+serde              = { version = "1", features = ["derive"] }
+serde_json         = "1"
+tauri              = { version = "2", features = [] }
+tokio              = { version = "1", features = ["full"] }
+tracing            = "0.1"
+tracing-subscriber = "0.3"
+uuid               = { version = "1", features = ["v4"] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+dirs                         = "7"
+tauri                        = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog          = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-opener          = "2"
+tauri-plugin-single-instance = "2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+base64  = "0.22"
+zeroize = "1"
+
+[profile.release]
+codegen-units = 1
+lto           = true
+strip         = true

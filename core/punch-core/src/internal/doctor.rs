@@ -252,10 +252,12 @@ async fn port_mapping() -> PortMapping {
         return PortMapping::Unavailable;
     };
     let (client, mut external) = request_port(port).await;
-    let mapped = tokio::time::timeout(MAPPING_TIMEOUT, external.wait_for(Option::is_some)).await;
-    let mapped = match mapped {
-        Ok(Ok(address)) => *address,
-        _ => None,
+    let mapped = {
+        let mapping = external.wait_for(Option::is_some);
+        match tokio::time::timeout(MAPPING_TIMEOUT, mapping).await {
+            Ok(Ok(address)) => *address,
+            _ => None,
+        }
     };
     if let Some(address) = mapped {
         client.deactivate();

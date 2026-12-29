@@ -1,0 +1,88 @@
+<script lang="ts">
+  // One terminal of another computer. What it shows was filtered in Rust: no
+  // links, no clipboard, no title. Nothing else from other devices appears
+  // here, because a script in this page could type.
+  import { FitAddon } from '@xterm/addon-fit'
+  import { Terminal } from '@xterm/xterm'
+  import { onMount } from 'svelte'
+  import { problem, terminal } from './api.ts'
+  import { bytes, connection, isOver, visible } from './format.ts'
+  import type { Session } from './types.ts'
+
+  let place: HTMLDivElement
+  let name = $state('')
+  let session = $state<Session>()
+  let error = $state('')
+
+  const ends: Record<string, string> = {
+    exited: 'The shell ended.',
+    left: 'You left.',
+    idle: 'Nothing was typed for too long.',
+    time_up: 'The time was up.',
+    stopped: 'Someone at the computer stopped it.',
+    revoked: 'This device may no longer do this.',
+    failed: 'Something went wrong there.',
+  }
+  const status = $derived.by(() => {
+    if (error) return error
+    if (!session) return 'Starting'
+    const state = session.state
+    if (state.is === 'calling') return 'Looking for the computer'
+    if (state.is === 'asking') return 'Someone there has to approve this'
+    if (state.is === 'failed') return state.error.message
+    if (state.is === 'declined') return 'It was declined there.'
+    if (isOver(session)) return (session.end && ends[session.end]) || 'The session ended.'
+    return connection(session)
+  })
+
+  onMount(() => {
+    const screen = new Terminal({
+      fontFamily: "'Courier Prime', 'Courier New', monospace",
+      fontSize: 14,
+      scrollback: 5000,
+      theme: { background: '#080808', foreground: '#f0ece4' },
+    })
+    const fit = new FitAddon()
+    screen.loadAddon(fit)
+    let shown: ResizeObserver | undefined
+    // Characters are measured once, so the font has to be there first.
+    void document.fonts.load("14px 'Courier Prime'").then(async () => {
+      screen.open(place)
+      fit.fit()
+      screen.onData((keys) => void terminal.type(keys).catch(() => {}))
+      screen.onResize(({ cols, rows }) => void terminal.resize(cols, rows).catch(() => {}))
+      shown = new ResizeObserver(() => fit.fit())
+      shown.observe(place)
+      screen.focus()
+      try {
+        const peer = await terminal.start(screen.cols, screen.rows, (it) => {
+          if (it.is === 'session') session = it.session
+          else screen.write(it.text, () => void terminal.shown(bytes(it.text)).catch(() => {}))
+        })
+        name = peer.name
+      } catch (it) {
+        error = problem(it).message
+      }
+    })
+    return () => {
+      shown?.disconnect()
+      screen.dispose()
+    }
+  })
+</script>
+
+<main>
+  <header>
+    <b class="name">{visible(name)}</b>
+    <span class="note" role="status">{status}</span>
+    <button onclick={() => terminal.close()}>{session && isOver(session) ? 'Close' : 'End'}</button>
+  </header>
+  <div class="screen" bind:this={place}></div>
+</main>
+
+<style>
+  main { height: 100dvh; display: flex; flex-direction: column; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); }
+  header button { margin-left: auto; }
+  .screen { flex: 1; min-height: 0; padding: 0.25rem; }
+</style>

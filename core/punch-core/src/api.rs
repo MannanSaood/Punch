@@ -6,7 +6,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-use tokio::sync::{broadcast, oneshot, Notify};
+use tokio::sync::{broadcast, mpsc, oneshot, Notify};
 
 /// A caller-owned decision for an operation that requires explicit consent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +42,58 @@ impl ConsentDecision {
 pub enum ConnectionKind {
     Direct,
     Relay,
+}
+
+/// Why something ended, for programs that show more than the message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureKind {
+    /// The server cannot be reached.
+    Offline,
+    /// The two devices have versions of Punch that do not understand each other.
+    OtherIsOlder,
+    OtherIsNewer,
+    /// Only direct connections are allowed, and there is none.
+    NoDirectPath,
+    /// The connection broke off.
+    Lost,
+    Declined,
+    /// What was entered cannot be a code.
+    InvalidCode,
+}
+
+/// An error whose kind matters. Find it with [`anyhow::Error::downcast_ref`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub kind: FailureKind,
+    message: String,
+}
+
+impl Failure {
+    pub(crate) fn new(kind: FailureKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Failure {}
+
+/// Gets what a terminal of this computer shows, so that a person here can watch.
+#[derive(Clone)]
+pub(crate) struct Watcher(Arc<dyn Fn(String) + Send + Sync>);
+
+impl std::fmt::Debug for Watcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Watcher")
+    }
 }
 
 /// Structured completion information for a peer session.
@@ -192,6 +244,8 @@ pub struct OperationContext {
     pending_consent: Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<ConsentDecision>>>>,
     cancellation: CancellationToken,
     direct_only: bool,
+    watcher: Option<Watcher>,
+    terminals: Option<mpsc::UnboundedSender<SessionEvent>>,
 }
 
 /// `1` makes every operation direct-only, unless its context says otherwise.
@@ -222,6 +276,8 @@ impl Default for OperationContext {
             pending_consent: Arc::new(std::sync::Mutex::new(HashMap::new())),
             cancellation: CancellationToken::new(),
             direct_only: std::env::var(DIRECT_ONLY_VARIABLE).is_ok_and(|value| value == "1"),
+            watcher: None,
+            terminals: None,
         }
     }
 }
@@ -233,6 +289,24 @@ impl OperationContext {
     pub fn with_direct_only(mut self, direct_only: bool) -> Self {
         self.direct_only = direct_only;
         self
+    }
+
+    /// Give `show` everything that hosted terminals show. It must not wait.
+    pub fn with_watcher(mut self, show: impl Fn(String) + Send + Sync + 'static) -> Self {
+        self.watcher = Some(Watcher(Arc::new(show)));
+        self
+    }
+
+    /// Terminals that open and close, without ever missing one. A paired device
+    /// can cause many other events, and [`Self::subscribe`] drops old ones.
+    pub fn terminals(&mut self) -> mpsc::UnboundedReceiver<SessionEvent> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        self.terminals = Some(sender);
+        receiver
+    }
+
+    pub(crate) fn watcher(&self) -> Option<Arc<dyn Fn(String) + Send + Sync>> {
+        self.watcher.as_ref().map(|it| Arc::clone(&it.0))
     }
 
     pub fn is_direct_only(&self) -> bool {
@@ -258,6 +332,13 @@ impl OperationContext {
     }
 
     pub fn emit(&self, event: SessionEvent) {
+        let terminal = matches!(
+            event,
+            SessionEvent::TerminalOpened { .. } | SessionEvent::TerminalClosed { .. }
+        );
+        if let (true, Some(terminals)) = (terminal, &self.terminals) {
+            let _ = terminals.send(event.clone());
+        }
         let _ = self.events.send(event);
     }
 

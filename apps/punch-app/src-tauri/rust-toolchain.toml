@@ -1,0 +1,4 @@
+# The same version as in core/rust-toolchain.toml.
+[toolchain]
+channel = "1.98.0"
+components = ["clippy", "rustfmt"]

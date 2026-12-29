@@ -72,14 +72,14 @@ The apps are dark only in v1. They must still work with the system's high-contra
 
 Shown in this order:
 
-1. Who: a paired device's name, or "Someone with your code"
-2. What: file name in full, size, type
-3. Risk, as a word with a reason
+1. Who: a paired device's name, or "The person who gave you this code"
+2. Risk, as a word with a reason
+3. What: file name in full, size, type. Risky files first
 4. File fingerprint, with "The sender should see the same"
 5. **Accept** and **Decline**
 
 - Closing the sheet or running out of time means Decline.
-- For high-risk files, Decline has the focus and Enter does not accept.
+- Accept never has the focus, so that typing cannot accept anything. For high-risk files, Decline is the button that stands out.
 - Long names wrap. The ending must stay visible, because `photo.jpg.exe` depends on it.
 - Show hidden and right-to-left control characters in names as visible marks.
 

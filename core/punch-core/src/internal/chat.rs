@@ -6,7 +6,10 @@ use super::peer::{
 };
 use crate::code::PairingCode;
 use crate::logger::{ConnectionType, SessionLog};
-use crate::{CancellationToken, ConnectionKind, ConnectionResult, OperationContext, SessionEvent};
+use crate::{
+    CancellationToken, ConnectionKind, ConnectionResult, Failure, FailureKind, OperationContext,
+    SessionEvent,
+};
 use anyhow::Context;
 use iroh::endpoint::{Connection, ReadExactError, RecvStream, SendStream};
 use std::convert::Infallible;
@@ -104,11 +107,16 @@ impl ChatHost {
             match end {
                 End::WeLeft => break,
                 End::TheyLeft => remaining -= 1,
-                End::Lost => self.context.emit(SessionEvent::Warning {
-                    message: "The connection was lost. The code still works: the other device \
-                              can run the same command again."
-                        .into(),
-                }),
+                End::Lost => {
+                    self.context.emit(SessionEvent::State {
+                        state: "connection_lost".into(),
+                    });
+                    self.context.emit(SessionEvent::Warning {
+                        message: "The connection was lost. The code still works: the other \
+                                  device can run the same command again."
+                            .into(),
+                    });
+                }
             }
         }
         Ok(total)
@@ -171,7 +179,10 @@ impl ChatGuest {
         let (result, end) = talked?;
         anyhow::ensure!(
             end != End::Lost,
-            "the connection was lost; run the same command again to reconnect"
+            Failure::new(
+                FailureKind::Lost,
+                "the connection was lost; run the same command again to reconnect"
+            )
         );
         Ok(result)
     }
@@ -191,7 +202,10 @@ where
     W: AsyncWrite + Unpin,
 {
     let (result, end) = talk(connection, role, log, reader, writer, context).await?;
-    anyhow::ensure!(end != End::Lost, "the connection was lost");
+    anyhow::ensure!(
+        end != End::Lost,
+        Failure::new(FailureKind::Lost, "the connection was lost")
+    );
     Ok(result)
 }
 

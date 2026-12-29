@@ -9,7 +9,7 @@ use super::direct::{Control, Link};
 use super::doctor;
 use super::path::{Start, Watches};
 use super::rendezvous::{self, Host, Paired};
-use crate::{ConnectionKind, OperationContext, SessionEvent};
+use crate::{ConnectionKind, Failure, FailureKind, OperationContext, SessionEvent};
 use anyhow::Context;
 use data_encoding::BASE64;
 use futures_util::stream::{FuturesUnordered, StreamExt};
@@ -123,17 +123,21 @@ fn same_version<T: DeserializeOwned>(message: serde_json::Value) -> anyhow::Resu
     let theirs = Versioned::deserialize(&message)
         .map_err(|_| anyhow::anyhow!(strange))?
         .version;
-    let advice = match theirs.cmp(&VERSION) {
+    let (kind, advice) = match theirs.cmp(&VERSION) {
         // The error of the parser would repeat parts of the message.
         std::cmp::Ordering::Equal => {
             return serde_json::from_value(message).map_err(|_| anyhow::anyhow!(strange))
         }
-        std::cmp::Ordering::Less => "the other device has an older version of Punch; update it",
-        std::cmp::Ordering::Greater => {
-            "the other device has a newer version of Punch; update this one"
-        }
+        std::cmp::Ordering::Less => (
+            FailureKind::OtherIsOlder,
+            "the other device has an older version of Punch; update it",
+        ),
+        std::cmp::Ordering::Greater => (
+            FailureKind::OtherIsNewer,
+            "the other device has a newer version of Punch; update this one",
+        ),
     };
-    anyhow::bail!(advice)
+    anyhow::bail!(Failure::new(kind, advice))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -221,7 +225,9 @@ async fn announce_fixed_port(endpoint: &Endpoint, port: u16) {
 }
 
 async fn bind(purpose: Purpose) -> anyhow::Result<Endpoint> {
-    open_endpoint(purpose, relay_mode()?, fixed_port()?).await
+    // On the heap: this needs more room than everything around it, and some
+    // threads have a small stack.
+    Box::pin(open_endpoint(purpose, relay_mode()?, fixed_port()?)).await
 }
 
 /// Wait until this device's address includes a public one. False if Iroh found
@@ -393,10 +399,11 @@ async fn wait_for_direct(
     if direct_only {
         if !link.direct_despite_all(ONLY_DIRECT).await {
             connection.close(CLOSE_NOT_DIRECT.into(), b"not direct");
-            anyhow::bail!(
+            anyhow::bail!(Failure::new(
+                FailureKind::NoDirectPath,
                 "no direct path was found, and only direct connections are allowed; \
                  `punch doctor` on both devices shows what would help"
-            );
+            ));
         }
     } else {
         link.direct(PREFER_DIRECT).await;
@@ -476,7 +483,7 @@ impl Hosting {
         context
             .cancellable(async {
                 let (endpoint, host) =
-                    tokio::try_join!(bind_reachable(purpose), Host::open(server))?;
+                    tokio::try_join!(bind_reachable(purpose), Box::pin(Host::open(server)))?;
                 Ok(Self {
                     _port: map_port(&endpoint),
                     host: Some(host),
@@ -803,8 +810,10 @@ impl<T: DeserializeOwned> Joined<T> {
             .cancellable(async {
                 let endpoint = Polite(bind(purpose.unwrap_or(Purpose::File)).await?);
                 let port = map_port(&endpoint);
-                let (address, paired) =
-                    tokio::join!(own_address(&endpoint), rendezvous::join(server, code));
+                let (address, paired) = tokio::join!(
+                    own_address(&endpoint),
+                    Box::pin(rendezvous::join(server, code))
+                );
                 let mut paired = paired?;
                 paired
                     .send(&Hello {

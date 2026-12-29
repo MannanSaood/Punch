@@ -1,0 +1,1282 @@
+//! What runs behind each session: it asks the person where that is needed, and
+//! turns what the core reports into the state that the pages show.
+
+use crate::history::Past;
+use crate::model::*;
+use crate::{lock, number, App, Code, Error, Inner, Result};
+use punch_core::chat::ChatHost;
+use punch_core::devices::pair::{Introduction, PairingHost};
+use punch_core::devices::reach::{Caller, ChatRequest, FilesRequest, Incoming, Reachable};
+use punch_core::devices::terminal::{End, TerminalInput};
+use punch_core::devices::{reach, DeviceInfo, Permission};
+use punch_core::forward::{ForwardGuest, ForwardHost};
+use punch_core::opened::{self, Opened};
+use punch_core::transfer::{FileReceiver, FileSender, OnConflict, Source, TransferMeta};
+use punch_core::{
+    safety, ConnectionKind, ForwardProtocol, OperationContext, SessionEvent, TransferProgress,
+};
+use std::fs::File;
+use std::future::Future;
+use std::io::Seek;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+use tokio::sync::{broadcast, mpsc, watch, Semaphore};
+
+/// As long as the core lets a caller wait.
+const THEIR_QUESTION: Duration = Duration::from_secs(5 * 60);
+/// How long a session may take to end politely before it is cut off.
+const GOODBYE: Duration = Duration::from_secs(4);
+/// What the host can still look at when it opens the page of a terminal later.
+const MAX_WATCHED: usize = 256 * 1024;
+const LONGEST_MESSAGE: usize = 16 * 1024;
+const LONGEST_INPUT: usize = 1024 * 1024;
+
+/// Gets one part of what a terminal shows, already filtered.
+pub type Screen = Box<dyn Fn(String) + Send + Sync>;
+
+/// Everything that a running session needs.
+pub(crate) struct Run {
+    pub app: App,
+    pub id: String,
+    pub context: OperationContext,
+}
+
+/// How a question ended.
+pub(crate) enum Answered {
+    Yes(Answer),
+    /// Or no answer in time.
+    No,
+    /// The other device does not wait for the answer any more.
+    Gone,
+}
+
+/// Whether this computer can host a terminal, and whether that would also let
+/// the other device become Administrator.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) fn hosting_here() -> (bool, bool) {
+    use punch_core::devices::shell::{availability, Availability};
+    match availability() {
+        Ok(Availability::Yes) => (true, false),
+        Ok(Availability::Administrator) => (true, true),
+        Ok(Availability::No) | Err(_) => (false, false),
+    }
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) fn hosting_here() -> (bool, bool) {
+    (false, false)
+}
+
+impl App {
+    // ─── What a page can start ──────────────────────────────────────────────
+
+    /// Send files that were picked before. `copies` counts for a code only.
+    pub async fn send(&self, picked: &[String], to: &Target, copies: u32) -> Result<String> {
+        let peer = self.target(to).await?;
+        if peer.is_none() && !(1..=100).contains(&copies) {
+            let message = "a code can be used by 1 to 100 devices";
+            return Err(Error::new(Code::Other, message));
+        }
+        let files = self.take_picked(picked)?;
+        self.send_these(files, peer, copies)
+    }
+
+    /// Send the same files to the same device again. Only for a session that
+    /// failed; it continues where it stopped.
+    pub async fn retry(&self, id: &str) -> Result<String> {
+        let (peer, files) = {
+            let mut list = self.list();
+            let entry = list
+                .sessions
+                .get_mut(&number(id)?)
+                .ok_or_else(Error::unknown)?;
+            if !entry.session.state.is_over() || entry.sources.is_empty() {
+                return Err(Error::unknown());
+            }
+            (
+                entry.session.peer.clone(),
+                std::mem::take(&mut entry.sources),
+            )
+        };
+        let id = self.send_these(files, peer, 1)?;
+        Ok(id)
+    }
+
+    fn send_these(
+        &self,
+        files: Vec<(FileInfo, File)>,
+        peer: Option<Peer>,
+        copies: u32,
+    ) -> Result<String> {
+        let sources = files.iter().map(|(info, file)| {
+            let mut again = file.try_clone()?;
+            again.rewind()?;
+            Ok(Source::new(info.name.clone(), again))
+        });
+        let sources = sources.collect::<std::io::Result<Vec<_>>>();
+        let sources = sources.map_err(anyhow::Error::from)?;
+        let shown = files.iter().map(|(info, _)| info.clone()).collect();
+        let id = self.begin(Kind::Send, peer.clone(), move |run| async move {
+            if let Some(peer) = peer {
+                let caller = run.caller().await?;
+                return caller.send_files(&peer.id, sources).await;
+            }
+            let server = run.app.settings().server;
+            let sender = FileSender::open_all(&server, sources, run.context.clone()).await?;
+            let checked = sender.files().iter().map(FileInfo::from).collect();
+            run.update(|it| it.files = checked);
+            run.show_code(sender.code().reveal().to_string(), copies);
+            sender.send(copies).await
+        });
+        self.update(&id, |it| it.files = shown);
+        self.with_entry(&id, |entry| {
+            // One that failed at once does not need them any more.
+            entry.sources = files;
+        });
+        Ok(id)
+    }
+
+    /// Whatever somebody else's code is for: files, a port, a chat or pairing.
+    pub fn open_code(&self, code: &str) -> Result<String> {
+        let code = code.trim().to_string();
+        // Before anything connects, so that a typo is noticed at once.
+        punch_core::code::PairingCode::parse(&code)?;
+        Ok(self.begin(Kind::Open, None, move |run| async move {
+            run.state(State::Calling);
+            let server = run.app.settings().server;
+            match opened::open(&server, &code, run.context.clone()).await? {
+                Opened::Files(receiver) => run.receive(receiver).await,
+                Opened::Port(guest) => run.use_code_port(guest).await,
+                Opened::Chat(guest) => {
+                    run.update(|it| it.kind = Kind::Chat);
+                    let (reader, log) = (run.keyboard(), run.app.settings().chat_log);
+                    run.state(State::Running);
+                    guest.run(log, reader, tokio::io::sink()).await.map(drop)
+                }
+                Opened::Pairing(guest) => {
+                    run.update(|it| it.kind = Kind::Pair);
+                    let devices = run.app.devices().await?;
+                    let unlock = run.app.unlock_key().await?;
+                    let met = guest.meet(devices, unlock).await?;
+                    run.introduce(met).await
+                }
+                Opened::Pipe(_) => {
+                    let message = "This code is for the punch command. Use it with: punch receive";
+                    Err(Error::new(Code::Other, message).into())
+                }
+            }
+        }))
+    }
+
+    /// Let someone use a port of this device, until the session is stopped.
+    pub async fn share_port(&self, share: SharePort) -> Result<String> {
+        let SharePort {
+            port,
+            protocol,
+            name,
+            to,
+            uses,
+        } = share;
+        let peer = self.target(&to).await?;
+        let shown = Port {
+            port,
+            protocol,
+            name: name.clone(),
+            local_port: None,
+        };
+        let Some(peer) = peer else {
+            let id = self.begin(Kind::SharePort, None, move |run| async move {
+                let (server, context) = (run.app.settings().server, run.context.clone());
+                let host = ForwardHost::open(&server, port, protocol, uses, context).await?;
+                run.show_code(host.code().reveal().to_string(), uses);
+                host.run().await
+            });
+            self.update(&id, |it| it.port = Some(shown));
+            return Ok(id);
+        };
+        let device = self.device(&peer.id).await?;
+        if !device.permissions.contains(&Permission::Ports) {
+            let message = format!("{} may not use ports of this device yet", device.name);
+            return Err(Error::new(Code::NeedsPermission, message));
+        }
+        let share = self.0.shares.add(&device, port, protocol, &name)?;
+        let shares = self.0.shares.clone();
+        let id = self.begin(Kind::SharePort, Some(peer), move |run| async move {
+            let _shared = Shared(shares.clone(), share.id.clone());
+            let devices = run.app.devices().await?;
+            run.state(State::Running);
+            let mut used = shares.used();
+            let cancelled = run.context.cancellation_token();
+            loop {
+                let count = used.borrow_and_update().get(&share.id).copied();
+                run.update(|it| it.streams = count.unwrap_or_default());
+                if count.is_some() {
+                    run.met();
+                }
+                let allowed = devices.find(&share.device);
+                let allowed = allowed.is_ok_and(|it| it.permissions.contains(&Permission::Ports));
+                let shared = shares.list().iter().any(|it| it.id == share.id);
+                if !allowed || !shared {
+                    return Ok(());
+                }
+                tokio::select! {
+                    () = cancelled.cancelled() => return Ok(()),
+                    _ = used.changed() => {}
+                    () = devices.changed() => {}
+                }
+            }
+        });
+        self.update(&id, |it| it.port = Some(shown));
+        Ok(id)
+    }
+
+    /// Use a port that a paired device shares with this one.
+    pub async fn use_port(
+        &self,
+        device: &str,
+        port: SharedPort,
+        local_port: Option<u16>,
+    ) -> Result<String> {
+        let device = self.device(device).await?;
+        let peer = Peer::from(&device);
+        let shown = Port {
+            port: port.port,
+            protocol: port.protocol,
+            name: port.name,
+            local_port: None,
+        };
+        let number = port.port;
+        let id = self.begin(Kind::UsePort, Some(peer), move |run| async move {
+            let caller = run.caller().await?;
+            caller.use_port(&device.id, number, local_port).await
+        });
+        self.update(&id, |it| it.port = Some(shown));
+        Ok(id)
+    }
+
+    pub async fn chat(&self, with: &Target) -> Result<String> {
+        let peer = self.target(with).await?;
+        Ok(self.begin(Kind::Chat, peer.clone(), move |run| async move {
+            let (reader, log) = (run.keyboard(), run.app.settings().chat_log);
+            let screen = tokio::io::sink();
+            if let Some(peer) = peer {
+                let caller = run.caller().await?;
+                return caller.chat(&peer.id, log, reader, screen).await.map(drop);
+            }
+            let server = run.app.settings().server;
+            let host = ChatHost::open(&server, run.context.clone()).await?;
+            run.show_code(host.code().reveal().to_string(), 1);
+            host.run(1, log, reader, screen).await.map(drop)
+        }))
+    }
+
+    /// Say something in a chat that is running.
+    pub fn say(&self, id: &str, text: &str) -> Result<()> {
+        if text.len() > LONGEST_MESSAGE {
+            let message = "this message is too long; send it as a file";
+            return Err(Error::new(Code::Other, message));
+        }
+        let keyboard = self.with_entry(id, |it| match it.session.state {
+            State::Running => it.chat.clone(),
+            _ => None,
+        });
+        let keyboard = keyboard.flatten().ok_or_else(Error::unknown)?;
+        keyboard.try_send(text.to_string()).map_err(|_| {
+            let message = "the other device does not read; try again in a moment";
+            Error::new(Code::Busy, message)
+        })
+    }
+
+    pub fn messages(&self, id: &str) -> Result<Vec<Message>> {
+        self.with_entry(id, |it| it.messages.clone())
+            .ok_or_else(Error::unknown)
+    }
+
+    /// Show a code that pairs another device with this one.
+    pub fn pair(&self) -> String {
+        self.begin(Kind::Pair, None, move |run| async move {
+            let devices = run.app.devices().await?;
+            let unlock = run.app.unlock_key().await?;
+            let (server, context) = (run.app.settings().server, run.context.clone());
+            let host = PairingHost::open(&server, devices, unlock, context).await?;
+            run.show_code(host.code().reveal().to_string(), 1);
+            let met = host.wait().await?;
+            run.introduce(met).await
+        })
+    }
+
+    /// Ask a paired computer for a terminal. `screen` gets what it shows.
+    /// **Only for the page of that terminal.**
+    pub async fn open_terminal(
+        &self,
+        device: &str,
+        columns: u16,
+        rows: u16,
+        screen: Screen,
+    ) -> Result<String> {
+        let peer = Peer::from(&self.device(device).await?);
+        let device = peer.id.clone();
+        Ok(
+            self.begin(Kind::Terminal, Some(peer), move |run| async move {
+                let (typing, input) = mpsc::channel(256);
+                let room = run.app.with_entry(&run.id, |entry| {
+                    entry.terminal = Some(typing);
+                    Arc::clone(&entry.room)
+                });
+                let room = room.ok_or_else(Error::unknown)?;
+                let caller = run.caller().await?;
+                let unlock = run.app.0.options.unlock.clone();
+                let remote = caller.terminal(&device, columns, rows, unlock).await?;
+                run.state(State::Running);
+                let (output, shown) = tokio::io::duplex(64 * 1024);
+                let showing = tokio::spawn(show(shown, room, screen));
+                let end = remote.run(input, output).await;
+                let _ = tokio::time::timeout(GOODBYE, showing).await;
+                let end = end?;
+                run.update(|it| it.end = Some(end));
+                Ok(())
+            }),
+        )
+    }
+
+    /// **Only for the page of that terminal.**
+    pub fn type_keys(&self, id: &str, keys: &str) -> Result<()> {
+        if keys.len() > LONGEST_INPUT {
+            let message = "that is too much at once; send it as a file";
+            return Err(Error::new(Code::Other, message));
+        }
+        self.input(id, TerminalInput::Keys(keys.as_bytes().to_vec()))
+    }
+
+    pub fn resize(&self, id: &str, columns: u16, rows: u16) -> Result<()> {
+        self.input(id, TerminalInput::Resize { columns, rows })
+    }
+
+    fn input(&self, id: &str, input: TerminalInput) -> Result<()> {
+        let keyboard = self.with_entry(id, |it| it.terminal.clone()).flatten();
+        let keyboard = keyboard.ok_or_else(Error::unknown)?;
+        keyboard.try_send(input).map_err(|_| {
+            let message = "the other device does not read; try again in a moment";
+            Error::new(Code::Busy, message)
+        })
+    }
+
+    /// The page has shown this many bytes, so that many more may come.
+    pub fn shown(&self, id: &str, bytes: usize) {
+        self.with_entry(id, |it| {
+            let free = it.room.available_permits();
+            let window = crate::TERMINAL_WINDOW.saturating_sub(free);
+            it.room.add_permits(bytes.min(window));
+        });
+    }
+
+    /// What the terminal that another device has here showed until now. More
+    /// arrives as [`Event::Watched`].
+    pub fn watched(&self) -> String {
+        lock(&self.0.watched).parts.iter().cloned().collect()
+    }
+
+    /// What this device may do there. Asks the other device.
+    pub async fn look(&self, device: &str) -> Result<View> {
+        let device = self.device(device).await?;
+        let caller = self.caller(self.context()).await?;
+        // On a task of its own: calling needs more stack than a page's command.
+        let looking = tokio::spawn(async move { caller.look(&device.id).await });
+        let view = looking.await.map_err(anyhow::Error::from)??;
+        let ports = view.ports.into_iter().map(|it| SharedPort {
+            port: it.port,
+            protocol: it.protocol,
+            name: it.name,
+        });
+        Ok(View {
+            permissions: view.permissions,
+            ports: ports.collect(),
+        })
+    }
+
+    /// Which of the paired devices can be reached now, by their ids.
+    pub async fn online(&self) -> Result<Vec<String>> {
+        let Some(devices) = self.known_devices().await? else {
+            return Ok(vec![]);
+        };
+        Ok(reach::online(&self.settings().server, &devices).await?)
+    }
+
+    pub async fn check_network(&self) -> Result<NetworkCheck> {
+        let found = punch_core::doctor::diagnose().await?;
+        use punch_core::doctor::Outlook as O;
+        Ok(NetworkCheck {
+            outlook: match found.outlook() {
+                O::Good => Outlook::Good,
+                O::Mixed => Outlook::Mixed,
+                O::Poor => Outlook::Poor,
+                O::Blocked => Outlook::Blocked,
+                O::Unknown => Outlook::Unknown,
+            },
+            advice: found.advice().into_iter().map(str::to_string).collect(),
+            found,
+        })
+    }
+
+    // ─── What gives access: each asks first ─────────────────────────────────
+
+    /// Ask what a device may do here, with `wanted` already chosen. `false` if
+    /// nothing was changed.
+    pub async fn ask_permissions(&self, device: &str, wanted: Vec<Permission>) -> Result<bool> {
+        let device = self.device(device).await?;
+        let ask = Ask::Permissions {
+            now: device.permissions.clone(),
+            wanted,
+            administrator: hosting_here().1,
+        };
+        let Some(answer) = self.ask_here(Some(&device), ask).await? else {
+            return Ok(false);
+        };
+        let chosen = answer.permissions.ok_or_else(Error::unknown)?;
+        let devices = self.devices().await?;
+        for permission in Permission::ALL {
+            match (
+                device.permissions.contains(&permission),
+                chosen.contains(&permission),
+            ) {
+                (false, true) => devices.allow(&device.id, permission).await?,
+                (true, false) => devices.deny(&device.id, permission).await?,
+                _ => {}
+            }
+        }
+        Ok(true)
+    }
+
+    /// Ask whether paired devices may ask for a terminal at all.
+    pub async fn ask_hosting(&self) -> Result<bool> {
+        let (possible, administrator) = hosting_here();
+        if !possible {
+            let message = "This account cannot host a terminal. Use an ordinary account.";
+            return Err(Error::new(Code::CannotHost, message));
+        }
+        let ask = Ask::Hosting { administrator };
+        let yes = self.ask_here(None, ask).await?.is_some();
+        if yes {
+            self.devices().await?.set_hosting(true).await?;
+        }
+        Ok(yes)
+    }
+
+    /// Ask whether a device may have terminals for `hours` without a person here
+    /// being asked each time.
+    pub async fn ask_unattended(&self, device: &str, hours: u32) -> Result<bool> {
+        let device = self.device(device).await?;
+        let ask = Ask::Unattended {
+            hours,
+            administrator: hosting_here().1,
+        };
+        let yes = self.ask_here(Some(&device), ask).await?.is_some();
+        if yes {
+            let time = Duration::from_secs(u64::from(hours) * 3600);
+            let devices = self.devices().await?;
+            devices.allow_unattended(&device.id, time).await?;
+        }
+        Ok(yes)
+    }
+
+    /// Ask whether to remove a device. Pairing again is the only way back.
+    pub async fn ask_remove(&self, device: &str) -> Result<bool> {
+        let device = self.device(device).await?;
+        let yes = self.ask_here(Some(&device), Ask::Remove).await?.is_some();
+        if yes {
+            self.devices().await?.remove(&device.id).await?;
+        }
+        Ok(yes)
+    }
+
+    pub async fn ask_clear_history(&self) -> Result<bool> {
+        let yes = self.ask_here(None, Ask::ClearHistory).await?.is_some();
+        if yes {
+            punch_core::clear_history().await?;
+        }
+        Ok(yes)
+    }
+
+    /// A question that the person here started. One of a kind at a time, so
+    /// that a page cannot pile them up.
+    pub(crate) async fn ask_here(
+        &self,
+        device: Option<&DeviceInfo>,
+        ask: Ask,
+    ) -> Result<Option<Answer>> {
+        let same = |it: &crate::Open| {
+            it.question.session.is_none()
+                && std::mem::discriminant(&it.question.ask) == std::mem::discriminant(&ask)
+        };
+        if self.list().questions.values().any(same) {
+            return Err(Error::new(Code::Busy, "answer the open question first"));
+        }
+        let never = std::future::pending();
+        let peer = device.map(Peer::from);
+        let answered = self.ask(None, peer, ask, crate::OWN_QUESTION, never).await;
+        Ok(match answered {
+            Answered::Yes(answer) => Some(answer),
+            Answered::No | Answered::Gone => None,
+        })
+    }
+
+    // ─── Being reachable ────────────────────────────────────────────────────
+
+    pub(crate) async fn listen(&self) -> Result<()> {
+        let devices = self.devices().await?;
+        let mut context = self.context().with_watcher(watcher(&self.0));
+        let terminals = context.terminals();
+        let server = self.settings().server;
+        let mut reachable = self.reachable();
+        if reachable.is_some() {
+            return Ok(());
+        }
+        let (started, questions) =
+            Reachable::start(&server, devices, self.0.shares.clone(), context);
+        let online = started.online();
+        *reachable = Some(started);
+        let turn = self
+            .0
+            .turn
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        tokio::spawn(receive(
+            Arc::downgrade(&self.0),
+            turn,
+            questions,
+            online,
+            terminals,
+        ));
+        Ok(())
+    }
+
+    fn incoming(&self, question: Incoming) {
+        let peer = Some(Peer::from(&question.device()));
+        match question {
+            Incoming::Files(request) => {
+                let shown = request.files().iter().map(FileInfo::from).collect();
+                let id = self.begin(Kind::Receive, peer, move |run| run.fetch(request));
+                self.update(&id, |it| it.files = shown);
+            }
+            Incoming::Chat(request) => {
+                self.begin(Kind::Chat, peer, move |run| run.join_chat(request));
+            }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Incoming::Terminal(request) => {
+                let context = self.context().with_watcher(watcher(&self.0));
+                self.begin_with(context, Kind::HostedTerminal, peer, move |run| {
+                    run.host_terminal(request)
+                });
+            }
+        }
+    }
+
+    // ─── Running it ─────────────────────────────────────────────────────────
+
+    async fn target(&self, to: &Target) -> Result<Option<Peer>> {
+        Ok(match to {
+            Target::Code => None,
+            Target::Device { id } => Some(Peer::from(&self.device(id).await?)),
+        })
+    }
+
+    async fn caller(&self, context: OperationContext) -> Result<Caller> {
+        Ok(Caller {
+            server: self.settings().server,
+            devices: self.devices().await?,
+            context,
+        })
+    }
+
+    async fn unlock_key(&self) -> anyhow::Result<Option<Vec<u8>>> {
+        let Some(key) = self.0.options.unlock.clone() else {
+            return Ok(None);
+        };
+        // The system may take a while to make it.
+        match tokio::task::spawn_blocking(move || key.public_key()).await? {
+            Ok(key) => Ok(Some(key)),
+            // A phone without a screen lock, for example. The computer then
+            // shows that nobody proved to be there.
+            Err(error) => {
+                tracing::warn!("pairing without an unlock: {error:#}");
+                Ok(None)
+            }
+        }
+    }
+
+    fn begin<F, R>(&self, kind: Kind, peer: Option<Peer>, work: F) -> String
+    where
+        F: FnOnce(Run) -> R,
+        R: Future<Output = anyhow::Result<()>> + Send + 'static,
+    {
+        self.begin_with(self.context(), kind, peer, work)
+    }
+
+    fn begin_with<F, R>(
+        &self,
+        context: OperationContext,
+        kind: Kind,
+        peer: Option<Peer>,
+        work: F,
+    ) -> String
+    where
+        F: FnOnce(Run) -> R,
+        R: Future<Output = anyhow::Result<()>> + Send + 'static,
+    {
+        let id = self.add(kind, peer, context.clone());
+        let events = context.subscribe();
+        let run = Run {
+            app: self.clone(),
+            id: id.clone(),
+            context,
+        };
+        let work = Box::pin(work(run));
+        let (app, session) = (self.clone(), id.clone());
+        tokio::spawn(async move {
+            let result = app.follow(&session, events, work).await;
+            app.finish(&session, result).await;
+        });
+        id
+    }
+
+    /// Tell the pages what happens while `work` runs.
+    async fn follow(
+        &self,
+        id: &str,
+        mut events: broadcast::Receiver<SessionEvent>,
+        mut work: std::pin::Pin<Box<impl Future<Output = anyhow::Result<()>>>>,
+    ) -> anyhow::Result<()> {
+        let result = loop {
+            tokio::select! {
+                biased;
+                event = events.recv() => match event {
+                    Ok(event) => self.heard(id, event),
+                    Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => break work.as_mut().await,
+                },
+                result = work.as_mut() => break result,
+            }
+        };
+        loop {
+            match events.try_recv() {
+                Ok(event) => self.heard(id, event),
+                Err(TryRecvError::Lagged(_)) => {}
+                Err(_) => return result,
+            }
+        }
+    }
+
+    fn heard(&self, id: &str, event: SessionEvent) {
+        match event {
+            SessionEvent::ConnectionEstablished { connection } => {
+                self.with_entry(id, |it| it.met = true);
+                self.update(id, |it| {
+                    it.connection = Some(connection);
+                    let direct = connection == ConnectionKind::Direct;
+                    match it.state {
+                        State::Code { .. } if it.kind == Kind::Pair => it.state = State::Calling,
+                        State::Code { .. } | State::Lost { .. } => it.state = State::Running,
+                        State::Trying if direct => it.state = State::Running,
+                        _ => {}
+                    }
+                });
+            }
+            SessionEvent::SeekingDirectPath => self.update(id, |it| {
+                if it.state == State::Running {
+                    it.state = State::Trying;
+                }
+            }),
+            SessionEvent::TransferProgress(TransferProgress {
+                transferred, total, ..
+            }) => self.update(id, |it| {
+                it.progress = Some(Progress {
+                    done: transferred,
+                    total,
+                });
+                if it.state == State::Trying {
+                    it.state = State::Running;
+                }
+            }),
+            SessionEvent::FileSaved { path, .. } => {
+                if self.0.options.deliver.is_none() {
+                    self.update(id, |it| it.saved.push(name_of(&path)));
+                }
+                self.with_entry(id, |it| it.arrived.push(path));
+            }
+            SessionEvent::ForwardReady { local_port, .. } => self.update(id, |it| {
+                if let Some(port) = &mut it.port {
+                    port.local_port = Some(local_port);
+                }
+                it.state = State::Running;
+            }),
+            SessionEvent::ForwardStream { count } => self.update(id, |it| it.streams = count),
+            SessionEvent::PeerMessage { direction, text } => {
+                let message = Message {
+                    mine: direction == "sent",
+                    text,
+                    time: chrono::Utc::now(),
+                };
+                self.with_entry(id, |it| {
+                    if it.messages.len() >= crate::MAX_MESSAGES {
+                        it.messages.remove(0);
+                    }
+                    it.messages.push(message.clone());
+                });
+                let session = id.to_string();
+                self.tell(Event::Message { session, message });
+            }
+            SessionEvent::TerminalClosed { end, .. } => self.update(id, |it| it.end = Some(end)),
+            SessionEvent::State { state } => self.heard_state(id, &state),
+            _ => {}
+        }
+    }
+
+    fn heard_state(&self, id: &str, state: &str) {
+        let code = self.with_entry(id, |it| (it.code.clone(), it.uses));
+        let (code, uses) = code.unwrap_or_default();
+        self.update(id, |it| match (state, code) {
+            ("calling", _) => it.state = State::Calling,
+            ("asking", _) if it.state == State::Calling => it.state = State::Asking,
+            ("accepted", _) => it.state = State::Running,
+            ("connection_lost", Some(code)) => {
+                it.state = State::Lost { code };
+                it.connection = None;
+                it.streams = 0;
+            }
+            // Somebody else can use the same code now.
+            ("peer_left", Some(code)) if uses > 1 => {
+                it.state = State::Code { code };
+                it.connection = None;
+                it.streams = 0;
+            }
+            _ => {}
+        });
+    }
+
+    async fn finish(&self, id: &str, result: anyhow::Result<()>) {
+        let delivered = self.deliver(id).await;
+        let result = result.map_err(Error::from).and(delivered);
+        let stopped = self.with_entry(id, |it| it.stopped).unwrap_or_default();
+        let last = self.with_entry(id, |entry| {
+            let mut last = entry.session.clone();
+            let transfer = matches!(last.kind, Kind::Send | Kind::Receive | Kind::Pair);
+            last.state = match result {
+                Ok(()) if stopped && !transfer => State::Stopped,
+                Ok(()) => State::Done,
+                Err(_) if stopped => State::Stopped,
+                Err(error) if error.code == Code::Declined => State::Declined,
+                Err(error) => State::Failed { error },
+            };
+            // They could be sent again, but only to a device.
+            let failed = matches!(last.state, State::Failed { .. });
+            if !failed || last.peer.is_none() {
+                entry.sources.clear();
+            }
+            last.streams = 0;
+            (last, entry.met)
+        });
+        let Some((last, met)) = last else { return };
+        // First, because a page looks there once it hears that this is over.
+        if met {
+            self.remember(Past::of(&last)).await;
+        }
+        self.update(id, |it| (it.state, it.streams) = (last.state, 0));
+    }
+
+    /// Take what has arrived to where the person finds it, even if the rest did
+    /// not arrive.
+    async fn deliver(&self, id: &str) -> Result<()> {
+        let Some(deliver) = self.0.options.deliver.clone() else {
+            return Ok(());
+        };
+        let arrived = self.with_entry(id, |it| std::mem::take(&mut it.arrived));
+        let mut failed = None;
+        for path in arrived.unwrap_or_default() {
+            match deliver_one(&deliver, path).await {
+                Ok(name) => self.update(id, |it| it.saved.push(name)),
+                // The others may still fit.
+                Err(error) => failed = Some(error),
+            }
+        }
+        failed.map_or(Ok(()), |error| {
+            let message = format!(
+                "a file arrived but could not be saved: {error}. Punch tries again when it starts"
+            );
+            Err(Error::new(Code::Other, message))
+        })
+    }
+
+    /// Files that arrived earlier and could not be taken to their place.
+    pub(crate) async fn deliver_rest(&self) {
+        let Some(deliver) = &self.0.options.deliver else {
+            return;
+        };
+        let Ok(folder) = std::fs::read_dir(self.folder()) else {
+            return;
+        };
+        let work = |path: &PathBuf| {
+            let ending = path.extension().and_then(|it| it.to_str());
+            ending.is_some_and(|it| it.starts_with("punch_"))
+        };
+        let files = folder.flatten().map(|it| it.path());
+        let files: Vec<_> = files.filter(|it| it.is_file() && !work(it)).collect();
+        for path in files {
+            if let Err(error) = deliver_one(deliver, path).await {
+                tracing::warn!("a received file could not be saved: {error}");
+            }
+        }
+    }
+}
+
+async fn deliver_one(deliver: &crate::Deliver, path: PathBuf) -> anyhow::Result<String> {
+    let deliver = Arc::clone(deliver);
+    tokio::task::spawn_blocking(move || deliver(&path)).await?
+}
+
+impl Run {
+    fn update(&self, change: impl FnOnce(&mut Session)) {
+        self.app.update(&self.id, change);
+    }
+
+    fn state(&self, state: State) {
+        self.update(|it| it.state = state);
+    }
+
+    fn met(&self) {
+        self.app.with_entry(&self.id, |it| it.met = true);
+    }
+
+    fn show_code(&self, code: String, uses: u32) {
+        self.app.with_entry(&self.id, |it| {
+            it.code = Some(code.clone());
+            it.uses = uses;
+        });
+        self.state(State::Code { code });
+    }
+
+    async fn caller(&self) -> Result<Caller> {
+        self.app.caller(self.context.clone()).await
+    }
+
+    /// Ask the person here. Stopping the session counts as a no.
+    async fn ask(&self, ask: Ask, time: Duration, gone: impl Future<Output = ()>) -> Answered {
+        let app = &self.app;
+        let peer = app.with_entry(&self.id, |it| it.session.peer.clone());
+        let cancelled = self.context.cancellation_token();
+        tokio::select! {
+            answered = app.ask(Some(&self.id), peer.flatten(), ask, time, gone) => answered,
+            () = cancelled.cancelled() => Answered::No,
+        }
+    }
+
+    /// What is typed into a chat, until the session ends or is stopped.
+    fn keyboard(&self) -> BufReader<DuplexStream> {
+        let (mut typed, reader) = tokio::io::duplex(64 * 1024);
+        let (keyboard, mut messages) = mpsc::channel::<String>(32);
+        self.app
+            .with_entry(&self.id, |entry| entry.chat = Some(keyboard));
+        tokio::spawn(async move {
+            while let Some(message) = messages.recv().await {
+                for line in message.lines().filter(|line| !line.trim().is_empty()) {
+                    if typed
+                        .write_all(format!("{line}\n").as_bytes())
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            }
+        });
+        BufReader::new(reader)
+    }
+
+    fn files_question(&self, files: &[TransferMeta], folder: &Path) -> Ask {
+        let taken = files.iter().enumerate();
+        let taken = taken.filter(|(_, it)| folder.join(&it.filename).exists());
+        Ask::Files {
+            files: files.iter().map(FileInfo::from).collect(),
+            folder: self.app.saved_in(),
+            existing: taken.map(|(index, _)| index).collect(),
+        }
+    }
+
+    /// Files offered with a code.
+    async fn receive(self, receiver: FileReceiver) -> anyhow::Result<()> {
+        let files = receiver.files().to_vec();
+        let shown = files.iter().map(FileInfo::from).collect();
+        self.update(|it| (it.kind, it.files) = (Kind::Receive, shown));
+        self.met();
+        let folder = self.app.folder();
+        let ask = self.files_question(&files, &folder);
+        let answered = self
+            .ask(ask, crate::OWN_QUESTION, std::future::pending())
+            .await;
+        let chosen = match answered {
+            Answered::Yes(answer) => chosen(answer, files.len()),
+            _ => vec![],
+        };
+        for (index, meta) in files.iter().enumerate() {
+            let (name, size, checksum) = (&meta.filename, meta.total_size, &meta.file_checksum);
+            let consent =
+                safety::TransferConsent::build(name, size, checksum, &receiver.sender_id());
+            let accepted = chosen.contains(&index);
+            safety::log_acceptance(&consent, size, accepted, &folder.to_string_lossy()).await?;
+        }
+        if chosen.is_empty() {
+            let _ = receiver.decline().await;
+            return Err(declined());
+        }
+        self.state(State::Running);
+        tokio::fs::create_dir_all(&folder).await?;
+        let conflict = OnConflict::KeepBoth;
+        receiver.accept_some(&folder, &chosen, conflict).await?;
+        Ok(())
+    }
+
+    /// Files offered by a paired device.
+    async fn fetch(self, request: FilesRequest) -> anyhow::Result<()> {
+        let folder = self.app.folder();
+        let ask = self.files_question(request.files(), &folder);
+        let answered = self.ask(ask, THEIR_QUESTION, request.gone()).await;
+        self.met();
+        let chosen = match answered {
+            Answered::Yes(answer) => chosen(answer, request.files().len()),
+            Answered::No => vec![],
+            Answered::Gone => {
+                request.decline().await?;
+                return Err(left());
+            }
+        };
+        if chosen.is_empty() {
+            request.decline().await?;
+            return Err(declined());
+        }
+        self.state(State::Running);
+        let conflict = OnConflict::KeepBoth;
+        request
+            .accept(&folder, &chosen, conflict, &self.context)
+            .await?;
+        Ok(())
+    }
+
+    async fn join_chat(self, request: ChatRequest) -> anyhow::Result<()> {
+        match self.ask(Ask::Chat, THEIR_QUESTION, request.gone()).await {
+            Answered::Yes(_) => {}
+            answered => {
+                request.decline().await;
+                return Err(refusal(&answered));
+            }
+        }
+        self.met();
+        let (reader, log) = (self.keyboard(), self.app.settings().chat_log);
+        self.state(State::Running);
+        let chatting = request.accept(log, reader, tokio::io::sink(), &self.context);
+        chatting.await.map(drop)
+    }
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    async fn host_terminal(
+        self,
+        request: punch_core::devices::shell::TerminalRequest,
+    ) -> anyhow::Result<()> {
+        let settings = self.app.devices().await?.settings()?;
+        let ask = Ask::Terminal {
+            unlocked: request.is_unlocked(),
+            administrator: request.is_administrator(),
+            idle_minutes: settings.idle_minutes,
+            max_minutes: settings.max_minutes,
+        };
+        match self.ask(ask, THEIR_QUESTION, request.gone()).await {
+            Answered::Yes(_) => {}
+            answered => {
+                request.decline().await;
+                return Err(refusal(&answered));
+            }
+        }
+        lock(&self.app.0.watched).clear();
+        self.state(State::Running);
+        let end = request.accept(&self.context).await?;
+        self.update(|it| it.end = Some(end));
+        Ok(())
+    }
+
+    /// Use a port offered with a code.
+    async fn use_code_port(self, guest: ForwardGuest) -> anyhow::Result<()> {
+        let offer = *guest.offer();
+        let port = Port {
+            port: offer.port,
+            protocol: offer.protocol,
+            name: crate::services::name_of(offer.port).to_string(),
+            local_port: None,
+        };
+        self.update(|it| (it.kind, it.port) = (Kind::UsePort, Some(port.clone())));
+        self.met();
+        let never = std::future::pending();
+        let answered = self.ask(Ask::Port { port }, crate::OWN_QUESTION, never);
+        let Answered::Yes(_) = answered.await else {
+            let _ = guest.decline().await;
+            return Err(declined());
+        };
+        self.state(State::Calling);
+        guest.bind(None).await?.run().await
+    }
+
+    /// Compare the words, and then keep the device or not.
+    async fn introduce(self, met: Introduction) -> anyhow::Result<()> {
+        self.met();
+        let ask = Ask::Pair {
+            name: met.name().to_string(),
+            platform: met.platform().to_string(),
+            words: met.words().iter().map(|word| word.to_string()).collect(),
+            replaces: met.replaces().map(|device| device.name),
+        };
+        match self.ask(ask, crate::OWN_QUESTION, met.gone()).await {
+            Answered::Yes(_) => {}
+            answered => {
+                met.reject().await;
+                return Err(refusal(&answered));
+            }
+        }
+        // Until the other person has compared them as well.
+        self.state(State::Asking);
+        let device = met.approve().await?;
+        self.update(|it| it.peer = Some(Peer::from(&device)));
+        self.app.listen().await?;
+        let app = self.app.clone();
+        tokio::spawn(async move {
+            let asked = app.ask_permissions(&device.id, vec![]).await;
+            if let Err(error) = asked {
+                tracing::warn!("no permissions were given: {error}");
+            }
+        });
+        Ok(())
+    }
+}
+
+/// Which files somebody chose. Nothing said means all of them.
+fn chosen(answer: Answer, count: usize) -> Vec<usize> {
+    let mut chosen = answer.files.unwrap_or_else(|| (0..count).collect());
+    chosen.retain(|index| *index < count);
+    chosen.sort_unstable();
+    chosen.dedup();
+    chosen
+}
+
+fn declined() -> anyhow::Error {
+    Error::new(Code::Declined, "It was declined on this device.").into()
+}
+
+fn left() -> anyhow::Error {
+    Error::new(Code::OtherLeft, "The other device did not wait any longer.").into()
+}
+
+fn refusal(answered: &Answered) -> anyhow::Error {
+    match answered {
+        Answered::Gone => left(),
+        _ => declined(),
+    }
+}
+
+fn name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
+/// Stops sharing when the session is over, however that happens.
+struct Shared(reach::Shares, String);
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        self.0.remove(&self.1);
+    }
+}
+
+/// What a terminal of this computer showed last.
+#[derive(Default)]
+pub(crate) struct Watched {
+    parts: std::collections::VecDeque<String>,
+    bytes: usize,
+}
+
+impl Watched {
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    fn add(&mut self, part: String) {
+        self.bytes += part.len();
+        self.parts.push_back(part);
+        while self.bytes > MAX_WATCHED {
+            let Some(old) = self.parts.pop_front() else {
+                return;
+            };
+            self.bytes -= old.len();
+        }
+    }
+}
+
+fn watcher(app: &Arc<Inner>) -> impl Fn(String) + Send + Sync + 'static {
+    let app = Arc::downgrade(app);
+    move |text| {
+        let Some(app) = app.upgrade() else { return };
+        lock(&app.watched).add(text.clone());
+        App(app).tell(Event::Watched { text });
+    }
+}
+
+/// Take what paired devices want, for as long as this device is reachable, and
+/// what it started until then.
+async fn receive(
+    app: Weak<Inner>,
+    turn: u64,
+    mut questions: mpsc::Receiver<Incoming>,
+    mut online: watch::Receiver<bool>,
+    mut terminals: mpsc::UnboundedReceiver<SessionEvent>,
+) {
+    let (mut asking, mut telling) = (true, true);
+    // Terminals that nobody here was asked about, with their sessions.
+    let mut unattended: Vec<(String, String)> = vec![];
+    loop {
+        tokio::select! {
+            question = questions.recv(), if asking => {
+                let Some(app) = app.upgrade().map(App) else { return };
+                match question {
+                    Some(question) => app.incoming(question),
+                    None => asking = false,
+                }
+            }
+            changed = online.changed(), if telling => {
+                let Some(app) = app.upgrade().map(App) else { return };
+                let current = app.0.turn.load(std::sync::atomic::Ordering::SeqCst) == turn;
+                match changed {
+                    Ok(()) if current => app.set_online(*online.borrow_and_update()),
+                    Ok(()) => telling = false,
+                    Err(_) => {
+                        telling = false;
+                        if current {
+                            app.set_online(false);
+                        }
+                    }
+                }
+            }
+            event = terminals.recv() => {
+                let Some(app) = app.upgrade().map(App) else { return };
+                match event {
+                    Some(SessionEvent::TerminalOpened { id, device, .. }) => {
+                        let session = app.unattended(&device).await;
+                        unattended.push((id, session));
+                    }
+                    Some(SessionEvent::TerminalClosed { id, end }) => {
+                        let found = unattended.iter().position(|(it, _)| *it == id);
+                        if let Some(found) = found {
+                            let (_, session) = unattended.swap_remove(found);
+                            app.update(&session, |it| {
+                                it.end = Some(end);
+                                it.state = match end {
+                                    End::Stopped => State::Stopped,
+                                    _ => State::Done,
+                                };
+                            });
+                        }
+                    }
+                    Some(_) => {}
+                    None => return,
+                }
+            }
+        }
+    }
+}
+
+impl App {
+    /// The person here has to see this one too.
+    async fn unattended(&self, device: &str) -> String {
+        lock(&self.0.watched).clear();
+        let all = self.list_devices().await.unwrap_or_default();
+        let known = all.iter().find(|it| it.name == device).map(Peer::from);
+        let peer = known.unwrap_or_else(|| Peer {
+            id: String::new(),
+            name: device.to_string(),
+        });
+        let id = self.add(Kind::HostedTerminal, Some(peer), self.context());
+        self.update(&id, |it| it.state = State::Running);
+        id
+    }
+}
+
+/// Hand the output of a terminal to its page, as fast as that can show it.
+async fn show(mut output: DuplexStream, room: Arc<Semaphore>, screen: Screen) {
+    let mut buffer = vec![0; 16 * 1024];
+    // A character that is not complete yet.
+    let mut kept: Vec<u8> = vec![];
+    while let Ok(length @ 1..) = output.read(&mut buffer).await {
+        kept.extend_from_slice(&buffer[..length]);
+        let whole = match std::str::from_utf8(&kept) {
+            Ok(text) => text.len(),
+            Err(error) => error.valid_up_to(),
+        };
+        let rest = kept.split_off(whole);
+        let text = String::from_utf8(std::mem::replace(&mut kept, rest)).unwrap_or_default();
+        if text.is_empty() {
+            continue;
+        }
+        let Ok(permits) = room.acquire_many(text.len() as u32).await else {
+            return;
+        };
+        permits.forget();
+        screen(text);
+    }
+}
+
+/// Only so that the type is part of what a page can ask for.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharePort {
+    pub port: u16,
+    pub protocol: ForwardProtocol,
+    #[serde(default)]
+    pub name: String,
+    pub to: Target,
+    /// How many devices may use the code, one after another.
+    #[serde(default = "one")]
+    pub uses: u32,
+}
+
+fn one() -> u32 {
+    1
+}
+
+impl App {
+    /// Stop one session. The other side is told.
+    pub async fn stop(&self, id: &str) -> Result<()> {
+        let (kind, context, polite) = {
+            let mut list = self.list();
+            let entry = list
+                .sessions
+                .get_mut(&number(id)?)
+                .ok_or_else(Error::unknown)?;
+            entry.stopped = true;
+            // Closing the keyboard is how one leaves a chat or a terminal.
+            let left = [entry.chat.take().is_some(), entry.terminal.take().is_some()];
+            entry.room.close();
+            let running = entry.session.state == State::Running;
+            let polite = running && left.contains(&true);
+            (entry.session.kind, entry.context.clone(), polite)
+        };
+        if kind == Kind::HostedTerminal {
+            self.stop_terminals().await?;
+        }
+        if polite {
+            tokio::spawn(async move {
+                tokio::time::sleep(GOODBYE).await;
+                context.cancellation_token().cancel();
+            });
+        } else {
+            context.cancellation_token().cancel();
+        }
+        Ok(())
+    }
+}

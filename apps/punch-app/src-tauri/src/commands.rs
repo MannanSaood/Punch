@@ -1,0 +1,548 @@
+//! Everything that a page can ask for. Each command says which page it is for,
+//! and checks that itself, although the capabilities already say so: one
+//! mistake in a JSON file must not be enough to approve something.
+
+use crate::pages::{self, Page};
+use punch_app::*;
+use punch_core::devices::{DeviceInfo, Permission};
+use serde::Serialize;
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State, Webview};
+
+type App<'a> = State<'a, punch_app::App>;
+
+fn only(page: Page, webview: &Webview) -> Result<()> {
+    if Page::of(webview) == Some(page) {
+        return Ok(());
+    }
+    let message = "this page may not do that";
+    Err(Error::new(Code::NotAllowed, message))
+}
+
+// ─── The main page ───────────────────────────────────────────────────────────
+
+/// Tell the page what happens from now on. It gets everything that is there
+/// already first, and again whenever it was too slow to hear all of it.
+#[tauri::command]
+pub fn listen(
+    webview: Webview,
+    handle: AppHandle,
+    app: App<'_>,
+    channel: Channel<Heard>,
+) -> Result<()> {
+    only(Page::Main, &webview)?;
+    let number = handle.state::<pages::Listening>().next();
+    let (app, mut events) = (app.inner().clone(), app.subscribe());
+    tauri::async_runtime::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
+        let mut next = Heard::Overview(app.overview());
+        // A page that was loaded again asks again, and this one ends.
+        while handle.state::<pages::Listening>().is(number) && channel.send(next).is_ok() {
+            next = match events.recv().await {
+                Ok(event) => Heard::Event(event),
+                Err(RecvError::Lagged(_)) => Heard::Overview(app.overview()),
+                Err(RecvError::Closed) => return,
+            };
+        }
+    });
+    Ok(())
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Heard {
+    Overview(Overview),
+    Event(Event),
+}
+
+#[tauri::command]
+pub fn overview(webview: Webview, app: App<'_>) -> Result<Overview> {
+    only(Page::Main, &webview)?;
+    Ok(app.overview())
+}
+
+/// Opens the file dialog of the system. Empty if the person closed it.
+#[tauri::command]
+pub async fn choose_files(webview: Webview, handle: AppHandle) -> Result<Vec<Picked>> {
+    only(Page::Main, &webview)?;
+    pages::choose_files(&handle).await
+}
+
+#[tauri::command]
+pub fn unpick(webview: Webview, app: App<'_>, id: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.unpick(&id);
+    Ok(())
+}
+
+/// Opens the folder dialog of the system. `false` if nothing was chosen.
+#[tauri::command]
+pub async fn choose_folder(webview: Webview, handle: AppHandle) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    pages::choose_folder(&handle).await
+}
+
+/// Shows a received file in its folder. Never opens it.
+#[tauri::command]
+pub async fn show_saved(
+    webview: Webview,
+    handle: AppHandle,
+    session: String,
+    index: usize,
+) -> Result<()> {
+    only(Page::Main, &webview)?;
+    pages::show_saved(&handle, &session, index).await
+}
+
+/// Opens the share menu of Android with the code of a session.
+#[tauri::command]
+pub async fn share_code(webview: Webview, handle: AppHandle, id: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    let session = handle.state::<punch_app::App>().session(&id)?;
+    match session.state {
+        punch_app::State::Code { code } => pages::share_code(&handle, &code).await,
+        _ => Err(Error::new(
+            Code::Unknown,
+            "this code is not in use any more",
+        )),
+    }
+}
+
+/// Opens a port of another device in the browser. The page only says which one.
+#[tauri::command]
+pub async fn open_port(webview: Webview, handle: AppHandle, id: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    let session = handle.state::<punch_app::App>().session(&id)?;
+    let open = session.kind == Kind::UsePort && session.state == punch_app::State::Running;
+    let port = session.port.and_then(|it| it.local_port).filter(|_| open);
+    let port = port.ok_or_else(|| Error::new(Code::Unknown, "this port is not open any more"))?;
+    pages::open_local(&handle, &format!("http://localhost:{port}")).await
+}
+
+/// Whether using the network now may cost the person money.
+#[tauri::command]
+pub async fn is_metered(webview: Webview, handle: AppHandle) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    Ok(pages::is_metered(&handle).await)
+}
+
+#[tauri::command]
+pub async fn send(
+    webview: Webview,
+    app: App<'_>,
+    files: Vec<String>,
+    to: Target,
+    copies: u32,
+) -> Result<String> {
+    only(Page::Main, &webview)?;
+    app.send(&files, &to, copies).await
+}
+
+#[tauri::command]
+pub async fn retry(webview: Webview, app: App<'_>, id: String) -> Result<String> {
+    only(Page::Main, &webview)?;
+    app.retry(&id).await
+}
+
+// Commands that start something are async, so that they run where Tokio does.
+#[tauri::command]
+pub async fn open_code(webview: Webview, app: App<'_>, code: String) -> Result<String> {
+    only(Page::Main, &webview)?;
+    app.open_code(&code)
+}
+
+#[tauri::command]
+pub async fn share_port(webview: Webview, app: App<'_>, share: SharePort) -> Result<String> {
+    only(Page::Main, &webview)?;
+    app.share_port(share).await
+}
+
+#[tauri::command]
+pub async fn use_port(
+    webview: Webview,
+    app: App<'_>,
+    device: String,
+    port: SharedPort,
+    local_port: Option<u16>,
+) -> Result<String> {
+    only(Page::Main, &webview)?;
+    app.use_port(&device, port, local_port).await
+}
+
+#[tauri::command]
+pub async fn chat(webview: Webview, app: App<'_>, with: Target) -> Result<String> {
+    only(Page::Main, &webview)?;
+    app.chat(&with).await
+}
+
+#[tauri::command]
+pub fn say(webview: Webview, app: App<'_>, id: String, text: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.say(&id, &text)
+}
+
+#[tauri::command]
+pub fn messages(webview: Webview, app: App<'_>, id: String) -> Result<Vec<Message>> {
+    only(Page::Main, &webview)?;
+    app.messages(&id)
+}
+
+#[tauri::command]
+pub async fn pair(webview: Webview, app: App<'_>) -> Result<String> {
+    only(Page::Main, &webview)?;
+    Ok(app.pair())
+}
+
+/// Opens the page of a terminal. That page starts it.
+#[tauri::command]
+pub async fn open_terminal(webview: Webview, handle: AppHandle, device: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    pages::open_terminal(&handle, &device).await
+}
+
+#[tauri::command]
+pub async fn stop(webview: Webview, app: App<'_>, id: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.stop(&id).await
+}
+
+#[tauri::command]
+pub async fn stop_all(webview: Webview, app: App<'_>) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.stop_all().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn stop_terminals(webview: Webview, app: App<'_>) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.stop_terminals().await
+}
+
+#[tauri::command]
+pub fn dismiss(webview: Webview, app: App<'_>, id: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.dismiss(&id)
+}
+
+#[tauri::command]
+pub fn watched(webview: Webview, app: App<'_>) -> Result<String> {
+    only(Page::Main, &webview)?;
+    Ok(app.watched())
+}
+
+#[tauri::command]
+pub async fn devices(webview: Webview, app: App<'_>) -> Result<Vec<DeviceInfo>> {
+    only(Page::Main, &webview)?;
+    app.list_devices().await
+}
+
+#[tauri::command]
+pub async fn online(webview: Webview, app: App<'_>) -> Result<Vec<String>> {
+    only(Page::Main, &webview)?;
+    app.online().await
+}
+
+#[tauri::command]
+pub async fn look(webview: Webview, app: App<'_>, device: String) -> Result<View> {
+    only(Page::Main, &webview)?;
+    app.look(&device).await
+}
+
+#[tauri::command]
+pub async fn deny(
+    webview: Webview,
+    app: App<'_>,
+    device: String,
+    permission: Permission,
+) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.deny(&device, permission).await
+}
+
+#[tauri::command]
+pub async fn deny_unattended(webview: Webview, app: App<'_>, device: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.deny_unattended(&device).await
+}
+
+// These open a question. `false` means that nothing was changed.
+
+#[tauri::command]
+pub async fn ask_permissions(
+    webview: Webview,
+    app: App<'_>,
+    device: String,
+    wanted: Vec<Permission>,
+) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    app.ask_permissions(&device, wanted).await
+}
+
+#[tauri::command]
+pub async fn ask_unattended(
+    webview: Webview,
+    app: App<'_>,
+    device: String,
+    hours: u32,
+) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    app.ask_unattended(&device, hours).await
+}
+
+#[tauri::command]
+pub async fn ask_hosting(webview: Webview, app: App<'_>) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    app.ask_hosting().await
+}
+
+#[tauri::command]
+pub async fn ask_remove(webview: Webview, app: App<'_>, device: String) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    app.ask_remove(&device).await
+}
+
+#[tauri::command]
+pub async fn ask_clear_history(webview: Webview, app: App<'_>) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    app.ask_clear_history().await
+}
+
+#[tauri::command]
+pub async fn this_device(webview: Webview, app: App<'_>) -> Result<ThisDevice> {
+    only(Page::Main, &webview)?;
+    app.this_device().await
+}
+
+#[tauri::command]
+pub async fn set_name(webview: Webview, app: App<'_>, name: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.set_name(&name).await
+}
+
+#[tauri::command]
+pub async fn set_terminal_limits(
+    webview: Webview,
+    app: App<'_>,
+    idle_minutes: u32,
+    max_minutes: u32,
+) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    app.set_terminal_limits(idle_minutes, max_minutes).await
+}
+
+#[tauri::command]
+pub async fn stop_hosting(webview: Webview, app: App<'_>) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.stop_hosting().await
+}
+
+#[tauri::command]
+pub async fn services(webview: Webview, app: App<'_>) -> Result<Vec<Service>> {
+    only(Page::Main, &webview)?;
+    app.services().await
+}
+
+#[tauri::command]
+pub async fn history(webview: Webview, app: App<'_>) -> Result<Vec<Past>> {
+    only(Page::Main, &webview)?;
+    app.history().await
+}
+
+#[tauri::command]
+pub async fn check_network(webview: Webview, app: App<'_>) -> Result<NetworkCheck> {
+    only(Page::Main, &webview)?;
+    app.check_network().await
+}
+
+#[derive(Serialize)]
+pub struct ShownSettings {
+    #[serde(flatten)]
+    settings: Settings,
+    /// Where received files go now.
+    saved_in: String,
+}
+
+#[tauri::command]
+pub fn settings(webview: Webview, app: App<'_>) -> Result<ShownSettings> {
+    only(Page::Main, &webview)?;
+    Ok(ShownSettings {
+        settings: app.settings(),
+        saved_in: app.saved_in(),
+    })
+}
+
+#[tauri::command]
+pub async fn change_settings(webview: Webview, app: App<'_>, change: Change) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    app.change_settings(change).await
+}
+
+// ─── The page of a question ──────────────────────────────────────────────────
+// Android has none. It asks with native dialogs, see `android.rs`.
+
+/// The question that this window was opened for.
+#[tauri::command]
+pub fn question(webview: Webview, app: App<'_>) -> Result<Sheet> {
+    only(Page::Question, &webview)?;
+    Ok(app.question(pages::question_of(&webview)?)?.sheet())
+}
+
+#[tauri::command]
+pub fn answer(webview: Webview, app: App<'_>, reply: Reply) -> Result<()> {
+    only(Page::Question, &webview)?;
+    let id = pages::question_of(&webview)?;
+    app.answer(id, app.question(id)?.answer(&reply)?)
+}
+
+// ─── The page of a terminal ──────────────────────────────────────────────────
+// It cannot say which device or session: that belongs to the window. The ticket
+// is in the address of the page, see `pages::Terminals`.
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum FromTerminal {
+    /// To show, in this order. Tell [`terminal_shown`] once it is on the screen.
+    Output {
+        text: String,
+    },
+    Session {
+        session: Box<Session>,
+    },
+}
+
+#[tauri::command]
+pub async fn terminal_start(
+    webview: Webview,
+    app: App<'_>,
+    terminals: State<'_, pages::Terminals>,
+    ticket: String,
+    columns: u16,
+    rows: u16,
+    channel: Channel<FromTerminal>,
+) -> Result<Peer> {
+    only(Page::Terminal, &webview)?;
+    let device = terminals.start(webview.label(), &ticket)?;
+    let mut events = app.subscribe();
+    let screen = channel.clone();
+    let screen: Screen = Box::new(move |text| {
+        let _ = screen.send(FromTerminal::Output { text });
+    });
+    let id = app.open_terminal(&device.id, columns, rows, screen).await?;
+    if !terminals.opened(webview.label(), &ticket, &id) {
+        app.stop(&id).await?;
+    }
+    let app = app.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            let Ok(session) = app.session(&id) else {
+                return;
+            };
+            let over = session.state.is_over();
+            let session = Box::new(session);
+            if channel.send(FromTerminal::Session { session }).is_err() || over {
+                return;
+            }
+            // Until something about this session changes.
+            loop {
+                match events.recv().await {
+                    Ok(Event::Session { session }) if session.id == id => break,
+                    Err(RecvError::Lagged(_)) => break,
+                    Err(RecvError::Closed) => return,
+                    Ok(_) => {}
+                }
+            }
+        }
+    });
+    Ok(device)
+}
+
+#[tauri::command]
+pub fn terminal_type(
+    webview: Webview,
+    app: App<'_>,
+    terminals: State<'_, pages::Terminals>,
+    ticket: String,
+    keys: String,
+) -> Result<()> {
+    only(Page::Terminal, &webview)?;
+    app.type_keys(&terminals.session(webview.label(), &ticket)?, &keys)
+}
+
+#[tauri::command]
+pub fn terminal_resize(
+    webview: Webview,
+    app: App<'_>,
+    terminals: State<'_, pages::Terminals>,
+    ticket: String,
+    columns: u16,
+    rows: u16,
+) -> Result<()> {
+    only(Page::Terminal, &webview)?;
+    app.resize(&terminals.session(webview.label(), &ticket)?, columns, rows)
+}
+
+#[tauri::command]
+pub fn terminal_shown(
+    webview: Webview,
+    app: App<'_>,
+    terminals: State<'_, pages::Terminals>,
+    ticket: String,
+    bytes: usize,
+) -> Result<()> {
+    only(Page::Terminal, &webview)?;
+    app.shown(&terminals.session(webview.label(), &ticket)?, bytes);
+    Ok(())
+}
+
+/// Ends the terminal, closes its page, and goes back to the main one.
+#[tauri::command]
+pub async fn terminal_close(webview: Webview, handle: AppHandle) -> Result<()> {
+    only(Page::Terminal, &webview)?;
+    pages::close_terminal(&handle, &webview).await
+}
+
+#[cfg(test)]
+mod tests {
+    /// A command that is not declared in the build is open to every page.
+    #[test]
+    fn every_command_is_declared_checked_and_given_to_one_page() {
+        // Git may check it out with the line ends of Windows.
+        let source = include_str!("commands.rs").replace("\r\n", "\n");
+        let declared: &[&str] = &include!("commands.in");
+        let registered = include_str!("lib.rs");
+        let mut written = vec![];
+        for part in source.split("#[tauri::command]\n").skip(1) {
+            let start = part.find("fn ").unwrap() + 3;
+            let name = &part[start..start + part[start..].find('(').unwrap()];
+            let body = part.find("{\n    only(Page::");
+            assert!(body.is_some_and(|it| it < 600), "{name} does not check");
+            let page = format!("{{\n    only(Page::{:?}, ", super::Page::for_command(name));
+            assert!(part.contains(&page), "{name} is not for this page");
+            assert!(registered.contains(&format!("commands::{name},")), "{name}");
+            written.push(name);
+        }
+        let mut sorted = declared.to_vec();
+        sorted.sort_unstable();
+        written.sort_unstable();
+        assert_eq!(written, sorted);
+
+        let capabilities = [
+            ("main", include_str!("../capabilities/main.json")),
+            ("question", include_str!("../capabilities/question.json")),
+            ("terminal", include_str!("../capabilities/terminal.json")),
+        ];
+        for name in declared {
+            let allowed = format!("\"allow-{}\"", name.replace('_', "-"));
+            let pages = capabilities.iter().filter(|it| it.1.contains(&allowed));
+            let pages: Vec<_> = pages.map(|it| it.0).collect();
+            let expected = match *name {
+                "answer" | "question" => "question",
+                it if it.starts_with("terminal_") => "terminal",
+                _ => "main",
+            };
+            assert_eq!(pages, [expected], "{name}");
+        }
+    }
+}

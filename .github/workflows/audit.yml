@@ -33,6 +33,11 @@ jobs:
         working-directory: dashboard
         run: npm audit
 
+      - name: Pages of the apps
+        if: always()
+        working-directory: apps/punch-app
+        run: npm audit
+
       - name: Server
         if: always()
         working-directory: server
@@ -42,3 +47,8 @@ jobs:
         if: always()
         working-directory: core
         run: cargo install --locked cargo-audit && cargo audit
+
+      - name: Rust of the apps
+        if: always()
+        working-directory: apps/punch-app/src-tauri
+        run: cargo audit

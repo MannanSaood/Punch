@@ -1,0 +1,408 @@
+//! What the pages get to see. Everything here can be sent to them as JSON, and
+//! nothing here is a secret of this device.
+
+use chrono::{DateTime, Utc};
+use punch_core::devices::terminal::End;
+use punch_core::devices::{DeviceInfo, Permission};
+use punch_core::doctor::Diagnosis;
+use punch_core::safety::{self, RiskLevel};
+use punch_core::{ConnectionKind, ForwardProtocol, TransferMeta};
+use serde::{Deserialize, Serialize};
+
+use crate::Error;
+
+/// Who is on the other side. `None` instead of this means "someone with your
+/// code".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Peer {
+    pub id: String,
+    pub name: String,
+}
+
+impl From<&DeviceInfo> for Peer {
+    fn from(device: &DeviceInfo) -> Self {
+        Self {
+            id: device.id.clone(),
+            name: device.name.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Risk {
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileInfo {
+    /// Never shown as it is: hidden characters have to become visible marks.
+    pub name: String,
+    pub size: u64,
+    pub risk: Risk,
+    /// Why, as a sentence.
+    pub about: String,
+    /// The name has characters that cannot be seen, or that change its order.
+    pub disguised: bool,
+    /// Empty until the file was checked.
+    pub fingerprint: String,
+}
+
+impl FileInfo {
+    pub(crate) fn new(name: &str, size: u64, checksum: Option<&str>) -> Self {
+        let risk = safety::classify(name);
+        Self {
+            name: name.to_string(),
+            size,
+            about: risk.description().to_string(),
+            disguised: name.chars().any(safety::is_hidden),
+            risk: match risk {
+                RiskLevel::High => Risk::High,
+                RiskLevel::Medium => Risk::Medium,
+                RiskLevel::Low => Risk::Low,
+            },
+            fingerprint: checksum
+                .map(safety::session_fingerprint)
+                .unwrap_or_default(),
+        }
+    }
+}
+
+impl From<&TransferMeta> for FileInfo {
+    fn from(meta: &TransferMeta) -> Self {
+        Self::new(&meta.filename, meta.total_size, Some(&meta.file_checksum))
+    }
+}
+
+/// A file that a person chose. The pages only know its number, so that they
+/// cannot ask for any other file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Picked {
+    pub id: String,
+    pub file: FileInfo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Port {
+    pub port: u16,
+    pub protocol: ForwardProtocol,
+    /// What it is, if known. Written by the other side for a port of theirs.
+    pub name: String,
+    /// Where it can be used on this device, once it can.
+    pub local_port: Option<u16>,
+}
+
+/// Who something is for.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "with", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Target {
+    /// Whoever gets the code that this makes.
+    Code,
+    Device {
+        id: String,
+    },
+}
+
+/// A port that another device shares with this one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedPort {
+    pub port: u16,
+    pub protocol: ForwardProtocol,
+    /// Written by the person there.
+    #[serde(default)]
+    pub name: String,
+}
+
+/// What this device may do on another one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct View {
+    pub permissions: Vec<Permission>,
+    pub ports: Vec<SharedPort>,
+}
+
+/// What to expect of direct connections from this network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outlook {
+    Good,
+    /// Depends on the network of the other device.
+    Mixed,
+    Poor,
+    Blocked,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NetworkCheck {
+    pub outlook: Outlook,
+    /// Whole sentences, most useful first.
+    pub advice: Vec<String>,
+    pub found: Diagnosis,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// A code was entered, and it is not known yet what it is for.
+    Open,
+    Send,
+    Receive,
+    SharePort,
+    UsePort,
+    Chat,
+    /// This device controls another one.
+    Terminal,
+    /// Another device controls this one.
+    HostedTerminal,
+    Pair,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum State {
+    /// Opening it, or reading the files once before a code appears.
+    Preparing,
+    /// The code can be used now.
+    Code {
+        code: String,
+    },
+    /// Looking for the other device.
+    Calling,
+    /// The other side has to say yes.
+    Asking,
+    /// A question for the person here is open. See [`Question`].
+    Question {
+        id: String,
+    },
+    /// Waiting a moment for a direct connection.
+    Trying,
+    Running,
+    /// The connection was lost. The code still works.
+    Lost {
+        code: String,
+    },
+    /// Over, and everything went well.
+    Done,
+    /// This side stopped it.
+    Stopped,
+    /// Somebody said no, or did not answer.
+    Declined,
+    Failed {
+        error: Error,
+    },
+}
+
+impl State {
+    pub fn is_over(&self) -> bool {
+        matches!(
+            self,
+            Self::Done | Self::Stopped | Self::Declined | Self::Failed { .. }
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Progress {
+    pub done: u64,
+    pub total: u64,
+}
+
+/// One thing that runs, or ran. The pages replace what they have for this `id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Session {
+    pub id: String,
+    pub kind: Kind,
+    pub peer: Option<Peer>,
+    pub state: State,
+    pub connection: Option<ConnectionKind>,
+    pub files: Vec<FileInfo>,
+    pub progress: Option<Progress>,
+    /// Names of the files as they were saved, in the download folder.
+    pub saved: Vec<String>,
+    pub port: Option<Port>,
+    /// How many connections use the port.
+    pub streams: u32,
+    /// Why a terminal is over.
+    pub end: Option<End>,
+    pub since: DateTime<Utc>,
+    pub ended: Option<DateTime<Utc>>,
+}
+
+/// Something that gives access or cannot be undone. Only a question window or a
+/// native dialog may answer, never the main page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Question {
+    pub id: String,
+    /// What it belongs to, if anything.
+    pub session: Option<String>,
+    pub peer: Option<Peer>,
+    pub ask: Ask,
+    pub asked: DateTime<Utc>,
+    /// No answer until then means no.
+    pub until: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Ask {
+    /// Save these files?
+    Files {
+        files: Vec<FileInfo>,
+        folder: String,
+        /// Which of them have a name that exists there already. Both are kept.
+        existing: Vec<usize>,
+    },
+    /// Open this port of the other device here?
+    Port {
+        port: Port,
+    },
+    Chat,
+    /// Give a terminal of this computer?
+    Terminal {
+        /// The person there proved with a finger, face or lock that they are
+        /// there.
+        unlocked: bool,
+        /// This account can become Administrator without anybody noticing.
+        administrator: bool,
+        idle_minutes: u32,
+        max_minutes: u32,
+    },
+    /// Do both devices show these words?
+    Pair {
+        name: String,
+        platform: String,
+        words: Vec<String>,
+        /// This key is known already, as a device of this name.
+        replaces: Option<String>,
+    },
+    /// What may this device do here? `wanted` is what to preselect.
+    Permissions {
+        now: Vec<Permission>,
+        wanted: Vec<Permission>,
+        administrator: bool,
+    },
+    /// Let paired devices ask for a terminal at all?
+    Hosting {
+        administrator: bool,
+    },
+    /// Let this device have terminals without anybody being asked?
+    Unattended {
+        hours: u32,
+        administrator: bool,
+    },
+    /// Remove this device, with everything it may do? Undone only by pairing.
+    Remove,
+    /// Use another server or relay, or relays at all again?
+    Settings {
+        server: Option<String>,
+        relay: Option<String>,
+        allow_relay: bool,
+    },
+    /// Let terminals of this computer stay open longer?
+    Limits {
+        idle_minutes: u32,
+        max_minutes: u32,
+    },
+    /// Delete the history of the app and of the `punch` command?
+    ClearHistory,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answer {
+    pub yes: bool,
+    /// For [`Ask::Files`]: which ones. Nothing means all.
+    #[serde(default)]
+    pub files: Option<Vec<usize>>,
+    /// For [`Ask::Permissions`]: all that it may do from now on.
+    #[serde(default)]
+    pub permissions: Option<Vec<Permission>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Message {
+    pub mine: bool,
+    /// Plain text. Never to be shown as markup.
+    pub text: String,
+    pub time: DateTime<Utc>,
+}
+
+/// Sent to the pages as it happens. Whoever missed some asks for everything
+/// again with [`crate::App::overview`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    Session {
+        session: Session,
+    },
+    /// It is gone from the list.
+    SessionRemoved {
+        id: String,
+    },
+    Question {
+        question: Question,
+    },
+    QuestionClosed {
+        id: String,
+    },
+    Message {
+        session: String,
+        message: Message,
+    },
+    /// What the controlled computer shows, for the person who sits there.
+    Watched {
+        text: String,
+    },
+    /// Files that were dropped onto the window, or shared from another app. They
+    /// can be sent like files from the dialog.
+    Picked {
+        files: Vec<Picked>,
+        /// Why some of them cannot be sent.
+        problems: Vec<Error>,
+    },
+    /// Somebody holds files over the window.
+    Dragging {
+        over: bool,
+    },
+    /// The list of devices or their permissions changed.
+    Devices,
+    Settings,
+    Reachable {
+        online: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Overview {
+    pub sessions: Vec<Session>,
+    pub questions: Vec<Question>,
+    /// Files that were chosen or shared from another app, and not sent yet.
+    pub picked: Vec<Picked>,
+    /// Paired devices can reach this one now.
+    pub online: bool,
+}
+
+/// This device, as other devices see it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ThisDevice {
+    pub name: String,
+    pub hosting: bool,
+    /// A terminal can be hosted at all: not on a phone, and not as root or
+    /// Administrator.
+    pub can_host: bool,
+    pub administrator: bool,
+    pub idle_minutes: u32,
+    pub max_minutes: u32,
+}
+
+/// A program on this computer that waits for connections.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Service {
+    pub port: u16,
+    pub protocol: ForwardProtocol,
+    /// What usually runs on that port, if that is well known.
+    pub name: String,
+    pub program: String,
+}

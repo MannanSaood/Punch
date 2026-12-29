@@ -274,7 +274,7 @@ async fn an_approval_cannot_be_saved_up() {
         // It still waits for the stream, and does not have to.
         let began = std::time::Instant::now();
         scene.computer.stop_terminals().await.unwrap();
-        assert_eq!(hosting.await.unwrap().unwrap(), End::Revoked);
+        assert_eq!(hosting.await.unwrap().unwrap(), End::Stopped);
         assert!(began.elapsed() < Duration::from_secs(8));
     })
     .await;

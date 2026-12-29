@@ -454,6 +454,8 @@ core/punch-core/      library: pairing, connection, files, ports, pipes, chat
 core/punch-sidecar/   local HTTP and WebSocket API
 server/               signalling server (Go)
 dashboard/            local dashboard (Svelte)
+core/punch-app/       what the apps do, without windows
+apps/punch-app/       desktop and Android apps (Tauri), not finished
 deploy/               server deployment
 docs/                 roadmap, requirements, sidecar API, contributing
 ```

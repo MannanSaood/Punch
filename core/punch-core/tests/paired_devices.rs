@@ -704,7 +704,7 @@ async fn a_terminal_needs_a_yes_and_ends_at_once_when_told_to() {
                 }
                 "stop all" => {
                     pair.computer.stop_terminals().await.unwrap();
-                    End::Revoked
+                    End::Stopped
                 }
                 _ => {
                     pair.computer

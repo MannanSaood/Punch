@@ -6,7 +6,7 @@
 
 use super::peer::{check_uses, Ending, Hosting, Joined, Patience, Purpose, CLOSE_DONE};
 use crate::code::PairingCode;
-use crate::{OperationContext, SessionEvent};
+use crate::{Failure, FailureKind, OperationContext, SessionEvent};
 use anyhow::Context;
 use bytes::Bytes;
 use data_encoding::HEXLOWER;
@@ -143,13 +143,21 @@ impl ForwardHost {
                     });
                 }
                 Ending::Declined if self.uses == 1 => {
-                    anyhow::bail!("the other device declined the connection")
+                    anyhow::bail!(Failure::new(
+                        FailureKind::Declined,
+                        "the other device declined the connection"
+                    ))
                 }
                 Ending::Declined => self.warn("A device declined the connection."),
-                Ending::Lost => self.warn(
-                    "The connection was lost. The code still works: the other device can run \
-                     the same command again.",
-                ),
+                Ending::Lost => {
+                    self.context.emit(SessionEvent::State {
+                        state: "connection_lost".into(),
+                    });
+                    self.warn(
+                        "The connection was lost. The code still works: the other device can \
+                         run the same command again.",
+                    );
+                }
             }
         }
         Ok(())
@@ -214,7 +222,9 @@ pub(crate) async fn use_device_port(
     write_forward_log(entry("connector", offer, device, started_at, &traffic).with(device)).await?;
     match ending {
         Ending::Finished => Ok(()),
-        Ending::Lost => anyhow::bail!("the connection was lost"),
+        Ending::Lost => {
+            anyhow::bail!(Failure::new(FailureKind::Lost, "the connection was lost"))
+        }
         Ending::Failed | Ending::Declined => {
             anyhow::bail!("the other device stopped sharing the port")
         }
@@ -465,7 +475,10 @@ impl BoundForward {
         match ending {
             Ending::Finished => Ok(()),
             Ending::Lost => {
-                anyhow::bail!("the connection was lost; run the same command again to reconnect")
+                anyhow::bail!(Failure::new(
+                    FailureKind::Lost,
+                    "the connection was lost; run the same command again to reconnect"
+                ))
             }
             Ending::Failed | Ending::Declined => {
                 anyhow::bail!("the other device ended the connection")
