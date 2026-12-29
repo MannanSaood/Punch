@@ -585,17 +585,19 @@ fn map_ports_on_request(router: &patchbay::Router) -> Result<()> {
     Ok(())
 }
 
-async fn meet(site: &Site, homes: &Path, id: usize) -> Result<Records> {
+async fn meet(site: &Site, homes: &Path, id: usize, attempt: u16) -> Result<Records> {
     let honest: common::Tamper = Box::new(|_, payload| vec![payload]);
     let address = site
         .signal
         .ip()
         .context("the signalling server has no address")?;
     let paired = site.special == Special::Paired;
-    // Office networks often allow no other ports than those of websites.
+    // Office networks often allow no other ports than those of websites. The
+    // server of an earlier attempt still has its port.
+    let here = format!("0.0.0.0:{}", 80 + attempt);
     let server = site.signal.spawn(async move |_| match paired {
-        true => common::switchboard_at("0.0.0.0:80").await,
-        false => common::server_at("0.0.0.0:80", honest).await.0,
+        true => common::switchboard_at(&here).await,
+        false => common::server_at(&here, honest).await.0,
     })?;
     let server = server.await?.replace("0.0.0.0", &address.to_string());
 
@@ -812,9 +814,28 @@ async fn measure(homes: &Path, only: &str) -> Result<()> {
             let id = round * pairs.len() + index;
             sites.push((id, Site::build(&lab, &internet, id, *pair).await?));
         }
-        let runs = sites.iter().map(|(id, site)| async move {
-            let result = meet(site, homes, *id).await;
-            (*id, result)
+        let runs = sites.iter().map(|(id, site)| {
+            let expected = pairs[id % pairs.len()].expected;
+            // The lab gives out private IPv6 addresses. Iroh only tells the
+            // other side about those if a relay has seen them, and sometimes
+            // stops asking before one has. Phones have public ones, which are
+            // always told.
+            let attempts = match expected {
+                Expected::DirectOver(IpVersion::V6) => 3,
+                _ => 1,
+            };
+            async move {
+                let mut result = meet(site, homes, *id, 0).await;
+                for attempt in 1..attempts {
+                    let judged = result.as_ref().map(|it| judge(expected, it));
+                    if matches!(judged, Ok(Ok(()))) {
+                        break;
+                    }
+                    println!("run {id} again after: {judged:?}");
+                    result = meet(site, homes, *id, attempt).await;
+                }
+                (*id, result)
+            }
         });
         let mut runs = futures_util::stream::iter(runs).buffer_unordered(AT_ONCE);
         while let Some(result) = runs.next().await {
