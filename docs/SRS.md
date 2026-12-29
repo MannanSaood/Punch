@@ -118,7 +118,7 @@ A code SHALL work only while the command that made it is running, for one sessio
 After pairing, the host SHALL accept only the paired device, and only for the operation the code was made for.
 
 #### FR-C3: Connection
-The CLI SHALL connect directly when possible and otherwise through an encrypted relay, without user intervention. `PUNCH_RELAY` SHALL select another relay or none.
+The CLI SHALL connect directly when possible and otherwise through an encrypted relay, without user intervention. `PUNCH_RELAY` SHALL select other relays or none. It SHALL keep looking for a direct path while a relay is in use. With `--direct-only` on either side it SHALL NOT send session data through a relay on purpose, and SHALL refuse the session instead.
 
 #### FR-C4: Interruptions
 A session that ends because the connection was lost SHALL NOT use the code up.
@@ -232,7 +232,7 @@ The library SHALL be built on Tokio and expose async interfaces throughout.
 - Operate as a general-purpose VPN
 
 ### 5.2 Known Limitations
-- Symmetric NAT will prevent direct connection (~15-20% of cases, mostly mobile/corporate)
+- Symmetric NAT on both sides prevents a direct connection, unless both have IPv6 or a router opens a port. On one side it makes the connection slower to become direct
 - Relay fallback introduces latency overhead
 - Both devices need Punch running; there is no permanent access yet
 - Remote shell is not part of v1

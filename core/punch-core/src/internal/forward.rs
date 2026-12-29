@@ -4,7 +4,7 @@
 //! datagram. The host decides the port when it makes the code. The guest never
 //! names a port, so it cannot ask for a different one.
 
-use super::peer::{check_uses, Ending, Hosting, Joined, Purpose, CLOSE_DONE};
+use super::peer::{check_uses, Ending, Hosting, Joined, Patience, Purpose, CLOSE_DONE};
 use crate::code::PairingCode;
 use crate::{OperationContext, SessionEvent};
 use anyhow::Context;
@@ -125,7 +125,10 @@ impl ForwardHost {
     async fn serve(&mut self) -> anyhow::Result<()> {
         let mut remaining = self.uses;
         while remaining > 0 {
-            let connection = self.hosting.next(&self.offer, &self.context).await?;
+            let connection = self
+                .hosting
+                .next(&self.offer, Patience::None, &self.context)
+                .await?;
             let host = self.hosting.id();
             let session = host_session(&connection, &self.offer, &host, &self.context);
             let ending = self.hosting.while_hosting(session).await?;

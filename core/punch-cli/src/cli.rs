@@ -311,6 +311,9 @@ fn progress_context() -> (OperationContext, JoinHandle<()>) {
             if let SessionEvent::ConnectionEstablished { connection } = &event {
                 eprintln!("\r{}", describe(*connection));
             }
+            if let SessionEvent::SeekingDirectPath = &event {
+                eprintln!("{SEEKING}");
+            }
             if let SessionEvent::TransferProgress(progress) = event {
                 let percent = progress
                     .transferred
@@ -342,6 +345,7 @@ fn session_context() -> (OperationContext, JoinHandle<()>) {
                 Ok(SessionEvent::ConnectionEstablished { connection }) => {
                     println!("{}", describe(connection));
                 }
+                Ok(SessionEvent::SeekingDirectPath) => println!("{SEEKING}"),
                 Ok(SessionEvent::ForwardReady {
                     local_port,
                     remote_port,
@@ -364,6 +368,8 @@ fn session_context() -> (OperationContext, JoinHandle<()>) {
     });
     (context, messages)
 }
+
+const SEEKING: &str = "Trying a direct connection...";
 
 fn describe(connection: ConnectionKind) -> &'static str {
     match connection {

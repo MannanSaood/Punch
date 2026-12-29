@@ -142,7 +142,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1   # Windows
 
 This installs the `punch` command, which includes the sidecar (`punch sidecar`).
 
-> **Note:** Mobile and corporate networks often block direct connections. Punch then uses an encrypted relay automatically. `punch doctor` says how your network behaves and what would help.
+> **Note:** Mobile and corporate networks often make direct connections hard. Punch keeps trying and uses an encrypted relay in the meantime, unless you add `--direct-only`. `punch doctor` says how your network behaves and what would help.
 
 ---
 
@@ -302,6 +302,9 @@ refuse to connect you, but it cannot take part in the connection.
 **What a relay sees:** the network addresses, the devices' temporary public keys, and how much
 data passes and when.
 
+**What the other device sees:** your network addresses, as soon as it has the right code. That is
+what makes a direct connection possible, so direct does not mean anonymous.
+
 Punch has not been audited by an outside party yet.
 
 ---
@@ -347,11 +350,13 @@ Use `wss://` outside your own machine. Pairing stays safe without it, but others
 | `PUNCH_MAX_SESSIONS` | `1000` | Max concurrent sessions |
 | `PUNCH_TRUST_PROXY` | `false` | Take client addresses for rate limiting from `X-Forwarded-For`. Turn this on when a reverse proxy is the only way to reach the server; otherwise all its users share one limit |
 
-The CLI, the sidecar and the library read two variables:
+The CLI, the sidecar and the library read these variables:
 
 | Variable | Description |
 |----------|-------------|
-| `PUNCH_RELAY` | Your own relay URL instead of Iroh's public relays. `disabled` allows only direct connections |
+| `PUNCH_RELAY` | Your own relay URLs, separated by commas, instead of Iroh's public relays. `disabled` uses none, and then most connections between different networks fail, because devices no longer learn their public address |
+| `PUNCH_DIRECT_ONLY` | `1` is the same as `--direct-only` |
+| `PUNCH_UDP_PORT` | A fixed UDP port, if you have forwarded one to this device in your router. Only one session at a time can use it |
 | `PUNCH_HOME` | Folder for logs, instead of `~/.punch` |
 
 **Public server:** `wss://129.159.21.6.nip.io` (Oracle VM; default for the CLI — override with --server)
@@ -393,6 +398,7 @@ punch dashboard                        # local web dashboard
 punch sidecar                          # local HTTP API on 127.0.0.1:7778
 
 punch --server <url> <command>         # your own signalling server
+punch --direct-only <command>          # connect directly or not at all
 punch --log <command>                  # record chats
 punch --verbose <command>              # debug output
 ```

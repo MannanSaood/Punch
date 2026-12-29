@@ -48,12 +48,14 @@ fn describe(diagnosis: &Diagnosis) -> String {
         match diagnosis.outlook() {
             Outlook::Good => "Direct connections should work with nearly every other network.",
             Outlook::Mixed => {
-                "Direct connections should work, unless the other device's router is hard or blocks UDP."
+                "Direct connections should work. If the other device's router is hard, Punch has to guess a port, which takes some seconds and can fail."
             }
             Outlook::Poor if diagnosis.ipv6 => {
-                "Direct connections should work when the other device has IPv6 too. Over IPv4 most will use a relay."
+                "Direct connections should work when the other device has IPv6 too. Over IPv4 Punch has to guess a port, which takes some seconds and can fail."
             }
-            Outlook::Poor => "Most connections to other networks will use a relay.",
+            Outlook::Poor => {
+                "Punch has to guess a port, which takes some seconds and can fail. If the other device's router is hard too, only a relay is left."
+            }
             Outlook::Blocked => "Only devices on the same network can connect directly.",
             Outlook::Unknown => "This check could not find out whether direct connections work.",
         }

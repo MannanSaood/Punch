@@ -21,7 +21,9 @@ use tokio::io::AsyncSeekExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
-use super::peer::{check_uses, Hosting, Joined, Purpose, CLOSE_DECLINED, CLOSE_DONE, CLOSE_FAILED};
+use super::peer::{
+    check_uses, Hosting, Joined, Patience, Purpose, CLOSE_DECLINED, CLOSE_DONE, CLOSE_FAILED,
+};
 use crate::code::PairingCode;
 use crate::{OperationContext, SessionEvent, TransferProgress};
 
@@ -124,6 +126,8 @@ const MAX_RESUME_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 const TRANSFER_COMPLETE: u64 = u64::MAX;
 const MAX_SERVED_STREAMS: usize = 2 * MAX_TRANSFER_STREAMS as usize;
 const GOODBYE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Smaller ones are through a relay before a direct path would be found.
+const LARGE_FILE: u64 = 4 * 1024 * 1024;
 
 pub fn chunk_size_for(file_size: u64) -> u64 {
     const MB: u64 = 1024 * 1024;
@@ -313,7 +317,14 @@ impl FileSender {
     async fn serve(&mut self, copies: u32) -> anyhow::Result<()> {
         let mut remaining = copies;
         while remaining > 0 {
-            let connection = self.hosting.next(&self.meta, &self.context).await?;
+            let patience = match self.meta.total_size {
+                LARGE_FILE.. => Patience::Some,
+                _ => Patience::None,
+            };
+            let connection = self
+                .hosting
+                .next(&self.meta, patience, &self.context)
+                .await?;
             let serving = serve_file(&self.path, &connection, &self.meta, &self.context);
             match self.hosting.while_hosting(serving).await? {
                 Delivery::Delivered => remaining -= 1,

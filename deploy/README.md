@@ -97,6 +97,24 @@ docker compose pull
 docker compose up -d
 ```
 
+## 7. Optional: your own address discovery
+
+Hole punching needs a server that tells each device its public address. By default Iroh's public relays do that. This one does only that and relays nothing. **It is off until you start it yourself**, and the deploy workflow never touches it.
+
+1. Open **UDP 7842** in the Oracle security list, and in `ufw` if it is on.
+2. Copy `deploy/discovery/` to `/opt/punch/discovery/` on the VM. In `iroh-relay.toml`, replace `punch.example.com` with your domain everywhere.
+3. Check the names, then start it:
+
+```bash
+docker volume ls | grep caddy_data     # must be the name in docker-compose.yml
+cd /opt/punch/discovery && docker compose up -d
+docker logs punch-discovery
+```
+
+4. On both devices, set `PUNCH_RELAY=https://punch.example.com`. Then there is no relay to fall back to: sessions without a direct path fail. Two such servers with different addresses also let Punch recognise a hard router, which one alone cannot. Without that it does not guess ports.
+
+It costs almost no traffic, because each device only asks for its address. Everyone who knows the domain can ask.
+
 ## Troubleshooting
 
 - **Certificate errors:** DNS must point at this VM before the first deploy; retry `docker compose up -d` after DNS propagates.

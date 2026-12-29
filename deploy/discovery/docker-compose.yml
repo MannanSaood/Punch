@@ -1,0 +1,27 @@
+# Optional, and never started by the deploy workflow. Tells devices their public
+# address, which hole punching needs, without relaying anything. See README.md.
+
+services:
+  discovery:
+    image: n0computer/iroh-relay:v1.7.0
+    container_name: punch-discovery
+    restart: unless-stopped
+    command: ["--config-path", "/etc/iroh-relay.toml"]
+    # Docker's own network can hide the address a packet came from, and that
+    # address is exactly what this server has to tell.
+    network_mode: host
+    # Caddy's files belong to root and only root may read them.
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    volumes:
+      - ./iroh-relay.toml:/etc/iroh-relay.toml:ro
+      - caddy_data:/caddy:ro
+
+volumes:
+  caddy_data:
+    external: true
+    # The folder of the main docker-compose.yml, then the volume's name.
+    name: punch_caddy_data

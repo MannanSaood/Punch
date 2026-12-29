@@ -26,6 +26,10 @@ struct Cli {
 
     #[arg(long, global = true)]
     log: bool,
+
+    /// Never send data through a relay: connect directly or not at all
+    #[arg(long, global = true)]
+    direct_only: bool,
 }
 
 #[derive(Subcommand)]
@@ -121,9 +125,18 @@ enum PipeAction {
     },
 }
 
+fn main() {
+    let cli = Cli::parse();
+    if cli.direct_only {
+        // Before there are any threads that could be reading it.
+        std::env::set_var(punch_core::DIRECT_ONLY_VARIABLE, "1");
+    }
+    start(cli);
+}
+
 #[tokio::main]
-async fn main() {
-    let result = run(Cli::parse()).await;
+async fn start(cli: Cli) {
+    let result = run(cli).await;
     if let Err(error) = &result {
         eprintln!("Error: {error:#}");
     }
@@ -260,6 +273,8 @@ mod tests {
             &["punch", "send", "file.txt", "--uses", "3"],
             &["punch", "receive", "7421-K7M-Q2X"],
             &["punch", "doctor"],
+            &["punch", "--direct-only", "send", "file.txt"],
+            &["punch", "generate", "--direct-only"],
             &["punch", "dashboard"],
         ];
 

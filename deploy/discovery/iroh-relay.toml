@@ -1,0 +1,21 @@
+# Replace punch.example.com with your domain, three times.
+
+# This should be possible with `enable_relay = false`, but Iroh 1.7.0 then does
+# not start. Instead the relay is only reachable from this machine, and allows
+# nobody.
+enable_relay = true
+http_bind_addr = "127.0.0.1:3340"
+access = { allowlist = [] }
+
+# The only thing the outside world can reach, over UDP.
+enable_quic_addr_discovery = true
+enable_metrics = false
+
+[tls]
+hostname = ["punch.example.com"]
+https_bind_addr = "127.0.0.1:3343"
+quic_bind_addr = "[::]:7842"
+# Caddy renews its certificate, so it is read again from time to time.
+cert_mode = "Reloading"
+manual_cert_path = "/caddy/caddy/certificates/acme-v02.api.letsencrypt.org-directory/punch.example.com/punch.example.com.crt"
+manual_key_path = "/caddy/caddy/certificates/acme-v02.api.letsencrypt.org-directory/punch.example.com/punch.example.com.key"

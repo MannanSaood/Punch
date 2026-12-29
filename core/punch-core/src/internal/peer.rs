@@ -5,28 +5,53 @@
 //! and the host turns away every connection that is not the guest's key.
 
 use super::code::PairingCode;
+use super::direct::{Control, Link};
+use super::doctor;
 use super::path::{Start, Watches};
 use super::rendezvous::{self, Host};
-use crate::{ConnectionKind, OperationContext};
+use crate::{ConnectionKind, OperationContext, SessionEvent};
 use anyhow::Context;
 use futures_util::stream::{FuturesUnordered, StreamExt};
-use iroh::endpoint::{presets, Builder, Connection, ConnectionError, Endpoint, RelayMode};
-use iroh::{EndpointAddr, EndpointId, RelayUrl};
+use iroh::endpoint::{
+    presets, Builder, Connection, ConnectionError, Endpoint, PortmapperConfig, RelayMode,
+};
+use iroh::{EndpointAddr, EndpointId, RelayMap, RelayUrl, TransportAddr, Watcher};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::convert::Infallible;
 use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
+use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use tokio::task::JoinSet;
 
-/// `disabled`, or the URL of the relay to use instead of Iroh's public ones.
-/// Relays carry encrypted traffic when no direct path exists.
+/// `disabled`, or the URLs of the relays to use instead of Iroh's public ones,
+/// separated by commas. Relays tell a device its public address, and carry
+/// encrypted traffic when no direct path exists.
 pub const RELAY_VARIABLE: &str = "PUNCH_RELAY";
+
+/// A fixed UDP port, for people who forward one in their router.
+pub const PORT_VARIABLE: &str = "PUNCH_UDP_PORT";
 
 /// Long enough for a person to read the consent question first.
 const ARRIVAL_TIMEOUT: Duration = Duration::from_secs(120);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const RELAY_TIMEOUT: Duration = Duration::from_secs(10);
+/// The extra time a relay gets once this device knows its public address. A
+/// server that only tells addresses never counts as a relay.
+const RELAY_GRACE: Duration = Duration::from_secs(3);
+/// For the guest to learn its public address, which happens while it pairs.
+const ADDRESS_TIMEOUT: Duration = Duration::from_secs(2);
+const ASK_ROUTER_AGAIN: Duration = Duration::from_secs(60);
+/// How long data that would load a relay waits for a direct path.
+const PREFER_DIRECT: Duration = Duration::from_secs(12);
+const ONLY_DIRECT: Duration = Duration::from_secs(25);
+/// For the guest's first message on a new connection.
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
+/// A device has a handful of addresses. More would make this device send
+/// packets to whomever the other one likes.
+const MAX_ADDRESSES: usize = 16;
 const MAX_PENDING_HANDSHAKES: usize = 16;
 
 /// Application close codes.
@@ -34,6 +59,7 @@ pub(crate) const CLOSE_DONE: u32 = 0;
 pub(crate) const CLOSE_NOT_PAIRED: u32 = 1;
 pub(crate) const CLOSE_DECLINED: u32 = 2;
 pub(crate) const CLOSE_FAILED: u32 = 3;
+pub(crate) const CLOSE_NOT_DIRECT: u32 = 4;
 
 /// What a code was made for. Both sides must agree before anything is shared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,10 +74,10 @@ pub enum Purpose {
 impl Purpose {
     fn alpn(self) -> &'static [u8] {
         match self {
-            Self::Chat => b"punch/chat/2",
-            Self::File => b"punch/file/2",
-            Self::Forward => b"punch/forward/2",
-            Self::Pipe => b"punch/pipe/2",
+            Self::Chat => b"punch/chat/3",
+            Self::File => b"punch/file/3",
+            Self::Forward => b"punch/forward/3",
+            Self::Pipe => b"punch/pipe/3",
         }
     }
 
@@ -65,17 +91,30 @@ impl Purpose {
     }
 }
 
+/// Only opens this device's router for the other one, which never answers.
+const KNOCK_ALPN: &[u8] = b"punch/knock";
+
 #[derive(Serialize, Deserialize)]
 struct Hello {
     purpose: Purpose,
-    endpoint: EndpointId,
+    address: EndpointAddr,
+    direct_only: bool,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Invitation {
     purpose: Purpose,
     address: EndpointAddr,
+    direct_only: bool,
     details: serde_json::Value,
+}
+
+/// Whether data waits for a direct path. Sessions that people type in do not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Patience {
+    None,
+    /// There is much to send, so a relay is worth avoiding.
+    Some,
 }
 
 pub(crate) fn relay_mode() -> anyhow::Result<RelayMode> {
@@ -84,33 +123,144 @@ pub(crate) fn relay_mode() -> anyhow::Result<RelayMode> {
         Ok(value) if value.is_empty() => Ok(RelayMode::Default),
         Ok(value) if value.eq_ignore_ascii_case("disabled") => Ok(RelayMode::Disabled),
         Ok(value) => {
-            let url: RelayUrl = value
-                .parse()
-                .with_context(|| format!("{RELAY_VARIABLE} must be a relay URL or 'disabled'"))?;
-            Ok(RelayMode::Custom(url.into()))
+            let urls: Result<Vec<RelayUrl>, _> = value
+                .split(',')
+                .map(|url| url.trim().parse::<RelayUrl>())
+                .collect();
+            let urls =
+                urls.with_context(|| format!("{RELAY_VARIABLE} must be relay URLs or 'disabled'"))?;
+            Ok(RelayMode::Custom(RelayMap::from_iter(urls)))
         }
     }
 }
 
+fn fixed_port() -> anyhow::Result<Option<u16>> {
+    match std::env::var(PORT_VARIABLE) {
+        Ok(value) if !value.is_empty() => match value.parse() {
+            Ok(port) if port > 0 => Ok(Some(port)),
+            _ => anyhow::bail!("{PORT_VARIABLE} must be a port between 1 and 65535"),
+        },
+        _ => Ok(None),
+    }
+}
+
+/// Says that a fixed port reaches this device from outside. Only the person who
+/// set it up knows whether it does; if not, this is one more futile attempt.
+async fn announce_fixed_port(endpoint: &Endpoint, port: u16) {
+    let public = endpoint.net_report().get().and_then(|net| net.global_v4);
+    if let Some(public) = public {
+        let address = SocketAddrV4::new(*public.ip(), port);
+        endpoint.add_external_addr(SocketAddr::V4(address)).await;
+    }
+}
+
 async fn bind(purpose: Purpose) -> anyhow::Result<Endpoint> {
-    open_endpoint(purpose, relay_mode()?).await
+    open_endpoint(purpose, relay_mode()?, fixed_port()?).await
+}
+
+/// Wait until this device's address includes a public one. False if Iroh found
+/// out that there is none to wait for.
+async fn public_address(endpoint: &Endpoint) -> bool {
+    let mut report = endpoint.net_report();
+    let mut address = endpoint.watch_addr();
+    loop {
+        if let Some(net) = report.get() {
+            let public = [
+                net.global_v4.map(|address| IpAddr::V4(*address.ip())),
+                net.global_v6.map(|address| IpAddr::V6(*address.ip())),
+            ];
+            if public == [None, None] {
+                return false;
+            }
+            let known = |address: &SocketAddr| public.contains(&Some(address.ip()));
+            if address.get().ip_addrs().any(known) {
+                return true;
+            }
+        }
+        let gone = tokio::select! {
+            updated = report.updated() => updated.is_err(),
+            updated = address.updated() => updated.is_err(),
+        };
+        if gone {
+            return false;
+        }
+    }
+}
+
+/// This device's addresses, with the public ones if they are known in time.
+async fn own_address(endpoint: &Endpoint) -> anyhow::Result<EndpointAddr> {
+    if !matches!(relay_mode()?, RelayMode::Disabled) {
+        let _ = tokio::time::timeout(ADDRESS_TIMEOUT, public_address(endpoint)).await;
+        if let Some(port) = fixed_port()? {
+            announce_fixed_port(endpoint, port).await;
+        }
+    }
+    Ok(endpoint.addr())
 }
 
 /// The host sends its address to the guest, which has to include a relay if the
-/// guest cannot reach it directly. The guest itself has no need to wait.
+/// guest cannot reach it directly.
 async fn bind_reachable(purpose: Purpose) -> anyhow::Result<Endpoint> {
-    let mode = relay_mode()?;
-    let relayed = !matches!(mode, RelayMode::Disabled);
-    let endpoint = open_endpoint(purpose, mode).await?;
-    if relayed
-        && tokio::time::timeout(RELAY_TIMEOUT, endpoint.online())
-            .await
-            .is_err()
-    {
-        // Devices on the same network can still reach each other.
-        tracing::warn!("no relay is reachable; only direct connections will work");
+    let endpoint = bind(purpose).await?;
+    if matches!(relay_mode()?, RelayMode::Disabled) {
+        return Ok(endpoint);
+    }
+    let known = async {
+        if !public_address(&endpoint).await {
+            std::future::pending::<()>().await;
+        }
+        tokio::time::sleep(RELAY_GRACE).await;
+    };
+    tokio::select! {
+        () = endpoint.online() => {}
+        // Devices with a direct path can still reach each other.
+        () = known => tracing::debug!("no relay is reachable; only direct connections will work"),
+        () = tokio::time::sleep(RELAY_TIMEOUT) => {
+            tracing::warn!("no relay is reachable; only direct connections will work");
+        }
+    }
+    if let Some(port) = fixed_port()? {
+        announce_fixed_port(&endpoint, port).await;
     }
     Ok(endpoint)
+}
+
+/// Ask the router to open a port, until the result is dropped. Iroh can do this
+/// too, but only tries UPnP, because it never asks what the router offers.
+fn map_port(endpoint: &Endpoint) -> JoinSet<()> {
+    let mut mapping = JoinSet::new();
+    let port = endpoint.bound_sockets().into_iter().find(|a| a.is_ipv4());
+    if let Some(port) = port.and_then(|address| NonZeroU16::new(address.port())) {
+        let endpoint = endpoint.clone();
+        mapping.spawn(async move {
+            let (router, mut external) = doctor::request_port(port).await;
+            let mut announced = None;
+            loop {
+                let address = external.borrow_and_update().map(SocketAddr::V4);
+                if announced != address {
+                    if let Some(old) = announced {
+                        endpoint.remove_external_addr(&old).await;
+                    }
+                    if let Some(new) = address {
+                        tracing::debug!("the router opened a port");
+                        endpoint.add_external_addr(new).await;
+                    }
+                    announced = address;
+                }
+                tokio::select! {
+                    changed = external.changed() => if changed.is_err() {
+                        return;
+                    },
+                    // This may be another network by then, with another router.
+                    () = tokio::time::sleep(ASK_ROUTER_AGAIN), if announced.is_none() => {
+                        let _ = router.probe().await;
+                        router.procure_mapping();
+                    }
+                }
+            }
+        });
+    }
+    mapping
 }
 
 /// The minimal preset leaves out Iroh's address lookup, which would publish this
@@ -118,19 +268,74 @@ async fn bind_reachable(purpose: Purpose) -> anyhow::Result<Endpoint> {
 pub(crate) fn endpoint_builder(purpose: Purpose, mode: RelayMode) -> Builder {
     let builder = Endpoint::builder(presets::Minimal)
         .relay_mode(mode)
+        .portmapper_config(PortmapperConfig::Disabled) // See map_port.
         .alpns(vec![purpose.alpn().to_vec()]);
     #[cfg(feature = "nat-lab")]
     let builder = lab::adjust(builder);
     builder
 }
 
-async fn open_endpoint(purpose: Purpose, mode: RelayMode) -> anyhow::Result<Endpoint> {
-    let binding = endpoint_builder(purpose, mode).bind();
+async fn open_endpoint(
+    purpose: Purpose,
+    mode: RelayMode,
+    port: Option<u16>,
+) -> anyhow::Result<Endpoint> {
+    let mut builder = endpoint_builder(purpose, mode);
+    if let Some(port) = port {
+        builder = builder
+            .bind_addr((Ipv4Addr::UNSPECIFIED, port))?
+            .bind_addr((Ipv6Addr::UNSPECIFIED, port))?;
+    }
     // Iroh's future is large, and a program's main thread has a stack of only
     // 1 MiB on Windows. Keeping it on the heap leaves room for the caller.
-    Box::pin(binding)
-        .await
-        .context("could not open a network endpoint")
+    Box::pin(builder.bind()).await.with_context(|| match port {
+        Some(port) => format!(
+            "could not use UDP port {port} ({PORT_VARIABLE}); only one session at a time can"
+        ),
+        None => "could not open a network endpoint".into(),
+    })
+}
+
+/// Send packets to the guest's addresses until it gets through. They open this
+/// device's router for the guest, which knocks at the same moment.
+async fn knock(endpoint: Endpoint, guest: EndpointAddr) {
+    let addresses: Vec<_> = guest.ip_addrs().copied().take(MAX_ADDRESSES).collect();
+    if addresses.is_empty() {
+        return;
+    }
+    let guest =
+        EndpointAddr::new(guest.id).with_addrs(addresses.into_iter().map(TransportAddr::Ip));
+    let give_up = Instant::now() + ARRIVAL_TIMEOUT;
+    while Instant::now() < give_up {
+        let _ = endpoint.connect(guest.clone(), KNOCK_ALPN).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// Hold the connection back if it should not start on a relay.
+async fn wait_for_direct(
+    connection: &Connection,
+    link: &Link,
+    direct_only: bool,
+    patience: Patience,
+    context: &OperationContext,
+) -> anyhow::Result<()> {
+    if (!direct_only && patience == Patience::None) || link.direct(Duration::ZERO).await {
+        return Ok(());
+    }
+    context.emit(SessionEvent::SeekingDirectPath);
+    if direct_only {
+        if !link.direct_despite_all(ONLY_DIRECT).await {
+            connection.close(CLOSE_NOT_DIRECT.into(), b"not direct");
+            anyhow::bail!(
+                "no direct path was found, and only direct connections are allowed; \
+                 `punch doctor` on both devices shows what would help"
+            );
+        }
+    } else {
+        link.direct(PREFER_DIRECT).await;
+    }
+    Ok(())
 }
 
 /// Relays for the simulated networks of `tests/nat_lab.rs`. Released builds do
@@ -163,6 +368,7 @@ pub(crate) struct Hosting {
     endpoint: Endpoint,
     purpose: Purpose,
     watches: Watches,
+    _port: JoinSet<()>,
 }
 
 impl Hosting {
@@ -176,6 +382,7 @@ impl Hosting {
                 let (endpoint, host) =
                     tokio::try_join!(bind_reachable(purpose), Host::open(server))?;
                 Ok(Self {
+                    _port: map_port(&endpoint),
                     host,
                     endpoint,
                     purpose,
@@ -198,27 +405,65 @@ impl Hosting {
     pub async fn next<T: Serialize>(
         &mut self,
         details: &T,
+        patience: Patience,
         context: &OperationContext,
     ) -> anyhow::Result<Connection> {
         let details = serde_json::to_value(details)?;
         loop {
-            let guest = context.cancellable(self.invite(details.clone())).await?;
+            let inviting = self.invite(details.clone(), context.is_direct_only());
+            let guest = context.cancellable(inviting).await?;
             let Some(guest) = guest else { continue };
+            let direct_only = context.is_direct_only() || guest.direct_only;
             let endpoint = self.endpoint.clone();
-            let arrival = tokio::time::timeout(ARRIVAL_TIMEOUT, accept_from(&endpoint, guest));
+            let arrival = async {
+                let arrival = accept_from(&endpoint, guest.address.id);
+                let arrival = tokio::time::timeout(ARRIVAL_TIMEOUT, arrival);
+                tokio::select! {
+                    arrived = arrival => arrived,
+                    never = async {
+                        knock(endpoint.clone(), guest.address.clone()).await;
+                        std::future::pending::<Infallible>().await
+                    } => match never {},
+                }
+            };
             match context
                 .cancellable(async { Ok(self.while_hosting(arrival).await) })
                 .await?
             {
                 Ok(connection) => {
                     let connection = connection?;
+                    // A guest that declines closes the connection instead.
+                    let control = Control::accept(&connection);
+                    let control = tokio::time::timeout(CONTROL_TIMEOUT, control);
+                    let control = context
+                        .cancellable(async { Ok(self.while_hosting(control).await) })
+                        .await?;
                     let start = Start {
                         purpose: self.purpose,
                         hosting: true,
                         connect_time: None,
+                        control: control.ok().and_then(Result::ok),
+                        direct_only,
                     };
-                    self.watches
+                    let present = start.control.is_some();
+                    let link = self
+                        .watches
                         .add(&connection, &self.endpoint, context, start);
+                    if present {
+                        let waiting =
+                            wait_for_direct(&connection, &link, direct_only, patience, context);
+                        let waited = context
+                            .cancellable(async { Ok(self.while_hosting(waiting).await) })
+                            .await?;
+                        if let Err(error) = waited {
+                            context.emit(SessionEvent::Warning {
+                                message: format!(
+                                    "A device could not connect: {error}. The code still works."
+                                ),
+                            });
+                            continue;
+                        }
+                    }
                     return Ok(connection);
                 }
                 Err(_) => tracing::warn!("the paired device did not connect; still waiting"),
@@ -227,13 +472,19 @@ impl Hosting {
     }
 
     /// `None` means this guest did not work out and another may be tried.
-    async fn invite(&mut self, details: serde_json::Value) -> anyhow::Result<Option<EndpointId>> {
+    async fn invite(
+        &mut self,
+        details: serde_json::Value,
+        direct_only: bool,
+    ) -> anyhow::Result<Option<Hello>> {
+        let mut paired = self.host.accept().await?;
+        // Not earlier: addresses change while waiting.
         let invitation = Invitation {
             purpose: self.purpose,
             address: self.endpoint.addr(),
+            direct_only,
             details,
         };
-        let mut paired = self.host.accept().await?;
         let hello: Hello = match paired.recv().await {
             Ok(hello) => hello,
             Err(error) => {
@@ -252,11 +503,7 @@ impl Hosting {
                 .await;
             return Ok(None);
         }
-        Ok(paired
-            .send(&invitation)
-            .await
-            .is_ok()
-            .then_some(hello.endpoint))
+        Ok(paired.send(&invitation).await.is_ok().then_some(hello))
     }
 
     /// Run `work` while keeping the code alive on the server.
@@ -303,7 +550,9 @@ pub(crate) struct Joined<T> {
     endpoint: Endpoint,
     address: EndpointAddr,
     purpose: Purpose,
+    direct_only: bool,
     watches: Mutex<Watches>,
+    _port: JoinSet<()>,
     pub details: T,
 }
 
@@ -318,11 +567,15 @@ impl<T: DeserializeOwned> Joined<T> {
         context
             .cancellable(async {
                 let endpoint = bind(purpose).await?;
-                let mut paired = rendezvous::join(server, &code).await?;
+                let port = map_port(&endpoint);
+                let (address, paired) =
+                    tokio::join!(own_address(&endpoint), rendezvous::join(server, &code));
+                let mut paired = paired?;
                 paired
                     .send(&Hello {
                         purpose,
-                        endpoint: endpoint.id(),
+                        address: address?,
+                        direct_only: context.is_direct_only(),
                     })
                     .await?;
                 let invitation: Invitation = paired.recv().await?;
@@ -334,7 +587,9 @@ impl<T: DeserializeOwned> Joined<T> {
                     endpoint,
                     address: invitation.address,
                     purpose,
+                    direct_only: context.is_direct_only() || invitation.direct_only,
                     watches: Mutex::default(),
+                    _port: port,
                     details: serde_json::from_value(invitation.details)
                         .context("the other device sent an invalid invitation")?,
                 })
@@ -355,11 +610,22 @@ impl<T> Joined<T> {
             purpose: self.purpose,
             hosting: false,
             connect_time: Some(began.elapsed()),
+            control: Some(Control::open(&connection).await?),
+            direct_only: self.direct_only,
         };
-        self.watches
+        let link = self
+            .watches
             .lock()
             .map_err(|_| anyhow::anyhow!("connection watches poisoned"))?
             .add(&connection, &self.endpoint, context, start);
+        let waiting = wait_for_direct(
+            &connection,
+            &link,
+            self.direct_only,
+            Patience::None,
+            context,
+        );
+        context.cancellable(waiting).await?;
         Ok(connection)
     }
 
@@ -483,7 +749,7 @@ pub(crate) mod testing {
             .stack_size(512 * 1024)
             .spawn(|| {
                 tokio::runtime::Runtime::new().unwrap().block_on(async {
-                    let endpoint = open_endpoint(Purpose::File, RelayMode::Disabled).await;
+                    let endpoint = open_endpoint(Purpose::File, RelayMode::Disabled, None).await;
                     endpoint.unwrap().close().await;
                 });
             })

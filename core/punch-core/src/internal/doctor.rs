@@ -6,12 +6,14 @@ use iroh::endpoint::RelayMode;
 use iroh::unstable_net_report::NetReport;
 use iroh::{Endpoint, Watcher};
 use serde::{Deserialize, Serialize};
-use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::num::NonZeroU16;
 use std::time::Duration;
 
 /// Long enough for relays on other continents to answer.
 const REPORT_TIMEOUT: Duration = Duration::from_secs(12);
+/// Routers in the same house answer much faster, or not at all.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const MAPPING_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// How the router treats connections from this device over IPv4.
@@ -107,6 +109,9 @@ impl Diagnosis {
                     "Turn on UPnP, NAT-PMP or PCP in your router, so that Punch can ask it to open a port. Other programs on your network can then do the same.",
                 ),
             }
+            advice.push(
+                "Or forward a UDP port to this device in the router's settings, and set PUNCH_UDP_PORT to its number. This needs a public address of your own, which mobile and some home providers do not give.",
+            );
         }
         if !self.ipv6 && self.nat != Nat::None && closed {
             advice.push(
@@ -135,9 +140,8 @@ pub async fn diagnose() -> anyhow::Result<Diagnosis> {
         let mut report = report(&endpoint).await?;
         // With IPv6, Iroh often stops before it knows this about IPv4.
         if report.udp_v4 && report.mapping_varies_by_dest_ipv4.is_none() {
-            let ipv4 = ipv4_report(mode).await;
             report.mapping_varies_by_dest_ipv4 =
-                ipv4.and_then(|report| report.mapping_varies_by_dest_ipv4);
+                mapping_with(mode).await.and_then(|mapping| mapping.hard);
         }
         Some(report)
     };
@@ -167,13 +171,36 @@ async fn report(endpoint: &Endpoint) -> Option<NetReport> {
     first.ok()
 }
 
-async fn ipv4_report(mode: RelayMode) -> Option<NetReport> {
+/// How the router treats one UDP port of this device.
+pub(crate) struct Mapping {
+    /// Uses another public port for every destination.
+    pub hard: Option<bool>,
+    pub public: Option<SocketAddrV4>,
+    /// On this device. Free again, but the router remembers it for a while.
+    pub port: u16,
+}
+
+pub(crate) async fn mapping() -> Option<Mapping> {
+    mapping_with(relay_mode().ok()?).await
+}
+
+/// Only over IPv4, because with IPv6 Iroh often stops too early.
+async fn mapping_with(mode: RelayMode) -> Option<Mapping> {
+    if matches!(mode, RelayMode::Disabled) {
+        return None;
+    }
     let builder = endpoint_builder(Purpose::File, mode).clear_ip_transports();
     let builder = builder.bind_addr((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
     let endpoint = Box::pin(builder.bind()).await.ok()?;
+    let port = endpoint.bound_sockets().first().map(SocketAddr::port);
     let report = report(&endpoint).await;
     endpoint.close().await;
-    report
+    let report = report?;
+    Some(Mapping {
+        hard: report.mapping_varies_by_dest_ipv4,
+        public: report.global_v4,
+        port: port?,
+    })
 }
 
 fn nat(report: Option<&NetReport>, own: Option<Ipv4Addr>) -> Nat {
@@ -199,6 +226,21 @@ fn own_address() -> Option<Ipv4Addr> {
     }
 }
 
+/// Ask the router to open a port for as long as the client lives. The probe has
+/// to come first, or only UPnP is tried and never PCP or NAT-PMP.
+pub(crate) async fn request_port(
+    port: NonZeroU16,
+) -> (
+    portmapper::Client,
+    tokio::sync::watch::Receiver<Option<SocketAddrV4>>,
+) {
+    let client = portmapper::Client::default();
+    let _ = tokio::time::timeout(PROBE_TIMEOUT, client.probe()).await;
+    client.update_local_port(port);
+    let external = client.watch_external_address();
+    (client, external)
+}
+
 /// Really open a port for a moment: routers often announce UPnP and then
 /// refuse to do it.
 async fn port_mapping() -> PortMapping {
@@ -209,11 +251,7 @@ async fn port_mapping() -> PortMapping {
     let Some(port) = port.and_then(NonZeroU16::new) else {
         return PortMapping::Unavailable;
     };
-    let client = portmapper::Client::default();
-    let answer = client.probe();
-    client.update_local_port(port);
-    client.procure_mapping();
-    let mut external = client.watch_external_address();
+    let (client, mut external) = request_port(port).await;
     let mapped = tokio::time::timeout(MAPPING_TIMEOUT, external.wait_for(Option::is_some)).await;
     let mapped = match mapped {
         Ok(Ok(address)) => *address,
@@ -228,7 +266,7 @@ async fn port_mapping() -> PortMapping {
             _ => PortMapping::BehindAnotherRouter,
         };
     }
-    let answered = match tokio::time::timeout(Duration::from_secs(1), answer).await {
+    let answered = match tokio::time::timeout(PROBE_TIMEOUT, client.probe()).await {
         Ok(Ok(Ok(protocols))) => protocols.upnp || protocols.pcp || protocols.nat_pmp,
         _ => false,
     };
@@ -301,7 +339,7 @@ mod tests {
             vpn: true,
             ..HOME
         };
-        assert_eq!(hard.advice().len(), 3);
+        assert_eq!(hard.advice().len(), 4);
         let opened = Diagnosis {
             port_mapping: PortMapping::Works,
             vpn: false,

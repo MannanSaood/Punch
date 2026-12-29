@@ -3,8 +3,9 @@
 //!
 //! The records stay on this device and hold no addresses, codes or keys.
 
+use super::direct::{self, Control, Link};
 use super::logger;
-use super::peer::Purpose;
+use super::peer::{Purpose, CLOSE_NOT_DIRECT};
 use crate::{ConnectionKind, OperationContext, SessionEvent};
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
@@ -13,6 +14,7 @@ use iroh::unstable_net_report::NetReport;
 use iroh::{Endpoint, EndpointAddr, TransportAddr, Watcher};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv6Addr};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::task::JoinSet;
 
@@ -155,6 +157,9 @@ pub struct PathRecord {
     pub direct_ms: Option<u64>,
     pub ip: Option<IpVersion>,
     pub reach: Option<Reach>,
+    /// Got through a hard router by guessing one of its ports.
+    #[serde(default)]
+    pub guessed: bool,
     pub lasted_ms: u64,
     pub relay_reason: Option<RelayReason>,
     pub network: Option<Network>,
@@ -168,6 +173,7 @@ struct Track {
     direct_after: Option<Duration>,
     ip: Option<IpVersion>,
     reach: Option<Reach>,
+    guessed: bool,
 }
 
 impl Track {
@@ -176,6 +182,7 @@ impl Track {
         &mut self,
         remote: &TransportAddr,
         own: &EndpointAddr,
+        link: &Link,
         after: Duration,
     ) -> Option<ConnectionKind> {
         let kind = match remote {
@@ -183,7 +190,13 @@ impl Track {
                 self.direct_after.get_or_insert(after);
                 let ip = address.ip().to_canonical();
                 let own: Vec<_> = own.ip_addrs().map(|address| address.ip()).collect();
-                self.reach = Some(Reach::between(ip, &own));
+                self.guessed = link.is_guessed(address);
+                self.reach = Some(if self.guessed {
+                    // The address is that of the tunnel on this device.
+                    Reach::Internet
+                } else {
+                    Reach::between(ip, &own)
+                });
                 self.ip = Some(if ip.is_ipv4() {
                     IpVersion::V4
                 } else {
@@ -193,6 +206,7 @@ impl Track {
             }
             _ => ConnectionKind::Relay,
         };
+        link.set_direct(kind == ConnectionKind::Direct);
         self.first.get_or_insert(kind);
         let news = self.last != Some(kind);
         self.last = Some(kind);
@@ -209,6 +223,9 @@ pub(crate) struct Start {
     pub purpose: Purpose,
     pub hosting: bool,
     pub connect_time: Option<Duration>,
+    pub control: Option<Control>,
+    /// Once direct, end the connection rather than use a relay again.
+    pub direct_only: bool,
 }
 
 /// The sessions of one endpoint. Dropping this stops watching them.
@@ -218,14 +235,14 @@ pub(crate) struct Watches(JoinSet<()>);
 impl Watches {
     /// Announce the path of `connection` now and whenever it changes between
     /// direct and relayed, and record it once the connection is over. This does
-    /// not keep the connection open.
+    /// not keep the connection open. Until then, keep looking for a direct path.
     pub fn add(
         &mut self,
         connection: &Connection,
         endpoint: &Endpoint,
         context: &OperationContext,
         start: Start,
-    ) {
+    ) -> Arc<Link> {
         let began = Instant::now();
         let closed = connection.weak_handle().closed();
         let mut events = connection.path_events();
@@ -234,15 +251,35 @@ impl Watches {
         let mut own = endpoint.watch_addr();
         let context = context.clone();
         let mut track = Track::default();
-        let announce = move |kind: Option<ConnectionKind>| {
-            if let Some(connection) = kind {
-                context.emit(SessionEvent::ConnectionEstablished { connection });
+        let link = Arc::new(Link::default());
+        let watching = Arc::clone(&link);
+        let close = connection.weak_handle();
+        let announce = move |kind: Option<ConnectionKind>, first_direct: Option<Duration>| {
+            let Some(connection) = kind else { return };
+            context.emit(SessionEvent::ConnectionEstablished { connection });
+            if start.direct_only && connection == ConnectionKind::Relay && first_direct.is_some() {
+                context.emit(SessionEvent::Warning {
+                    message: "The direct path was lost, so the session was ended: only direct \
+                              connections are allowed."
+                        .into(),
+                });
+                if let Some(connection) = close.upgrade() {
+                    connection.close(CLOSE_NOT_DIRECT.into(), b"not direct");
+                }
             }
         };
         // Whatever was selected before the events began.
         if let Some(path) = connection.paths().iter().find(|path| path.is_selected()) {
-            announce(track.select(path.remote_addr(), &own.get(), Duration::ZERO));
+            let news = track.select(path.remote_addr(), &own.get(), &link, Duration::ZERO);
+            announce(news, track.direct_after);
         }
+        self.0.spawn(direct::seek(
+            connection.clone(),
+            start.control,
+            endpoint.clone(),
+            Arc::clone(&link),
+            start.hosting,
+        ));
         self.0.spawn(async move {
             tokio::pin!(closed);
             loop {
@@ -250,14 +287,18 @@ impl Watches {
                     biased;
                     event = events.next() => match event {
                         Some(PathEvent::Selected { remote_addr, .. }) => {
-                            announce(track.select(&remote_addr, &own.get(), began.elapsed()));
+                            let now = began.elapsed();
+                            let news = track.select(&remote_addr, &own.get(), &watching, now);
+                            announce(news, track.direct_after);
                         }
                         Some(PathEvent::Lagged { .. }) => {
                             let Some(connection) = weak.upgrade() else { continue };
                             let paths = connection.paths();
                             if let Some(path) = paths.iter().find(|path| path.is_selected()) {
                                 let now = began.elapsed();
-                                announce(track.select(path.remote_addr(), &own.get(), now));
+                                let remote = path.remote_addr();
+                                let news = track.select(remote, &own.get(), &watching, now);
+                                announce(news, track.direct_after);
                             };
                         }
                         Some(_) => {}
@@ -282,6 +323,7 @@ impl Watches {
                 direct_ms: track.direct_after.map(millis),
                 ip: track.ip,
                 reach: track.reach,
+                guessed: track.guessed,
                 lasted_ms: millis(lasted),
                 relay_reason: relayed.then(|| relay_reason(lasted, network.as_ref())),
                 network,
@@ -290,6 +332,7 @@ impl Watches {
                 tracing::debug!(%error, "could not record how the session connected");
             }
         });
+        link
     }
 
     /// Wait for the records of connections that are already closed.
@@ -321,17 +364,18 @@ mod tests {
         let mut track = Track::default();
         let after = Duration::from_millis;
         let own = EndpointAddr::new(iroh::SecretKey::generate().public());
+        let link = Link::default();
         assert_eq!(
-            track.select(&relay(), &own, after(0)),
+            track.select(&relay(), &own, &link, after(0)),
             Some(ConnectionKind::Relay)
         );
         assert_eq!(
-            track.select(&ip("203.0.113.5:4000"), &own, after(800)),
+            track.select(&ip("203.0.113.5:4000"), &own, &link, after(800)),
             Some(ConnectionKind::Direct)
         );
         // A better direct path is not news, and does not reset the time.
         assert_eq!(
-            track.select(&ip("[2001:db8::1]:4000"), &own, after(900)),
+            track.select(&ip("[2001:db8::1]:4000"), &own, &link, after(900)),
             None
         );
         assert_eq!(track.first, Some(ConnectionKind::Relay));
@@ -340,7 +384,7 @@ mod tests {
         assert_eq!(track.ip, Some(IpVersion::V6));
         assert_eq!(track.reach, Some(Reach::Internet));
         assert_eq!(
-            track.select(&relay(), &own, after(1000)),
+            track.select(&relay(), &own, &link, after(1000)),
             Some(ConnectionKind::Relay)
         );
     }

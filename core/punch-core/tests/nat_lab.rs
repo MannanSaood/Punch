@@ -25,16 +25,25 @@ use patchbay::{Nat as Router, RouterPreset};
 use punch_core::chat::{self, ChatHost};
 use punch_core::doctor::{self, Diagnosis, Nat, PortMapping};
 use punch_core::path::{self, IpVersion, PathRecord, Reach, RelayReason};
-use punch_core::{ConnectionKind, OperationContext, SessionEvent};
-use std::net::Ipv6Addr;
-use std::path::Path;
+use punch_core::peer::PORT_VARIABLE;
+use punch_core::transfer::{FileReceiver, FileSender};
+use punch_core::{ConnectionKind, OperationContext, SessionEvent, DIRECT_ONLY_VARIABLE};
+use std::net::{Ipv6Addr, SocketAddr, SocketAddrV4};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader, Lines};
+use tokio::net::UdpSocket;
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::broadcast::error::RecvError;
 
 const RELAYS: [&str; 2] = ["relay-1.test", "relay-2.test"];
+/// Tells devices their public address, but relays nothing.
+const DISCOVERY: &str = "discovery.test";
+/// Makes a simulated device use only that one.
+const DISCOVERY_VARIABLE: &str = "NAT_LAB_DISCOVERY_ONLY";
+/// Makes a simulated guest wait until Punch itself gives up.
+const REFUSABLE_VARIABLE: &str = "NAT_LAB_REFUSABLE";
 const RELAY_QUIC_PORT: u16 = 7842;
 /// One way, on the link of every simulated device.
 const LATENCY_MS: u32 = 10;
@@ -73,7 +82,13 @@ fn main() {
 // The simulated devices.
 
 async fn run_device(arguments: &[String]) -> Result<()> {
-    let relays = RELAYS.map(|name| format!("https://{name}").parse::<RelayUrl>().unwrap());
+    let relays: &[&str] = match std::env::var(DISCOVERY_VARIABLE) {
+        Ok(_) => &[DISCOVERY],
+        Err(_) => &RELAYS,
+    };
+    let relays = relays
+        .iter()
+        .map(|name| format!("https://{name}").parse::<RelayUrl>().unwrap());
     punch_core::peer::lab::use_relays(RelayMap::from_iter(relays));
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let answer = match arguments[..] {
@@ -106,20 +121,54 @@ async fn run_device(arguments: &[String]) -> Result<()> {
                 let any = [ConnectionKind::Direct, ConnectionKind::Relay];
                 if reached(&any).await == ConnectionKind::Relay {
                     let direct = reached(&[ConnectionKind::Direct]);
-                    let _ = tokio::time::timeout(PATIENCE, direct).await;
+                    let patience = match std::env::var(REFUSABLE_VARIABLE) {
+                        Ok(_) => Duration::from_secs(40),
+                        Err(_) => PATIENCE,
+                    };
+                    let _ = tokio::time::timeout(patience, direct).await;
                 }
                 tokio::time::sleep(LINGER).await;
                 stop.cancel();
             });
             let (_keyboard, input) = tokio::io::duplex(64);
             let input = BufReader::new(input);
-            chat::join(server, code, false, input, tokio::io::sink(), context).await?;
+            match chat::join(server, code, false, input, tokio::io::sink(), context).await {
+                Err(error) if error.to_string().contains("only direct connections") => {
+                    REFUSED.into()
+                }
+                result => {
+                    result?;
+                    last_record().await?
+                }
+            }
+        }
+        ["send", server] => {
+            let file = home()?.join("file.bin");
+            // Not compressible, and different everywhere.
+            let words = (0..FILE_SIZE / 8).map(|n| n.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let content: Vec<u8> = words.flat_map(u64::to_le_bytes).collect();
+            std::fs::create_dir_all(home()?)?;
+            std::fs::write(&file, content)?;
+            let sender = FileSender::open(server, &file, OperationContext::default()).await?;
+            println!("{}", *sender.code().reveal());
+            sender.send(1).await?;
+            last_record().await?
+        }
+        ["receive", server, code] => {
+            let receiver = FileReceiver::open(server, code, OperationContext::default()).await?;
+            let folder = home()?.join("received");
+            std::fs::create_dir_all(&folder)?;
+            receiver.accept(&folder).await?;
             last_record().await?
         }
         _ => bail!("unknown arguments"),
     };
     println!("{answer}");
     Ok(())
+}
+
+fn home() -> Result<PathBuf> {
+    Ok(std::env::var_os("PUNCH_HOME").context("no home")?.into())
 }
 
 async fn last_record() -> Result<String> {
@@ -129,6 +178,9 @@ async fn last_record() -> Result<String> {
     )?)
 }
 
+/// What a guest says if there was no direct path and nothing else was allowed.
+const REFUSED: &str = "refused";
+
 /// This program again, as `device`.
 struct Program {
     _process: Child,
@@ -136,12 +188,18 @@ struct Program {
 }
 
 impl Program {
-    fn start(device: &Device, home: &Path, arguments: &[&str]) -> Result<Self> {
+    fn start(
+        device: &Device,
+        home: &Path,
+        arguments: &[&str],
+        variables: &[(&str, &str)],
+    ) -> Result<Self> {
         let mut command = Command::new(std::env::current_exe()?);
         command
             .arg("device")
             .args(arguments)
             .env("PUNCH_HOME", home)
+            .envs(variables.iter().copied())
             .stdout(std::process::Stdio::piped())
             .kill_on_drop(true);
         let mut process = device.spawn_command(command)?;
@@ -192,9 +250,35 @@ enum Expected {
     Direct,
     DirectOver(IpVersion),
     SameNetwork,
+    /// Only by guessing a port of the hard router.
+    Guessed,
     /// Stays on the relay, and at least one side knows that this is why.
     Relay(RelayReason),
+    /// No connection, because it would not be direct.
+    Refused,
 }
+
+/// What is special about a pair, always on the host's side.
+#[derive(Clone, Copy, PartialEq)]
+enum Special {
+    Nothing,
+    /// The router opens a port when asked with NAT-PMP.
+    PortMapping,
+    /// Somebody has forwarded this port in the router, and told Punch.
+    FixedPort,
+    DirectOnly,
+    /// Neither side has a server that would relay anything.
+    DiscoveryOnly,
+    /// Sends a file instead of chatting.
+    File,
+    /// The router lets no packets between the devices through at first.
+    Late,
+}
+
+/// Large enough for Punch to wait for a direct path first.
+const FILE_SIZE: u64 = 16 * 1024 * 1024;
+const FIXED_PORT: &str = "45678";
+const LATE: Duration = Duration::from_secs(6);
 
 #[derive(Clone, Copy)]
 struct Pair {
@@ -203,6 +287,7 @@ struct Pair {
     /// `None` puts the guest into the same network as the host.
     guest: Option<Network>,
     expected: Expected,
+    special: Special,
 }
 
 fn pairs() -> Vec<Pair> {
@@ -218,18 +303,21 @@ fn pairs() -> Vec<Pair> {
         for (guest_name, guest) in kinds {
             let strict = [host, guest].contains(&Router::Strict);
             let closed = |nat| matches!(nat, Router::Moderate | Router::Strict);
-            // Needs port guessing, which Iroh does not do. If one of these
-            // becomes direct, that is good news: move it to the others.
-            let gap = strict && closed(host) && closed(guest);
+            let guessing = strict && closed(host) && closed(guest);
+            // Too many ports to guess on both sides at once.
+            let gap = host == Router::Strict && guest == Router::Strict;
             pairs.push(Pair {
                 name: format!("{host_name} + {guest_name}").leak(),
                 host: Network::V4(host),
                 guest: Some(Network::V4(guest)),
                 expected: if gap {
                     Relay(RelayReason::HardNat)
+                } else if guessing {
+                    Guessed
                 } else {
                     Direct
                 },
+                special: Special::Nothing,
             });
         }
     }
@@ -241,7 +329,16 @@ fn pairs() -> Vec<Pair> {
         host,
         guest,
         expected,
+        special: Special::Nothing,
     };
+    let special = |name, host, guest, expected, special| Pair {
+        name,
+        host: Network::V4(host),
+        guest: Some(Network::V4(guest)),
+        expected,
+        special,
+    };
+    let (moderate, strict) = (Router::Moderate, Router::Strict);
     pairs.extend([
         pair("home + home, IPv4 and IPv6", home, Some(home), Direct),
         pair(
@@ -268,18 +365,76 @@ fn pairs() -> Vec<Pair> {
             None,
             SameNetwork,
         ),
+        special(
+            "strict with port mapping + strict",
+            strict,
+            strict,
+            Direct,
+            Special::PortMapping,
+        ),
+        special(
+            "strict with fixed port + strict",
+            strict,
+            strict,
+            Direct,
+            Special::FixedPort,
+        ),
+        special(
+            "direct only, moderate + strict",
+            moderate,
+            strict,
+            Guessed,
+            Special::DirectOnly,
+        ),
+        special(
+            "direct only, strict + strict",
+            strict,
+            strict,
+            Refused,
+            Special::DirectOnly,
+        ),
+        special(
+            "without a relay, moderate + moderate",
+            moderate,
+            moderate,
+            Direct,
+            Special::DiscoveryOnly,
+        ),
+        special(
+            "a file, moderate + moderate",
+            moderate,
+            moderate,
+            Direct,
+            Special::File,
+        ),
+        special(
+            "a file, moderate + strict",
+            moderate,
+            strict,
+            Guessed,
+            Special::File,
+        ),
+        special(
+            "blocked at first, moderate + moderate",
+            moderate,
+            moderate,
+            Direct,
+            Special::Late,
+        ),
     ]);
     pairs
 }
 
-/// What the host and the guest recorded.
-type Records = [PathRecord; 2];
+/// What the host and the guest recorded, or nothing if the guest was refused.
+type Records = Option<[PathRecord; 2]>;
 
 /// The devices of one pair, and one for their signalling server.
 struct Site {
     host: Device,
     guest: Device,
     signal: Device,
+    host_router: patchbay::Router,
+    special: Special,
 }
 
 impl Site {
@@ -288,17 +443,78 @@ impl Site {
         let host = device(lab, &host_router, &format!("d{id}h")).await?;
         let guest_router = match pair.guest {
             Some(network) => network.build(lab, &format!("r{id}g")).await?,
-            None => host_router,
+            None => host_router.clone(),
         };
         let guest = device(lab, &guest_router, &format!("d{id}g")).await?;
         let signal = lab.add_device(&format!("s{id}")).uplink(internet.id());
         let signal = signal.build().await?;
-        Ok(Self {
+        let site = Self {
             host,
             guest,
             signal,
-        })
+            host_router,
+            special: pair.special,
+        };
+        match pair.special {
+            Special::PortMapping => map_ports_on_request(&site.host_router)?,
+            Special::FixedPort => {
+                let host = site.host.ip().context("no IPv4")?;
+                let port = FIXED_PORT.parse()?;
+                forward_port(&site.host_router, port, SocketAddrV4::new(host, port))?;
+            }
+            _ => {}
+        }
+        Ok(site)
     }
+}
+
+/// Change the rules of a router.
+fn nft(router: &patchbay::Router, rules: &str) -> Result<()> {
+    let mut command = std::process::Command::new("nft");
+    command.arg(rules);
+    let status = router.spawn_command_sync(command)?.wait()?;
+    ensure!(status.success(), "nft failed: {rules}");
+    Ok(())
+}
+
+fn forward_port(router: &patchbay::Router, public: u16, device: SocketAddrV4) -> Result<()> {
+    let address = router.uplink_ip().context("no public address")?;
+    nft(
+        router,
+        &format!(
+            "add table ip forwarded; \
+             add chain ip forwarded in {{ type nat hook prerouting priority -110; }}; \
+             add rule ip forwarded in ip daddr {address} udp dport {public} dnat to {device}; \
+             insert rule ip filter forward ct status dnat accept"
+        ),
+    )
+}
+
+/// A NAT-PMP server (RFC 6886) that can only do what Punch needs.
+fn map_ports_on_request(router: &patchbay::Router) -> Result<()> {
+    router.spawn(async move |router| {
+        let public = router.uplink_ip().expect("no public address");
+        let socket = UdpSocket::bind("0.0.0.0:5351").await.unwrap();
+        let mut request = [0; 64];
+        loop {
+            let (length, from) = socket.recv_from(&mut request).await.unwrap();
+            let SocketAddr::V4(from) = from else { continue };
+            let mut answer = vec![0, 128 + request[1], 0, 0, 0, 0, 0, 1];
+            match (request[0], request[1], length) {
+                (0, 0, 2) => answer.extend(public.octets()),
+                (0, 1, 12) => {
+                    let port = u16::from_be_bytes([request[4], request[5]]);
+                    forward_port(&router, port, SocketAddrV4::new(*from.ip(), port)).unwrap();
+                    answer.extend(port.to_be_bytes());
+                    answer.extend(port.to_be_bytes());
+                    answer.extend(7200u32.to_be_bytes());
+                }
+                _ => continue,
+            }
+            let _ = socket.send_to(&answer, from).await;
+        }
+    })?;
+    Ok(())
 }
 
 async fn meet(site: &Site, homes: &Path, id: usize) -> Result<Records> {
@@ -314,22 +530,72 @@ async fn meet(site: &Site, homes: &Path, id: usize) -> Result<Records> {
     let server = server.await?.0.replace("0.0.0.0", &address.to_string());
 
     let home = |side: &str| homes.join(format!("{id}-{side}"));
-    let mut host = Program::start(&site.host, &home("host"), &["host", &server])?;
-    let code = host.line().await?;
-    let mut guest = Program::start(&site.guest, &home("guest"), &["guest", &server, &code])?;
+    let (for_host, for_guest): (&[_], &[_]) = match site.special {
+        Special::FixedPort => (&[(PORT_VARIABLE, FIXED_PORT)], &[]),
+        Special::DirectOnly => (
+            &[(DIRECT_ONLY_VARIABLE, "1")],
+            // It is enough if one side asks for it.
+            &[(REFUSABLE_VARIABLE, "1")],
+        ),
+        Special::DiscoveryOnly => (&[(DISCOVERY_VARIABLE, "1")], &[(DISCOVERY_VARIABLE, "1")]),
+        _ => (&[], &[]),
+    };
+    let (hosting, joining) = match site.special {
+        Special::File => ("send", "receive"),
+        _ => ("host", "guest"),
+    };
+    let mut host = Program::start(&site.host, &home("host"), &[hosting, &server], for_host)?;
+    let code = host.line().await.context("the host")?;
+    if site.special == Special::Late {
+        nft(
+            &site.host_router,
+            "add table ip late; \
+             add chain ip late forward { type filter hook forward priority -10; }; \
+             add rule ip late forward udp dport != 7842 udp sport != 7842 drop",
+        )?;
+        let router = site.host_router.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(LATE).await;
+            nft(&router, "delete table ip late").unwrap();
+        });
+    }
+    let arguments = [joining, &server, &code];
+    let mut guest = Program::start(&site.guest, &home("guest"), &arguments, for_guest)?;
     let host = async { host.line().await.context("the host") };
     let guest = async { guest.line().await.context("the guest") };
-    let (host, guest) = tokio::try_join!(host, guest)?;
-    Ok([serde_json::from_str(&host)?, serde_json::from_str(&guest)?])
+    let guest = async {
+        let said = guest.await?;
+        // The host then goes on waiting for another guest.
+        ensure!(said != REFUSED, REFUSED);
+        Ok(said)
+    };
+    match tokio::try_join!(host, guest) {
+        Ok((host, guest)) => Ok(Some([
+            serde_json::from_str(&host)?,
+            serde_json::from_str(&guest)?,
+        ])),
+        Err(error) if error.to_string() == REFUSED => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn judge(expected: Expected, records: &Records) -> Result<()> {
+    let Some(records) = records else {
+        ensure!(matches!(expected, Expected::Refused), "refused");
+        return Ok(());
+    };
+    ensure!(!matches!(expected, Expected::Refused), "was not refused");
     for record in records {
         let direct = record.last == Some(ConnectionKind::Direct);
         match expected {
             Expected::Relay(_) => ensure!(!direct, "direct, which was not possible before"),
             _ => ensure!(direct, "stayed on the relay: {:?}", record.relay_reason),
         }
+        ensure!(
+            record.guessed == matches!(expected, Expected::Guessed),
+            "guessed: {}",
+            record.guessed
+        );
         match expected {
             Expected::DirectOver(ip) => ensure!(record.ip == Some(ip), "over {:?}", record.ip),
             Expected::SameNetwork => ensure!(
@@ -338,12 +604,12 @@ fn judge(expected: Expected, records: &Records) -> Result<()> {
                 record.reach
             ),
             // The IPv6 addresses of the lab are private ones.
-            Expected::Direct => ensure!(
+            Expected::Direct | Expected::Guessed => ensure!(
                 record.reach == Some(Reach::Internet) || record.ip == Some(IpVersion::V6),
                 "counted as {:?}",
                 record.reach
             ),
-            Expected::Relay(_) => {}
+            Expected::Relay(_) | Expected::Refused => {}
         }
     }
     if let Expected::Relay(reason) = expected {
@@ -359,6 +625,7 @@ fn judge(expected: Expected, records: &Records) -> Result<()> {
 }
 
 async fn relay(lab: &Lab, router: &patchbay::Router, name: &str) -> Result<()> {
+    let relays = name != DISCOVERY;
     let device = lab
         .add_device(name.trim_end_matches(".test"))
         .uplink(router.id())
@@ -371,13 +638,15 @@ async fn relay(lab: &Lab, router: &patchbay::Router, name: &str) -> Result<()> {
     device.spawn(async move |_| {
         let any = Ipv6Addr::UNSPECIFIED;
         let (_, server_config) = testing::self_signed_tls_certs_and_config();
+        let mut quic = QuicConfig::new((any, RELAY_QUIC_PORT));
+        quic.server_config = Some(server_config.clone());
         let certificate = CertConfig::Manual { server_config };
         let mut relay = RelayServerConfig::new((any, 80));
         relay.tls = Some(TlsConfig::new((any, 443), certificate));
         relay.access = Arc::new(AllowAll);
         let mut config = ServerConfig::default();
-        config.relay = Some(relay);
-        config.quic = Some(QuicConfig::new((any, RELAY_QUIC_PORT)));
+        config.relay = relays.then_some(relay);
+        config.quic = Some(quic);
         let _server = Server::spawn(config).await.expect("the relay must start");
         let _ = ready.send(());
         std::future::pending::<()>().await;
@@ -412,7 +681,7 @@ async fn measure(homes: &Path, only: &str) -> Result<()> {
     let lab = lab.build().await?;
     let internet = lab.add_router("dc").preset(RouterPreset::Public);
     let internet = internet.build().await?;
-    for name in RELAYS {
+    for name in RELAYS.into_iter().chain([DISCOVERY]) {
         relay(&lab, &internet, name).await?;
     }
 
@@ -434,7 +703,9 @@ async fn measure(homes: &Path, only: &str) -> Result<()> {
     }
     let checks = devices.iter().map(|(name, device)| async move {
         let home = homes.join(format!("doctor-{name}"));
-        let answer = Program::start(device, &home, &["doctor"])?.line().await?;
+        let answer = Program::start(device, &home, &["doctor"], &[])?
+            .line()
+            .await?;
         anyhow::Ok((*name, serde_json::from_str::<Diagnosis>(&answer)?))
     });
     for check in futures_util::future::join_all(checks).await {
@@ -483,13 +754,19 @@ async fn measure(homes: &Path, only: &str) -> Result<()> {
         let mut direct = 0;
         let mut times = vec![];
         let mut connected = vec![];
+        let mut speeds = vec![];
         for (id, result) in results.iter().filter(|(id, _)| id % pairs.len() == index) {
             let judged = match result {
                 Ok(records) => {
-                    let guest = &records[1];
-                    direct += usize::from(guest.last == Some(ConnectionKind::Direct));
-                    times.extend(guest.direct_ms);
-                    connected.extend(guest.connect_ms);
+                    if let Some([_, guest]) = records {
+                        direct += usize::from(guest.last == Some(ConnectionKind::Direct));
+                        times.extend(guest.direct_ms);
+                        connected.extend(guest.connect_ms);
+                        if let (Special::File, Some(direct)) = (pair.special, guest.direct_ms) {
+                            let millis = guest.lasted_ms.saturating_sub(direct).max(1);
+                            speeds.push(FILE_SIZE / 1000 / millis);
+                        }
+                    }
                     judge(pair.expected, records)
                 }
                 Err(error) => Err(anyhow::anyhow!("{error:#}")),
@@ -499,10 +776,14 @@ async fn measure(homes: &Path, only: &str) -> Result<()> {
             }
         }
         let (times, connected) = (spread(times), spread(connected));
-        println!(
+        print!(
             "  {:<36} {direct}/{rounds}  {times:<20} {connected}",
             pair.name
         );
+        match speeds.is_empty() {
+            true => println!(),
+            false => println!("  {} MB/s", spread(speeds)),
+        }
     }
     ensure!(
         failures.is_empty(),
