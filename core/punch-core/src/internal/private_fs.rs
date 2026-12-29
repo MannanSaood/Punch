@@ -132,6 +132,28 @@ pub(crate) async fn read(path: &Path, limit: u64) -> anyhow::Result<Vec<u8>> {
     Ok(data)
 }
 
+/// Like [`read`], for callers that may block.
+pub(crate) fn read_now(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut data = Vec::new();
+    open(path, false)?.take(limit + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > limit {
+        return Err(std::io::Error::other("local state exceeds size limit"));
+    }
+    Ok(data)
+}
+
+/// Like [`replace`], for callers that may block.
+pub(crate) fn replace_now(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let write = || replace(path, bytes);
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => runtime.block_on(write()),
+        Err(_) => tokio::runtime::Builder::new_current_thread()
+            .build()?
+            .block_on(write()),
+    }
+}
+
 pub(crate) async fn replace(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let parent = path
         .parent()

@@ -175,26 +175,88 @@ async fn host_session(
     }
     let started_at = chrono::Utc::now();
     let traffic = Arc::new(Traffic::default());
+    let ending = share_visibly(connection, offer, host, &|| true, &traffic, context).await;
+    if ending != Ending::Declined {
+        write_forward_log(entry("exposer", offer, host, started_at, &traffic)).await?;
+    }
+    Ok(ending)
+}
+
+/// Let a paired device use a port for as long as it is `allowed` to.
+pub(crate) async fn share_with_device(
+    connection: &Connection,
+    offer: &ForwardOffer,
+    device: &str,
+    allowed: &(dyn Fn() -> bool + Sync),
+    context: &OperationContext,
+) -> anyhow::Result<()> {
+    let started_at = chrono::Utc::now();
+    let traffic = Arc::new(Traffic::default());
+    // The other device could be removed at any moment, which drops this.
+    let begun = entry("exposer", offer, device, started_at, &traffic).with(device);
+    write_forward_log(begun).await?;
+    share_visibly(connection, offer, device, allowed, &traffic, context).await;
+    let ended = entry("exposer", offer, device, started_at, &traffic).with(device);
+    write_forward_log(ended).await
+}
+
+/// Use a port of a paired device.
+pub(crate) async fn use_device_port(
+    connection: &Connection,
+    ports: &LocalPorts,
+    offer: &ForwardOffer,
+    device: &str,
+    context: &OperationContext,
+) -> anyhow::Result<()> {
+    let started_at = chrono::Utc::now();
+    let traffic = Arc::new(Traffic::default());
+    let ending = use_port(connection, ports, &traffic, context).await;
+    write_forward_log(entry("connector", offer, device, started_at, &traffic).with(device)).await?;
+    match ending {
+        Ending::Finished => Ok(()),
+        Ending::Lost => anyhow::bail!("the connection was lost"),
+        Ending::Failed | Ending::Declined => {
+            anyhow::bail!("the other device stopped sharing the port")
+        }
+    }
+}
+
+async fn share_visibly(
+    connection: &Connection,
+    offer: &ForwardOffer,
+    host: &str,
+    allowed: &(dyn Fn() -> bool + Sync),
+    traffic: &Arc<Traffic>,
+    context: &OperationContext,
+) -> Ending {
     let id = uuid::Uuid::new_v4().to_string();
+    let _listed = Listed(id.clone());
     crate::active_state::register_forward(crate::active_state::ActiveForward {
         id: id.clone(),
         port: offer.port,
         protocol: offer.protocol.to_string(),
         token_type: offer.code_type().to_string(),
         fingerprint: fingerprint(host),
-        started_at: started_at.to_rfc3339(),
+        started_at: chrono::Utc::now().to_rfc3339(),
         stream_count: 0,
     })
     .await;
-    let ending = tokio::select! {
-        ending = share(connection, offer, &traffic, context) => ending,
-        never = report_streams(&id, &traffic) => match never {},
-    };
-    crate::active_state::deregister_forward(&id).await;
-    if ending != Ending::Declined {
-        write_forward_log(entry("exposer", offer, host, started_at, &traffic)).await?;
+    tokio::select! {
+        ending = share(connection, offer, allowed, traffic, context) => ending,
+        never = report_streams(&id, traffic) => match never {},
     }
-    Ok(ending)
+}
+
+/// An entry among the active forwards, gone when this is, however that happens.
+struct Listed(String);
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        let id = std::mem::take(&mut self.0);
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(async move { crate::active_state::deregister_forward(&id).await });
+        }
+    }
 }
 
 async fn report_streams(id: &str, traffic: &Traffic) -> Infallible {
@@ -210,6 +272,7 @@ async fn report_streams(id: &str, traffic: &Traffic) -> Infallible {
 async fn share(
     connection: &Connection,
     offer: &ForwardOffer,
+    allowed: &(dyn Fn() -> bool + Sync),
     traffic: &Arc<Traffic>,
     context: &OperationContext,
 ) -> Ending {
@@ -222,7 +285,7 @@ async fn share(
                 return std::future::pending::<Infallible>().await;
             };
             let slot = Arc::clone(&slots).try_acquire_owned();
-            let (true, Ok(slot)) = (offer.protocol.tcp(), slot) else {
+            let (true, Ok(slot)) = (offer.protocol.tcp() && allowed(), slot) else {
                 tracing::warn!("refused a connection to port {}", offer.port);
                 break_streams(send, recv);
                 continue;
@@ -338,10 +401,12 @@ pub struct ForwardGuest {
 
 impl ForwardGuest {
     pub async fn open(server: &str, code: &str, context: OperationContext) -> anyhow::Result<Self> {
-        Ok(Self {
-            joined: Joined::open(server, code, Purpose::Forward, &context).await?,
-            context,
-        })
+        let joined = Joined::open(server, code, Purpose::Forward, &context).await?;
+        Ok(Self::new(joined, context))
+    }
+
+    pub(crate) fn new(joined: Joined<ForwardOffer>, context: OperationContext) -> Self {
+        Self { joined, context }
     }
 
     pub fn offer(&self) -> &ForwardOffer {
@@ -410,14 +475,14 @@ impl BoundForward {
 }
 
 /// Local ports of the guest, open to programs on this device only.
-struct LocalPorts {
+pub(crate) struct LocalPorts {
     tcp: Option<TcpListener>,
     udp: Option<UdpSocket>,
-    port: u16,
+    pub port: u16,
 }
 
 impl LocalPorts {
-    async fn bind(protocol: ForwardProtocol, wanted: Option<u16>) -> anyhow::Result<Self> {
+    pub async fn bind(protocol: ForwardProtocol, wanted: Option<u16>) -> anyhow::Result<Self> {
         let mut attempts = 0;
         let mut port = wanted.unwrap_or(0);
         loop {
@@ -674,6 +739,16 @@ struct ForwardAuditEntry {
     streams_opened: u32,
     bytes_forwarded: u64,
     ended_at: chrono::DateTime<chrono::Utc>,
+    /// The name of the paired device. Empty if a code was used.
+    #[serde(default)]
+    device: String,
+}
+
+impl ForwardAuditEntry {
+    fn with(mut self, device: &str) -> Self {
+        self.device = device.to_string();
+        self
+    }
 }
 
 /// A short, readable form of the host's public key.
@@ -699,6 +774,7 @@ fn entry(
         streams_opened: traffic.opened.load(Ordering::Relaxed),
         bytes_forwarded: traffic.bytes.load(Ordering::Relaxed),
         ended_at: chrono::Utc::now(),
+        device: String::new(),
     }
 }
 
@@ -743,7 +819,8 @@ mod tests {
         let hosted = Arc::new(Traffic::default());
         let stop_host = OperationContext::default();
         let (traffic, context) = (Arc::clone(&hosted), stop_host.clone());
-        let host = tokio::spawn(async move { share(&host, &offer, &traffic, &context).await });
+        let host =
+            tokio::spawn(async move { share(&host, &offer, &|| true, &traffic, &context).await });
         let connection = guest.clone();
         let used = tokio::spawn(async move {
             use_port(
@@ -1020,7 +1097,7 @@ mod tests {
             reusable: false,
         };
         let context = OperationContext::default();
-        let ending = within(share(&host, &offer, &Arc::default(), &context)).await;
+        let ending = within(share(&host, &offer, &|| true, &Arc::default(), &context)).await;
         assert_eq!(ending, Ending::Declined);
     }
 }

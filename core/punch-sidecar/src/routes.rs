@@ -1123,6 +1123,9 @@ async fn apply_core_event(state: &AppState, name: &str, event: SessionEvent) {
         | SessionEvent::Completed { .. }
         | SessionEvent::SeekingDirectPath
         | SessionEvent::Retrying { .. }
+        | SessionEvent::FileSaved { .. }
+        | SessionEvent::TerminalOpened { .. }
+        | SessionEvent::TerminalClosed { .. }
         | SessionEvent::Warning { .. }
         | SessionEvent::PeerMessage { .. } => {}
     }

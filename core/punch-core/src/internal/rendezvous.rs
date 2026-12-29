@@ -70,6 +70,8 @@ struct RoomMessage {
     reason: String,
     #[serde(default, skip_serializing_if = "is_zero")]
     guest: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    boxes: Vec<String>,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -286,15 +288,20 @@ impl Host {
         }
     }
 
-    /// `None` means the guest answered but does not know the code.
     async fn pair(&mut self) -> anyhow::Result<Option<SecureChannel>> {
-        let attempt = HostPairing::start(&self.code);
-        self.room
-            .send_peer(&PeerMessage::Hello {
-                share: BASE64.encode(attempt.share()),
-            })
-            .await?;
-        let PeerMessage::Reply { share, confirm } = self.room.recv_peer().await? else {
+        self.room.pair(&self.code).await
+    }
+}
+
+impl Room {
+    /// `None` means the guest answered but does not know the code.
+    async fn pair(&mut self, code: &PairingCode) -> anyhow::Result<Option<SecureChannel>> {
+        let attempt = HostPairing::start(code);
+        self.send_peer(&PeerMessage::Hello {
+            share: BASE64.encode(attempt.share()),
+        })
+        .await?;
+        let PeerMessage::Reply { share, confirm } = self.recv_peer().await? else {
             anyhow::bail!("unexpected pairing message");
         };
         match attempt.finish(
@@ -302,19 +309,109 @@ impl Host {
             &BASE64.decode(confirm.as_bytes())?,
         ) {
             Ok((confirm, channel)) => {
-                self.room
-                    .send_peer(&PeerMessage::Accept {
-                        confirm: BASE64.encode(&confirm),
-                    })
-                    .await?;
+                self.send_peer(&PeerMessage::Accept {
+                    confirm: BASE64.encode(&confirm),
+                })
+                .await?;
                 Ok(Some(channel))
             }
             Err(_) => {
                 // The attempt counts even if the guest cannot be told.
-                let _ = self.room.send_peer(&PeerMessage::Reject).await;
+                let _ = self.send_peer(&PeerMessage::Reject).await;
                 Ok(None)
             }
         }
+    }
+}
+
+/// What a device that waits for paired devices hears from the server.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Heard {
+    /// Somebody calls this box. Answer or dismiss them before listening again.
+    Call(String),
+    /// The boxes, of those asked about, where somebody is waiting.
+    Present(Vec<String>),
+}
+
+/// A device waiting for the devices it is paired with.
+pub(crate) struct Listener {
+    room: Room,
+}
+
+impl Listener {
+    pub async fn open(server: &str, boxes: Vec<String>) -> anyhow::Result<Self> {
+        let mut room = Room::open(server).await?;
+        room.send(&RoomMessage {
+            kind: "listen".into(),
+            boxes,
+            ..Default::default()
+        })
+        .await?;
+        let message = tokio::time::timeout(STEP_TIMEOUT, room.recv())
+            .await
+            .map_err(|_| anyhow::anyhow!("the server did not answer in time"))??;
+        match message.kind.as_str() {
+            "listening" => Ok(Self { room }),
+            "error" => Err(server_error(message.reason).into()),
+            other => anyhow::bail!("unexpected server message {other:?}"),
+        }
+    }
+
+    /// Be reachable under these names, and no others, from now on.
+    pub async fn rename(&mut self, boxes: Vec<String>) -> anyhow::Result<()> {
+        self.ask("listen", boxes).await
+    }
+
+    /// Ask where somebody is waiting. [`Heard::Present`] is the answer.
+    pub async fn check(&mut self, boxes: Vec<String>) -> anyhow::Result<()> {
+        self.ask("check", boxes).await
+    }
+
+    async fn ask(&mut self, kind: &str, boxes: Vec<String>) -> anyhow::Result<()> {
+        self.room
+            .send(&RoomMessage {
+                kind: kind.into(),
+                boxes,
+                ..Default::default()
+            })
+            .await
+    }
+
+    /// Safe to drop at any time.
+    pub async fn hear(&mut self) -> anyhow::Result<Heard> {
+        loop {
+            let message = self.room.recv().await?;
+            match message.kind.as_str() {
+                "guest" if message.guest != 0 => {
+                    self.room.guest = message.guest;
+                    return Ok(Heard::Call(message.slot));
+                }
+                "present" => return Ok(Heard::Present(message.boxes)),
+                "error" => return Err(server_error(message.reason).into()),
+                _ => continue,
+            }
+        }
+    }
+
+    /// `None` means the caller does not know the secret of the box.
+    pub async fn answer(&mut self, secret: &PairingCode) -> anyhow::Result<Option<Paired<'_>>> {
+        let channel = self.room.pair(secret).await?;
+        Ok(channel.map(|channel| Paired {
+            room: RoomRef::Host(&mut self.room),
+            channel,
+        }))
+    }
+
+    /// Hang up on the current caller, so that the next one can get through.
+    pub async fn dismiss(&mut self) -> anyhow::Result<()> {
+        let guest = std::mem::take(&mut self.room.guest);
+        self.room
+            .send(&RoomMessage {
+                kind: "next".into(),
+                guest,
+                ..Default::default()
+            })
+            .await
     }
 }
 

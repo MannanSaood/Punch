@@ -60,16 +60,32 @@ pub async fn receive<W: AsyncWrite + Unpin>(
     writer: W,
     context: OperationContext,
 ) -> anyhow::Result<u64> {
-    let joined = Joined::<()>::open(server, code, Purpose::Pipe, &context).await?;
-    let connection = joined.connect(&context).await?;
-    let result = receive_stream(&connection, writer, &context).await;
-    close(&connection, &result);
-    joined.close().await;
-    let copied = result?;
-    context.emit(SessionEvent::Completed {
-        operation: "pipe_receive".into(),
-    });
-    Ok(copied)
+    let joined = Joined::open(server, code, Purpose::Pipe, &context).await?;
+    PipeReceiver::new(joined, context).receive(writer).await
+}
+
+/// The side that entered the code, before any data arrives.
+pub struct PipeReceiver {
+    joined: Joined<()>,
+    context: OperationContext,
+}
+
+impl PipeReceiver {
+    pub(crate) fn new(joined: Joined<()>, context: OperationContext) -> Self {
+        Self { joined, context }
+    }
+
+    pub async fn receive<W: AsyncWrite + Unpin>(self, writer: W) -> anyhow::Result<u64> {
+        let connection = self.joined.connect(&self.context).await?;
+        let result = receive_stream(&connection, writer, &self.context).await;
+        close(&connection, &result);
+        self.joined.close().await;
+        let copied = result?;
+        self.context.emit(SessionEvent::Completed {
+            operation: "pipe_receive".into(),
+        });
+        Ok(copied)
+    }
 }
 
 fn close<T>(connection: &Connection, result: &anyhow::Result<T>) {

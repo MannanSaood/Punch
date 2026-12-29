@@ -93,6 +93,11 @@ pub enum SessionEvent {
     /// The session waits a moment for a direct path before it uses a relay.
     SeekingDirectPath,
     TransferProgress(TransferProgress),
+    /// One of the files is complete, checked and in its place.
+    FileSaved {
+        index: u32,
+        path: PathBuf,
+    },
     /// A forwarded port can be used now, at `local_port` of this device.
     ForwardReady {
         local_port: u16,
@@ -101,6 +106,17 @@ pub enum SessionEvent {
     },
     ForwardStream {
         count: u32,
+    },
+    /// A paired device got a terminal of this computer.
+    TerminalOpened {
+        id: String,
+        device: String,
+        /// How long it can last.
+        minutes: u32,
+    },
+    TerminalClosed {
+        id: String,
+        end: crate::devices::terminal::End,
     },
     PeerMessage {
         direction: String,

@@ -8,9 +8,10 @@ use super::code::PairingCode;
 use super::direct::{Control, Link};
 use super::doctor;
 use super::path::{Start, Watches};
-use super::rendezvous::{self, Host};
+use super::rendezvous::{self, Host, Paired};
 use crate::{ConnectionKind, OperationContext, SessionEvent};
 use anyhow::Context;
+use data_encoding::BASE64;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use iroh::endpoint::{
     presets, Builder, Connection, ConnectionError, Endpoint, PortmapperConfig, RelayMode,
@@ -22,7 +23,7 @@ use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
 use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::task::JoinSet;
 
@@ -69,15 +70,21 @@ pub enum Purpose {
     File,
     Forward,
     Pipe,
+    /// Getting to know a device, with a code.
+    Pair,
+    /// Any session with a device that is known already.
+    Paired,
 }
 
 impl Purpose {
     fn alpn(self) -> &'static [u8] {
         match self {
             Self::Chat => b"punch/chat/3",
-            Self::File => b"punch/file/3",
+            Self::File => b"punch/file/4",
             Self::Forward => b"punch/forward/3",
             Self::Pipe => b"punch/pipe/3",
+            Self::Pair => b"punch/pair/1",
+            Self::Paired => b"punch/paired/1",
         }
     }
 
@@ -87,6 +94,8 @@ impl Purpose {
             Self::File => "that code is for a file; use: punch receive <code>",
             Self::Forward => "that code is for a forwarded port; use: punch forward connect <code>",
             Self::Pipe => "that code is for a pipe; use: punch pipe receive <code>",
+            Self::Pair => "that code is for pairing two devices; use: punch pair <code>",
+            Self::Paired => "that is not a code for this",
         }
     }
 }
@@ -94,20 +103,70 @@ impl Purpose {
 /// Only opens this device's router for the other one, which never answers.
 const KNOCK_ALPN: &[u8] = b"punch/knock";
 
+/// Goes up with every change of what two devices say to each other. Nothing
+/// older is understood, because each fallback would be one more thing to attack.
+const VERSION: u32 = 2;
+
+/// The version of a message, which every version of Punch can read. Before this
+/// existed, there was none.
+#[derive(Deserialize)]
+struct Versioned {
+    #[serde(default)]
+    version: u32,
+}
+
+/// Read a message only if the other device speaks the same version.
+fn same_version<T: DeserializeOwned>(message: serde_json::Value) -> anyhow::Result<T> {
+    let strange = "the other device sent something this version of Punch does not know";
+    let theirs = Versioned::deserialize(&message).context(strange)?.version;
+    let advice = match theirs.cmp(&VERSION) {
+        std::cmp::Ordering::Equal => return serde_json::from_value(message).context(strange),
+        std::cmp::Ordering::Less => "the other device has an older version of Punch; update it",
+        std::cmp::Ordering::Greater => {
+            "the other device has a newer version of Punch; update this one"
+        }
+    };
+    anyhow::bail!(advice)
+}
+
 #[derive(Serialize, Deserialize)]
 struct Hello {
-    purpose: Purpose,
+    version: u32,
+    /// Nothing if the person only typed a code and will see what it is.
+    purpose: Option<Purpose>,
     address: EndpointAddr,
     direct_only: bool,
 }
 
+/// Used by the fuzzers: nothing that another device sends may cause a panic.
+#[cfg(any(test, feature = "fuzzing"))]
+pub fn fuzz_introductions(data: &[u8]) {
+    if let Ok(text) = std::str::from_utf8(data) {
+        let _ = PairingCode::parse(text);
+    }
+    if let Ok(message) = serde_json::from_slice::<serde_json::Value>(data) {
+        let _ = same_version::<Hello>(message.clone());
+        let _ = same_version::<Invitation>(message);
+    }
+    if let Ok(files) = serde_json::from_slice(data) {
+        let _ = super::transfer::check_offer(files);
+    }
+    let _ = serde_json::from_slice::<crate::ForwardOffer>(data);
+}
+
 #[derive(Serialize, Deserialize)]
 struct Invitation {
+    version: u32,
     purpose: Purpose,
     address: EndpointAddr,
     direct_only: bool,
-    details: serde_json::Value,
+    /// How many messages with a part of the details follow.
+    parts: usize,
 }
+
+/// The server carries only small messages, and a list of files can be longer.
+const PART: usize = 6 * 1024;
+const MAX_PARTS: usize = 12;
 
 /// Whether data waits for a direct path. Sessions that people type in do not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -362,10 +421,34 @@ pub mod lab {
     }
 }
 
-/// The side that made the code.
+/// An endpoint that says goodbye when it is dropped. Otherwise the other device
+/// would only notice after half a minute of silence.
+struct Polite(Endpoint);
+
+impl std::ops::Deref for Polite {
+    type Target = Endpoint;
+
+    fn deref(&self) -> &Endpoint {
+        &self.0
+    }
+}
+
+impl Drop for Polite {
+    fn drop(&mut self) {
+        let runtime = tokio::runtime::Handle::try_current();
+        if let (false, Ok(runtime)) = (self.0.is_closed(), runtime) {
+            let endpoint = self.0.clone();
+            runtime.spawn(async move { endpoint.close().await });
+        }
+    }
+}
+
+/// The side that made the code, or that a paired device calls.
 pub(crate) struct Hosting {
-    host: Host,
-    endpoint: Endpoint,
+    /// Gone once the two devices have been introduced and need no code.
+    host: Option<Host>,
+    introduced: Option<Hello>,
+    endpoint: Polite,
     purpose: Purpose,
     watches: Watches,
     _port: JoinSet<()>,
@@ -383,8 +466,9 @@ impl Hosting {
                     tokio::try_join!(bind_reachable(purpose), Host::open(server))?;
                 Ok(Self {
                     _port: map_port(&endpoint),
-                    host,
-                    endpoint,
+                    host: Some(host),
+                    introduced: None,
+                    endpoint: Polite(endpoint),
                     purpose,
                     watches: Watches::default(),
                 })
@@ -392,8 +476,43 @@ impl Hosting {
             .await
     }
 
+    /// Everything a call needs, ready before anybody calls.
+    pub async fn prepare(purpose: Purpose) -> anyhow::Result<Self> {
+        let endpoint = bind_reachable(purpose).await?;
+        Ok(Self {
+            _port: map_port(&endpoint),
+            host: None,
+            introduced: None,
+            endpoint: Polite(endpoint),
+            purpose,
+            watches: Watches::default(),
+        })
+    }
+
+    /// Exchange addresses with a caller. [`Hosting::next`] then waits for it.
+    pub async fn introduce(
+        &mut self,
+        paired: &mut Paired<'_>,
+        direct_only: bool,
+    ) -> anyhow::Result<()> {
+        let nothing = serde_json::Value::Null;
+        self.introduced =
+            exchange(paired, &self.endpoint, self.purpose, nothing, direct_only).await?;
+        anyhow::ensure!(self.introduced.is_some(), "the caller left early");
+        Ok(())
+    }
+
+    /// Only for a session that was opened with a code.
     pub fn code(&self) -> &PairingCode {
-        self.host.code()
+        self.host
+            .as_ref()
+            .expect("this session was opened with a code")
+            .code()
+    }
+
+    /// Let nobody else use the code, and forget it on the server.
+    pub fn retire_code(&mut self) {
+        self.host = None;
     }
 
     /// This device's public key, for the local logs.
@@ -410,9 +529,16 @@ impl Hosting {
     ) -> anyhow::Result<Connection> {
         let details = serde_json::to_value(details)?;
         loop {
-            let inviting = self.invite(details.clone(), context.is_direct_only());
-            let guest = context.cancellable(inviting).await?;
-            let Some(guest) = guest else { continue };
+            let guest = match self.introduced.take() {
+                Some(guest) => guest,
+                None => {
+                    let inviting = self.invite(details.clone(), context.is_direct_only());
+                    match context.cancellable(inviting).await? {
+                        Some(guest) => guest,
+                        None => continue,
+                    }
+                }
+            };
             let direct_only = context.is_direct_only() || guest.direct_only;
             let endpoint = self.endpoint.clone();
             let arrival = async {
@@ -477,33 +603,18 @@ impl Hosting {
         details: serde_json::Value,
         direct_only: bool,
     ) -> anyhow::Result<Option<Hello>> {
-        let mut paired = self.host.accept().await?;
-        // Not earlier: addresses change while waiting.
-        let invitation = Invitation {
-            purpose: self.purpose,
-            address: self.endpoint.addr(),
-            direct_only,
+        let Some(host) = &mut self.host else {
+            anyhow::bail!("the other device did not connect");
+        };
+        let mut paired = host.accept().await?;
+        exchange(
+            &mut paired,
+            &self.endpoint,
+            self.purpose,
             details,
-        };
-        let hello: Hello = match paired.recv().await {
-            Ok(hello) => hello,
-            Err(error) => {
-                tracing::debug!(%error, "paired device left early");
-                return Ok(None);
-            }
-        };
-        if hello.purpose != self.purpose {
-            // Say what the code is for, but share nothing else.
-            let _ = paired
-                .send(&Invitation {
-                    details: serde_json::Value::Null,
-                    address: EndpointAddr::new(self.endpoint.id()),
-                    ..invitation
-                })
-                .await;
-            return Ok(None);
-        }
-        Ok(paired.send(&invitation).await.is_ok().then_some(hello))
+            direct_only,
+        )
+        .await
     }
 
     /// Run `work` while keeping the code alive on the server.
@@ -511,7 +622,12 @@ impl Hosting {
         tokio::pin!(work);
         tokio::select! {
             output = &mut work => return output,
-            error = self.host.idle() => {
+            error = async {
+                match &mut self.host {
+                    Some(host) => host.idle().await,
+                    None => std::future::pending().await,
+                }
+            } => {
                 tracing::debug!(%error, "lost the server; finishing the current connection");
             }
         }
@@ -522,6 +638,63 @@ impl Hosting {
         self.endpoint.close().await;
         self.watches.settle().await;
     }
+}
+
+/// Learn where the guest is, and tell it where this device is.
+async fn exchange(
+    paired: &mut Paired<'_>,
+    endpoint: &Endpoint,
+    purpose: Purpose,
+    details: serde_json::Value,
+    direct_only: bool,
+) -> anyhow::Result<Option<Hello>> {
+    // Not earlier: addresses change while waiting.
+    let details = serde_json::to_vec(&details)?;
+    let parts: Vec<_> = details.chunks(PART).map(|it| BASE64.encode(it)).collect();
+    anyhow::ensure!(parts.len() <= MAX_PARTS, "there is too much to announce");
+    let invitation = Invitation {
+        version: VERSION,
+        purpose,
+        address: endpoint.addr(),
+        direct_only,
+        parts: parts.len(),
+    };
+    let hello = match paired.recv().await {
+        Ok(hello) => same_version::<Hello>(hello),
+        Err(error) => {
+            tracing::debug!(%error, "paired device left early");
+            return Ok(None);
+        }
+    };
+    let hello = match hello {
+        Ok(hello) => hello,
+        Err(error) => {
+            tracing::warn!("{error:#}");
+            // The other side then says the same, the other way round.
+            let _ = paired.send(&serde_json::json!({"version": VERSION})).await;
+            return Ok(None);
+        }
+    };
+    if hello.purpose.is_some_and(|theirs| theirs != purpose) {
+        // Say what the code is for, but share nothing else.
+        let _ = paired
+            .send(&Invitation {
+                parts: 0,
+                address: EndpointAddr::new(endpoint.id()),
+                ..invitation
+            })
+            .await;
+        return Ok(None);
+    }
+    if paired.send(&invitation).await.is_err() {
+        return Ok(None);
+    }
+    for part in parts {
+        if paired.send(&part).await.is_err() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(hello))
 }
 
 /// Accept the connection made by `expected`. Others cannot hold it up.
@@ -547,11 +720,12 @@ async fn accept_from(endpoint: &Endpoint, expected: EndpointId) -> anyhow::Resul
 
 /// The side that typed the code, after pairing and before connecting.
 pub(crate) struct Joined<T> {
-    endpoint: Endpoint,
+    endpoint: Polite,
     address: EndpointAddr,
     purpose: Purpose,
     direct_only: bool,
     watches: Mutex<Watches>,
+    link: OnceLock<Arc<Link>>,
     _port: JoinSet<()>,
     pub details: T,
 }
@@ -560,37 +734,56 @@ impl<T: DeserializeOwned> Joined<T> {
     pub async fn open(
         server: &str,
         code: &str,
-        purpose: Purpose,
+        purpose: impl Into<Option<Purpose>>,
         context: &OperationContext,
     ) -> anyhow::Result<Self> {
-        let code = PairingCode::parse(code)?;
+        Self::join(server, &PairingCode::parse(code)?, purpose.into(), context).await
+    }
+
+    pub async fn join(
+        server: &str,
+        code: &PairingCode,
+        purpose: Option<Purpose>,
+        context: &OperationContext,
+    ) -> anyhow::Result<Self> {
         context
             .cancellable(async {
-                let endpoint = bind(purpose).await?;
+                let endpoint = Polite(bind(purpose.unwrap_or(Purpose::File)).await?);
                 let port = map_port(&endpoint);
                 let (address, paired) =
-                    tokio::join!(own_address(&endpoint), rendezvous::join(server, &code));
+                    tokio::join!(own_address(&endpoint), rendezvous::join(server, code));
                 let mut paired = paired?;
                 paired
                     .send(&Hello {
+                        version: VERSION,
                         purpose,
                         address: address?,
                         direct_only: context.is_direct_only(),
                     })
                     .await?;
-                let invitation: Invitation = paired.recv().await?;
+                let invitation: Invitation = same_version(paired.recv().await?)?;
                 anyhow::ensure!(
-                    invitation.purpose == purpose,
+                    purpose.is_none_or(|expected| expected == invitation.purpose),
                     invitation.purpose.mismatch_hint()
                 );
+                anyhow::ensure!(
+                    invitation.parts <= MAX_PARTS,
+                    "the other device sent an invalid invitation"
+                );
+                let mut details = Vec::new();
+                for _ in 0..invitation.parts {
+                    let part: String = paired.recv().await?;
+                    details.extend(BASE64.decode(part.as_bytes())?);
+                }
                 Ok(Self {
                     endpoint,
                     address: invitation.address,
-                    purpose,
+                    purpose: invitation.purpose,
                     direct_only: context.is_direct_only() || invitation.direct_only,
                     watches: Mutex::default(),
+                    link: OnceLock::new(),
                     _port: port,
-                    details: serde_json::from_value(invitation.details)
+                    details: serde_json::from_slice(&details)
                         .context("the other device sent an invalid invitation")?,
                 })
             })
@@ -598,7 +791,28 @@ impl<T: DeserializeOwned> Joined<T> {
     }
 }
 
+impl Joined<serde_json::Value> {
+    /// The same session, once it is clear what the code is for.
+    pub fn typed<T: DeserializeOwned>(self) -> anyhow::Result<Joined<T>> {
+        Ok(Joined {
+            endpoint: self.endpoint,
+            address: self.address,
+            purpose: self.purpose,
+            direct_only: self.direct_only,
+            watches: self.watches,
+            link: self.link,
+            _port: self._port,
+            details: serde_json::from_value(self.details)
+                .context("the other device sent an invalid invitation")?,
+        })
+    }
+}
+
 impl<T> Joined<T> {
+    pub fn purpose(&self) -> Purpose {
+        self.purpose
+    }
+
     pub fn peer_id(&self) -> String {
         self.address.id.to_string()
     }
@@ -626,7 +840,22 @@ impl<T> Joined<T> {
             context,
         );
         context.cancellable(waiting).await?;
+        let _ = self.link.set(link);
         Ok(connection)
+    }
+
+    /// Wait a moment for a direct path if there is much to send.
+    pub async fn prefer_direct(
+        &self,
+        connection: &Connection,
+        patience: Patience,
+        context: &OperationContext,
+    ) -> anyhow::Result<()> {
+        let Some(link) = self.link.get() else {
+            return Ok(());
+        };
+        let waiting = wait_for_direct(connection, link, self.direct_only, patience, context);
+        context.cancellable(waiting).await
     }
 
     async fn dial(&self, context: &OperationContext) -> anyhow::Result<Connection> {
@@ -739,6 +968,27 @@ pub(crate) mod testing {
             guest.connect(host.addr(), purpose.alpn())
         );
         (host, accepted.unwrap(), guest, connected.unwrap())
+    }
+
+    #[test]
+    fn another_version_is_told_which_side_to_update() {
+        let read =
+            |message| same_version::<serde_json::Value>(message).map_err(|it| it.to_string());
+        assert!(read(serde_json::json!({"version": VERSION})).is_ok());
+        // Before 0.10 was finished, messages had no version.
+        for (message, advice) in [
+            (serde_json::json!({"purpose": "chat"}), "older"),
+            (serde_json::json!({"version": VERSION - 1}), "older"),
+            (
+                serde_json::json!({"version": VERSION + 1, "new": [1]}),
+                "newer",
+            ),
+            (serde_json::json!("nonsense"), "does not know"),
+            (serde_json::json!({"version": -1}), "does not know"),
+        ] {
+            let error = read(message).unwrap_err();
+            assert!(error.contains(advice), "{error}");
+        }
     }
 
     /// The main thread of a Windows program has a 1 MiB stack. Half of it must

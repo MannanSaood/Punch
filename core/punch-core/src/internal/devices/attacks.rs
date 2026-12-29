@@ -1,0 +1,308 @@
+//! What another device could try, over real connections: somebody who learned
+//! one secret but not the other, somebody who repeats what they overheard, and
+//! somebody who sends nonsense.
+
+use super::pair::{check_proof, prove, Role};
+use super::reach::{
+    reach, CallError, Caller, Incoming, Opening, Reachable, Reply, Request, Shares, Unlocked,
+};
+use super::unlock::{testing::Finger, UnlockKey};
+use super::{wire, Devices, NewDevice, Permission};
+use crate::OperationContext;
+use iroh::endpoint::{Connection, RecvStream, SendStream};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc;
+use zeroize::Zeroizing;
+
+#[path = "../../../tests/common/mod.rs"]
+mod common;
+
+async fn within<T>(future: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(60), future)
+        .await
+        .expect("timed out")
+}
+
+struct Scene {
+    folder: std::path::PathBuf,
+    url: String,
+    computer: Devices,
+    questions: mpsc::Receiver<Incoming>,
+    _reachable: Reachable,
+}
+
+impl Drop for Scene {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+const LINK: [u8; 32] = [7; 32];
+
+fn entry(name: &str, of: &Devices, unlock: Option<Vec<u8>>) -> NewDevice {
+    NewDevice {
+        name: name.into(),
+        platform: "test".into(),
+        key: *of.public_key().as_bytes(),
+        link: Zeroizing::new(LINK),
+        unlock,
+    }
+}
+
+impl Scene {
+    /// A computer that knows a phone, which may do everything there.
+    async fn new(unlock: Option<Vec<u8>>) -> (Self, Caller) {
+        common::setup();
+        let folder = std::env::temp_dir().join(format!("punch-attack-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&folder).unwrap();
+        let url = common::switchboard().await;
+        let computer = Devices::open_in(folder.join("computer")).await.unwrap();
+        let phone = Devices::open_in(folder.join("phone")).await.unwrap();
+        phone.add(entry("computer", &computer, None)).await.unwrap();
+        let known = computer.add(entry("phone", &phone, unlock)).await.unwrap();
+        for permission in Permission::ALL {
+            computer.allow(&known.id, permission).await.unwrap();
+        }
+        computer.set_hosting(true).await.unwrap();
+        let (reachable, questions) = Reachable::start(
+            &url,
+            computer.clone(),
+            Shares::default(),
+            OperationContext::default(),
+        );
+        let _ = reachable.online().wait_for(|online| *online).await.unwrap();
+        let caller = Caller {
+            server: url.clone(),
+            devices: phone,
+            context: OperationContext::default(),
+        };
+        let scene = Self {
+            folder,
+            url,
+            computer,
+            questions,
+            _reachable: reachable,
+        };
+        (scene, caller)
+    }
+}
+
+/// Get as far as knowing the link key gets anybody.
+async fn dial(caller: &Caller) -> (Connection, SendStream, RecvStream, impl Sized) {
+    let device = caller.devices.device("computer").unwrap();
+    let joined = reach(&caller.server, &device, &caller.context)
+        .await
+        .unwrap();
+    let connection = joined.connect(&caller.context).await.unwrap();
+    let (send, mut recv) = connection.accept_bi().await.unwrap();
+    let Opening { proof } = wire::recv(&mut recv).await.unwrap();
+    let own = caller.devices.public_key();
+    check_proof(&proof, &connection, Role::Host, &own, &device.key).unwrap();
+    (connection, send, recv, joined)
+}
+
+fn proof(caller: &Caller, connection: &Connection) -> String {
+    let computer = caller.devices.device("computer").unwrap().key;
+    prove(
+        caller.devices.identity(),
+        connection,
+        Role::Guest,
+        &computer,
+    )
+    .unwrap()
+}
+
+/// The host hangs up without an answer.
+async fn is_thrown_out(recv: &mut RecvStream) {
+    assert!(wire::recv::<Reply>(recv).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_link_key_alone_opens_nothing() {
+    within(async {
+        let (scene, phone) = Scene::new(None).await;
+        // Mallory has everything the phone has, except its permanent key.
+        let mallory = Devices::open_in(scene.folder.join("mallory"))
+            .await
+            .unwrap();
+        let known = entry("computer", &scene.computer, None);
+        mallory.add(known).await.unwrap();
+        let mallory = Caller {
+            devices: mallory,
+            ..phone.clone()
+        };
+        // The computer proves itself to the phone, not to whoever is there.
+        assert!(mallory.look("computer").await.is_err());
+
+        // And ignoring that does not help.
+        let device = mallory.devices.device("computer").unwrap();
+        let joined = reach(&scene.url, &device, &mallory.context).await.unwrap();
+        let connection = joined.connect(&mallory.context).await.unwrap();
+        let (mut send, mut recv) = connection.accept_bi().await.unwrap();
+        let _: Opening = wire::recv(&mut recv).await.unwrap();
+        let own = proof(&mallory, &connection);
+        let call = serde_json::json!({"proof": own, "request": {"want": "look"}});
+        wire::send(&mut send, &call).await.unwrap();
+        is_thrown_out(&mut recv).await;
+        joined.close().await;
+
+        phone.look("computer").await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proof_works_once_for_one_side_of_one_connection() {
+    within(async {
+        let (_scene, phone) = Scene::new(None).await;
+        let (first, _, _, one) = dial(&phone).await;
+        let overheard = proof(&phone, &first);
+        let (second, mut send, mut recv, other) = dial(&phone).await;
+        let host = *phone.devices.public_key().as_bytes();
+        let computer = phone.devices.device("computer").unwrap().key;
+        let computer = iroh::PublicKey::from_bytes(&computer).unwrap();
+        // What the computer checks, done here by hand.
+        check_proof(&overheard, &first, Role::Guest, &computer, &host).unwrap();
+        for (connection, role) in [(&second, Role::Guest), (&first, Role::Host)] {
+            assert!(check_proof(&overheard, connection, role, &computer, &host).is_err());
+        }
+        for nonsense in ["", "00", &"0".repeat(128), &"é".repeat(64)] {
+            assert!(check_proof(nonsense, &first, Role::Guest, &computer, &host).is_err());
+        }
+        // And what it does.
+        let call = serde_json::json!({"proof": overheard, "request": {"want": "look"}});
+        wire::send(&mut send, &call).await.unwrap();
+        is_thrown_out(&mut recv).await;
+        drop((one, other));
+        phone.look("computer").await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nonsense_ends_the_call_and_nothing_else() {
+    within(async {
+        let (mut scene, phone) = Scene::new(None).await;
+        let one_file = serde_json::json!({"name": "../x", "size": 1, "checksum": "0"});
+        let nonsense = [
+            serde_json::json!({"want": "everything"}),
+            serde_json::json!({"want": "port", "port": 70000}),
+            serde_json::json!({"want": "port", "port": 1, "host": "10.0.0.1"}),
+            serde_json::json!({"want": "terminal", "columns": 80, "rows": 24, "program": "x"}),
+            serde_json::json!({"want": "files", "files": []}),
+            serde_json::json!({"want": "files", "files": [one_file]}),
+            serde_json::json!(null),
+        ];
+        for request in nonsense {
+            let (connection, mut send, mut recv, joined) = dial(&phone).await;
+            let proof = proof(&phone, &connection);
+            let call = serde_json::json!({"proof": proof, "request": request});
+            wire::send(&mut send, &call).await.unwrap();
+            is_thrown_out(&mut recv).await;
+            drop(joined);
+        }
+        for bytes in [
+            &[255; 4][..],
+            &[0, 0, 0, 3, b'{', b'{', 0xff],
+            &[0, 0, 0, 0],
+        ] {
+            let (_connection, mut send, mut recv, joined) = dial(&phone).await;
+            send.write_all(bytes).await.unwrap();
+            is_thrown_out(&mut recv).await;
+            drop(joined);
+        }
+        assert!(scene.questions.try_recv().is_err(), "somebody was asked");
+        phone.look("computer").await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_terminal_needs_the_unlock_it_was_paired_with() {
+    let finger = Arc::new(Finger::new());
+    let key = finger.public_key().unwrap();
+    within(async {
+        if super::shell::availability().unwrap() == super::shell::Availability::No {
+            return; // Nobody gets that far.
+        }
+        let (mut scene, phone) = Scene::new(Some(key)).await;
+        let context = phone.context.clone();
+        let ask = Request::Terminal {
+            columns: 80,
+            rows: 24,
+        };
+        // The right key, over what an earlier connection was asked to sign.
+        let mut called = phone.call("computer", ask.clone()).await.unwrap();
+        let Reply::Unlock { challenge } = called.reply(&context).await.unwrap() else {
+            panic!("no unlock was wanted")
+        };
+        called
+            .unlock(Some(finger.clone()), challenge)
+            .await
+            .unwrap();
+        let Some(Incoming::Terminal(request)) = scene.questions.recv().await else {
+            panic!("not a terminal")
+        };
+        assert!(request.is_unlocked());
+        drop((request, called));
+
+        let old = finger
+            .sign(&super::unlock::message(&[0; 32], &challenge), "")
+            .unwrap();
+        let mut called = loop {
+            match phone.call("computer", ask.clone()).await {
+                Ok(called) => break called,
+                Err(error) => assert!(error.downcast_ref::<CallError>().is_some()),
+            }
+        };
+        let answer = Unlocked {
+            signature: Some(old),
+        };
+        let Reply::Unlock { .. } = called.reply(&context).await.unwrap() else {
+            panic!("no unlock was wanted")
+        };
+        wire::send(&mut called.send, &answer).await.unwrap();
+        let refused = called.reply(&context).await.unwrap_err();
+        assert_eq!(refused.downcast_ref(), Some(&CallError::NotAllowed));
+        assert!(scene.questions.try_recv().is_err(), "somebody was asked");
+
+        // Now it has to wait, even with the right key.
+        let again = phone.terminal("computer", 80, 24, Some(finger)).await;
+        let again = again.map(drop).unwrap_err();
+        assert_eq!(again.downcast_ref(), Some(&CallError::Busy));
+        // Without a key at all, this side does not even try.
+        assert!(phone.terminal("computer", 80, 24, None).await.is_err());
+    })
+    .await;
+}
+
+#[test]
+fn damaged_messages_never_cause_a_panic() {
+    let valid = [
+        r#"{"proof":"00","request":{"want":"files","files":[{"name":"a","size":3,"checksum":"0"}]}}"#,
+        r#"{"proof":"00","request":{"want":"terminal","columns":80,"rows":24}}"#,
+        r#"{"reply":"view","view":{"permissions":["files"],"ports":[{"port":1,"protocol":"tcp","name":"x"}]}}"#,
+        r#"{"reply":"unlock","challenge":"00"}"#,
+        r#"{"signature":"00"}"#,
+    ];
+    for _ in 0..20_000 {
+        let mut bytes = valid[rand::random_range(0..valid.len())]
+            .as_bytes()
+            .to_vec();
+        for _ in 0..rand::random_range(1..6) {
+            let at = rand::random_range(0..bytes.len());
+            match rand::random_range(0..4) {
+                0 => bytes[at] = rand::random(),
+                1 => drop(bytes.remove(at)),
+                2 => bytes.insert(at, bytes[at]),
+                _ => bytes.truncate(at + 1),
+            }
+            if bytes.is_empty() {
+                break;
+            }
+        }
+        super::reach::fuzz_messages(&bytes);
+        super::terminal::fuzz_frames(&bytes);
+    }
+}

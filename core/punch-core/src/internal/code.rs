@@ -62,6 +62,15 @@ impl PairingCode {
         })
     }
 
+    /// For devices that need no code, because they share a key already. Such a
+    /// name and secret are far too long for people.
+    pub(crate) fn between_devices(name: String, secret: String) -> Self {
+        Self {
+            slot: name,
+            secret: Zeroizing::new(secret),
+        }
+    }
+
     /// The public part, which may be sent to the server and written to logs.
     pub fn slot(&self) -> &str {
         &self.slot

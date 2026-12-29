@@ -1,0 +1,29 @@
+# Not part of the workspace, because the fuzzers need their own build.
+[workspace]
+
+[package]
+name = "punch-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+punch-core = { path = "../punch-core", features = ["fuzzing"] }
+
+[[bin]]
+name = "messages"
+path = "fuzz_targets/messages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "screen"
+path = "fuzz_targets/screen.rs"
+test = false
+doc = false
+bench = false

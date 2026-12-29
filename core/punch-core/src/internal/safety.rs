@@ -36,20 +36,164 @@ impl RiskLevel {
     pub fn description(&self) -> &'static str {
         match self {
             RiskLevel::High => "Executable or script — can run code on your system",
-            RiskLevel::Medium => "Archive — may contain executable files inside",
+            RiskLevel::Medium => "May contain programs or scripts inside",
             RiskLevel::Low => "Document or media — generally safe",
         }
     }
 }
 
+/// Characters that make the ones around them appear in another order:
+/// `invoice\u{202e}fdp.exe` is shown as `invoiceexe.pdf`.
+pub fn changes_direction(character: char) -> bool {
+    matches!(character,
+        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Characters that a person cannot see.
+pub fn is_hidden(character: char) -> bool {
+    character.is_control()
+        || changes_direction(character)
+        || matches!(character,
+            '\u{ad}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+            | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}'
+            | '\u{e0000}'..='\u{e007f}')
+}
+
+/// Programs, scripts, what starts something else when it is opened, and
+/// documents with macros.
 const HIGH_RISK_EXTENSIONS: &[&str] = &[
-    "exe", "bat", "cmd", "com", "msi", "dll", "so", "dylib", "sh", "bash", "zsh", "fish", "ps1",
-    "psm1", "psd1", "app", "dmg", "pkg", "deb", "rpm", "vbs", "vbe", "js", "jse", "wsf", "wsh",
-    "scr", "pif", "reg", "inf",
+    "exe",
+    "com",
+    "scr",
+    "pif",
+    "cpl",
+    "msi",
+    "msp",
+    "mst",
+    "msix",
+    "msixbundle",
+    "appx",
+    "appxbundle",
+    "appinstaller",
+    "dll",
+    "so",
+    "dylib",
+    "sys",
+    "drv",
+    "ocx",
+    "efi",
+    "app",
+    "dmg",
+    "pkg",
+    "mpkg",
+    "deb",
+    "rpm",
+    "appimage",
+    "flatpakref",
+    "snap",
+    "run",
+    "bin",
+    "apk",
+    "apks",
+    "xapk",
+    "aab",
+    "ipa",
+    "jar",
+    "jnlp",
+    "bat",
+    "cmd",
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "csh",
+    "ksh",
+    "command",
+    "tool",
+    "ps1",
+    "psm1",
+    "psd1",
+    "ps1xml",
+    "psc1",
+    "vbs",
+    "vbe",
+    "vb",
+    "js",
+    "jse",
+    "mjs",
+    "cjs",
+    "ws",
+    "wsf",
+    "wsh",
+    "wsc",
+    "sct",
+    "hta",
+    "py",
+    "pyw",
+    "pyz",
+    "rb",
+    "pl",
+    "php",
+    "lua",
+    "scpt",
+    "scptd",
+    "applescript",
+    "workflow",
+    "action",
+    "ahk",
+    "au3",
+    "lnk",
+    "url",
+    "webloc",
+    "desktop",
+    "scf",
+    "reg",
+    "inf",
+    "chm",
+    "hlp",
+    "msc",
+    "gadget",
+    "diagcab",
+    "settingcontent-ms",
+    "search-ms",
+    "library-ms",
+    "theme",
+    "themepack",
+    "rdp",
+    "application",
+    "terminal",
+    "mobileconfig",
+    "osdx",
+    "service",
+    "docm",
+    "dotm",
+    "xlsm",
+    "xltm",
+    "xlam",
+    "xla",
+    "xll",
+    "pptm",
+    "potm",
+    "ppam",
+    "ppsm",
+    "sldm",
+    "accdb",
+    "accde",
+    "mdb",
+    "mde",
+    "one",
+    "iqy",
+    "slk",
 ];
 
+/// Archives and disk images, pages that can run scripts, and old documents that
+/// can have macros without showing it.
 const MEDIUM_RISK_EXTENSIONS: &[&str] = &[
-    "zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "jar", "war", "ear", "apk", "ipa",
+    "zip", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "lz", "lz4", "br", "7z", "rar",
+    "ace", "arj", "cab", "cpio", "war", "ear", "whl", "gem", "crx", "xpi", "vsix", "iso", "img",
+    "vhd", "vhdx", "vmdk", "ova", "udf", "html", "htm", "xhtml", "mhtml", "mht", "svg", "xml",
+    "doc", "xls", "ppt", "rtf",
 ];
 
 /// Classify the risk level of a file by its extension.
@@ -131,6 +275,9 @@ pub struct AcceptanceRecord {
     pub sender_addr: String,
     pub decision: String, // "accepted" | "rejected" | "timeout"
     pub dest_path: String,
+    /// The name of the paired device it came from. Empty if a code was used.
+    #[serde(default)]
+    pub device: String,
 }
 
 /// Log a transfer acceptance decision locally.
@@ -140,6 +287,17 @@ pub async fn log_acceptance(
     total_size: u64,
     accepted: bool,
     dest_path: &str,
+) -> anyhow::Result<()> {
+    log_decision(consent, total_size, accepted, dest_path, "").await
+}
+
+/// The same, for a file from a paired device.
+pub(crate) async fn log_decision(
+    consent: &TransferConsent,
+    total_size: u64,
+    accepted: bool,
+    dest_path: &str,
+    device: &str,
 ) -> anyhow::Result<()> {
     let record = AcceptanceRecord {
         timestamp: Utc::now(),
@@ -151,6 +309,7 @@ pub async fn log_acceptance(
         sender_addr: consent.sender_addr.clone(),
         decision: if accepted { "accepted" } else { "rejected" }.to_string(),
         dest_path: dest_path.to_string(),
+        device: device.to_string(),
     };
 
     write_acceptance_record(record).await

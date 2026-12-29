@@ -38,6 +38,10 @@
 mod api;
 mod internal;
 
+// Some unit tests share helpers with the tests outside of this crate.
+#[cfg(test)]
+extern crate self as punch_core;
+
 pub use api::{
     CancellationToken, ConnectionKind, ConnectionResult, ConsentDecision, ConsentOutcome,
     ConsentRequest, ConsentResponder, ForwardResult, OperationContext, OperationHandle,
@@ -46,8 +50,8 @@ pub use api::{
 
 pub(crate) use internal::{active_state, logger};
 pub use internal::{
-    chat, code, dashboard_server, doctor, forward, pairing, path, peer, pipe, rendezvous, safety,
-    transfer,
+    chat, code, dashboard_server, devices, doctor, forward, opened, pairing, path, peer, pipe,
+    rendezvous, safety, transfer,
 };
 
 pub use forward::{ForwardOffer, ForwardProtocol};
@@ -119,7 +123,7 @@ impl PunchClient {
         anyhow::ensure!(path.exists(), "File not found: {}", path.display());
         let sender = transfer::FileSender::open(self.server(), path, self.context()).await?;
         let code = self.announce(sender.code(), uses);
-        let total_size = sender.meta().total_size;
+        let total_size = sender.files()[0].total_size;
         sender.send(uses).await?;
         Ok((
             code,
@@ -132,6 +136,8 @@ impl PunchClient {
         ))
     }
 
+    /// Fetch everything that the other device offers. The result names the
+    /// file, or the folder if there were several.
     pub async fn receive_file(
         &self,
         code: &str,
@@ -143,33 +149,34 @@ impl PunchClient {
             tokio::fs::create_dir_all(&dest).await?;
         }
         let receiver = transfer::FileReceiver::open(self.server(), code, self.context()).await?;
-        let meta = receiver.meta().clone();
-        let consent = safety::TransferConsent::build(
-            &meta.filename,
-            meta.total_size,
-            &meta.file_checksum,
-            &receiver.sender_id(),
-        );
+        let files = receiver.files().to_vec();
         self.context().resolve_consent(decision);
-        safety::log_acceptance(
-            &consent,
-            meta.total_size,
-            decision.is_accepted(),
-            dest.to_str().unwrap_or("."),
-        )
-        .await?;
+        for meta in &files {
+            let consent = safety::TransferConsent::build(
+                &meta.filename,
+                meta.total_size,
+                &meta.file_checksum,
+                &receiver.sender_id(),
+            );
+            let accepted = decision.is_accepted();
+            let place = dest.to_str().unwrap_or(".");
+            safety::log_acceptance(&consent, meta.total_size, accepted, place).await?;
+        }
         if !decision.is_accepted() {
             if let Err(error) = receiver.decline().await {
                 tracing::debug!(%error, "could not tell the sender");
             }
             return Ok(ConsentOutcome::Rejected);
         }
-        let partial = dest.join(format!("{}.punch_partial", meta.filename));
-        let resumed = partial.exists();
-        let path = receiver.accept(&dest).await?;
+        let partial = |name: &str| dest.join(format!("{name}.punch_partial"));
+        let resumed = files.iter().any(|meta| partial(&meta.filename).exists());
+        let mut paths = receiver.accept(&dest).await?;
         Ok(ConsentOutcome::Accepted(TransferResult {
-            path,
-            bytes_transferred: meta.total_size,
+            path: match paths.len() {
+                1 => paths.remove(0),
+                _ => dest,
+            },
+            bytes_transferred: files.iter().map(|meta| meta.total_size).sum(),
             resumed,
             checksum_verified: true,
         }))

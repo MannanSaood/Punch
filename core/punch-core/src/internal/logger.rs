@@ -26,6 +26,9 @@ pub struct SessionLog {
     pub ended_at: chrono::DateTime<chrono::Utc>,
     pub bytes_sent: u64,
     pub bytes_received: u64,
+    /// The name of the paired device. Empty if a code was used.
+    #[serde(default)]
+    pub device: String,
 }
 
 impl SessionLog {

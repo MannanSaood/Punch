@@ -1,8 +1,12 @@
-//! Chunked, parallel and resumable file transfer between two paired devices.
+//! Chunked, parallel and resumable transfer of files between two devices.
 //!
-//! The receiver opens streams and asks for chunks, so it alone decides what to
-//! fetch, retry or skip. The sender counts a transfer as delivered only after
-//! the receiver has verified the whole file and said so.
+//! The sender offers a list of files. The receiver opens streams and asks for
+//! chunks of them, so it alone decides what to fetch, retry or skip. The sender
+//! counts a transfer as delivered only after the receiver has verified
+//! everything it wanted and said so.
+//!
+//! Every stream starts with the number of its file. The receiver's first stream
+//! has [`CONTROL`] there and says how much it wants, and later that it has it.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -32,6 +36,8 @@ struct ProgressTracker {
     total: Arc<AtomicU64>,
     emit: Arc<AtomicBool>,
     context: OperationContext,
+    /// What the files before the current one add to every position.
+    before: u64,
 }
 
 impl ProgressTracker {
@@ -40,6 +46,7 @@ impl ProgressTracker {
             total: Arc::new(AtomicU64::new(total)),
             emit: Arc::new(AtomicBool::new(false)),
             context: OperationContext::default(),
+            before: 0,
         }
     }
 
@@ -58,7 +65,7 @@ impl ProgressTracker {
         if self.emit.load(Ordering::Relaxed) {
             self.context
                 .emit(SessionEvent::TransferProgress(TransferProgress {
-                    transferred,
+                    transferred: self.before + transferred,
                     total: self.total.load(Ordering::Relaxed),
                     chunk: None,
                 }));
@@ -122,7 +129,12 @@ pub const MAX_TRANSFER_STREAMS: u64 = 32;
 pub const MAX_TRANSFER_CHUNKS: u64 = 1_000_000;
 const MAX_RESUME_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Sent instead of a chunk number once the file is complete and verified.
+/// More would not fit in an invitation.
+pub const MAX_FILES: usize = 100;
+
+/// In place of a file's number, on the stream that is about all of them.
+const CONTROL: u32 = u32::MAX;
+/// Sent on that stream once every file is complete and verified.
 const TRANSFER_COMPLETE: u64 = u64::MAX;
 const MAX_SERVED_STREAMS: usize = 2 * MAX_TRANSFER_STREAMS as usize;
 const GOODBYE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -158,7 +170,60 @@ pub struct TransferMeta {
     pub parallel_streams: u64,
 }
 
+/// What travels in an invitation. The rest follows from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FileOffer {
+    name: String,
+    size: u64,
+    sha256: String,
+}
+
+pub(crate) fn offer(files: &[TransferMeta]) -> Vec<FileOffer> {
+    let offer = |meta: &TransferMeta| FileOffer {
+        name: meta.filename.clone(),
+        size: meta.total_size,
+        sha256: meta.file_checksum.clone(),
+    };
+    files.iter().map(offer).collect()
+}
+
+/// Check everything another device says about its files.
+pub(crate) fn check_offer(offers: Vec<FileOffer>) -> anyhow::Result<Vec<TransferMeta>> {
+    anyhow::ensure!(
+        (1..=MAX_FILES).contains(&offers.len()),
+        "the other device offered an invalid number of files"
+    );
+    let metas = offers.into_iter().map(|offer| {
+        let meta = TransferMeta::new(offer.name, offer.size, offer.sha256);
+        meta.validate().map(|()| meta)
+    });
+    metas.collect()
+}
+
+/// What to do about a file whose name is taken already.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OnConflict {
+    #[default]
+    Refuse,
+    /// Save the new one as `name (2).ext`.
+    KeepBoth,
+}
+
 impl TransferMeta {
+    fn new(filename: String, total_size: u64, file_checksum: String) -> Self {
+        let chunk_size = chunk_size_for(total_size);
+        Self {
+            filename,
+            total_size,
+            chunk_count: total_size.div_ceil(chunk_size).max(1),
+            chunk_size,
+            file_checksum,
+            parallel_streams: PARALLEL_STREAMS,
+        }
+    }
+
     /// Validate all peer-controlled transfer metadata before consent or allocation.
     pub fn validate(&self) -> anyhow::Result<()> {
         validate_portable_filename(&self.filename)?;
@@ -217,6 +282,10 @@ fn validate_portable_filename(filename: &str) -> anyhow::Result<()> {
         ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
     });
     anyhow::ensure!(
+        !filename.chars().any(super::safety::changes_direction),
+        "filename contains characters that hide its real type"
+    );
+    anyhow::ensure!(
         !filename.is_empty()
             && filename != "."
             && filename != ".."
@@ -249,36 +318,88 @@ struct ResumeManifest {
 
 // ─── SENDER ──────────────────────────────────────────────────────────────────
 
-/// Describe a file to the receiver. This reads all of it once.
-pub async fn describe(path: &Path, context: &OperationContext) -> anyhow::Result<TransferMeta> {
-    let file = open_regular_no_follow(path, true, false, false)
-        .await
-        .with_context(|| format!("Could not open: {}", path.display()))?;
-    let total_size = file.metadata().await?.len();
-    let chunk_size = chunk_size_for(total_size);
-    let mut meta = TransferMeta {
-        filename: path
-            .file_name()
-            .ok_or_else(|| anyhow::anyhow!("Invalid filename"))?
-            .to_string_lossy()
-            .to_string(),
-        total_size,
-        chunk_count: total_size.div_ceil(chunk_size).max(1),
-        chunk_size,
-        file_checksum: "0".repeat(64),
-        parallel_streams: PARALLEL_STREAMS,
-    };
-    // Every receiver would refuse a bad name, so say so before hashing.
-    meta.validate()?;
-    meta.file_checksum = context.cancellable(checksum_handle(&file)).await?;
-    Ok(meta)
+/// A file to send, already open. A phone's apps get files without a path.
+#[derive(Debug)]
+pub struct Source {
+    name: String,
+    file: tokio::fs::File,
+}
+
+impl Source {
+    pub async fn open(path: &Path) -> anyhow::Result<Self> {
+        let name = path.file_name().context("Invalid filename")?;
+        Ok(Self {
+            name: name.to_string_lossy().to_string(),
+            file: open_regular_no_follow(path, true, false, false)
+                .await
+                .with_context(|| format!("Could not open: {}", path.display()))?,
+        })
+    }
+
+    /// `file` must be a real file, which can be read at any position.
+    pub fn new(name: impl Into<String>, file: std::fs::File) -> Self {
+        Self {
+            name: name.into(),
+            file: tokio::fs::File::from_std(file),
+        }
+    }
+}
+
+/// A file that was offered. It is checked again when it is first asked for.
+struct Offered {
+    meta: TransferMeta,
+    file: Arc<std::fs::File>,
+}
+
+/// The files of one offer, each of them read once to describe it.
+pub(crate) struct Outgoing(Vec<Offered>);
+
+impl Outgoing {
+    pub async fn describe(
+        sources: Vec<Source>,
+        context: &OperationContext,
+    ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            (1..=MAX_FILES).contains(&sources.len()),
+            "1 to {MAX_FILES} files can be sent at once"
+        );
+        let mut files = Vec::new();
+        for source in sources {
+            let size = source.file.metadata().await?.len();
+            let mut meta = TransferMeta::new(source.name, size, "0".repeat(64));
+            // Every receiver would refuse a bad name, so say so before hashing.
+            meta.validate()
+                .with_context(|| format!("cannot send {:?}", meta.filename))?;
+            meta.file_checksum = context.cancellable(checksum_handle(&source.file)).await?;
+            files.push(Offered {
+                meta,
+                file: Arc::new(source.file.into_std().await),
+            });
+        }
+        Ok(Self(files))
+    }
+
+    pub fn metas(&self) -> Vec<TransferMeta> {
+        self.0.iter().map(|file| file.meta.clone()).collect()
+    }
+
+    pub fn total_size(&self) -> u64 {
+        self.0.iter().map(|file| file.meta.total_size).sum()
+    }
+
+    pub fn patience(&self) -> Patience {
+        match self.total_size() {
+            LARGE_FILE.. => Patience::Some,
+            _ => Patience::None,
+        }
+    }
 }
 
 /// The sending side, once its code is ready to share.
 pub struct FileSender {
     hosting: Hosting,
-    path: PathBuf,
-    meta: TransferMeta,
+    files: Outgoing,
+    metas: Vec<TransferMeta>,
     context: OperationContext,
 }
 
@@ -288,11 +409,20 @@ impl FileSender {
         path: &Path,
         context: OperationContext,
     ) -> anyhow::Result<Self> {
-        let meta = describe(path, &context).await?;
+        Self::open_all(server, vec![Source::open(path).await?], context).await
+    }
+
+    /// Offer several files with one code.
+    pub async fn open_all(
+        server: &str,
+        sources: Vec<Source>,
+        context: OperationContext,
+    ) -> anyhow::Result<Self> {
+        let files = Outgoing::describe(sources, &context).await?;
         Ok(Self {
             hosting: Hosting::open(server, Purpose::File, &context).await?,
-            path: path.to_path_buf(),
-            meta,
+            metas: files.metas(),
+            files,
             context,
         })
     }
@@ -301,12 +431,14 @@ impl FileSender {
         self.hosting.code()
     }
 
-    pub fn meta(&self) -> &TransferMeta {
-        &self.meta
+    /// The files on offer. There is at least one.
+    pub fn files(&self) -> &[TransferMeta] {
+        &self.metas
     }
 
-    /// Serve the file until `copies` receivers have all of it. A transfer that
-    /// breaks off does not count, so its receiver can resume with the same code.
+    /// Serve the files until `copies` receivers have all they want. A transfer
+    /// that breaks off does not count, so its receiver can resume with the same
+    /// code.
     pub async fn send(mut self, copies: u32) -> anyhow::Result<()> {
         check_uses(copies)?;
         let result = self.serve(copies).await;
@@ -315,17 +447,14 @@ impl FileSender {
     }
 
     async fn serve(&mut self, copies: u32) -> anyhow::Result<()> {
+        let offer = offer(&self.metas);
         let mut remaining = copies;
         while remaining > 0 {
-            let patience = match self.meta.total_size {
-                LARGE_FILE.. => Patience::Some,
-                _ => Patience::None,
-            };
             let connection = self
                 .hosting
-                .next(&self.meta, patience, &self.context)
+                .next(&offer, self.files.patience(), &self.context)
                 .await?;
-            let serving = serve_file(&self.path, &connection, &self.meta, &self.context);
+            let serving = serve_files(&self.files, &connection, &self.context);
             match self.hosting.while_hosting(serving).await? {
                 Delivery::Delivered => remaining -= 1,
                 Delivery::Declined if copies == 1 => {
@@ -349,7 +478,7 @@ impl FileSender {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Delivery {
+pub(crate) enum Delivery {
     Delivered,
     Declined,
     Interrupted,
@@ -359,16 +488,17 @@ enum Delivery {
 enum StreamEnd {
     Ended,
     TransferComplete,
+    /// This file is not what was offered.
+    Changed(String),
 }
 
-/// Answer one receiver's requests until it has the file or goes away.
-async fn serve_file(
-    path: &Path,
+/// Answer one receiver's requests until it has the files or goes away.
+pub(crate) async fn serve_files(
+    files: &Outgoing,
     conn: &Connection,
-    meta: &TransferMeta,
     context: &OperationContext,
 ) -> anyhow::Result<Delivery> {
-    let result = serve_requests(path, conn, meta, context).await;
+    let result = serve_requests(files, conn, context).await;
     match &result {
         Ok(_) => conn.close(CLOSE_DONE.into(), b"done"),
         Err(_) => conn.close(CLOSE_FAILED.into(), b"sender failed"),
@@ -376,23 +506,35 @@ async fn serve_file(
     result
 }
 
+/// What the streams of one transfer share.
+struct Serving {
+    files: Vec<(Offered, tokio::sync::OnceCell<bool>)>,
+    progress: ProgressGroup,
+    total_bar: ProgressTracker,
+    bytes_sent: AtomicU64,
+}
+
 async fn serve_requests(
-    path: &Path,
+    files: &Outgoing,
     conn: &Connection,
-    meta: &TransferMeta,
     context: &OperationContext,
 ) -> anyhow::Result<Delivery> {
-    let source = open_regular_no_follow(path, true, false, false).await?;
-    anyhow::ensure!(
-        source.metadata().await?.len() == meta.total_size
-            && context.cancellable(checksum_handle(&source)).await? == meta.file_checksum,
-        "the file changed after its code was made"
-    );
-    let source = Arc::new(source.into_std().await);
     let progress = ProgressGroup::with_context(context.clone());
-    let total_bar = Arc::new(progress.add(ProgressTracker::new(meta.total_size)));
+    let total_bar = progress.add(ProgressTracker::new(files.total_size()));
     total_bar.set_prefix("Total");
-    let bytes_sent = Arc::new(AtomicU64::new(0));
+    let shared = files.0.iter().map(|file| {
+        let file = Offered {
+            meta: file.meta.clone(),
+            file: Arc::clone(&file.file),
+        };
+        (file, tokio::sync::OnceCell::new())
+    });
+    let serving = Arc::new(Serving {
+        files: shared.collect(),
+        progress,
+        total_bar,
+        bytes_sent: AtomicU64::new(0),
+    });
 
     // Dropping the set, on any way out of here, stops its tasks.
     let mut streams = tokio::task::JoinSet::new();
@@ -402,15 +544,7 @@ async fn serve_requests(
             _ = cancellation.cancelled() => anyhow::bail!("operation cancelled"),
             accepted = conn.accept_bi(), if streams.len() < MAX_SERVED_STREAMS => match accepted {
                 Ok((send, recv)) => {
-                    streams.spawn(serve_chunk_stream(
-                        send,
-                        recv,
-                        Arc::clone(&source),
-                        progress.add(ProgressTracker::new(0)),
-                        Arc::clone(&total_bar),
-                        Arc::clone(&bytes_sent),
-                        meta.total_size,
-                    ));
+                    streams.spawn(serve_stream(send, recv, Arc::clone(&serving)));
                 }
                 Err(iroh::endpoint::ConnectionError::ApplicationClosed(close))
                     if close.error_code == CLOSE_DECLINED.into() =>
@@ -424,10 +558,14 @@ async fn serve_requests(
             },
             Some(ended) = streams.join_next() => match ended.context("Task panicked")? {
                 Ok(StreamEnd::TransferComplete) => {
-                    total_bar.set_position(meta.total_size);
+                    let bar = &serving.total_bar;
+                    bar.set_position(bar.total.load(Ordering::Relaxed));
                     return Ok(Delivery::Delivered);
                 }
                 Ok(StreamEnd::Ended) => {}
+                Ok(StreamEnd::Changed(name)) => {
+                    anyhow::bail!("the file changed after it was offered: {name}")
+                }
                 // The receiver retries a broken stream, or gives up and closes.
                 Err(error) => tracing::debug!(%error, "stream ended early"),
             },
@@ -435,14 +573,55 @@ async fn serve_requests(
     }
 }
 
+/// Find out what a stream is for, and do that.
+async fn serve_stream(
+    send: iroh::endpoint::SendStream,
+    mut recv: iroh::endpoint::RecvStream,
+    serving: Arc<Serving>,
+) -> anyhow::Result<StreamEnd> {
+    let index = recv.read_u32().await?;
+    if index == CONTROL {
+        let wanted = recv.read_u64().await?;
+        let offered = serving.total_bar.total.load(Ordering::Relaxed);
+        serving.total_bar.set_length(wanted.min(offered));
+        return Ok(match recv.read_u64().await {
+            Ok(TRANSFER_COMPLETE) => StreamEnd::TransferComplete,
+            _ => StreamEnd::Ended,
+        });
+    }
+    let (offered, checked) = serving
+        .files
+        .get(index as usize)
+        .context("no such file was offered")?;
+    let intact = checked.get_or_try_init(|| async {
+        let size = offered.file.metadata()?.len();
+        anyhow::Ok(
+            size == offered.meta.total_size
+                && checksum_range_handle(&offered.file, 0, size).await?
+                    == offered.meta.file_checksum,
+        )
+    });
+    if !matches!(intact.await, Ok(true)) {
+        return Ok(StreamEnd::Changed(offered.meta.filename.clone()));
+    }
+    serve_chunk_stream(
+        send,
+        recv,
+        Arc::clone(&offered.file),
+        serving.progress.add(ProgressTracker::new(0)),
+        &serving.total_bar,
+        &serving.bytes_sent,
+    )
+    .await
+}
+
 async fn serve_chunk_stream(
     mut send: iroh::endpoint::SendStream,
     mut recv: iroh::endpoint::RecvStream,
     source: Arc<std::fs::File>,
     pb: ProgressTracker,
-    total_bar: Arc<ProgressTracker>,
-    bytes_sent: Arc<AtomicU64>,
-    total_file_size: u64,
+    total_bar: &ProgressTracker,
+    bytes_sent: &AtomicU64,
 ) -> anyhow::Result<StreamEnd> {
     let file_size = source.metadata()?.len();
     let chunk_size = chunk_size_for(file_size);
@@ -515,7 +694,7 @@ async fn serve_chunk_stream(
             pb.inc(n as u64);
             pb.check_cancelled()?;
             let total = bytes_sent.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
-            total_bar.set_position(total.min(total_file_size));
+            total_bar.set_position(total.min(total_bar.total.load(Ordering::Relaxed)));
         }
 
         let cs = HEXLOWER.encode(&hasher.finalize());
@@ -537,21 +716,36 @@ async fn serve_chunk_stream(
 
 // ─── RECEIVER ────────────────────────────────────────────────────────────────
 
-/// The receiving side: paired and told about the file, but not connected yet.
+/// The receiving side: paired and told about the files, but not connected yet.
 pub struct FileReceiver {
-    joined: Joined<TransferMeta>,
+    joined: Joined<Vec<FileOffer>>,
+    files: Vec<TransferMeta>,
     context: OperationContext,
 }
 
 impl FileReceiver {
     pub async fn open(server: &str, code: &str, context: OperationContext) -> anyhow::Result<Self> {
-        let joined = Joined::<TransferMeta>::open(server, code, Purpose::File, &context).await?;
-        joined.details.validate()?;
-        Ok(Self { joined, context })
+        Self::new(
+            Joined::open(server, code, Purpose::File, &context).await?,
+            context,
+        )
     }
 
-    pub fn meta(&self) -> &TransferMeta {
-        &self.joined.details
+    pub(crate) fn new(
+        mut joined: Joined<Vec<FileOffer>>,
+        context: OperationContext,
+    ) -> anyhow::Result<Self> {
+        let files = check_offer(std::mem::take(&mut joined.details))?;
+        Ok(Self {
+            joined,
+            files,
+            context,
+        })
+    }
+
+    /// The files on offer. There is at least one.
+    pub fn files(&self) -> &[TransferMeta] {
+        &self.files
     }
 
     /// The sending device's public key, for the local safety log.
@@ -559,10 +753,22 @@ impl FileReceiver {
         self.joined.peer_id()
     }
 
-    /// Fetch the file, continuing an earlier attempt if there is one.
-    pub async fn accept(self, dest_dir: &Path) -> anyhow::Result<PathBuf> {
+    /// Fetch every file, continuing an earlier attempt if there is one.
+    pub async fn accept(self, dest_dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
+        let all: Vec<_> = (0..self.files.len()).collect();
+        self.accept_some(dest_dir, &all, OnConflict::Refuse).await
+    }
+
+    /// Fetch only these files, by their position in [`FileReceiver::files`].
+    pub async fn accept_some(
+        self,
+        dest_dir: &Path,
+        chosen: &[usize],
+        conflict: OnConflict,
+    ) -> anyhow::Result<Vec<PathBuf>> {
+        let wanted = Wanted::new(&self.files, chosen, dest_dir, conflict)?;
         let connection = self.joined.connect(&self.context).await?;
-        let result = fetch_file(self.meta(), dest_dir, &connection, &self.context).await;
+        let result = fetch_files(&wanted, &connection, &self.context).await;
         self.joined.close().await;
         result
     }
@@ -573,21 +779,54 @@ impl FileReceiver {
     }
 }
 
-/// Fetch, verify and save the file, then tell the sender that it arrived.
-async fn fetch_file(
-    meta: &TransferMeta,
-    dest_dir: &Path,
+/// What the receiver chose, and where it goes.
+pub(crate) struct Wanted {
+    files: Vec<(u32, TransferMeta)>,
+    folder: PathBuf,
+    conflict: OnConflict,
+}
+
+impl Wanted {
+    pub fn new(
+        offered: &[TransferMeta],
+        chosen: &[usize],
+        folder: &Path,
+        conflict: OnConflict,
+    ) -> anyhow::Result<Self> {
+        let mut chosen = chosen.to_vec();
+        chosen.sort_unstable();
+        chosen.dedup();
+        anyhow::ensure!(!chosen.is_empty(), "no file was chosen");
+        let files = chosen.into_iter().map(|index| {
+            let meta = offered.get(index).context("no such file was offered")?;
+            Ok((u32::try_from(index)?, meta.clone()))
+        });
+        Ok(Self {
+            files: files.collect::<anyhow::Result<_>>()?,
+            folder: folder.to_path_buf(),
+            conflict,
+        })
+    }
+
+    fn total_size(&self) -> u64 {
+        self.files.iter().map(|(_, meta)| meta.total_size).sum()
+    }
+}
+
+/// Fetch, verify and save the files, then tell the sender that they arrived.
+pub(crate) async fn fetch_files(
+    wanted: &Wanted,
     conn: &Connection,
     context: &OperationContext,
-) -> anyhow::Result<PathBuf> {
-    let result = fetch_chunks(meta, dest_dir, conn, context.clone()).await;
+) -> anyhow::Result<Vec<PathBuf>> {
+    let result = fetch_each(wanted, conn, context).await;
     match &result {
-        Ok(_) => {
-            // The file is safely stored, so trouble here is not a failure.
+        Ok((_, control)) => {
+            // Everything is safely stored, so trouble here is not a failure.
             let goodbye = async {
-                let (mut send, _recv) = conn.open_bi().await?;
-                send.write_u64(TRANSFER_COMPLETE).await?;
-                send.finish()?;
+                let mut control = control.lock().await;
+                control.write_u64(TRANSFER_COMPLETE).await?;
+                control.finish()?;
                 conn.closed().await;
                 anyhow::Ok(())
             };
@@ -596,20 +835,77 @@ async fn fetch_file(
         }
         Err(_) => conn.close(CLOSE_FAILED.into(), b"receiver stopped"),
     }
-    result
+    result.map(|(paths, _)| paths)
+}
+
+async fn fetch_each(
+    wanted: &Wanted,
+    conn: &Connection,
+    context: &OperationContext,
+) -> anyhow::Result<(Vec<PathBuf>, Mutex<iroh::endpoint::SendStream>)> {
+    // A file that arrived before the connection broke is not fetched again, and
+    // a name that is taken is reported before anything is fetched.
+    let mut present = Vec::new();
+    for (_, meta) in &wanted.files {
+        let place = wanted.folder.join(&meta.filename);
+        let taken = tokio::fs::symlink_metadata(&place).await.is_ok();
+        let same = taken && context.cancellable(is_same(&place, meta)).await?;
+        anyhow::ensure!(
+            same || !taken || wanted.conflict == OnConflict::KeepBoth,
+            "destination file already exists: {}",
+            meta.filename
+        );
+        present.push(same);
+    }
+
+    let (mut control, _) = context
+        .cancellable(async { Ok(conn.open_bi().await?) })
+        .await?;
+    control.write_u32(CONTROL).await?;
+    control.write_u64(wanted.total_size()).await?;
+
+    let progress = ProgressGroup::with_context(context.clone());
+    let mut total_bar = progress.add(ProgressTracker::new(wanted.total_size()));
+    total_bar.set_prefix("Total");
+    let mut paths = Vec::new();
+    for ((index, meta), present) in wanted.files.iter().zip(present) {
+        let path = if present {
+            wanted.folder.join(&meta.filename)
+        } else {
+            fetch_chunks(*index, meta, wanted, conn, total_bar.clone(), context).await?
+        };
+        total_bar.set_position(meta.total_size);
+        total_bar.before += meta.total_size;
+        context.emit(SessionEvent::FileSaved {
+            index: *index,
+            path: path.clone(),
+        });
+        paths.push(path);
+    }
+    Ok((paths, Mutex::new(control)))
+}
+
+/// Whether this very file is there already.
+async fn is_same(path: &Path, meta: &TransferMeta) -> anyhow::Result<bool> {
+    let Ok(file) = open_regular_no_follow(path, true, false, false).await else {
+        return Ok(false);
+    };
+    Ok(file.metadata().await?.len() == meta.total_size
+        && checksum_handle(&file).await? == meta.file_checksum)
 }
 
 async fn fetch_chunks(
+    index: u32,
     meta: &TransferMeta,
-    dest_dir: &Path,
+    wanted: &Wanted,
     conn: &Connection,
-    context: OperationContext,
+    total_bar: ProgressTracker,
+    operation_context: &OperationContext,
 ) -> anyhow::Result<PathBuf> {
     meta.validate()?;
-    let operation_context = context.clone();
+    let dest_dir = &wanted.folder;
     let dest = dest_dir.join(&meta.filename);
     let partial = dest_dir.join(format!("{}.punch_partial", meta.filename));
-    anyhow::ensure!(!dest.exists(), "destination file already exists");
     ensure_regular_or_absent(&partial).await?;
     ensure_regular_or_absent(&partial.with_extension("punch_state")).await?;
 
@@ -628,9 +924,8 @@ async fn fetch_chunks(
     partial_file.set_len(meta.total_size).await?;
     let partial_file = Arc::new(partial_file.into_std().await);
 
-    let mp = ProgressGroup::with_context(context);
-    let total_bar = Arc::new(mp.add(ProgressTracker::new(meta.total_size)));
-    total_bar.set_prefix("Total");
+    let mp = ProgressGroup::with_context(operation_context.clone());
+    let total_bar = Arc::new(total_bar);
 
     {
         let states = chunk_states.lock().await;
@@ -660,6 +955,7 @@ async fn fetch_chunks(
         handles.spawn(async move {
             receive_chunk_stream(
                 conn,
+                index,
                 start_chunk,
                 end_chunk,
                 partial,
@@ -718,10 +1014,10 @@ async fn fetch_chunks(
     }
     tracing::debug!(" Verified.");
 
-    finalize_received_file(&partial, &dest, &meta.file_checksum).await?;
+    let dest =
+        finalize_received_file(&partial, &dest, &meta.file_checksum, wanted.conflict).await?;
     let state_file = dest_dir.join(format!("{}.punch_state", meta.filename));
     let _ = tokio::fs::remove_file(state_file).await;
-    total_bar.set_position(meta.total_size);
     total_bar.finish_with_message("Complete");
     tracing::debug!("Saved to: {}", dest.display());
 
@@ -731,6 +1027,7 @@ async fn fetch_chunks(
 #[allow(clippy::too_many_arguments)]
 async fn receive_chunk_stream(
     conn: Connection,
+    file_index: u32,
     start_chunk: u64,
     end_chunk: u64,
     partial: PathBuf,
@@ -763,7 +1060,14 @@ async fn receive_chunk_stream(
             pb.wait_retry().await?;
         }
 
-        let (mut send, mut recv) = match pb.cancellable(async { Ok(conn.open_bi().await?) }).await {
+        let (mut send, mut recv) = match pb
+            .cancellable(async {
+                let (mut send, recv) = conn.open_bi().await?;
+                send.write_u32(file_index).await?;
+                Ok((send, recv))
+            })
+            .await
+        {
             Ok(s) => s,
             Err(e) => {
                 pb.check_cancelled()?;
@@ -1232,25 +1536,78 @@ fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Give a complete file its name, without ever replacing another one.
 async fn finalize_received_file(
     partial: &Path,
     destination: &Path,
     expected_checksum: &str,
-) -> anyhow::Result<()> {
-    tokio::fs::hard_link(partial, destination)
-        .await
-        .context("destination file already exists or cannot be created safely")?;
-    let destination_file = open_regular_no_follow(destination, true, false, false).await;
-    let verified = match destination_file {
+    conflict: OnConflict,
+) -> anyhow::Result<PathBuf> {
+    let mut place = destination.to_path_buf();
+    let mut number = 2;
+    loop {
+        match claim(partial, &place).await {
+            Ok(()) => break,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AlreadyExists
+                    && conflict == OnConflict::KeepBoth
+                    && number < 10_000 =>
+            {
+                place = numbered(destination, number);
+                number += 1;
+            }
+            Err(error) => {
+                return Err(error)
+                    .context("destination file already exists or cannot be created safely")
+            }
+        }
+    }
+    let verified = match open_regular_no_follow(&place, true, false, false).await {
         Ok(file) => checksum_handle(&file).await? == expected_checksum,
         Err(_) => false,
     };
     if !verified {
-        let _ = tokio::fs::remove_file(destination).await;
+        let _ = tokio::fs::remove_file(&place).await;
         anyhow::bail!("receive work file changed before finalization");
     }
-    tokio::fs::remove_file(partial).await?;
-    Ok(())
+    match tokio::fs::remove_file(partial).await {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(place),
+    }
+}
+
+/// Fails if `place` is taken.
+async fn claim(partial: &Path, place: &Path) -> std::io::Result<()> {
+    match tokio::fs::hard_link(partial, place).await {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+            // Android and USB sticks have no hard links. Reserve the name with
+            // an empty file, and replace only that.
+            tokio::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(place)
+                .await?;
+            let renamed = tokio::fs::rename(partial, place).await;
+            if renamed.is_err() {
+                let _ = tokio::fs::remove_file(place).await;
+            }
+            renamed
+        }
+        linked => linked,
+    }
+}
+
+/// `report.pdf` becomes `report (2).pdf`.
+fn numbered(path: &Path, number: u32) -> PathBuf {
+    let part = |part: Option<&std::ffi::OsStr>| {
+        part.map(|it| it.to_string_lossy().to_string())
+            .unwrap_or_default()
+    };
+    let name = match part(path.extension()) {
+        extension if extension.is_empty() => format!("{} ({number})", part(path.file_name())),
+        extension => format!("{} ({number}).{extension}", part(path.file_stem())),
+    };
+    path.with_file_name(name)
 }
 
 async fn ensure_regular_or_absent(path: &Path) -> anyhow::Result<()> {
@@ -1473,6 +1830,21 @@ mod metadata_tests {
         meta: TransferMeta,
     }
 
+    async fn outgoing(path: &Path) -> anyhow::Result<Outgoing> {
+        let source = Source::open(path).await?;
+        Outgoing::describe(vec![source], &OperationContext::default()).await
+    }
+
+    async fn fetch_file(
+        meta: &TransferMeta,
+        folder: &Path,
+        conn: &Connection,
+        context: &OperationContext,
+    ) -> anyhow::Result<PathBuf> {
+        let wanted = Wanted::new(std::slice::from_ref(meta), &[0], folder, OnConflict::Refuse)?;
+        Ok(fetch_files(&wanted, conn, context).await?.remove(0))
+    }
+
     impl Files {
         async fn new(content: &[u8]) -> Self {
             let root = std::env::temp_dir().join(format!("punch-file-{}", uuid::Uuid::new_v4()));
@@ -1480,9 +1852,7 @@ mod metadata_tests {
             tokio::fs::create_dir_all(&destination).await.unwrap();
             let source = root.join("received.bin");
             tokio::fs::write(&source, content).await.unwrap();
-            let meta = describe(&source, &OperationContext::default())
-                .await
-                .unwrap();
+            let meta = outgoing(&source).await.unwrap().metas().remove(0);
             Self {
                 root,
                 source,
@@ -1503,9 +1873,11 @@ mod metadata_tests {
         {
             let (_host, sending, _guest, receiving) = connected(Purpose::File).await;
             let context = OperationContext::default();
+            let mut offered = outgoing(&self.source).await.unwrap();
+            offered.0[0].meta = self.meta.clone();
             tokio::time::timeout(Duration::from_secs(40), async {
                 tokio::join!(
-                    serve_file(&self.source, &sending, &self.meta, &context),
+                    serve_files(&offered, &sending, &context),
                     receive(receiving)
                 )
             })
@@ -1581,6 +1953,7 @@ mod metadata_tests {
         let (delivery, ()) = files
             .deliver(|conn| async move {
                 let (mut send, mut recv) = conn.open_bi().await.unwrap();
+                send.write_u32(0).await.unwrap();
                 send.write_u64(0).await.unwrap();
                 send.write_u64(0).await.unwrap();
                 let mut all = vec![0u8; 100_000 + 4 + 64];
@@ -1609,8 +1982,9 @@ mod metadata_tests {
                 // More broken streams than a transfer normally opens.
                 for bad_chunk in 0..20u64 {
                     let (mut send, mut recv) = conn.open_bi().await.unwrap();
-                    send.write_u64(1000 + bad_chunk).await.unwrap();
-                    send.write_u64(0).await.unwrap();
+                    send.write_u32(bad_chunk as u32 % 2).await.unwrap();
+                    let _ = send.write_u64(1000 + bad_chunk).await;
+                    let _ = send.write_u64(0).await;
                     assert!(recv.read_u8().await.is_err());
                 }
                 let context = OperationContext::default();
@@ -1644,10 +2018,91 @@ mod metadata_tests {
         let source = root.join("com1.backup");
         // Some systems refuse to create this name, which is equally fine.
         let _ = tokio::fs::write(&source, b"x").await;
-        assert!(describe(&source, &OperationContext::default())
-            .await
-            .is_err());
+        assert!(outgoing(&source).await.is_err());
         tokio::fs::remove_dir_all(root).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn some_of_several_files_arrive_and_keep_what_is_there() {
+        let root = std::env::temp_dir().join(format!("punch-several-{}", uuid::Uuid::new_v4()));
+        let folder = root.join("destination");
+        tokio::fs::create_dir_all(&folder).await.unwrap();
+        let mut sources = Vec::new();
+        for (name, content) in [
+            ("a.txt", b"one".to_vec()),
+            ("big.bin", payload(2_500_000)),
+            ("c", b"three".to_vec()),
+            ("unwanted", b"four".to_vec()),
+        ] {
+            let path = root.join(name);
+            tokio::fs::write(&path, content).await.unwrap();
+            sources.push(Source::open(&path).await.unwrap());
+        }
+        tokio::fs::write(folder.join("a.txt"), b"mine")
+            .await
+            .unwrap();
+        tokio::fs::write(folder.join("c"), b"three").await.unwrap();
+
+        let context = OperationContext::default();
+        let offered = Outgoing::describe(sources, &context).await.unwrap();
+        let metas = check_offer(offer(&offered.metas())).unwrap();
+        let mut events = context.subscribe();
+        for conflict in [OnConflict::Refuse, OnConflict::KeepBoth] {
+            let (_host, sending, _guest, receiving) = connected(Purpose::File).await;
+            let wanted = Wanted::new(&metas, &[2, 0, 1, 1], &folder, conflict).unwrap();
+            let sender = OperationContext::default();
+            let (delivery, saved) = tokio::join!(
+                serve_files(&offered, &sending, &sender),
+                fetch_files(&wanted, &receiving, &context)
+            );
+            if conflict == OnConflict::Refuse {
+                assert!(saved.unwrap_err().to_string().contains("a.txt"));
+                assert_eq!(delivery.unwrap(), Delivery::Interrupted);
+                continue;
+            }
+            assert_eq!(delivery.unwrap(), Delivery::Delivered);
+            let places = ["a (2).txt", "big.bin", "c"].map(|name| folder.join(name));
+            assert_eq!(saved.unwrap(), places);
+        }
+        let read = |name: &str| std::fs::read(folder.join(name)).unwrap();
+        assert_eq!(
+            (read("a.txt"), read("a (2).txt")),
+            (b"mine".to_vec(), b"one".to_vec())
+        );
+        assert_eq!(read("big.bin"), payload(2_500_000));
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 4);
+        let mut last = None;
+        loop {
+            match events.try_recv() {
+                Ok(SessionEvent::TransferProgress(progress)) => {
+                    last = Some((progress.transferred, progress.total));
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+                Err(_) => break,
+            }
+        }
+        assert_eq!(last, Some((2_500_008, 2_500_008)));
+        tokio::fs::remove_dir_all(root).await.unwrap();
+    }
+
+    #[test]
+    fn offers_with_no_too_many_or_misleading_files_are_refused() {
+        let file = offer(&[valid_meta()]).remove(0);
+        assert!(check_offer(vec![file.clone(); MAX_FILES]).is_ok());
+        assert!(check_offer(vec![file.clone(); MAX_FILES + 1]).is_err());
+        assert!(check_offer(vec![]).is_err());
+        let hidden = FileOffer {
+            name: "invoice\u{202e}fdp.exe".into(),
+            ..file
+        };
+        assert!(check_offer(vec![hidden]).is_err());
+    }
+
+    #[test]
+    fn a_second_file_of_the_same_name_gets_a_number() {
+        for (name, second) in [("a.pdf", "a (2).pdf"), ("a", "a (2)"), (".env", ".env (2)")] {
+            assert_eq!(numbered(Path::new(name), 2), Path::new(second));
+        }
     }
 
     fn valid_meta() -> TransferMeta {
@@ -1786,14 +2241,16 @@ mod metadata_tests {
         tokio::fs::write(&partial, b"new").await.unwrap();
         tokio::fs::write(&destination, b"existing").await.unwrap();
         let expected = HEXLOWER.encode(&Sha256::digest(b"new"));
-        assert!(finalize_received_file(&partial, &destination, &expected)
-            .await
-            .is_err());
+        assert!(
+            finalize_received_file(&partial, &destination, &expected, OnConflict::Refuse)
+                .await
+                .is_err()
+        );
         assert_eq!(tokio::fs::read(&destination).await.unwrap(), b"existing");
         assert!(partial.exists());
 
         tokio::fs::remove_file(&destination).await.unwrap();
-        finalize_received_file(&partial, &destination, &expected)
+        finalize_received_file(&partial, &destination, &expected, OnConflict::Refuse)
             .await
             .unwrap();
         assert_eq!(tokio::fs::read(&destination).await.unwrap(), b"new");
