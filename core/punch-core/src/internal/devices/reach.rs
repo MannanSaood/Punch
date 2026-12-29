@@ -35,6 +35,8 @@ use tokio::task::{AbortHandle, JoinSet};
 const PROOF_TIMEOUT: Duration = Duration::from_secs(10);
 /// For a person to answer. No answer means no.
 pub const QUESTION_TIMEOUT: Duration = Duration::from_secs(120);
+/// For the other device to say why it hung up.
+const REASON_TIMEOUT: Duration = Duration::from_secs(2);
 /// The caller waits a little longer, to be told so.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(150);
 pub(super) const GOODBYE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -1178,9 +1180,16 @@ impl Called {
                 pass,
             }),
             Err(error) => {
-                // Removed there a moment ago, for example.
+                let cancelled = context.cancellation_token();
+                // Removed there a moment ago, for example. The end of the stream
+                // can arrive before the reason does.
+                let reason = tokio::select! {
+                    reason = connection.closed() => Some(reason),
+                    () = tokio::time::sleep(REASON_TIMEOUT) => None,
+                    () = cancelled.cancelled() => None,
+                };
                 let refused = matches!(
-                    connection.close_reason(),
+                    reason,
                     Some(ConnectionError::ApplicationClosed(close))
                         if close.error_code == CLOSE_NOT_ALLOWED.into()
                 );
