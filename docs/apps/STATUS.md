@@ -14,7 +14,7 @@ Only the project owner approves. A gate is open when its row says **Approved** o
 | N: direct connections, tested on real networks | Not started | |
 | A1: security design | Not started | |
 | A4: reimplementation (`REIMPLEMENTATION APPROVED`) | Not started | |
-| B1: Android mockup | Not started | |
+| B1: Android mockup | **Approved**: M1 | 29 December 2026 |
 | C1: desktop mockup | **Approved**: D1, sidebar | 29 December 2026 |
 | Final test run | Not started | |
 
@@ -28,7 +28,7 @@ Only the project owner approves. A gate is open when its row says **Approved** o
 |---|---|---|---|
 | N: direct connections | `feat/direct-first` | `core/`, `server/` until it is merged, `CONNECTIVITY.md` | Not started |
 | A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | Not started |
-| B: Android | `feat/android` | `docs/apps/mockups/mobile/`, then `apps/punch-app/src/mobile` and Android files | Not started |
+| B: Android | `feat/android` | `docs/apps/mockups/mobile/`, then `apps/punch-app/src/mobile` and Android files | B1 approved (M1). B2 waits for A4 |
 | C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 approved (D1). C2 waits for A4 |
 
 After A4, `apps/punch-app/src/shared` and `core/` change only through small separate pull requests.
@@ -102,7 +102,11 @@ Nothing yet.
 
 ### Track B
 
-Nothing yet.
+- **29 December 2026, B1.** Three clickable mockups are in `docs/apps/mockups/mobile/`: M1 two actions, M2 devices first, M3 console. Open `index.html` to compare them. The research, the comparison and what was checked are in the `README.md` there.
+- **The project owner approved M1 on 29 December 2026**, after asking for a shorter way to terminal, ports and chat and a clearer marker for the current tab. Both are in `m1.html`. M2 and M3 stay for reference.
+- New rule from the checks: if an approval does not fit on the screen, its buttons come after the text, so nobody accepts before the risk has been on screen.
+- Not checked: a real phone, TalkBack, the back gesture, the on-screen keyboard.
+- Next: B2, once A4 is approved on `main`. Build `m1.html`, and check the four points above on a real phone.
 
 ### Track C
 
