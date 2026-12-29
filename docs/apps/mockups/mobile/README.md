@@ -1,5 +1,7 @@
 # Android mockups
 
+**M1 was approved on 29 December 2026.** M2 and M3 are kept for reference.
+
 Three clickable mockups of Punch for Android. They work without a network.
 
 - [`index.html`](index.html): all three side by side, on the same screen
