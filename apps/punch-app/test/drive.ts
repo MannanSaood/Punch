@@ -374,3 +374,5 @@ try {
     console.error(`some files stay in ${work}: ${error}`)
   }
 }
+// Connections to the app may still be open.
+process.exit()
