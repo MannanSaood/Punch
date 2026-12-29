@@ -1,0 +1,151 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import { askPermissions, problem, services, sharePort, usePort } from '../../shared/api.ts'
+  import { visible } from '../../shared/format.ts'
+  import type { Protocol, Service } from '../../shared/types.ts'
+  import { useDesk } from '../desk.svelte.ts'
+  import Name from '../Name.svelte'
+  import Recipients from '../Recipients.svelte'
+  import { portName, protocols, sentence, trouble } from '../words.ts'
+
+  const desk = useDesk()
+  let found = $state<Service[]>()
+  let picked = $state<number>()
+  let typed = $state('')
+  let protocol = $state<Protocol>('tcp')
+  let to = $state('')
+  let wrong = $state('')
+  let blocked = $state('')
+  let field = $state<HTMLInputElement>()
+
+  async function find() {
+    found = undefined
+    found = (await desk.run(services)) ?? []
+  }
+  onMount(find)
+
+  const device = $derived(desk.device(to))
+  const near = $derived(desk.punch.devices.filter((it) => desk.reachable?.includes(it.id)))
+  $effect(() => {
+    for (const it of near) void desk.look(it.id)
+  })
+
+  async function share() {
+    ;[wrong, blocked] = ['', '']
+    const service = typed.trim() ? undefined : found?.find((it) => it.port === picked)
+    const port = service?.port ?? Number(typed.trim() || NaN)
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      wrong = found?.length ? 'Choose a program, or type a port from 1 to 65535.' : 'Type a port from 1 to 65535.'
+      field?.focus()
+      return
+    }
+    desk.failure = ''
+    try {
+      const id = await sharePort({
+        port,
+        protocol: service?.protocol ?? protocol,
+        name: service ? service.name || service.program : '',
+        to: device ? { with: 'device', id: device.id } : { with: 'code' },
+      })
+      desk.go('session', id)
+    } catch (error) {
+      const it = problem(error)
+      if (it.code === 'needs_permission' && device) blocked = device.id
+      else desk.fail(it)
+    }
+  }
+
+  async function allow() {
+    const changed = await desk.run(() => askPermissions(blocked, ['ports']))
+    await desk.run(() => desk.punch.loadDevices())
+    if (changed && device?.permissions.includes('ports')) await share()
+  }
+</script>
+
+<h1 id="title" tabindex="-1">Share a port</h1>
+<p class="lead">
+  Let another device use one program that runs on this computer. This list is only for you: nothing is shared until you
+  say so.
+</p>
+<div class="stack tight">
+  {#if !found}
+    <p role="status">Looking for running programs</p>
+  {:else}
+    <div class="buttons">
+      <p class="label" id="services">{found.length ? 'Running on this computer' : 'No running program found'}</p>
+      <button class="link note" onclick={find}>Look again</button>
+    </div>
+    {#if found.length}
+      <div class="rows services" role="radiogroup" aria-labelledby="services">
+        {#each found as it (it.port)}
+          <label class="row">
+            <input type="radio" name="service" value={it.port} bind:group={picked} onchange={() => (typed = '')} />
+            <span class="grow"><span>{visible(it.name || it.program)}</span>{#if it.name}<span class="note name">{visible(it.program)}</span>{/if}</span>
+            <b>{it.port}</b>
+          </label>
+        {/each}
+      </div>
+    {:else}
+      <p class="note">Start the program first, or type its port.</p>
+    {/if}
+  {/if}
+  <div class="buttons">
+    <label for="port">Another port</label>
+    <input
+      class="input port" id="port" bind:this={field} bind:value={typed} oninput={() => (picked = undefined)}
+      inputmode="numeric" maxlength="5" autocomplete="off" placeholder="3000" aria-invalid={!!wrong}
+      aria-describedby={wrong ? 'port-wrong' : undefined} />
+    {#if typed.trim()}
+      <label for="protocol">Protocol</label>
+      <select id="protocol" bind:value={protocol}>
+        {#each Object.entries(protocols) as [value, text] (value)}<option {value}>{text}</option>{/each}
+      </select>
+    {/if}
+  </div>
+  {#if wrong}<p id="port-wrong" role="alert">{wrong}</p>{/if}
+</div>
+<Recipients label="Who can use it?" note="One device, once" bind:to />
+{#if blocked && device}
+  <div class="box stack tight" role="alert">
+    <p><Name text={device.name} /> may not use ports of this computer yet.</p>
+    <div><button onclick={allow}>Change what it may do</button></div>
+  </div>
+{/if}
+<div><button class="main" onclick={share}>Share this port</button></div>
+
+<section class="stack tight others">
+  <h2 class="title">Ports of other devices</h2>
+  {#if !desk.punch.devices.length}
+    <p class="lead">Pair a device to use what it shares, or enter a code on Home.</p>
+  {:else if !near.length}
+    <p class="lead">None of your devices can be reached now.</p>
+  {/if}
+  {#each near as it (it.id)}
+    {const view = $derived(desk.views[it.id])}
+    <h3><Name text={it.name} /></h3>
+    {#if !view}
+      <p class="note">Asking the device</p>
+    {:else if 'ports' in view}
+      {#if view.ports.length}
+        <ul class="rows">
+          {#each view.ports as port (`${port.port} ${port.protocol}`)}
+            <li class="row">
+              <span class="grow"><span class="name">{portName(port)}</span><span class="note">{protocols[port.protocol]}</span></span>
+              <button aria-label="Open port {portName(port)}" onclick={() => desk.begin(() => usePort(it.id, port))}>Open</button>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="note">It shares nothing with this computer now.</p>
+      {/if}
+    {:else}
+      <p class="note">{view.code === 'other' ? sentence(view.message) : `${trouble(view)}.`}</p>
+    {/if}
+  {/each}
+</section>
+
+<style>
+  .port { width: 6rem; }
+  .services { max-height: 16rem; overflow: auto; }
+  .others { padding-top: 1.25rem; border-top: 1px solid var(--line); }
+</style>
