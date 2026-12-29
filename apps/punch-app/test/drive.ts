@@ -321,8 +321,9 @@ async function main() {
       adb('shell', `content query --uri ${volume} --projection _id --where "_display_name='shared.bin'"`).match(/_id=(\d+)/),
     )
     adb('shell', 'am', 'start', '-W', '-n', `${PACKAGE}/.MainActivity`, '-a', 'android.intent.action.SEND',
-      '-t', 'application/octet-stream', '--eu', 'android.intent.extra.STREAM', `${volume}/${row[1]}`,
-      '--grant-read-uri-permission')
+      // This command only gives access to the address in `-d`. Apps give it to all of them.
+      '-d', `${volume}/${row[1]}`, '-t', 'application/octet-stream',
+      '--eu', 'android.intent.extra.STREAM', `${volume}/${row[1]}`, '--grant-read-uri-permission')
     const picked = await until('the file in the app', async () => (await page.invoke('overview')).picked[0])
     assert.equal(picked.file.size, share.length)
     shot('shared')

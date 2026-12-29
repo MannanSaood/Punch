@@ -28,7 +28,7 @@ button, .button {
 button:hover { background: var(--surface); }
 button.main { background: var(--text); color: var(--bg); border-color: var(--text); }
 button.warn { border-color: var(--warn); color: var(--warn); }
-button:disabled { color: var(--text-3); border-color: var(--line); }
+button:disabled { background: none; color: var(--text-3); border-color: var(--line); }
 input, select {
   min-height: 2.25rem; padding: 0.25rem 0.5rem; border: 1px solid var(--control);
   background: var(--bg); color: var(--text); font: inherit;
