@@ -169,6 +169,20 @@ first local program that sent a packet, so use separate sessions for separate pr
 
 ---
 
+## `punch doctor` — Check this network
+
+```bash
+punch doctor
+```
+
+Tells you whether UDP, IPv6 and port mapping work, what kind of router you have, and what to change if direct connections are unlikely. It also sums up your recent sessions with other networks. It asks the relays how they see this device, and your router whether it opens a port. Nothing else is sent, and your public address is not shown.
+
+A hard router (often called symmetric NAT) uses another port for every destination, so the other device cannot be told where to send. Over IPv4 it only connects directly to devices that can be reached from the internet.
+
+It only sees this side. Run it on both devices when a session stays on a relay.
+
+---
+
 ## `punch dashboard` — Local web UI
 
 ```bash
@@ -246,6 +260,7 @@ punch forward expose 8096 --server ws://localhost:8080
 | `~/.punch/logs/sessions.json` | Connections | Only `--log` |
 | `~/.punch/logs/transfers.json` | Accept/reject decisions | **Always** |
 | `~/.punch/logs/forward.json` | Port forward sessions | On forward |
+| `~/.punch/logs/connections.json` | How each session connected. No addresses | **Always** |
 | `<dest>/<file>.punch_partial` | In-progress file | During transfer |
 | `<dest>/<file>.punch_state` | Chunk state for resume | During transfer |
 

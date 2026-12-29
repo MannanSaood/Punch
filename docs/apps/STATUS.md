@@ -26,7 +26,7 @@ Only the project owner approves. A gate is open when its row says **Approved** o
 
 | Track | Branch | Owns | Now |
 |---|---|---|---|
-| N: direct connections | `feat/direct-first` | `core/`, `server/` until it is merged, `CONNECTIVITY.md` | Not started |
+| N: direct connections | `feat/direct-first` | `core/`, `server/` until it is merged, `CONNECTIVITY.md` | N1 to N3 built on the branch, not merged. Waiting for the owner to see the measurements |
 | A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | Not started |
 | B: Android | `feat/android` | `docs/apps/mockups/mobile/`, then `apps/punch-app/src/mobile` and Android files | B1 approved (M1). B2 waits for A4 |
 | C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 approved (D1). C2 waits for A4 |
@@ -94,7 +94,17 @@ Paste one message into each fork.
 
 ### Track N
 
-Nothing yet.
+29 December 2026. N1 to N3 are built. How connections are made has not changed. Results and test steps: `CONNECTIVITY.md`.
+
+- **Tested:** hole punching between simulated networks, through Punch's own code. Every pair that can be punched goes direct. A hard router against a normal or hard one stays on the relay over IPv4, and goes direct when both sides have IPv6.
+- **Not tested:** any connection between two real networks. The CI job `NAT lab` has not run on GitHub yet, only on Ubuntu under WSL.
+- **Next:** the owner runs the first test between two networks and decides on N5 to N10.
+
+For other tracks:
+
+- `punch_core::doctor::diagnose()` and `punch_core::path::history()` give an app the same facts as `punch doctor`. Both return data that can be serialized, without addresses.
+- `SessionEvent::ConnectionEstablished` now also arrives for files and pipes, and again whenever the path changes.
+- Tests that open sessions must set `PUNCH_HOME`, or they write to the real `~/.punch`. `tests/common` has `setup()` for this. The file tests did not do so before.
 
 ### Track A
 

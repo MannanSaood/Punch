@@ -9,6 +9,8 @@
 - `core/Cargo.lock` is the tested set of Rust packages. Always build with `--locked`, and do not update it as part of unrelated work.
 - `core/rust-toolchain.toml` names the Rust version that development, CI and releases use. `rust-version` in `core/Cargo.toml` is the oldest one that Iroh accepts.
 - **Iroh must stay on a version that its public relays still serve.** They dropped 0.9x on 30 September 2026, which would have left Punch without a fallback when no direct connection is possible. They promise to serve 1.0 until its end of life; check the [release policy](https://docs.iroh.computer/about/release-policy) before staying on an old major version.
+- Punch uses Iroh's `unstable-net-report` feature to learn what kind of network it is on. It may change in any Iroh release, so read the changelog before updating Iroh. Only `doctor.rs` and `path.rs` depend on it.
+- `patchbay` and Iroh's relay server are only for the NAT lab (`--features nat-lab`). No release contains them.
 
 Dependabot proposes updates once a month. The *Known vulnerabilities* workflow checks every week. Advisories that do not affect Punch are listed with the reason in `core/.cargo/audit.toml`.
 

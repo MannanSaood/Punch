@@ -85,6 +85,7 @@ The [full comparison](https://punchnet.vercel.app/compare) lists the sources. Th
 | Port forwarding, TCP and UDP | `punch forward expose` / `punch forward connect` |
 | Data piping | `punch pipe send` / `punch pipe receive` |
 | Chat | `punch generate` / `punch connect` |
+| Check this network | `punch doctor` |
 | Local dashboard | `punch dashboard` |
 | Rust library | `punch-core` crate |
 | Local HTTP API | `punch sidecar` or `punch-sidecar` |
@@ -141,7 +142,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1   # Windows
 
 This installs the `punch` command, which includes the sidecar (`punch sidecar`).
 
-> **Note:** Mobile and corporate networks often block direct connections. Punch then uses an encrypted relay automatically.
+> **Note:** Mobile and corporate networks often block direct connections. Punch then uses an encrypted relay automatically. `punch doctor` says how your network behaves and what would help.
 
 ---
 
@@ -366,6 +367,7 @@ Everything Punch stores lives on your device. Zero central storage.
 | `~/.punch/logs/sessions.json` | Chats: times and byte counts, no messages | Only with `--log` |
 | `~/.punch/logs/transfers.json` | Accepted and rejected files | **Always** (safety record) |
 | `~/.punch/logs/forward.json` | Port forwarding sessions | **Always** |
+| `~/.punch/logs/connections.json` | How each session connected: direct or relayed, how fast, and why. No addresses | **Always** |
 
 Codes are never stored.
 
@@ -386,6 +388,7 @@ punch pipe receive <code>
 punch generate [--uses N]              # start a chat
 punch connect <code>                   # join it
 
+punch doctor                           # can this network connect directly?
 punch dashboard                        # local web dashboard
 punch sidecar                          # local HTTP API on 127.0.0.1:7778
 

@@ -5,17 +5,19 @@
 //! and the host turns away every connection that is not the guest's key.
 
 use super::code::PairingCode;
+use super::path::{Start, Watches};
 use super::rendezvous::{self, Host};
-use crate::{ConnectionKind, OperationContext, SessionEvent};
+use crate::{ConnectionKind, OperationContext};
 use anyhow::Context;
 use futures_util::stream::{FuturesUnordered, StreamExt};
-use iroh::endpoint::{presets, Connection, ConnectionError, Endpoint, RelayMode};
+use iroh::endpoint::{presets, Builder, Connection, ConnectionError, Endpoint, RelayMode};
 use iroh::{EndpointAddr, EndpointId, RelayUrl};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::convert::Infallible;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// `disabled`, or the URL of the relay to use instead of Iroh's public ones.
 /// Relays carry encrypted traffic when no direct path exists.
@@ -76,7 +78,7 @@ struct Invitation {
     details: serde_json::Value,
 }
 
-fn relay_mode() -> anyhow::Result<RelayMode> {
+pub(crate) fn relay_mode() -> anyhow::Result<RelayMode> {
     match std::env::var(RELAY_VARIABLE) {
         Err(_) => Ok(RelayMode::Default),
         Ok(value) if value.is_empty() => Ok(RelayMode::Default),
@@ -113,11 +115,17 @@ async fn bind_reachable(purpose: Purpose) -> anyhow::Result<Endpoint> {
 
 /// The minimal preset leaves out Iroh's address lookup, which would publish this
 /// device's address. Paired devices send each other their address privately.
-async fn open_endpoint(purpose: Purpose, mode: RelayMode) -> anyhow::Result<Endpoint> {
-    let binding = Endpoint::builder(presets::Minimal)
+pub(crate) fn endpoint_builder(purpose: Purpose, mode: RelayMode) -> Builder {
+    let builder = Endpoint::builder(presets::Minimal)
         .relay_mode(mode)
-        .alpns(vec![purpose.alpn().to_vec()])
-        .bind();
+        .alpns(vec![purpose.alpn().to_vec()]);
+    #[cfg(feature = "nat-lab")]
+    let builder = lab::adjust(builder);
+    builder
+}
+
+async fn open_endpoint(purpose: Purpose, mode: RelayMode) -> anyhow::Result<Endpoint> {
+    let binding = endpoint_builder(purpose, mode).bind();
     // Iroh's future is large, and a program's main thread has a stack of only
     // 1 MiB on Windows. Keeping it on the heap leaves room for the caller.
     Box::pin(binding)
@@ -125,11 +133,36 @@ async fn open_endpoint(purpose: Purpose, mode: RelayMode) -> anyhow::Result<Endp
         .context("could not open a network endpoint")
 }
 
+/// Relays for the simulated networks of `tests/nat_lab.rs`. Released builds do
+/// not contain this.
+#[cfg(feature = "nat-lab")]
+pub mod lab {
+    use iroh::{endpoint::Builder, endpoint::RelayMode, tls::CaTlsConfig, RelayMap};
+    use std::sync::OnceLock;
+
+    static RELAYS: OnceLock<RelayMap> = OnceLock::new();
+
+    /// Use these relays in this process, whatever their certificate is.
+    pub fn use_relays(relays: RelayMap) {
+        let _ = RELAYS.set(relays);
+    }
+
+    pub(super) fn adjust(builder: Builder) -> Builder {
+        match RELAYS.get() {
+            Some(relays) => builder
+                .relay_mode(RelayMode::Custom(relays.clone()))
+                .ca_tls_config(CaTlsConfig::insecure_skip_verify()),
+            None => builder,
+        }
+    }
+}
+
 /// The side that made the code.
 pub(crate) struct Hosting {
     host: Host,
     endpoint: Endpoint,
     purpose: Purpose,
+    watches: Watches,
 }
 
 impl Hosting {
@@ -146,6 +179,7 @@ impl Hosting {
                     host,
                     endpoint,
                     purpose,
+                    watches: Watches::default(),
                 })
             })
             .await
@@ -176,7 +210,17 @@ impl Hosting {
                 .cancellable(async { Ok(self.while_hosting(arrival).await) })
                 .await?
             {
-                Ok(connection) => return connection,
+                Ok(connection) => {
+                    let connection = connection?;
+                    let start = Start {
+                        purpose: self.purpose,
+                        hosting: true,
+                        connect_time: None,
+                    };
+                    self.watches
+                        .add(&connection, &self.endpoint, context, start);
+                    return Ok(connection);
+                }
                 Err(_) => tracing::warn!("the paired device did not connect; still waiting"),
             }
         }
@@ -229,6 +273,7 @@ impl Hosting {
 
     pub async fn close(self) {
         self.endpoint.close().await;
+        self.watches.settle().await;
     }
 }
 
@@ -258,6 +303,7 @@ pub(crate) struct Joined<T> {
     endpoint: Endpoint,
     address: EndpointAddr,
     purpose: Purpose,
+    watches: Mutex<Watches>,
     pub details: T,
 }
 
@@ -288,6 +334,7 @@ impl<T: DeserializeOwned> Joined<T> {
                     endpoint,
                     address: invitation.address,
                     purpose,
+                    watches: Mutex::default(),
                     details: serde_json::from_value(invitation.details)
                         .context("the other device sent an invalid invitation")?,
                 })
@@ -302,6 +349,21 @@ impl<T> Joined<T> {
     }
 
     pub async fn connect(&self, context: &OperationContext) -> anyhow::Result<Connection> {
+        let began = Instant::now();
+        let connection = self.dial(context).await?;
+        let start = Start {
+            purpose: self.purpose,
+            hosting: false,
+            connect_time: Some(began.elapsed()),
+        };
+        self.watches
+            .lock()
+            .map_err(|_| anyhow::anyhow!("connection watches poisoned"))?
+            .add(&connection, &self.endpoint, context, start);
+        Ok(connection)
+    }
+
+    async fn dial(&self, context: &OperationContext) -> anyhow::Result<Connection> {
         context
             .cancellable(async {
                 let connecting = self
@@ -317,7 +379,7 @@ impl<T> Joined<T> {
 
     /// Tell the host no, so that it does not keep waiting.
     pub async fn decline(self, context: &OperationContext) -> anyhow::Result<()> {
-        let connection = self.connect(context).await?;
+        let connection = self.dial(context).await?;
         connection.close(CLOSE_DECLINED.into(), b"declined");
         self.close().await;
         Ok(())
@@ -325,6 +387,9 @@ impl<T> Joined<T> {
 
     pub async fn close(self) {
         self.endpoint.close().await;
+        if let Ok(watches) = self.watches.into_inner() {
+            watches.settle().await;
+        }
     }
 }
 
@@ -358,27 +423,13 @@ impl Ending {
     }
 }
 
-/// Announce whether the connection is direct or relayed, now and whenever that
-/// changes. A connection often starts on a relay and becomes direct.
-pub(crate) async fn report_path(
-    connection: &Connection,
-    context: &OperationContext,
-    relayed: &AtomicBool,
-) -> Infallible {
+/// Keep `relayed` up to date. Once a connection is closed it has no path left
+/// to ask about.
+pub(crate) async fn follow_path(connection: &Connection, relayed: &AtomicBool) -> Infallible {
     let mut snapshots = connection.paths_stream();
-    let mut last = None;
     while let Some(paths) = snapshots.next().await {
-        let current = paths.iter().find(|path| path.is_selected()).map(|path| {
-            if path.is_relay() {
-                ConnectionKind::Relay
-            } else {
-                ConnectionKind::Direct
-            }
-        });
-        if let Some(kind) = current.filter(|_| current != last) {
-            relayed.store(kind == ConnectionKind::Relay, Ordering::Relaxed);
-            context.emit(SessionEvent::ConnectionEstablished { connection: kind });
-            last = current;
+        if let Some(path) = paths.iter().find(|path| path.is_selected()) {
+            relayed.store(path.is_relay(), Ordering::Relaxed);
         }
     }
     std::future::pending().await

@@ -1,4 +1,5 @@
 //! An in-process stand-in for the signalling server.
+#![allow(dead_code)] // Not every test uses all of this.
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -26,8 +27,12 @@ async fn write(socket: &mut Socket, value: Value) {
 }
 
 /// One room, one guest at a time, recording everything the server gets to see.
-pub async fn server(mut tamper: Tamper) -> (String, Seen) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+pub async fn server(tamper: Tamper) -> (String, Seen) {
+    server_at("127.0.0.1:0", tamper).await
+}
+
+pub async fn server_at(address: &str, mut tamper: Tamper) -> (String, Seen) {
+    let listener = TcpListener::bind(address).await.unwrap();
     let url = format!("ws://{}", listener.local_addr().unwrap());
     let seen = Seen::default();
     let log = seen.clone();
@@ -76,6 +81,22 @@ pub async fn server(mut tamper: Tamper) -> (String, Seen) {
         }
     });
     (url, seen)
+}
+
+/// No relays, and a temporary folder instead of the real `~/.punch`.
+pub fn setup() -> &'static std::path::PathBuf {
+    static HOME: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        let home = std::env::temp_dir().join(format!("punch-home-{}", uuid::Uuid::new_v4()));
+        std::env::set_var("PUNCH_HOME", &home);
+        std::env::set_var(punch_core::peer::RELAY_VARIABLE, "disabled");
+        home
+    })
+}
+
+pub fn log(name: &str) -> Vec<Value> {
+    let text = std::fs::read_to_string(setup().join("logs").join(name)).unwrap();
+    serde_json::from_str(&text).unwrap()
 }
 
 pub async fn honest() -> (String, Option<Seen>) {

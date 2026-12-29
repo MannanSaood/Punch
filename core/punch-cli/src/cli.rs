@@ -305,10 +305,13 @@ fn progress_context() -> (OperationContext, JoinHandle<()>) {
         use std::io::Write;
         let mut last_percent = None;
         while let Ok(event) = events.recv().await {
-            if let punch_core::SessionEvent::Warning { message } = &event {
+            if let SessionEvent::Warning { message } = &event {
                 eprintln!("\n{message}");
             }
-            if let punch_core::SessionEvent::TransferProgress(progress) = event {
+            if let SessionEvent::ConnectionEstablished { connection } = &event {
+                eprintln!("\r{}", describe(*connection));
+            }
+            if let SessionEvent::TransferProgress(progress) = event {
                 let percent = progress
                     .transferred
                     .saturating_mul(100)

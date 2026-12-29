@@ -1,4 +1,5 @@
 mod cli;
+mod doctor;
 
 use clap::{Parser, Subcommand};
 use punch_sidecar::{BoundSidecar, SidecarConfig, DEFAULT_PORT, DEFAULT_SERVER};
@@ -71,6 +72,9 @@ enum Commands {
         #[arg(long, short, default_value = ".")]
         dest: String,
     },
+
+    /// Check how well this network allows direct connections
+    Doctor,
 
     /// Open the local session dashboard
     Dashboard,
@@ -186,6 +190,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             eprintln!("\n{}\n", STARTUP_NOTE);
             cli::receive(cli.server, code.clone(), dest.clone()).await?;
         }
+        Commands::Doctor => {
+            doctor::run().await?;
+        }
         Commands::Dashboard => {
             cli::dashboard().await?;
         }
@@ -252,6 +259,7 @@ mod tests {
             &["punch", "send", "file.txt"],
             &["punch", "send", "file.txt", "--uses", "3"],
             &["punch", "receive", "7421-K7M-Q2X"],
+            &["punch", "doctor"],
             &["punch", "dashboard"],
         ];
 

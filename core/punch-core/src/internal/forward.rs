@@ -4,7 +4,7 @@
 //! datagram. The host decides the port when it makes the code. The guest never
 //! names a port, so it cannot ask for a different one.
 
-use super::peer::{check_uses, report_path, Ending, Hosting, Joined, Purpose, CLOSE_DONE};
+use super::peer::{check_uses, Ending, Hosting, Joined, Purpose, CLOSE_DONE};
 use crate::code::PairingCode;
 use crate::{OperationContext, SessionEvent};
 use anyhow::Context;
@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::convert::Infallible;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -259,7 +259,6 @@ async fn until_over(
     context: &OperationContext,
 ) -> Ending {
     let cancellation = context.cancellation_token();
-    let relayed = AtomicBool::new(false);
     tokio::select! {
         reason = connection.closed() => Ending::of(&reason),
         _ = cancellation.cancelled() => {
@@ -268,7 +267,6 @@ async fn until_over(
         }
         never = streams => match never {},
         never = packets => match never {},
-        never = report_path(connection, context, &relayed) => match never {},
     }
 }
 
