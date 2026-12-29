@@ -4,37 +4,19 @@
 //! PUNCH_TEST_SERVER is set.
 
 mod common;
-use common::honest;
+use common::{honest, log, setup};
 use punch_core::chat::{self, ChatHost};
 use punch_core::forward::{ForwardGuest, ForwardHost};
 use punch_core::rendezvous::RendezvousError;
 use punch_core::{ForwardProtocol, OperationContext, SessionEvent};
-use std::path::PathBuf;
-use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-
-/// No relays, and a temporary folder instead of the real `~/.punch`.
-fn setup() -> &'static PathBuf {
-    static HOME: OnceLock<PathBuf> = OnceLock::new();
-    HOME.get_or_init(|| {
-        let home = std::env::temp_dir().join(format!("punch-home-{}", uuid::Uuid::new_v4()));
-        std::env::set_var("PUNCH_HOME", &home);
-        std::env::set_var(punch_core::peer::RELAY_VARIABLE, "disabled");
-        home
-    })
-}
 
 async fn within<T>(future: impl std::future::Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(45), future)
         .await
         .expect("timed out")
-}
-
-fn log(name: &str) -> Vec<serde_json::Value> {
-    let text = std::fs::read_to_string(setup().join("logs").join(name)).unwrap();
-    serde_json::from_str(&text).unwrap()
 }
 
 /// The slot frees up a moment after the previous guest leaves.

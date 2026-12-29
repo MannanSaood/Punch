@@ -26,7 +26,7 @@ Only the project owner approves. A gate is open when its row says **Approved** o
 
 | Track | Branch | Owns | Now |
 |---|---|---|---|
-| N: direct connections | `feat/direct-first` | `core/`, `server/` until it is merged, `CONNECTIVITY.md` | Not started |
+| N: direct connections | `feat/direct-first` | `core/`, `server/` until it is merged, `CONNECTIVITY.md` | N1 to N3 and N5 to N10 built on the branch, not merged. The real network tests (N4) are open |
 | A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | Not started |
 | B: Android | `feat/android` | `docs/apps/mockups/mobile/`, then `apps/punch-app/src/mobile` and Android files | B1 approved (M1). B2 waits for A4 |
 | C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 approved (D1). C2 waits for A4 |
@@ -94,7 +94,22 @@ Paste one message into each fork.
 
 ### Track N
 
-Nothing yet.
+29 December 2026. Everything in the plan is built except the real network tests (N4). The owner asked for all of it to be built first, and will test it in one go together with the app. Results and test steps: `CONNECTIVITY.md`.
+
+- **Tested:** only between simulated networks, through Punch's own code. A normal router against a hard one now becomes direct by guessing a port. Two hard routers need IPv6 or an opened port.
+- **Not tested:** any connection between two real networks, and changing networks during a session. The CI job `NAT lab` has not run on GitHub yet, only on Ubuntu under WSL. The optional address server in `deploy/discovery` starts, but has never been deployed.
+- **Next:** the owner approves a pull request to `main`, which A2 waits for. Then N4.
+- **Seen on the way, not changed:** the receiver saves its progress to disk after every 512 KB of a file. On a slow disk that limits the speed. In the lab, an optimised build reached 14 to 19 MB/s with files in memory, and far less on the disk of WSL.
+
+For other tracks:
+
+- `punch_core::doctor::diagnose()` and `punch_core::path::history()` give an app the same facts as `punch doctor`. Both return data that can be serialized, without addresses.
+- `SessionEvent::ConnectionEstablished` now also arrives for files and pipes, and again whenever the path changes.
+- `SessionEvent::SeekingDirectPath` is new: show "Trying a direct connection". `ConnectionEstablished` follows.
+- For the "direct only" setting (S12), use `PunchClient::with_direct_only` or `OperationContext::with_direct_only`. It is enough if one side asks. The local HTTP API has no field for it yet.
+- Sessions of this version only work with the same version on the other side.
+- Every new kind of session has to begin with the control stream, which `Hosting::next` and `Joined::connect` in `peer.rs` do. Go through them instead of using Iroh directly.
+- Tests that open sessions must set `PUNCH_HOME`, or they write to the real `~/.punch`. `tests/common` has `setup()` for this. The file tests did not do so before.
 
 ### Track A
 

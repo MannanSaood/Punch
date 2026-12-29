@@ -1,4 +1,5 @@
 mod cli;
+mod doctor;
 
 use clap::{Parser, Subcommand};
 use punch_sidecar::{BoundSidecar, SidecarConfig, DEFAULT_PORT, DEFAULT_SERVER};
@@ -25,6 +26,10 @@ struct Cli {
 
     #[arg(long, global = true)]
     log: bool,
+
+    /// Never send data through a relay: connect directly or not at all
+    #[arg(long, global = true)]
+    direct_only: bool,
 }
 
 #[derive(Subcommand)]
@@ -72,6 +77,9 @@ enum Commands {
         dest: String,
     },
 
+    /// Check how well this network allows direct connections
+    Doctor,
+
     /// Open the local session dashboard
     Dashboard,
 
@@ -117,9 +125,18 @@ enum PipeAction {
     },
 }
 
+fn main() {
+    let cli = Cli::parse();
+    if cli.direct_only {
+        // Before there are any threads that could be reading it.
+        std::env::set_var(punch_core::DIRECT_ONLY_VARIABLE, "1");
+    }
+    start(cli);
+}
+
 #[tokio::main]
-async fn main() {
-    let result = run(Cli::parse()).await;
+async fn start(cli: Cli) {
+    let result = run(cli).await;
     if let Err(error) = &result {
         eprintln!("Error: {error:#}");
     }
@@ -185,6 +202,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         Commands::Receive { code, dest } => {
             eprintln!("\n{}\n", STARTUP_NOTE);
             cli::receive(cli.server, code.clone(), dest.clone()).await?;
+        }
+        Commands::Doctor => {
+            doctor::run().await?;
         }
         Commands::Dashboard => {
             cli::dashboard().await?;
@@ -252,6 +272,9 @@ mod tests {
             &["punch", "send", "file.txt"],
             &["punch", "send", "file.txt", "--uses", "3"],
             &["punch", "receive", "7421-K7M-Q2X"],
+            &["punch", "doctor"],
+            &["punch", "--direct-only", "send", "file.txt"],
+            &["punch", "generate", "--direct-only"],
             &["punch", "dashboard"],
         ];
 

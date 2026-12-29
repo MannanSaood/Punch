@@ -4,18 +4,14 @@
 //! PUNCH_TEST_SERVER is set.
 
 mod common;
-use common::honest;
+use common::{honest, log, setup};
 use punch_core::pipe;
 use punch_core::rendezvous::RendezvousError;
 use punch_core::transfer::{FileReceiver, FileSender};
-use punch_core::{OperationContext, PunchClient, SessionEvent};
+use punch_core::{ConnectionKind, OperationContext, PunchClient, SessionEvent};
 use std::path::PathBuf;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
-
-fn offline() {
-    std::env::set_var(punch_core::peer::RELAY_VARIABLE, "disabled");
-}
 
 async fn within<T>(future: impl std::future::Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(45), future)
@@ -65,7 +61,7 @@ async fn open(url: &str, code: &str) -> FileReceiver {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn one_code_serves_several_receivers_and_survives_an_interruption() {
-    offline();
+    setup();
     let (url, _) = honest().await;
     let folder = Folder::new();
     let content: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
@@ -117,7 +113,7 @@ async fn one_code_serves_several_receivers_and_survives_an_interruption() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_declined_file_is_reported_to_the_sender() {
-    offline();
+    setup();
     let (url, _) = honest().await;
     let folder = Folder::new();
     let source = folder.0.join("note.txt");
@@ -137,7 +133,7 @@ async fn a_declined_file_is_reported_to_the_sender() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pipe_arrives_after_the_code_was_tried_with_the_wrong_command() {
-    offline();
+    setup();
     let (url, _) = honest().await;
     let content: Vec<u8> = (0..3_000_000u32).map(|i| (i % 253) as u8).collect();
     let input = std::io::Cursor::new(content.clone());
@@ -175,6 +171,24 @@ async fn a_pipe_arrives_after_the_code_was_tried_with_the_wrong_command() {
             sending.await.unwrap().unwrap(),
             (code, content.len() as u64)
         );
+
+        // Both sides say how they were connected, and both write it down.
+        let mut announced = false;
+        while let Ok(event) = events.try_recv() {
+            let connection = ConnectionKind::Direct;
+            announced |= event == SessionEvent::ConnectionEstablished { connection };
+        }
+        assert!(announced);
+        let records = log("connections.json");
+        let pipes = records.iter().filter(|record| record["purpose"] == "pipe");
+        let pipes: Vec<_> = pipes.collect();
+        assert_eq!(pipes.len(), 2);
+        assert_ne!(pipes[0]["hosting"], pipes[1]["hosting"]);
+        for record in pipes {
+            assert_eq!(record["last"], "direct");
+            assert_ne!(record["reach"], "internet");
+            assert_eq!(record["relay_reason"], serde_json::Value::Null);
+        }
     })
     .await;
 }

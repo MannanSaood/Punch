@@ -52,6 +52,26 @@ where
     append_json(private_fs::state_directory(true)?.join(name), entry).await
 }
 
+/// All entries of one of the logs, oldest first. A log that was never written
+/// is empty.
+pub(crate) async fn read_log<T: DeserializeOwned>(name: &str) -> anyhow::Result<Vec<T>> {
+    read_json(&private_fs::state_directory(true)?.join(name)).await
+}
+
+async fn read_json<T: DeserializeOwned>(path: &std::path::Path) -> anyhow::Result<Vec<T>> {
+    match private_fs::read(path, MAX_LOG_BYTES).await {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            Ok(vec![])
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Append to a JSON-array log using one serialized, flushed replacement write.
 async fn append_json<T>(path: PathBuf, entry: T) -> anyhow::Result<()>
 where
@@ -62,17 +82,7 @@ where
         .lock()
         .await;
     let _file_lock = private_fs::lock(&path.with_extension("lock")).await?;
-    let mut logs: Vec<T> = match private_fs::read(&path, MAX_LOG_BYTES).await {
-        Ok(bytes) => serde_json::from_slice(&bytes)?,
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            vec![]
-        }
-        Err(error) => return Err(error),
-    };
+    let mut logs: Vec<T> = read_json(&path).await?;
     if logs.len() >= MAX_LOG_ENTRIES {
         logs.drain(..=logs.len() - MAX_LOG_ENTRIES);
     }

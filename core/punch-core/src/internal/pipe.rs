@@ -1,6 +1,6 @@
 //! punch pipe — stream one device's input to another device's output.
 
-use super::peer::{Hosting, Joined, Purpose, CLOSE_DONE, CLOSE_FAILED};
+use super::peer::{Hosting, Joined, Patience, Purpose, CLOSE_DONE, CLOSE_FAILED};
 use crate::code::PairingCode;
 use crate::{OperationContext, SessionEvent};
 use anyhow::Context;
@@ -35,7 +35,10 @@ impl PipeSender {
         self.context.emit(SessionEvent::State {
             state: "waiting_for_pipe_receiver".into(),
         });
-        let connection = self.hosting.next(&(), &self.context).await?;
+        let connection = self
+            .hosting
+            .next(&(), Patience::Some, &self.context)
+            .await?;
         self.context.emit(SessionEvent::State {
             state: "pipe_connected".into(),
         });

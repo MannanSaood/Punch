@@ -1,7 +1,8 @@
 //! punch generate / punch connect — a line-by-line chat between two devices.
 
 use super::peer::{
-    check_uses, kind, report_path, Ending, Hosting, Joined, Purpose, CLOSE_DONE, CLOSE_FAILED,
+    check_uses, follow_path, kind, Ending, Hosting, Joined, Patience, Purpose, CLOSE_DONE,
+    CLOSE_FAILED,
 };
 use crate::code::PairingCode;
 use crate::logger::{ConnectionType, SessionLog};
@@ -79,11 +80,13 @@ impl ChatHost {
             let connection = if met_someone {
                 // What is typed now was meant for the guest who just left.
                 tokio::select! {
-                    connection = self.hosting.next(&(), &self.context) => connection?,
+                    connection = self.hosting.next(&(), Patience::None, &self.context) => connection?,
                     never = discard(reader) => match never {},
                 }
             } else {
-                self.hosting.next(&(), &self.context).await?
+                self.hosting
+                    .next(&(), Patience::None, &self.context)
+                    .await?
             };
             met_someone = true;
             let talking = talk(&connection, Role::Host, log, reader, writer, &self.context);
@@ -176,7 +179,7 @@ where
     let progress = Progress::default();
     let end = tokio::select! {
         end = converse(connection, role, reader, writer, context, &progress) => end,
-        never = report_path(connection, context, &progress.relayed) => match never {},
+        never = follow_path(connection, &progress.relayed) => match never {},
     };
     let result = ConnectionResult {
         connection: kind(&progress.relayed),

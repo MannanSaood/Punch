@@ -41,12 +41,13 @@ mod internal;
 pub use api::{
     CancellationToken, ConnectionKind, ConnectionResult, ConsentDecision, ConsentOutcome,
     ConsentRequest, ConsentResponder, ForwardResult, OperationContext, OperationHandle,
-    PunchClient, SessionEvent, TransferProgress, TransferResult,
+    PunchClient, SessionEvent, TransferProgress, TransferResult, DIRECT_ONLY_VARIABLE,
 };
 
 pub(crate) use internal::{active_state, logger};
 pub use internal::{
-    chat, code, dashboard_server, forward, pairing, peer, pipe, rendezvous, safety, transfer,
+    chat, code, dashboard_server, doctor, forward, pairing, path, peer, pipe, rendezvous, safety,
+    transfer,
 };
 
 pub use forward::{ForwardOffer, ForwardProtocol};

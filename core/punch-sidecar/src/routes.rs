@@ -1121,6 +1121,7 @@ async fn apply_core_event(state: &AppState, name: &str, event: SessionEvent) {
         SessionEvent::ConsentRequired { .. }
         | SessionEvent::ConsentResolved { .. }
         | SessionEvent::Completed { .. }
+        | SessionEvent::SeekingDirectPath
         | SessionEvent::Retrying { .. }
         | SessionEvent::Warning { .. }
         | SessionEvent::PeerMessage { .. } => {}

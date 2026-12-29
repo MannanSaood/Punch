@@ -169,6 +169,45 @@ first local program that sent a packet, so use separate sessions for separate pr
 
 ---
 
+## `punch doctor` — Check this network
+
+```bash
+punch doctor
+```
+
+Tells you whether UDP, IPv6 and port mapping work, what kind of router you have, and what to change if direct connections are unlikely. It also sums up your recent sessions with other networks. It asks the relays how they see this device, and your router whether it opens a port. Nothing else is sent, and your public address is not shown.
+
+A hard router (often called symmetric NAT) uses another port for every destination, so the other device cannot be told where to send. Punch then guesses: one device opens up to 256 ports and the other tries about 2,300, which takes some seconds. Between two hard routers this is hopeless, and only IPv6 or an opened port helps.
+
+It only sees this side. Run it on both devices when a session stays on a relay.
+
+---
+
+## Direct connections
+
+Punch looks for a direct path from the first moment and keeps looking while a relay carries the session. Before a file of 4 MB or more, or a pipe, it waits up to 12 seconds for one and says "Trying a direct connection...".
+
+**Connect directly or not at all:**
+
+```bash
+punch --direct-only send big-file.iso
+```
+
+It is enough if one of the two devices asks for this. If there is no direct path within 25 seconds, the session is refused; if the path is lost later, the session ends. A relay may still help the two devices to find each other, so encrypted connection messages can pass through it, but none of your data is sent before the path is direct. If the path is lost, a few encrypted packets can take the relay before Punch notices.
+
+**A port you have forwarded yourself:**
+
+```bash
+PUNCH_UDP_PORT=45678 punch send big-file.iso                  # Linux, macOS
+$env:PUNCH_UDP_PORT = "45678"; punch send big-file.iso        # Windows
+```
+
+Forward that UDP port to this device in your router. This works even between two hard routers, but only if your provider gives you a public address of your own.
+
+**Guessing ports can look like a port scan** to a firewall, because it sends about 2,300 small packets to one address. It only happens after pairing, only towards the paired device's public address, and only when one of the two routers is hard.
+
+---
+
 ## `punch dashboard` — Local web UI
 
 ```bash
@@ -246,6 +285,7 @@ punch forward expose 8096 --server ws://localhost:8080
 | `~/.punch/logs/sessions.json` | Connections | Only `--log` |
 | `~/.punch/logs/transfers.json` | Accept/reject decisions | **Always** |
 | `~/.punch/logs/forward.json` | Port forward sessions | On forward |
+| `~/.punch/logs/connections.json` | How each session connected. No addresses | **Always** |
 | `<dest>/<file>.punch_partial` | In-progress file | During transfer |
 | `<dest>/<file>.punch_state` | Chunk state for resume | During transfer |
 

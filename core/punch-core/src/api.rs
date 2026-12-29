@@ -90,6 +90,8 @@ pub enum SessionEvent {
     ConnectionEstablished {
         connection: ConnectionKind,
     },
+    /// The session waits a moment for a direct path before it uses a relay.
+    SeekingDirectPath,
     TransferProgress(TransferProgress),
     /// A forwarded port can be used now, at `local_port` of this device.
     ForwardReady {
@@ -173,7 +175,11 @@ pub struct OperationContext {
     consent_requests: broadcast::Sender<ConsentRequest>,
     pending_consent: Arc<std::sync::Mutex<HashMap<String, oneshot::Sender<ConsentDecision>>>>,
     cancellation: CancellationToken,
+    direct_only: bool,
 }
+
+/// `1` makes every operation direct-only, unless its context says otherwise.
+pub const DIRECT_ONLY_VARIABLE: &str = "PUNCH_DIRECT_ONLY";
 
 #[derive(Clone, Debug)]
 pub struct ConsentResponder {
@@ -199,11 +205,24 @@ impl Default for OperationContext {
             consent_requests,
             pending_consent: Arc::new(std::sync::Mutex::new(HashMap::new())),
             cancellation: CancellationToken::new(),
+            direct_only: std::env::var(DIRECT_ONLY_VARIABLE).is_ok_and(|value| value == "1"),
         }
     }
 }
 
 impl OperationContext {
+    /// Never send any of the session's data through a relay. A relay may still
+    /// help the two devices to find each other. It is enough if one side asks
+    /// for this, and the session fails if there is no direct path.
+    pub fn with_direct_only(mut self, direct_only: bool) -> Self {
+        self.direct_only = direct_only;
+        self
+    }
+
+    pub fn is_direct_only(&self) -> bool {
+        self.direct_only
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<SessionEvent> {
         self.events.subscribe()
     }
@@ -332,6 +351,12 @@ impl PunchClient {
         }
     }
 
+    /// See [`OperationContext::with_direct_only`].
+    pub fn with_direct_only(mut self, direct_only: bool) -> Self {
+        self.context = self.context.with_direct_only(direct_only);
+        self
+    }
+
     pub fn server(&self) -> &str {
         &self.server
     }
@@ -350,7 +375,7 @@ impl PunchClient {
 
     /// Create an independently cancellable client scope and its operation handle.
     pub fn operation(&self) -> (Self, OperationHandle) {
-        let context = OperationContext::default();
+        let context = OperationContext::default().with_direct_only(self.context.is_direct_only());
         (
             Self {
                 server: Arc::clone(&self.server),
