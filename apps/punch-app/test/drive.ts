@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { phone, scan } from './phone.ts'
 import { DATA, KEY, SIGNATURE, VERSION } from './update.ts'
@@ -156,8 +156,11 @@ class Page {
 // ─── The other device ───
 
 /** Runs `punch` and collects what it says. */
-function command(home: string, ...rest: string[]) {
-  const child = spawn(punch, ['--server', server, ...rest], {
+const command = (home: string, ...rest: string[]) => program(home, punch, '--server', server, ...rest)
+/** The command has no clipboard, but this example of the core has one. */
+const clipboard = (home: string, ...rest: string[]) => program(home, join(dirname(punch), 'examples', 'clipboard'), server, ...rest)
+function program(home: string, file: string, ...rest: string[]) {
+  const child = spawn(file, rest, {
     cwd: work,
     env: { ...process.env, PUNCH_HOME: join(work, home), PUNCH_KEY_STORE: 'file' },
   })
@@ -324,7 +327,7 @@ async function attach() {
 const pages = async (): Promise<number> =>
   (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).filter((it: Target) => it.type === 'page').length
 
-const tools = { PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach, pages }
+const tools = { PACKAGE, work, adb, until, step, shot, tap, answer, command, clipboard, open, attach, pages }
 
 async function main() {
   if (args.scan) return scan(tools, args.scan)

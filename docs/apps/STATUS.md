@@ -166,10 +166,13 @@ The emulator then found four problems that neither the tests in a browser nor th
 - A used code stood in the field again when the next code was to be typed.
 - Android reported a crash each time the app was thrown away.
 
-**Seen once and not explained:** in one run, the page of a terminal closed by itself about a second after the terminal had started, right after a new start of the app. The terminal ended with it, so nothing stayed open. It did not happen again in later runs. `test/phone.ts` now opens four terminals after new starts each time and writes to the log what closes a page.
+**Seen twice, and probably fixed:** the page of a terminal closed by itself a second or two after the terminal had started. The terminal ended with it, so nothing stayed open. A key that was pressed while nothing had the focus could press "Stop". Now it goes to the terminal. `test/phone.ts` still opens four terminals after new starts each time and writes to the log what closes a page.
+
+**30 December 2026, what was marked "Later".** The owner asked for all of it. On the phone, scanning a QR code, staying reachable while the app is closed, the tile for that, whole folders, the clipboard, saved ports, pictures without asking, using a relay for one session only, and how much went through a port are built. What was used in the emulator, and what was not, is in the [test report](TEST_REPORT.md). Reviewers who did not write the code looked at scanning, at staying reachable, at folders and the clipboard, and at saved ports and pictures without asking. Problems of high or medium weight are fixed, except for one that is only smaller now: a storage app that makes a new copy of a file each time it is opened makes sending a folder from there slow.
 
 **Remaining risks**
 
+- Staying reachable costs battery, and nobody has measured how much. Some phones end it anyway.
 - Throwing the app away ends what runs, on purpose.
 - Some phones end apps in the background although Android allows them to go on. Then the same code continues the transfer.
 - On Android 11 and 12, screenshots of Punch are not possible, because nothing else keeps codes out of the list of recent apps.

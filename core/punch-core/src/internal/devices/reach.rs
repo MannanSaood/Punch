@@ -778,7 +778,11 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
         Request::Files { files } => {
             let files = check_offer(files)?;
             ask(&desk, session, Permission::Files, |asked| {
-                Incoming::Files(FilesRequest { asked, files })
+                Incoming::Files(FilesRequest {
+                    asked,
+                    files,
+                    unasked: false,
+                })
             })
             .await;
         }
@@ -864,7 +868,7 @@ static REFUSALS: Mutex<Option<HashMap<Refused, (u32, Instant)>>> = Mutex::new(No
 /// A device and what it wanted.
 type Refused = (String, Permission);
 
-fn refusals<T>(work: impl FnOnce(&mut HashMap<Refused, (u32, Instant)>) -> T) -> T {
+pub(super) fn refusals<T>(work: impl FnOnce(&mut HashMap<Refused, (u32, Instant)>) -> T) -> T {
     let mut refusals = REFUSALS.lock().unwrap_or_else(PoisonError::into_inner);
     work(refusals.get_or_insert_default())
 }
@@ -1004,7 +1008,14 @@ impl Asked {
         }
     }
 
-    pub async fn accept(mut self) -> anyhow::Result<Session> {
+    /// A person said yes.
+    pub async fn accept(self) -> anyhow::Result<Session> {
+        refusals(|all| all.remove(&(self.session.device.id().to_string(), self.wanted)));
+        self.let_in().await
+    }
+
+    /// The same, but nobody was asked. So earlier refusals still count.
+    async fn let_in(mut self) -> anyhow::Result<Session> {
         let session = &mut self.session;
         let refusal = if Instant::now() >= self.until {
             "it is too late to answer"
@@ -1016,8 +1027,6 @@ impl Asked {
         {
             "the other device has left"
         } else {
-            let key = (session.device.id().to_string(), self.wanted);
-            refusals(|all| all.remove(&key));
             return match session.go_direct().await {
                 Ok(()) => Ok(self.session),
                 Err(error) => {
@@ -1055,6 +1064,8 @@ impl Asked {
 pub struct FilesRequest {
     asked: Asked,
     files: Vec<TransferMeta>,
+    /// Nobody will be asked.
+    unasked: bool,
 }
 
 impl FilesRequest {
@@ -1071,6 +1082,19 @@ impl FilesRequest {
         self.asked.gone().await;
     }
 
+    /// Whether they are only pictures, sound, video and plain text.
+    pub fn is_plain(&self) -> bool {
+        self.files.iter().all(TransferMeta::is_plain)
+    }
+
+    /// Whether this device may send them without anybody being asked. If so, the
+    /// session ends when that is turned off.
+    pub async fn needs_no_answer(&mut self) -> bool {
+        let needs = [Need::UnaskedFiles];
+        self.unasked = self.is_plain() && self.asked.session.also_needs(&needs).await;
+        self.unasked
+    }
+
     /// Fetch the chosen files. Progress is reported to `context`.
     pub async fn accept(
         self,
@@ -1080,10 +1104,15 @@ impl FilesRequest {
         context: &OperationContext,
     ) -> anyhow::Result<Vec<PathBuf>> {
         let wanted = Wanted::new(&self.files, chosen, folder, conflict)?;
-        let wanted = wanted.sent_by(&self.asked.session.device.key);
+        let wanted = wanted
+            .sent_by(&self.asked.session.device.key)
+            .unasked(self.unasked);
         self.record(chosen, &folder.to_string_lossy()).await?;
         tokio::fs::create_dir_all(folder).await?;
-        let session = self.asked.accept().await?;
+        let session = match self.unasked {
+            true => self.asked.let_in().await?,
+            false => self.asked.accept().await?,
+        };
         let fetching = fetch_files(&wanted, &session.connection, context);
         let fetching = session.context.cancellable(fetching);
         let result = session.while_allowed(fetching).await;
@@ -1108,7 +1137,12 @@ impl FilesRequest {
             let accepted = chosen.contains(&index);
             let folder = if accepted { folder } else { "" };
             let size = meta.total_size;
-            safety::log_decision(&consent, size, accepted, folder, &device.name).await?;
+            let decision = match (accepted, self.unasked) {
+                (true, true) => "accepted without asking",
+                (true, false) => "accepted",
+                (false, _) => "rejected",
+            };
+            safety::log_decision(&consent, size, decision, folder, &device.name).await?;
         }
         Ok(())
     }

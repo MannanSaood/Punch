@@ -1,10 +1,13 @@
 package io.github.mannansaood.punch
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
@@ -12,7 +15,9 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 
@@ -87,7 +92,12 @@ object Phone {
   fun call(what: String, with: String): String {
     val said = JSONObject()
     try {
-      val args = if (with == "null") JSONObject() else JSONObject(with)
+      val args = try {
+        if (with == "null") JSONObject() else JSONObject(with)
+      } catch (_: JSONException) {
+        // Its own message repeats all of it, and that can be a secret.
+        throw IOException("this cannot be read")
+      }
       val value = answer(what, args)
       said.put("value", if (value == null || value is Unit) JSONObject.NULL else value)
     } catch (error: Exception) {
@@ -100,6 +110,19 @@ object Phone {
     "folders" -> JSONObject().put("home", context.noBackupFilesDir.path)
     "deliver" -> files.deliver(args.getString("path"))
     "openInside" -> files.openInside(args.getString("tree"), args.getString("id"))
+    // From a paired device, after a yes. It could be a password, so Android does
+    // not show it, and keyboards should not keep it.
+    "putText" -> {
+      val clip = ClipData.newPlainText("Punch", args.getString("text"))
+      clip.description.extras =
+        PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+      try {
+        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+      } catch (_: RuntimeException) {
+        // How much fits also depends on what else goes to the system just then.
+        throw IOException("Android did not take the text; try a shorter one, or a file")
+      }
+    }
     "loadSecret" -> vault.load()
     "saveSecret" -> vault.save(args.getString("value"))
     "deleteSecret" -> vault.delete()
@@ -110,6 +133,8 @@ object Phone {
     "notice" -> notices.ask(args.getString("id"), args.getJSONObject("notice"))
     "forget" -> notices.forget(args.getString("id"))
     "forgetAll" -> notices.forgetAll()
+    "arrived" -> notices.arrived(args)
+    "isArrivedShown" -> notices.isArrivedShown()
     // Going on without the window
     "keep" -> onMain {
       activity?.let { if (isVisible()) notices.request(it) }

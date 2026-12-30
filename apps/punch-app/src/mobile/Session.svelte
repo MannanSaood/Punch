@@ -13,6 +13,7 @@
   import Connection from './Connection.svelte'
   import { edges } from './edges.svelte.ts'
   import Icon from './Icon.svelte'
+  import Kept from './Kept.svelte'
   import More from './More.svelte'
   import { nav } from './nav.svelte.ts'
   import Problem from './Problem.svelte'
@@ -41,6 +42,7 @@
   const name = $derived(who(session))
   const files = $derived(session.kind === 'send' || session.kind === 'receive')
   const receives = $derived(session.kind === 'receive')
+  const text = $derived(session.kind === 'send_clipboard' || session.kind === 'receive_clipboard')
   const total = $derived(session.files.reduce((sum, it) => sum + it.size, 0))
   const risky = $derived(session.files.some((it) => it.risk === 'high' || it.disguised))
 
@@ -87,16 +89,17 @@
   const over = $derived.by((): { title: string; what: [string, string] } | undefined => {
     if (!isOver(session) || phase.is === 'done') return undefined
     const title =
-      session.kind === 'send' ? say.transfer.notSent
-      : session.kind === 'receive' ? say.transfer.notReceived
+      session.kind === 'send' || session.kind === 'send_clipboard' ? say.transfer.notSent
+      : receives && session.saved.length ? say.transfer.notAll
+      : receives || session.kind === 'receive_clipboard' ? say.transfer.notReceived
       : session.kind === 'pair' ? say.pair.failed
       : session.kind === 'share_port' || session.kind === 'use_port' ? say.ports.closed
       : subject(session)
     if (phase.is === 'failed') return { title, what: words(phase.error) }
     if (phase.is === 'stopped') return { title, what: [say.transfer.stopped, files ? say.transfer.stoppedNote : ''] }
     if (session.kind === 'pair') return { title, what: [say.pair.declined, ''] }
-    if (receives) return { title, what: [say.transfer.declinedHere, say.transfer.declinedHereNote] }
-    return { title, what: [say.transfer.declinedThere, session.kind === 'send' ? say.transfer.declinedNote : ''] }
+    if (receives || session.kind === 'receive_clipboard') return { title, what: [say.transfer.declinedHere, say.transfer.declinedHereNote] }
+    return { title, what: [say.transfer.declinedThere, files || text ? say.transfer.declinedNote : ''] }
   })
   // Punch keeps the files only for this case.
   const again = $derived(session.kind === 'send' && phase.is === 'failed' && session.peer !== null)
@@ -217,6 +220,7 @@
           {/if}
           {#if arrived && receives}
             <p class="n t2">{say.transfer.savedIn(place)}</p>
+            {#if session.unasked}<p class="n t2">{say.transfer.unasked(name)}</p>{/if}
           {/if}
           {#if arrived && session.files.some((it) => it.fingerprint)}
             <div class="details">
@@ -246,7 +250,7 @@
         <div class="panel">
           <p class="name large">{subject(session)}</p>
           <p class="n t2">{say.ports.connections(session.streams)}</p>
-          {#if session.bytes}<p class="n t2">{say.ports.passed(size(session.bytes))}</p>{/if}
+          {#if session.traffic}<p class="n t2">{say.ports.passed(size(session.traffic))}</p>{/if}
         </div>
       </div>
     </div>
@@ -261,8 +265,9 @@
           <p class="name">{subject(session)}</p>
           {#if session.port?.local_port}<p class="machine chosen">localhost:{session.port.local_port}</p>{/if}
           <p class="n t2">{say.ports.connections(session.streams)}</p>
-          {#if session.bytes}<p class="n t2">{say.ports.passed(size(session.bytes))}</p>{/if}
+          {#if session.traffic}<p class="n t2">{say.ports.passed(size(session.traffic))}</p>{/if}
         </div>
+        {#if session.peer && session.port?.local_port}<Kept {session} />{/if}
         <More title={say.ports.who}><p>{say.ports.openNote}</p></More>
       </div>
     </div>
@@ -275,8 +280,19 @@
   </Step>
 {:else if phase.is === 'running'}
   <Step title={subject(session)}>
-    <Wait title={subject(session)} text={say.wait.startingNote} />
+    <Wait title={subject(session)} text={say.wait.startingNote} scene={text ? drawing(session) : undefined} />
     {#snippet foot()}<button class="btn" onclick={() => stopAndLeave(session.id)}>{say.stop}</button>{/snippet}
+  </Step>
+{:else if phase.is === 'done' && text}
+  <Step title={session.kind === 'send_clipboard' ? say.pasted.sent : say.pasted.received}>
+    <div class="scroll">
+      <div class="center stack">
+        <Tick size={7} />
+        <p class="large">{session.kind === 'send_clipboard' ? say.pasted.sentNote(name) : say.pasted.receivedNote}</p>
+        <p class="t2">{say.pasted.kept}</p>
+      </div>
+    </div>
+    {#snippet foot()}<button class="btn p" onclick={() => finish(session.id)}>{say.finished}</button>{/snippet}
   </Step>
 {:else if phase.is === 'done' && session.kind === 'pair'}
   <Step title={say.pair.done} two>
@@ -299,6 +315,11 @@
         <Wall {...drawing(session)} />
         {#if over}<Problem title={over.what[0]} text={over.what[1]} />{:else}<p>{session.kind === 'chat' ? say.chat.ended : say.ports.closedNote}</p>{/if}
         {#if files || session.port}<p class="name">{subject(session)}</p>{/if}
+        {#if receives && session.saved.length}
+          <p style="overflow-wrap:anywhere">{say.transfer.partly(place, session.saved.map((it) => visible(it)).join(', '))}</p>
+          {#if session.unasked}<p class="n t2">{say.transfer.unasked(name)}</p>{/if}
+        {/if}
+        {#if session.kind === 'use_port' && session.peer && session.port?.local_port}<Kept {session} />{/if}
         {#if session.can_relay && session.kind !== 'terminal'}
           <button class="btn s" onclick={relay}>{say.relay.once}</button>
           <p class="n t2">{say.relay.note}</p>

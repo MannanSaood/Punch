@@ -340,6 +340,46 @@ async fn a_terminal_needs_the_unlock_it_was_paired_with() {
     .await;
 }
 
+/// Otherwise a device could wear somebody down: a picture that nobody is asked
+/// about, and then the next question.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_yes_of_a_person_forgets_refusals() {
+    within(async {
+        let (mut scene, phone) = Scene::new(None).await;
+        let known = scene.computer.find("phone").unwrap().id;
+        let picture = scene.folder.join("a.png");
+        std::fs::write(&picture, b"picture").unwrap();
+        for unasked in [true, false] {
+            // Refused twice, and the pause is over.
+            let key = (known.clone(), Permission::Files);
+            let now = std::time::Instant::now();
+            super::reach::refusals(|all| all.insert(key.clone(), (2, now)));
+            if unasked {
+                scene.computer.allow_unasked_files(&known).await.unwrap();
+            }
+            let source = crate::transfer::Source::open(&picture).await.unwrap();
+            let phone = phone.clone();
+            let sending =
+                tokio::spawn(async move { phone.send_files("computer", vec![source]).await });
+            let Some(Incoming::Files(mut request)) = scene.questions.recv().await else {
+                panic!("not files")
+            };
+            if unasked {
+                assert!(request.needs_no_answer().await);
+            }
+            let folder = scene.folder.join(unasked.to_string());
+            let context = OperationContext::default();
+            let conflict = crate::transfer::OnConflict::KeepBoth;
+            let got = request.accept(&folder, &[0], conflict, &context).await;
+            assert_eq!(got.unwrap().len(), 1);
+            sending.await.unwrap().unwrap();
+            let left = super::reach::refusals(|all| all.get(&key).map(|it| it.0));
+            assert_eq!(left, unasked.then_some(2));
+        }
+    })
+    .await;
+}
+
 #[test]
 fn damaged_messages_never_cause_a_panic() {
     let valid = [

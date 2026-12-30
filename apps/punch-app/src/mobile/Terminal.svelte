@@ -103,6 +103,21 @@
     }
   }
 
+  // What is typed goes to the terminal. If nothing has the focus, Android gives
+  // it to the first button when a key is pressed, and that one ends the
+  // terminal: a space would be enough. Somebody who goes there with Tab means it.
+  let moved = false
+  function keyed(event: KeyboardEvent) {
+    if (!runs || leaving || place.contains(event.target as Node)) return void (moved = false)
+    if (event.key === 'Tab') return void (moved = true)
+    const plain = !event.ctrlKey && !event.altKey && !event.metaKey
+    const keys = event.key === 'Enter' ? '\r' : event.key.length === 1 ? event.key : ''
+    if (moved || !plain || !keys) return
+    event.preventDefault()
+    type(keys)
+    screen?.focus()
+  }
+
   // Going back ends a terminal, and a swipe is quickly made. So this page has
   // two entries in the history, and the first way back only asks.
   let closing = false
@@ -178,7 +193,7 @@
   })
 </script>
 
-<svelte:window onpopstate={popped} />
+<svelte:window onpopstate={popped} onkeydowncapture={keyed} />
 
 <main>
   <h1 class="sr" tabindex="-1">{say.shell.title(other)}</h1>

@@ -7,6 +7,7 @@
   import Icon from '../Icon.svelte'
   import type { IconName } from '../icons.ts'
   import Two from '../Two.svelte'
+  import { isOver } from '../../shared/format.ts'
   import { files } from '../words.ts'
 
   const desk = useDesk()
@@ -17,9 +18,12 @@
   let letters = $state(0)
   const known = seen()
   const first = $derived(!known && desk.past?.length === 0 && !desk.punch.devices.length)
-  const arrived = $derived(
-    desk.punch.sessions.filter((it) => it.kind === 'receive' && it.state.is === 'done' && it.saved.length).toReversed().slice(0, 2),
+  // Files that nobody was asked about are shown even if the rest never came.
+  const all = $derived(
+    desk.punch.sessions.filter((it) => it.kind === 'receive' && it.saved.length && (it.state.is === 'done' || (it.unasked && isOver(it)))).toReversed(),
   )
+  const arrived = $derived(all.slice(0, 2))
+  const unasked = $derived(all.slice(2).filter((it) => it.unasked).length)
   const more: [Page, string, IconName][] = $derived([
     ['chat', 'Chat', 'chat'], ['terminal', 'Terminal', 'terminal'], ['ports', 'Ports', 'port'],
     ...(first ? [['guide', 'See how it works', 'play'] as [Page, string, IconName]] : []),
@@ -59,10 +63,17 @@
     {#each arrived as it (it.id)}
       <li>
         <Icon name="receive" />
-        <span class="grow"><button class="link" onclick={() => desk.go('session', it.id)}>{files(it.files)}</button><span class="note">Just arrived</span></span>
+        <span class="grow"><button class="link" onclick={() => desk.go('session', it.id)}>{files(it.files)}</button><span class="note">{it.unasked ? 'Nobody was asked' : 'Just arrived'}</span></span>
         <button onclick={() => desk.run(() => showSaved(it.id, 0))}>Show in folder</button>
       </li>
     {/each}
+    {#if unasked}
+      <li>
+        <Icon name="receive" />
+        <span class="grow">{unasked} more came without a question</span>
+        <button onclick={() => desk.go('history')}>History</button>
+      </li>
+    {/if}
     {#if desk.desktop?.newer}
       <li>
         <Icon name="down" />

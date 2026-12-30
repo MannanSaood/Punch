@@ -2,6 +2,7 @@
 //! devices may do is not among them; see [`punch_core::devices`].
 
 use crate::model::Ask;
+use punch_core::ForwardProtocol;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -33,6 +34,23 @@ pub struct Settings {
     /// The id of the device that gets the clipboard when a person presses the
     /// shortcut for that. Without one there is no such shortcut.
     pub clipboard_to: Option<String>,
+    /// Ports of paired devices that are opened often.
+    pub saved_ports: Vec<SavedPort>,
+}
+
+/// A port of a paired device, with a name of its own, such as "Jellyfin". It
+/// gives no access: opening it asks the other device like the first time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedPort {
+    pub id: String,
+    /// The id of the device.
+    pub device: String,
+    pub port: u16,
+    pub protocol: ForwardProtocol,
+    pub name: String,
+    /// Where it was before, so that bookmarks keep working.
+    #[serde(default)]
+    pub local_port: Option<u16>,
 }
 
 impl Default for Settings {
@@ -48,6 +66,7 @@ impl Default for Settings {
             look_for_updates: false,
             folder: None,
             clipboard_to: None,
+            saved_ports: vec![],
         }
     }
 }

@@ -83,6 +83,12 @@ export const openCode = (code: string) => invoke<string>('open_code', { code })
 export const sharePort = (share: T.SharePort) => invoke<string>('share_port', { share })
 export const usePort = (device: string, port: T.SharedPort, localPort: number | null = null) =>
   invoke<string>('use_port', { device, port, localPort })
+/** Keeps the port that this session uses. Only for paired devices. The list is
+ * in `settings().saved_ports`. */
+export const savePort = (session: string, name: string) => invoke<void>('save_port', { id: session, name })
+export const forgetPort = (id: string) => invoke<void>('forget_port', { id })
+/** Opens it like the first time, so the other device decides again. */
+export const openSaved = (id: string) => invoke<string>('open_saved', { id })
 /** The text on the clipboard here, for the clipboard there. Call it from a click. */
 export const sendClipboard = (device: string) => invoke<string>('send_clipboard', { device })
 /** Computers only: which device gets it with the shortcut. Opens a question and
@@ -112,6 +118,10 @@ export const denyUnattended = (device: string) => invoke<void>('deny_unattended'
 // These ask the person first, outside this page. False if nothing was changed.
 export const askPermissions = (device: string, wanted: T.Permission[] = []) =>
   invoke<boolean>('ask_permissions', { device, wanted })
+/** Opens a question. Then pictures, sound, video and plain text of that device
+ * are saved without asking, up to a limit for each day. */
+export const askUnaskedFiles = (device: string) => invoke<boolean>('ask_unasked_files', { device })
+export const denyUnaskedFiles = (device: string) => invoke<void>('deny_unasked_files', { device })
 export const askUnattended = (device: string, hours: number) =>
   invoke<boolean>('ask_unattended', { device, hours })
 export const askHosting = () => invoke<boolean>('ask_hosting')

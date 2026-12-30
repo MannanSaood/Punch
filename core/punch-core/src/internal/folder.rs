@@ -35,7 +35,8 @@ pub struct FolderMeta {
     pub files: u32,
     /// Inside of it, on every level.
     pub folders: u32,
-    /// Paths of the riskiest files, with the worst one first.
+    /// Paths of the riskiest files, with the worst one first. Of those without a
+    /// known risk, first the ones that always need a question.
     pub riskiest: Vec<String>,
 }
 
@@ -47,7 +48,9 @@ impl FolderMeta {
         }
         let paths = files.inspect(|path| folders.extend(parents(path)));
         let mut all: Vec<_> = paths.map(|it| (safety::classify_path(it), it)).collect();
-        all.sort_by_key(|(risk, path)| (std::cmp::Reverse(*risk), *path));
+        all.sort_by_cached_key(|(risk, path)| {
+            (std::cmp::Reverse(*risk), safety::is_plain(path), *path)
+        });
         Self {
             files: u32::try_from(all.len()).unwrap_or(u32::MAX),
             folders: u32::try_from(folders.len()).unwrap_or(u32::MAX),
@@ -66,6 +69,11 @@ impl FolderMeta {
             "invalid description of a folder"
         );
         check_paths(self.riskiest.iter().map(String::as_str), std::iter::empty())
+    }
+
+    /// See [`safety::is_plain`].
+    pub(crate) fn is_plain(&self) -> bool {
+        self.files > 0 && self.riskiest.iter().all(|path| safety::is_plain(path))
     }
 
     pub(crate) fn risk(&self) -> RiskLevel {
@@ -139,6 +147,13 @@ impl FolderList {
             "the folder is not what the other device announced"
         );
         Ok(list)
+    }
+
+    /// Whether everything in it is what may come without a question. An offer
+    /// names only a few files, so this is checked again with the whole list.
+    pub fn is_plain(&self) -> bool {
+        let empty = |it: &String| it.split('/').all(safety::is_plain_folder);
+        self.files.iter().all(|it| safety::is_plain(&it.path)) && self.empty.iter().all(empty)
     }
 
     pub fn describe(&self) -> FolderMeta {
@@ -619,6 +634,37 @@ mod tests {
         assert!(read(&hollow, &announced(&harmless)).is_err());
         larger.files[0].size = u64::MAX;
         assert!(read(&larger, &announced(&harmless)).is_err());
+    }
+
+    #[test]
+    fn what_comes_without_a_question_is_named_first_if_it_needs_one() {
+        let about = |paths: &[&str]| announced(&list(paths));
+        assert!(about(&["a.jpg", "b/c.txt"]).is_plain());
+        let hidden = about(&["a.jpg", "b.jpg", "c.jpg", "d.jpg", "z.pdf"]);
+        assert!(!hidden.is_plain());
+        assert_eq!(hidden.folder.unwrap().riskiest[0], "z.pdf");
+        for path in [
+            "a.exe",
+            "a",
+            ".a.jpg",
+            "a.jpg/b",
+            "x{1}/a.jpg",
+            ".x/a.jpg",
+            "p/CMakeLists.txt",
+            "p/CMakeLi\u{17f}ts.txt",
+            "a\u{fe0f}.jpg",
+            "x\u{e0100}/a.jpg",
+            "a.m\u{212a}v",
+        ] {
+            assert!(!about(&["a.txt", path]).is_plain(), "{path}");
+        }
+        // Whoever lies about it is found out with the list.
+        let mut whole = list(&["a.jpg", "z.pdf"]);
+        assert!(!whole.is_plain());
+        whole.files.pop();
+        assert!(whole.is_plain());
+        whole.empty.push(".git".into());
+        assert!(!whole.is_plain());
     }
 
     #[test]

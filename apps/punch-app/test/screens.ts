@@ -54,6 +54,15 @@ const show = (change: Partial<T.Session>) => (all: World) => {
   one(change)(all)
 }
 const start = ['press("Receive")']
+const laptop = { id: 'd2', name: 'work-laptop' }
+const saved = (all: World) => {
+  const port = { protocol: 'tcp' as const, local_port: 8096 }
+  all.settings.saved_ports = [
+    { ...port, id: '8096-d2', device: 'd2', port: 8096, name: 'Jellyfin' },
+    { ...port, id: '22-gone', device: 'gone', port: 22, name: 'Old server' },
+  ]
+}
+const photo: T.FileInfo = { ...invoice, name: 'sunset.jpg' }
 const hosted = session({ id: 'h', kind: 'hosted_terminal', peer: { id: 'd2', name: 'work-laptop' }, connection: 'direct' })
 const progress = { done: 960_000, total: 2_400_000 }
 const web: T.Port = { port: 3000, protocol: 'tcp', name: 'Web', local_port: null }
@@ -88,7 +97,7 @@ const scenes: Scene[] = [
   { name: 'receive-question', set: show({ kind: 'receive', files: [invoice], state: { is: 'question', id: 'q' } }), open: start },
   { name: 'receive-done', set: show({ kind: 'receive', files: [trick], saved: [trick.name, 'b.txt'], state: { is: 'done' } }), open: start },
   { name: 'receive-nobody', set: show({ kind: 'open', state: { is: 'failed', error: { code: 'nobody_waiting', message: 'nobody is waiting on that code' } } }), open: start },
-  { name: 'receive-no-direct', set: show({ kind: 'open', state: { is: 'failed', error: { code: 'no_direct_path', message: 'no direct connection was possible' } } }), open: start },
+  { name: 'receive-no-direct', set: show({ kind: 'open', state: { is: 'failed', error: { code: 'no_direct_path', message: 'no direct connection was possible' } }, can_relay: true }), open: start },
   { name: 'devices', open: ['press("Devices")'] },
   { name: 'devices-none', set: (all) => { all.devices = [] }, open: ['press("Devices")'] },
   { name: 'device-phone', open: ['press("Devices")', 'press("Pixel")'] },
@@ -104,6 +113,10 @@ const scenes: Scene[] = [
     ],
   },
   { name: 'device-unattended', set: (all) => { all.devices[1]!.unattended_until = new Date(Date.now() + 8e7).toISOString(); all.here.hosting = false }, open: ['press("Devices")', 'press("work-laptop")'] },
+  { name: 'device-unasked', set: (all) => { all.devices[0]!.unasked_files = true }, open: ['press("Devices")', 'press("Pixel")', 'press("More about this device")'] },
+  { name: 'receive-unasked', set: show({ kind: 'receive', files: [photo], saved: ['sunset.jpg'], peer: pixel, unasked: true, state: { is: 'done' } }), open: start },
+  { name: 'home-unasked', set: one({ kind: 'receive', files: [photo], saved: ['sunset.jpg'], peer: pixel, unasked: true, state: { is: 'done' } }) },
+  { name: 'home-many-unasked', set: (all) => { all.overview.sessions = [1, 2, 3, 4].map((it) => session({ id: `u${it}`, kind: 'receive', files: [photo], saved: ['sunset.jpg'], peer: pixel, unasked: true, state: { is: it === 4 ? 'stopped' : 'done' } })) } },
   { name: 'device-away', open: ['press("Devices")', 'press("Studio")'] },
   { name: 'device-shortcut', set: (all) => { all.desktop.clipboard_to = 'd1'; all.desktop.clipboard_shortcut = 'taken' }, open: ['press("Devices")', 'press("Pixel")', 'press("More about this device")'] },
   { name: 'clipboard-sent', set: show({ kind: 'send_clipboard', peer: pixel, connection: 'direct', state: { is: 'done' } }), open: start },
@@ -115,10 +128,12 @@ const scenes: Scene[] = [
   { name: 'pair-done', set: show({ kind: 'pair', peer: pixel, state: { is: 'done' } }), open: start },
   { name: 'pair-declined', set: show({ kind: 'pair', state: { is: 'declined' } }), open: start },
   { name: 'ports', open: ['press("Ports")'] },
+  { name: 'ports-saved', set: saved, open: ['press("Ports")'] },
   { name: 'ports-none', set: (all) => { all.services = []; all.devices = [] }, open: ['press("Ports")', 'press("Share this port")'] },
   { name: 'ports-not-allowed', set: (all) => { all.answers.share_port = { code: 'needs_permission', message: 'x' } }, open: ['press("Ports")', 'press("node.exe")', 'press("Pixel")', 'press("Share this port")'] },
-  { name: 'port-shared', set: show({ kind: 'share_port', port: web, peer: pixel, streams: 2 }), open: start },
-  { name: 'port-used', set: show({ kind: 'use_port', port: { ...web, local_port: 3001 }, peer: pixel, connection: 'direct' }), open: start },
+  { name: 'port-shared', set: show({ kind: 'share_port', port: web, peer: pixel, streams: 2, traffic: 48_300_000 }), open: start },
+  { name: 'port-used', set: show({ kind: 'use_port', port: { ...web, local_port: 3001 }, peer: pixel, connection: 'direct', traffic: 1_200_000 }), open: [...start, 'press("Open it often?")'] },
+  { name: 'port-is-saved', set: (all) => { saved(all); show({ kind: 'use_port', port: { ...web, port: 8096, local_port: 3001 }, peer: laptop, connection: 'direct' })(all) }, open: start },
   {
     name: 'terminal-asked-once',
     set: (all) => { all.online = ['d2']; all.answers.look = all.views.d2 },
@@ -167,7 +182,7 @@ async function enter(browser: Browser, scene: Scene, text = 100) {
   const script = `Object.freeze(Object.prototype);(${install})(${JSON.stringify(all)});(${helpers})();localStorage.setItem('punch-text-size', ${text});localStorage.removeItem('punch-guide');
     window.go = (id) => { const it = world.overview.sessions.find((one) => one.id === id); emit({ type: 'session', session: { ...it, state: { is: 'calling' } } }); return new Promise((done) => setTimeout(() => { press('Sending'); emit({ type: 'session', session: it }); done() }, 50)) }`
   await browser.open(`${address}/${scene.page ?? 'index'}.html`, script)
-  await browser.until(scene.page ? 'document.querySelector("h1, [role=alert]")' : 'document.getElementById("title") && window.world')
+  await browser.until(scene.page ? 'document.querySelector("h1, [role=alert], [role=status]")' : 'document.getElementById("title") && window.world')
   await settle(browser)
   for (const step of scene.open ?? []) {
     await browser.run(step)
@@ -310,6 +325,41 @@ const tasks: Task[] = [
     await browser.until(title('Waiting for Pixel'))
     const said = (await calls(browser)).filter(([it]) => it.includes('clipboard'))
     assert.deepEqual(said, [['set_clipboard_key', { device: 'd1' }], ['send_clipboard', { device: 'd1' }]])
+  }],
+  ['a saved port is opened, forgotten and saved', (all) => { saved(all); all.answers.open_saved = 's1'; one({ kind: 'use_port', port: { ...web, local_port: 3001 }, peer: pixel, connection: 'direct' })(all) }, async (browser) => {
+    await browser.key('Ctrl+3')
+    await tabTo(browser, 'Open Jellyfin')
+    await browser.key('Enter')
+    await browser.until('calls.some(([it]) => it === "open_saved")')
+    await browser.until('document.body.innerText.includes("localhost:3001")')
+    await browser.run('press("Open it often?")')
+    await browser.run('document.getElementById("keep").focus()')
+    await browser.type('My site')
+    await browser.key('Enter')
+    await browser.until('calls.some(([it]) => it === "save_port")')
+    await browser.key('Ctrl+3')
+    await tabTo(browser, 'Forget Jellyfin')
+    await browser.key('Enter')
+    await browser.until('calls.some(([it]) => it === "forget_port")')
+    const said = (await calls(browser)).filter(([it]) => it.endsWith('_port') || it === 'open_saved')
+    assert.deepEqual(said, [['open_saved', { id: '8096-d2' }], ['save_port', { id: 's1', name: 'My site' }], ['forget_port', { id: '8096-d2' }]])
+  }],
+  ['the relay is used once, after a question', (all) => { all.answers.relay_once = 's2'; show({ kind: 'open', state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }, can_relay: true })(all) }, async (browser) => {
+    await browser.run('press("Receive")')
+    await browser.until('document.body.innerText.includes("Use the relay once")')
+    await browser.run('press("Use the relay once")')
+    await browser.until('calls.some(([it]) => it === "relay_once")')
+    assert.deepEqual((await calls(browser)).find(([it]) => it === 'relay_once')![1], { id: 's1' })
+  }],
+  ['a terminal uses the relay once, in a page of its own', () => {}, async (browser) => {
+    const set = (all: World) => {
+      all.answers.terminal_relay = 'terminal.html?next'
+      show({ kind: 'terminal', peer: laptop, state: { is: 'failed', error: { code: 'no_direct_path', message: 'no direct way' } }, can_relay: true })(all)
+    }
+    await enter(browser, { name: 'terminal-relay', page: 'terminal', set })
+    await browser.until('document.body.innerText.includes("no direct way")')
+    await browser.run('press("Use the relay once")')
+    await browser.until('location.search === "?next" && document.body.innerText.includes("work-laptop")')
   }],
   ['receive with a code', (all) => { all.answers.open_code = 's1' }, async (browser) => {
     await browser.key('Ctrl+3')

@@ -1,6 +1,6 @@
 <script lang="ts">
   // One thing that runs or ran, whatever it is.
-  import { copy, openPort, retry, showSaved } from '../../shared/api.ts'
+  import { copy, openPort, relayOnce, retry, savePort, settings, showSaved } from '../../shared/api.ts'
   import { size, visible } from '../../shared/format.ts'
   import type { Session } from '../../shared/types.ts'
   import Shape from '../../shared/alive/Shape.svelte'
@@ -49,6 +49,30 @@
   async function sendAgain() {
     await desk.begin(() => retry(session.id))
   }
+  async function relay() {
+    const id = await desk.run(() => relayOnce(session.id))
+    if (!id) return
+    desk.leave(session)
+    desk.go('session', id)
+  }
+
+  // A port that is opened often gets a name.
+  let name = $state('')
+  let kept = $state('')
+  const find = async () => {
+    const all = (await desk.run(settings))?.saved_ports ?? []
+    kept = all.find((it) => it.device === session.peer?.id && it.port === session.port?.port)?.name ?? ''
+  }
+  $effect(() => {
+    if (kind === 'use_port' && session.peer) void find()
+  })
+  async function keep(event: Event) {
+    event.preventDefault()
+    if (!name.trim()) return
+    await desk.run(() => savePort(session.id, name))
+    await find()
+    if (kept) desk.tell(`Saved as ${visible(kept)}.`)
+  }
 </script>
 
 {#snippet heading()}
@@ -79,6 +103,8 @@
     <p class="note">The other side sees the same ones, if nothing changed on the way.</p>
   {/if}
 {/snippet}
+
+{#snippet traffic()}{#if session.traffic}{size(session.traffic)} went through it.{/if}{/snippet}
 
 {#if now.is === 'code' || now.is === 'lost'}
   <!-- Letter by letter, or a screen reader makes words of it. -->
@@ -154,17 +180,29 @@
           <p class="lead">
             {session.peer ? visible(session.peer.name) : 'The other device'} can use port {session.port.port}
             ({protocols[session.port.protocol]}) and nothing else. {session.streams ? `${session.streams} open now.` : 'Not used now.'}
+            {@render traffic()}
           </p>
           <div><button class="main" onclick={() => desk.stop(session)}><Icon name="stop" />Stop sharing</button></div>
         {:else if kind === 'use_port' && session.port}
           {const address = $derived(`localhost:${session.port.local_port}`)}
           {#if session.port.local_port}
-            <p class="lead">Programs on this computer can use it at <b class="machine">{address}</b>.</p>
+            <p class="lead">Programs on this computer can use it at <b class="machine">{address}</b>. {@render traffic()}</p>
             <div class="buttons">
               {#if session.port.protocol !== 'udp'}<button class="main" onclick={() => desk.run(() => openPort(session.id))}>Open in browser</button>{/if}
               <button onclick={() => desk.run(async () => { await copy(address); desk.tell('Address copied.') })}>Copy address</button>
               <button onclick={() => desk.stop(session)}><Icon name="stop" />Stop</button>
             </div>
+            {#if session.peer && kept}<p class="note">Saved as <b class="name">{visible(kept)}</b>, under Ports.</p>
+            {:else if session.peer}
+              <More title="Open it often?">
+                <form class="buttons" onsubmit={keep}>
+                  <label for="keep">Name</label>
+                  <input class="input" id="keep" bind:value={name} maxlength="64" autocomplete="off" placeholder="Jellyfin" />
+                  <button>Save</button>
+                </form>
+                <p class="note">Then one click opens it. {visible(session.peer.name)} still decides each time.</p>
+              </More>
+            {/if}
           {:else}
             <div><button onclick={() => desk.stop(session)}>Cancel</button></div>
           {/if}
@@ -180,7 +218,12 @@
             <button onclick={() => desk.pick(session.peer?.id ?? '')}>Send more</button>
           </div>
         {:else if kind === 'receive'}
-          <p class="lead">Everything you accepted arrived unchanged.</p>
+          <p class="lead">
+            {#if session.unasked && session.peer}
+              Nobody was asked, because you allowed that for
+              <button class="link" onclick={() => desk.go('device', session.peer!.id)}>{visible(session.peer.name)}</button>.
+            {:else}Everything you accepted arrived unchanged.{/if}
+          </p>
           <ul class="rows">
             {#each session.saved as name, index (index)}
               <li class="row"><Icon name={folders ? 'folder' : 'file'} /><div class="grow"><Name text={name} file={!folders} /></div>
@@ -202,7 +245,7 @@
           </p>
           <div><button class="main" onclick={() => { const id = session.peer!.id; desk.leave(session); desk.go('device', id) }}>See this device</button></div>
         {:else}
-          <p class="lead">The other device left.</p>
+          <p class="lead">The other device left. {@render traffic()}</p>
           <div><button class="main large" onclick={() => desk.leave(session)}>Done</button></div>
         {/if}
       {:else}
@@ -210,6 +253,7 @@
           {#if now.is === 'failed'}
             <p class="lead">{sentence(now.error.message)}</p>
             {#if session.saved.length}<p>These files arrived and are kept: <span class="name">{session.saved.map(visible).join(', ')}</span></p>{/if}
+            {#if session.unasked}<p>Nobody was asked, because you allowed that.</p>{/if}
           {:else if now.is === 'declined' && kind === 'pair'}
             <p class="lead">
               Nothing was paired. If the words were different, someone may be between the two devices: try again with a new
@@ -218,12 +262,13 @@
           {:else if now.is === 'declined'}
             <p class="lead">{kind === 'send' && session.peer ? `${visible(session.peer.name)} did not accept this, or did not answer in time.` : 'Nothing was saved or opened.'}</p>
           {:else}
-            <p class="lead">You stopped it. The other device was told.</p>
+            <p class="lead">You stopped it. The other device was told. {@render traffic()}</p>
           {/if}
         </div>
         <div class="buttons">
           {#if now.is === 'failed' && now.error.code === 'no_direct_path'}
             <button class="main" onclick={() => desk.go('network')}>Check this network</button>
+            {#if session.can_relay}<button onclick={relay}>Use the relay once</button>{/if}
             <button onclick={() => desk.go('settings')}>Settings</button>
           {:else if now.is === 'failed' && kind === 'send' && session.peer}
             <button class="main" onclick={sendAgain}>Try again</button>
