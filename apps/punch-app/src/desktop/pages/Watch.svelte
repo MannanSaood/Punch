@@ -81,7 +81,7 @@
 
 <style>
   .below { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem 2rem; }
-  .watch { background: var(--bg); border: 2px solid var(--warn); border-radius: 1.25rem; overflow: clip; display: flex; flex-direction: column; }
+  .watch { flex: 1 0 auto; background: var(--bg); border: 2px solid var(--warn); border-radius: 1.25rem; overflow: clip; display: flex; flex-direction: column; }
   .watch p { padding: 0.5rem 1rem; }
   .screen { flex: 1 0 18rem; height: 18rem; padding: 0.25rem 0.75rem 0.5rem; }
   .screen:focus-within { outline: 2px solid var(--text); outline-offset: -2px; }

@@ -73,7 +73,19 @@ The apps are dark only in v1. They must still work with the system's high-contra
 
 ## Space and controls
 
-- On the desktop, every page has two halves: what it is about, as large as the window allows, and what can be done. Devices are large shapes side by side. A code goes over the whole width. The pair on the first page leans over until it fills the window.
+- On the desktop, every page has two halves: what it is about, and what can be done. Devices are shapes side by side. A code is as wide as its page. The pair on the first page leans over until it fits well into the window.
+- **How large.** The first desktop filled the window, and people found its shapes and its text too large. Since 31 December 2026 both are about a fifth smaller, but not the text that was small already:
+
+  | On the desktop | Size |
+  |---|---|
+  | Page title, title of a group | 28 px, 20 px |
+  | "Send" on the first page | up to 48 px |
+  | Code | up to 112 px, always on one line |
+  | Progress | up to 72 px |
+  | Main buttons | 48 px high, 15 px text |
+  | Text, small notes | never under 15 px and 13 px |
+
+- **Smaller must not mean emptier.** A page is at most 66 rem wide, and stands in the middle of a large window together with its title. Shapes grow a little with the window, up to 0.9 of what they were. The three small shapes stay right under the pair. Room that is left stays free: it is not filled with labels.
 - The way around is four symbols at the side, and a mark that rolls from one to the next. Their names are in the tooltip and for screen readers.
 - Steps of 4 px. Things that belong together lie close to each other, 3 or 4 px, with almost square corners inside and round ones outside.
 - Android controls are at least 48 × 48 dp. Desktop controls are at least 32 px high.

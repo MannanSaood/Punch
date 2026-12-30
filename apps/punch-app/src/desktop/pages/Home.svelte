@@ -42,13 +42,14 @@
     <h2 class="word get">Receive</h2>
     <CodeField bind:letters />
   {/snippet}
+  {#snippet below()}
+    <div class="more">
+      {#each more as [page, text, icon], index (page)}
+        <button onclick={() => desk.go(page)}><Cog way={index % 2 ? -1 : 1}><Icon name={icon} /></Cog>{text}</button>
+      {/each}
+    </div>
+  {/snippet}
 </Two>
-
-<div class="more">
-  {#each more as [page, text, icon], index (page)}
-    <button onclick={() => desk.go(page)}><Cog way={index % 2 ? -1 : 1}><Icon name={icon} /></Cog>{text}</button>
-  {/each}
-</div>
 
 <svelte:window onfocus={() => desk.loadDesktop()} />
 {#if desk.punch.picked.length || arrived.length || desk.desktop?.newer}
@@ -86,8 +87,8 @@
 
 <style>
   .hint { font-weight: 600; }
-  .get { --word: 2.5em; }
-  .more { flex: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem clamp(1rem, 7cqi, 5.5rem); }
+  .get { --word: 2.15em; }
+  .more { flex: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem clamp(0.5rem, 4cqi, 2.5rem); }
   .more button { display: grid; justify-items: center; align-content: start; gap: 0.5rem; padding: 0.375rem 0.75rem; min-width: 6.25rem; background: none; border-radius: 1.5rem; font: 600 0.875rem/1.3 var(--sans); color: var(--text-2); }
   .more button:hover { color: var(--text); }
 </style>

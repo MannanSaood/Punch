@@ -35,7 +35,7 @@
 <svelte:window onfocus={look} />
 <Back to="home" label="Home" title="Open a terminal" />
 {#if desk.punch.devices.length}
-  <ul class="tiles fill" style:--least="{size + 2}rem">
+  <ul class="tiles fill" style:--least="calc(var(--unit) * {size} + 2.5rem)">
     {#each desk.punch.devices as device (device.id)}
       {const [allowed, text] = $derived(about(device))}
       <li class="tile">

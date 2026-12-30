@@ -78,7 +78,8 @@
 {/snippet}
 
 <style>
-  .spread { grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr); }
+  /* Its height is taken from the start, so nothing moves with each message. */
+  .spread { flex: 1 0 auto; grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr); }
   @container app (max-width: 52rem) { .spread { grid-template-columns: minmax(0, 1fr); } }
   .top { gap: 2rem; }
   .people { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-left: -0.5rem; }
