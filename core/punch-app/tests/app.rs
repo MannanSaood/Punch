@@ -47,7 +47,10 @@ impl Side {
         punch_core::private_fs::ensure_directory(&home).unwrap();
         let settings = format!(r#"{{"server":"{server}","chat_log":true}}"#);
         std::fs::write(home.join("app.json"), settings).unwrap();
+        let copied = folder.join("clipboard");
+        let clipboard: Clipboard = Arc::new(move |text, _| Ok(std::fs::write(&copied, text)?));
         let app = App::new(Options {
+            clipboard: Some(clipboard),
             downloads: folder.join("downloads"),
             home: Some(home),
             deliver,
@@ -319,6 +322,85 @@ async fn a_folder_arrives_beside_one_of_the_same_name() {
         assert!(past
             .iter()
             .any(|it| it.files.len() == 1 && it.files[0].folder == Some(2)));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn text_gets_to_the_clipboard_only_with_a_permission_and_a_yes() {
+    within(async {
+        let server = switchboard().await;
+        let mut computer = Side::new(&server, "computer").await;
+        let mut phone = Side::new(&server, "phone").await;
+        let allowed = [Permission::Clipboard];
+        let (known, there) = pair(&mut computer, &mut phone, &allowed).await;
+        let copied = computer.folder.join("clipboard");
+
+        let secret = "correct horse\nbattery staple";
+        let sent = phone.app.send_clipboard(&there, secret.into());
+        let sent = sent.await.unwrap();
+        let question = computer.yes().await;
+        let (bytes, lines) = (secret.len() as u32, 2);
+        let hidden = false;
+        assert_eq!(
+            question.ask,
+            Ask::Clipboard {
+                bytes,
+                lines,
+                hidden
+            }
+        );
+        assert_eq!(phone.over(&sent).await.state, State::Done);
+        let taken = computer.over(&question.session.unwrap()).await;
+        assert_eq!(taken.state, State::Done);
+        assert_eq!(std::fs::read_to_string(&copied).unwrap(), secret);
+
+        // It is known that it happened, and nothing else.
+        for (side, kind) in [
+            (&computer, Kind::ReceiveClipboard),
+            (&phone, Kind::SendClipboard),
+        ] {
+            let past = side.app.history().await.unwrap();
+            assert!(past.iter().any(|it| it.kind == kind), "{past:?}");
+            for text in [format!("{past:?}"), format!("{:?}", side.app.overview())] {
+                assert!(!text.contains("horse"), "{text}");
+            }
+        }
+
+        std::fs::remove_file(&copied).unwrap();
+        let sent = phone.app.send_clipboard(&there, "no".into()).await.unwrap();
+        computer.answer(Answer::default()).await;
+        assert_eq!(phone.over(&sent).await.state, State::Declined);
+        assert!(!copied.exists());
+
+        // The other direction was never allowed.
+        let sent = computer.app.send_clipboard(&known, "no".into());
+        let sent = sent.await.unwrap();
+        match computer.over(&sent).await.state {
+            State::Failed { error } => assert_eq!(error.code, Code::NotAllowed),
+            state => panic!("{state:?}"),
+        }
+        assert!(phone.app.overview().questions.is_empty());
+        assert!(phone.app.send_clipboard(&there, "\0".into()).await.is_err());
+
+        // A shortcut for it is chosen by a person, and ends with the pairing.
+        for wanted in [false, true] {
+            let app = phone.app.clone();
+            let to = there.clone();
+            let choosing = tokio::spawn(async move { app.set_clipboard_to(Some(to)).await });
+            let answer = Answer {
+                yes: wanted,
+                ..Answer::default()
+            };
+            assert_eq!(phone.answer(answer).await.ask, Ask::ClipboardKey);
+            assert_eq!(choosing.await.unwrap().unwrap(), wanted);
+            assert_eq!(phone.app.settings().clipboard_to.is_some(), wanted);
+        }
+        let app = phone.app.clone();
+        let removing = tokio::spawn(async move { app.ask_remove(&there).await });
+        phone.yes().await;
+        assert!(removing.await.unwrap().unwrap());
+        assert_eq!(phone.app.settings().clipboard_to, None);
     })
     .await;
 }

@@ -19,7 +19,8 @@ const PARENT: Partial<Record<Page, Page>> = {
 }
 const OF_KIND: Record<Kind, Page> = {
   open: 'home', send: 'home', receive: 'home', share_port: 'ports', use_port: 'ports', chat: 'chat',
-  terminal: 'terminal', hosted_terminal: 'terminal', pair: 'devices',
+  terminal: 'terminal', hosted_terminal: 'terminal', pair: 'devices', send_clipboard: 'devices',
+  receive_clipboard: 'devices',
 }
 
 export class Desk {
@@ -43,6 +44,8 @@ export class Desk {
   /** Who gets the files that are picked: a device, or nobody in particular. */
   to = $state('')
   #seen = new Map<string, string>()
+  /** Devices that are being asked now, and whether to ask them once more. */
+  #looks = new Map<string, { again: boolean; done: Promise<void> }>()
   #timer: ReturnType<typeof setTimeout> | undefined
 
   session = (id = this.place.id) => this.punch.sessions.find((it) => it.id === id)
@@ -147,9 +150,39 @@ export class Desk {
     if (now?.toSorted().join() !== this.reachable?.toSorted().join()) this.reachable = now
   }
 
-  /** What this computer may do on another device. Asks that device. */
-  async look(device: string) {
-    this.views[device] = await api.look(device).catch(api.problem)
+  /**
+   * What this computer may do on another device. Asks that device, and never
+   * twice at the same time: each question is a connection, it can answer only one
+   * after the other, and the server refuses a network that makes too many.
+   */
+  look(device: string): Promise<void> {
+    const now = this.#looks.get(device)
+    if (now) {
+      now.again = true
+      return now.done
+    }
+    const it = { again: false, done: Promise.resolve() }
+    this.#looks.set(device, it)
+    it.done = (async () => {
+      do {
+        it.again = false
+        await this.#look(device)
+      } while (it.again)
+      this.#looks.delete(device)
+    })()
+    return it.done
+  }
+
+  async #look(device: string) {
+    const ask = () => api.look(device).catch(api.problem)
+    let view = await ask()
+    // A connection can fail for a moment. This would be shown until the window
+    // comes to the front again, so ask once more.
+    if ('code' in view && (view.code === 'other' || view.code === 'lost')) {
+      await new Promise((done) => setTimeout(done, 1000))
+      view = await ask()
+    }
+    this.views[device] = view
   }
 
   /** It was here, and somebody closed it. */
@@ -176,4 +209,5 @@ export const useDesk = () => getContext<Desk>(KEY)
 export const mac = navigator.userAgent.includes('Mac')
 /** A shortcut, as it is written on this system. */
 export const keys = (key: string) => (mac ? `Cmd+${key}` : `Ctrl+${key}`)
+export const PASTE = mac ? 'Control+Option+Shift+V' : 'Ctrl+Alt+Shift+V'
 export const KILL = mac ? 'Control+Option+K' : 'Ctrl+Alt+K'

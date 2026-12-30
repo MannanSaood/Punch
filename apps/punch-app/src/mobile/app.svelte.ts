@@ -94,6 +94,9 @@ export function subject(session: Session): string {
       return say.terminal
     case 'pair':
       return say.pair.title
+    case 'send_clipboard':
+    case 'receive_clipboard':
+      return say.clipboard
     case 'open':
       return say.receive.checking
   }

@@ -34,7 +34,7 @@
       case 'question': return 'Punch asks you'
       case 'lost': return 'The connection was lost'
       case 'done':
-        return { send: 'Sent', receive: 'Saved', pair: 'Paired' }[kind as string] ?? 'It ended'
+        return { send: 'Sent', receive: 'Saved', pair: 'Paired', send_clipboard: 'Sent', receive_clipboard: 'Ready to paste' }[kind as string] ?? 'It ended'
       case 'stopped': return 'Stopped'
       case 'declined': return kind === 'pair' ? 'Pairing stopped' : 'Declined'
       case 'failed': return trouble(now.error, session)
@@ -189,6 +189,11 @@
           </ul>
           {#if risky}<p><b class="warn">High risk.</b> Open it only if you trust the sender.</p>{/if}
           {#if session.files.some((it) => it.fingerprint)}<More>{@render fingerprints()}</More>{/if}
+          <div><button class="main large" onclick={() => desk.leave(session)}>Done</button></div>
+        {:else if kind === 'send_clipboard' || kind === 'receive_clipboard'}
+          <p class="lead">
+            {kind === 'send_clipboard' ? `Your text is on the clipboard of ${other}.` : 'The text is on your clipboard.'} Punch keeps no copy.
+          </p>
           <div><button class="main large" onclick={() => desk.leave(session)}>Done</button></div>
         {:else if kind === 'pair' && session.peer}
           <p class="lead">

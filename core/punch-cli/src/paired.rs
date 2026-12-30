@@ -776,6 +776,28 @@ async fn answer(
                 Ok(())
             });
         }
+        Incoming::Clipboard(request) => {
+            let (name, about) = (request.device().name, request.about());
+            println!(
+                "\n{name} wants to send you text: {} lines, {} bytes.",
+                about.lines, about.bytes
+            );
+            println!("It is shown here, because this command has no clipboard. It then stays in this window.");
+            let accepted =
+                keyboard.ask("Accept? (yes/no)", "yes", QUESTION_TIMEOUT, request.gone());
+            if accepted.await != Some(true) {
+                request.decline().await;
+                return Ok(());
+            }
+            let show = |text: punch_core::devices::clipboard::Text| async move {
+                // Nobody should take a line of it for one of Punch.
+                for line in text.reveal().lines() {
+                    println!("  | {}", punch_core::safety::visible_line(line));
+                }
+                Ok(())
+            };
+            sessions.spawn(async move { request.accept(show, &context).await });
+        }
         Incoming::Chat(request) => {
             let name = request.device().name;
             println!("\n{name} wants to chat.");
