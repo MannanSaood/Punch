@@ -51,6 +51,7 @@ const scenes: Scene[] = [
   { ...at('devices-none', { at: 'devices' }), make: '{ answers: { devices: [] } }' },
   { ...at('history-none', { at: 'history' }), make: '{ answers: { history: [] } }' },
   at('device', { at: 'device', id: 'pc' }), { ...at('device-strict', { at: 'device', id: 'pc' }), make: `{ sessions: [session({ kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 } })], answers: { look: { permissions: [], ports: [{ port: 3000, protocol: 'tcp', name: 'Web server' }] } } }` }, at('device-away', { at: 'device', id: 'phone' }),
+  { ...at('settings-reach', { at: 'settings' }), make: '{ answers: { reach: { on: true, limited: true } } }' },
   at('edit-name', { at: 'edit', what: 'name' }), at('edit-server', { at: 'edit', what: 'server' }),
   s('preparing', `kind: 'send', peer: null, state: { is: 'preparing' }`),
   s('code-send', `kind: 'send', peer: null, connection: null, state: ${CODE}`),
@@ -312,6 +313,24 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.type('input', '7421k7mq2x')
     await tab.tap('Continue')
     await tab.title('Checking the code')
+  },
+  async 'staying reachable shows what is true, also when it was changed elsewhere'(tab) {
+    const on = `document.querySelector('[role=switch][aria-label="Stay reachable"]')?.getAttribute('aria-checked')`
+    // The person said no to the question.
+    await tab.show({ name: 'reach-no', screen: { at: 'settings' }, make: '{ answers: { set_reach: false } }' })
+    await tab.until('the switch', `${on} === 'false'`)
+    await tab.tap('Stay reachable')
+    await tab.until('the answer', `fakeCalls.filter(([it]) => it === 'reach').length > 1`)
+    assert.equal(await tab.run(on), 'false')
+    await tab.show({ name: 'reach', screen: { at: 'settings' } })
+    await tab.until('the switch', `${on} === 'false'`)
+    await tab.tap('Stay reachable')
+    await tab.until('that it is on', `${on} === 'true'`)
+    await tab.tap('Android may hold this back')
+    assert.equal((await tab.calls('open_battery')).length, 1)
+    // The tile turned it off, and the person comes back to the app.
+    await tab.run(`window.__TAURI_INTERNALS__.invoke('set_reach', { on: false }).then(() => document.dispatchEvent(new Event('visibilitychange')))`)
+    await tab.until('that it is off', `${on} === 'false'`)
   },
   async 'the code comes back only to continue a lost transfer'(tab) {
     await tab.show({ name: 'lost' })

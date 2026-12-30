@@ -28,11 +28,14 @@ class MainActivity : TauriActivity() {
   private var toTop = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    Phone.opened(this)
     val dark = SystemBarStyle.dark(Color.TRANSPARENT)
     enableEdgeToEdge(dark, dark)
     hideFromRecents()
     stayOnBack()
     super.onCreate(savedInstanceState)
+    // What was shared once does not come again with a window that comes back.
+    if (savedInstanceState == null) Bridge.now?.opened(intent)
     // The page stays clear of the bars, the camera and the keyboard. Older web
     // views do not tell a page where those are.
     ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, all ->
@@ -40,6 +43,11 @@ class MainActivity : TauriActivity() {
       arrange(view)
       WindowInsetsCompat.CONSUMED
     }
+  }
+
+  override fun onDestroy() {
+    super.onDestroy()
+    if (!isChangingConfigurations) Phone.closed(this)
   }
 
   private fun taken() = insets?.getInsets(

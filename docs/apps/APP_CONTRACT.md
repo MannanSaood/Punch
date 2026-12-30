@@ -131,7 +131,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | Share a port, Port shared | `sharePort`, `streams` is the number of connections |
 | Chat, Chat: other side left | `chat`, `say`, `Punch.messages`; over means the other side left |
 | History, No history | `history()`. Load it again when a session ends |
-| Settings | `settings`, `changeSettings`, `setName`. The folder is always Downloads/Punch, so "Save files in" is only a text |
+| Settings | `settings`, `changeSettings`, `setName`, and `reach`, `setReach`, `openBattery` for [staying reachable](#staying-reachable). The folder is always Downloads/Punch, so "Save files in" is only a text |
 | Network check | `checkNetwork()` |
 | Local network permission | **Not needed yet.** The app targets Android 16. From target 37 on, the permission `ACCESS_LOCAL_NETWORK` has to be asked for, or devices in the same Wi-Fi are not found |
 | Notification | `Keeper.kt` and `Notices.kt`. See [below](#when-the-app-is-not-visible) |
@@ -176,7 +176,7 @@ While a mocked page is enough, `npm run screens` looks at every desktop screen i
 
 ## Android bridge
 
-`Bridge.kt` can be called by Rust only. It has no permission entry, so Tauri refuses every page.
+`Bridge.kt` can be called by Rust only. It has no permission entry, so Tauri refuses every page. It has what needs a window. Everything else is in `Phone.kt`, which Rust calls directly (`phone.rs`), because Tauri and its plugins do not exist while there is no window.
 
 - **Files to send** are opened from their content address and handed to Rust as an open file. Anything that is not a normal file is copied to the cache first and removed at once.
 - **Received files** arrive in the private folder of the app, then move to Downloads/Punch. While that happens they need twice the space. The system adds a number if the name exists; `session.saved` has the final name. If a file cannot be moved, for example because the phone is full, it stays in the private folder, the session says so, and the app tries again at its next start.
@@ -188,12 +188,24 @@ While a mocked page is enough, `npm run screens` looks at every desktop screen i
 
 - **What runs goes on**, as a foreground service of the type `connectedDevice`, with a notification that says what runs and can stop it. The words are in `core/punch-app/src/notice.rs`: never a code, and no names while the phone is locked.
 - **The phone does not sleep** while something moves or is open. While a code waits for somebody, it may.
-- **Paired devices reach the phone** while the app is visible or something runs, and for 10 seconds after that.
+- **Paired devices reach the phone** while the app is visible or something runs, and for 10 seconds after that. With [staying reachable](#staying-reachable), always.
 - **A question** that comes meanwhile is a notification of its own. A tap opens the app with the question. Nothing in a notification can answer it, and no answer means no.
-- **Throwing the app away** from the list of recent apps ends everything, and tells the other side.
+- **Throwing the app away** from the list of recent apps ends everything, and tells the other side. With staying reachable, only the app itself stays, so that paired devices can still ask.
 - **If Android removes the window** while the app is in the background ("Don't keep activities" in the developer settings does that), Punch ends as if it was thrown away. It opens empty the next time.
 - **Going back** from the first screen only leaves the app. What runs goes on.
 - **Without the permission for notifications**, all of it still works, but the phone does not show that something runs. Punch asks for it once, when the first thing starts.
+
+### Staying reachable
+
+Off at first. Paired devices then reach the phone while Punch is closed, and after a restart of the phone or an update of the app.
+
+- **Turning it on** opens a native question (`Ask::StayReachable` in `sheet.rs`) that says what it costs: more battery, and the server learns when the phone is online. Turning it off works at once: in the settings, with the tile, or with the button in the notification.
+- **The notification** is permanent, and says whether the phone is connected. Its words are in `strings.xml`, because Android wants to see them before Rust runs.
+- **There is one process and one app in it**, with or without a window. The service starts Rust, and a window joins it later. That is why `android.rs` keeps everything that has to go on outside the window.
+- **A question** without a window is a notification. A tap opens the app with the question. Nobody answers in 5 minutes: no.
+- **The phone may sleep.** Punch does not keep it awake just to be reachable. How fast a call comes through while the phone lies still depends on Android and the phone. If Android limits the battery use of Punch, the settings say so and open the list where that can be changed.
+- **The tile** in the quick settings shows whether it is on. Turning it on needs an unlocked phone, and the first time the question in the app. If Android does not let the service start from there, the app opens.
+- **If Android refuses to start it** after a restart, a notification says that Punch is not reachable. After "Force stop" in the settings of Android, nothing starts until somebody opens the app.
 
 ## Limits that remain
 
@@ -239,5 +251,7 @@ Use a `punch` built from the same commit on the PC (`cargo build --release -p pu
 9. **Remove** the phone on the PC while the terminal is open. It has to end within about a second.
 10. **Throw the app away** from the list of recent apps in the middle of a transfer. The PC has to say that the other side left. That list must never show a code.
 11. **Restart the phone.** Punch must not start by itself. Open it: the paired PC has to be there.
-12. **TalkBack:** receive a file with it, without looking.
-13. Do 1 and 2 again with the phone on **mobile data**. Punch has to ask first. Write down whether it says "Direct".
+12. **Stay reachable:** turn it on in the settings, throw the app away, lock the phone and leave it for an hour. On the PC, `punch send photo.jpg --to PHONE`. Write down how long the notification takes. Then restart the phone, unlock it once, and send again without opening Punch. Look at the battery use of Punch after a day.
+13. **The tile:** add "Stay reachable" to the quick settings. Turn it off on the locked phone, and on again. That has to ask for the unlock.
+14. **TalkBack:** receive a file with it, without looking.
+15. Do 1 and 2 again with the phone on **mobile data**. Punch has to ask first. Write down whether it says "Direct".

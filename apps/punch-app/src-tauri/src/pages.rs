@@ -154,11 +154,42 @@ impl Page {
     }
 }
 
-/// A computer has no camera that somebody could hold over a code.
-#[cfg(not(target_os = "android"))]
-pub async fn scan(_: &tauri::AppHandle) -> Result<Option<String>> {
-    Err(Error::new(Code::Other, "this device cannot scan a code"))
+/// Whether paired devices reach this phone while the app is not open.
+#[derive(Serialize)]
+pub struct Reach {
+    pub on: bool,
+    /// Android may still pause the app to save battery.
+    pub limited: bool,
 }
+
+/// No computer has this, and no page there asks for it.
+#[cfg(not(target_os = "android"))]
+mod no_phone {
+    use super::*;
+
+    fn not_here<T>() -> Result<T> {
+        Err(Error::new(Code::Other, "this is only for phones"))
+    }
+
+    /// Nobody holds a computer over a code.
+    pub async fn scan(_: &tauri::AppHandle) -> Result<Option<String>> {
+        not_here()
+    }
+
+    pub async fn reach() -> Result<Reach> {
+        not_here()
+    }
+
+    pub async fn set_reach(_: bool) -> Result<()> {
+        not_here()
+    }
+
+    pub async fn open_battery() -> Result<()> {
+        not_here()
+    }
+}
+#[cfg(not(target_os = "android"))]
+pub use no_phone::*;
 
 /// A page of this app, and not of a website.
 pub fn is_own(url: &Url) -> bool {

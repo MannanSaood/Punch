@@ -147,6 +147,29 @@ pub async fn scan_code(webview: Webview, handle: AppHandle) -> Result<Option<Str
     Ok(Some(code.reveal().to_string()))
 }
 
+/// Android: whether paired devices reach this phone while the app is not open.
+#[tauri::command]
+pub async fn reach(webview: Webview) -> Result<pages::Reach> {
+    only(Page::Main, &webview)?;
+    pages::reach().await
+}
+
+/// Turning it on opens a question. Says what is true afterwards.
+#[tauri::command]
+pub async fn set_reach(webview: Webview, app: App<'_>, on: bool) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    let on = on && app.ask_stay_reachable().await?;
+    pages::set_reach(on).await?;
+    Ok(on)
+}
+
+/// Android: the list of apps that may use the battery freely.
+#[tauri::command]
+pub async fn open_battery(webview: Webview) -> Result<()> {
+    only(Page::Main, &webview)?;
+    pages::open_battery().await
+}
+
 /// What the system has at the top of the screen. From then on, the main page
 /// also draws behind it.
 #[tauri::command]
