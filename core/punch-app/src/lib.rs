@@ -73,10 +73,14 @@ pub struct Options {
     pub deliver: Option<Deliver>,
     /// `deliver` cannot take a whole folder, so offers with one are declined.
     pub only_files: bool,
+    /// Puts text on the clipboard. Without it, nobody can send any here. May
+    /// block. It must not keep the text anywhere else.
+    pub clipboard: Option<Clipboard>,
     /// What to call that place, for example "Downloads/Punch".
     pub delivered_to: Option<String>,
 }
 
+pub type Clipboard = Arc<dyn Fn(&str) -> anyhow::Result<()> + Send + Sync>;
 pub type Deliver = Arc<dyn Fn(&Path) -> anyhow::Result<String> + Send + Sync>;
 
 #[derive(Clone)]
@@ -408,6 +412,18 @@ impl App {
         let _one = self.0.changing.lock().await;
         let mut settings = self.settings();
         settings.folder = Some(folder);
+        self.save(settings).await
+    }
+
+    /// Which device gets the clipboard with a shortcut. This only chooses: the
+    /// person has to press it each time, and that device has to allow it.
+    pub async fn set_clipboard_to(&self, device: Option<String>) -> Result<()> {
+        if let Some(device) = &device {
+            self.device(device).await?;
+        }
+        let _one = self.0.changing.lock().await;
+        let mut settings = self.settings();
+        settings.clipboard_to = device;
         self.save(settings).await
     }
 

@@ -66,6 +66,10 @@ fn sentence(permission: Permission) -> (&'static str, &'static str) {
             "Only those that you choose, one by one.",
         ),
         Permission::Chat => ("Can start a chat with you", "You accept each time."),
+        Permission::Clipboard => (
+            "Can send you text to paste",
+            "You accept each time. It never gets to read your clipboard.",
+        ),
         Permission::Terminal => (
             "Can ask to open a terminal on this computer",
             "A terminal can do everything that you can do here.",
@@ -253,6 +257,22 @@ impl Question {
             Ask::Chat => {
                 sheet.title = format!("{who} wants to chat");
                 sheet.lines = vec!["The chat is not saved on this device.".into()];
+            }
+            Ask::Clipboard { bytes, lines } => {
+                sheet.title = format!("{who} sends you text to paste");
+                let lines = match lines {
+                    1 => "One line".to_string(),
+                    lines => format!("{lines} lines"),
+                };
+                sheet.lines = vec![
+                    format!(
+                        "{lines}, {}. It replaces what is on your clipboard.",
+                        size((*bytes).into())
+                    ),
+                    "Paste it only where you expect it. A terminal can run each line as a command."
+                        .into(),
+                ];
+                sheet.yes = "Put on clipboard".into();
             }
             Ask::Terminal {
                 unlocked,
@@ -574,8 +594,8 @@ mod tests {
             administrator: false,
         });
         let phone = asked.sheet_on(false);
-        assert_eq!(phone.choices.len(), 3);
-        assert_eq!(asked.sheet_on(true).choices.len(), 4);
+        assert_eq!(phone.choices.len(), 4);
+        assert_eq!(asked.sheet_on(true).choices.len(), 5);
         let chosen = phone.choices.iter().position(|it| it.chosen).unwrap();
         let reply = Reply {
             yes: true,

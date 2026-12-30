@@ -45,6 +45,8 @@ fn doing(session: &Session) -> (String, &'static str) {
         Kind::Terminal => (with("Terminal", "on"), "Terminal"),
         Kind::HostedTerminal => (with("Terminal", "for"), "Terminal"),
         Kind::Pair => ("Pairing".into(), "Pairing"),
+        Kind::SendClipboard => (with("Sending text", "to"), "Sending text"),
+        Kind::ReceiveClipboard => (with("Text", "from"), "Receiving text"),
         Kind::Open => ("Checking a code".into(), "Checking a code"),
     }
 }

@@ -399,6 +399,11 @@ pub async fn choose_files(handle: &AppHandle) -> Result<Vec<Picked>> {
     files.pick(&app).into_iter().collect()
 }
 
+pub async fn send_clipboard(handle: &AppHandle, device: &str) -> Result<String> {
+    let copied = clipboard(handle).await;
+    app(handle).send_clipboard(device, copied).await
+}
+
 pub async fn choose_whole_folder(_: &AppHandle) -> Result<Vec<Picked>> {
     let message = "whole folders cannot be chosen on this device yet";
     Err(Error::new(Code::Other, message))

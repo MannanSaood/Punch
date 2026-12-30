@@ -30,7 +30,7 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 | S13 | QR code next to every code | v1 | Exists. It only saves typing |
 | S14 | Several files at once | v1 | New (P1) |
 | S15 | Whole folders | v1 | New |
-| S16 | Share the clipboard | Later | New |
+| S16 | Share the clipboard | v1 | Text only, with a click or a shortcut, never by itself |
 | S17 | Saved connections, such as "Jellyfin on the home server" | Later | New |
 | S18 | Accept low-risk files from chosen devices without asking | Later | New |
 
@@ -49,7 +49,7 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 | DT9 | Open a shell on another desktop | v1 | After Track A |
 | DT10 | Signed automatic updates | v1 | Needs a signing key that is backed up |
 | DT11 | History shared with the CLI | v1 | Same files in `~/.punch/logs` |
-| DT12 | Clipboard shortcut | Later | Depends on S16 |
+| DT12 | Clipboard shortcut | v1 | Off at first, for one device |
 
 ## Android only
 

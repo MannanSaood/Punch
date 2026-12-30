@@ -19,7 +19,8 @@ const PARENT: Partial<Record<Page, Page>> = {
 }
 const OF_KIND: Record<Kind, Page> = {
   open: 'home', send: 'home', receive: 'home', share_port: 'ports', use_port: 'ports', chat: 'chat',
-  terminal: 'terminal', hosted_terminal: 'terminal', pair: 'devices',
+  terminal: 'terminal', hosted_terminal: 'terminal', pair: 'devices', send_clipboard: 'devices',
+  receive_clipboard: 'devices',
 }
 
 export class Desk {
@@ -176,4 +177,5 @@ export const useDesk = () => getContext<Desk>(KEY)
 export const mac = navigator.userAgent.includes('Mac')
 /** A shortcut, as it is written on this system. */
 export const keys = (key: string) => (mac ? `Cmd+${key}` : `Ctrl+${key}`)
+export const PASTE = mac ? 'Control+Option+Shift+V' : 'Ctrl+Alt+Shift+V'
 export const KILL = mac ? 'Control+Option+K' : 'Ctrl+Alt+K'
