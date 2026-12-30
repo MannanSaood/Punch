@@ -56,7 +56,8 @@ export class Punch {
         this.questions = this.questions.filter((it) => it !== event.id)
         break
       case 'message':
-        ;(this.messages[event.session] ??= []).push(event.message)
+        // Not `??=` and `push`: that adds the first one to a list that no page sees.
+        this.messages[event.session] = [...(this.messages[event.session] ?? []), event.message]
         break
       case 'watched':
         this.onwatched(event.text)
