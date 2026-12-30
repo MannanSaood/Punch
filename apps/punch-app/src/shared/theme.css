@@ -44,6 +44,10 @@ button, .button {
 }
 button:hover { background: var(--raised-2); }
 button:active { border-radius: 0.625rem; transform: scale(0.97); transition-duration: 0.12s, 0.12s, 0.1s, 0.1s; }
+/* Whatever a click does something to shows a hand. */
+button, .button, select, summary, label:has(input[type='radio'], input[type='checkbox']),
+input:is([type='radio'], [type='checkbox']) { cursor: pointer; }
+button:disabled, button[aria-disabled='true'], select:disabled, input:disabled { cursor: default; }
 button.main { background: var(--text); color: var(--bg); }
 button.warn { color: var(--warn); }
 button:disabled { background: var(--card); color: var(--text-3); transform: none; }
