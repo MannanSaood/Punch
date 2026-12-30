@@ -266,11 +266,12 @@ v1 does not confine the shell and does not claim to.
 ### Files without a question
 
 - Off at first, for each device. A person turns it on in a question that Rust opens, and off with one click. Taking away the permission for files, or removing the device, ends it as well. If that happens while such files arrive, they stop.
-- **A list of what may come, not of what may not:** pictures, sound, video and plain text, by their ending. A type that nobody thought of still asks, and so do documents, web pages, archives, playlists and files without an ending. So does a hidden file, and a name with characters that nobody can see.
+- **A list of what may come, not of what may not:** pictures, sound, video and plain text, by their ending. A type that nobody thought of still asks, and so do documents, web pages, archives, playlists and files without an ending. So do hidden files, names with characters that change the direction or cannot be seen, and text files that tools for programmers obey, such as `CMakeLists.txt`. Punch goes by the name and does not look inside.
 - One other file in an offer is enough for a question about all of it. **In a folder every file counts**, and every name of a folder. The offer names the files that need a question first. The whole list is checked before anything is created, so an offer that lies about it saves nothing.
-- At most 1 GB and 1,000 files a day for each device. After that Punch asks again. The amount is counted from the offer and kept in memory, so it starts again with the app.
-- On a phone, Punch asks while the network costs money. A silent notification says what came and from whom, and a locked phone shows no names. Android ends apps more often than a computer does, so the limit for a day also starts again more often there.
-- They go into the usual folder, never replace anything and are never opened by Punch. Home and the history say that nobody was asked, and the log of transfers has them like all others.
+- At most 1 GB and 500 files and folders a day for each device. After that Punch asks again. The amount is counted from the offer and kept in memory, so it starts again with the app.
+- Such files do not count as a yes of a person: after refusals, the pause before the next question stays as long as it was.
+- On a phone, Punch asks while the network costs money.
+- They go into the usual folder, never replace anything and are never opened by Punch. Home says that nobody was asked, also if only some of them came. So do the history, which keeps them even if it is turned off, and the log of transfers.
 - `punch listen` still asks about every file.
 
 ### Clipboard
@@ -355,7 +356,9 @@ There is one version of the paired protocol. It is part of the name of the proto
 | A risky file with a harmless ending is not noticed, also inside a folder | Punch goes by names and never looks inside files |
 | A program that changes a file, keeps its length and sets back its time of change is not noticed on Windows. The same goes for writing through memory, as databases do, and for disks that keep the time only to two seconds | Reading the whole file again for every request would make large ones far too slow. The receiver notices, and does not keep the file |
 | Empty folders do not count for the risk | Nothing in them can start |
-| Whoever has a device that may send pictures without a question can put some here at any time, and one can attack the program that shows it, also when only a preview is made | The question says so. It is off at first, and only a few kinds of files get through. Keep the system up to date |
+| Whoever has a device that may send pictures without a question can put some here at any time, and one can attack the program that shows it, also when only a preview is made. A file can be something else than its name says, such as a list of addresses that a player opens | The question says so. It is off at first, and only a few kinds of files get through. Keep the system up to date |
+| Such a device can also find out whether a file that it has is in the folder for received files, because Punch does not fetch it again | Otherwise a transfer that broke off would leave copies when it is tried again |
+| Files that never arrive completely leave a part behind, also those that nobody was asked about | It is needed to go on later. It counts for the 1 GB a day |
 | Text that was accepted for the clipboard can be a harmful command | The question says how many lines it is, and warns. Punch cannot know what somebody pastes where |
 | Other programs of the same user can read the clipboard, and some keep what was on it | That is how clipboards work. Punch only asks them not to |
 | On Android, the text also passes through memory that Punch cannot wipe, until the system reuses it | Texts of Java cannot be overwritten. Other apps cannot read that memory |

@@ -353,6 +353,8 @@ pub enum Ask {
     /// What may this device do here? `wanted` is what to preselect.
     Permissions {
         now: Vec<Permission>,
+        /// It already sends pictures and the like without a question.
+        unasked_files: bool,
         wanted: Vec<Permission>,
         administrator: bool,
         /// Text from other devices can be put on the clipboard here.

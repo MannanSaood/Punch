@@ -84,6 +84,8 @@ impl App {
         let wanted = match past.kind {
             // The core keeps its own log of these, which cannot be turned off.
             Kind::HostedTerminal => false,
+            // It is how a person finds out about them.
+            _ if past.unattended => true,
             Kind::Chat => settings.keep_history && settings.chat_log,
             _ => settings.keep_history,
         };

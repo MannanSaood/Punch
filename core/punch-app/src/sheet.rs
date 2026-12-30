@@ -361,6 +361,7 @@ impl Question {
             }
             Ask::Permissions {
                 now,
+                unasked_files,
                 wanted,
                 administrator,
                 clipboard,
@@ -368,7 +369,10 @@ impl Question {
                 sheet.title = format!("What may {who} do?");
                 sheet.lines = vec!["You can change this at any time.".into()];
                 for permission in Self::permissions(can_host, *clipboard) {
-                    let (text, detail) = sentence(permission);
+                    let (text, mut detail) = sentence(permission);
+                    if permission == Permission::Files && *unasked_files {
+                        detail = "You accept each time, except for pictures and the like.";
+                    }
                     sheet.choices.push(Choice {
                         text: text.into(),
                         detail: detail.into(),
@@ -663,6 +667,7 @@ mod tests {
     fn a_phone_is_never_asked_about_its_terminal() {
         let asked = question(Ask::Permissions {
             now: vec![Permission::Chat],
+            unasked_files: false,
             wanted: vec![],
             administrator: false,
             clipboard: false,

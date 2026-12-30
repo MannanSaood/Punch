@@ -442,7 +442,7 @@ async function main() {
   await laptop.press('More about this device')
   await laptop.press('Save its pictures and the like')
   await laptop.asked(/^Save pictures and the like from Desk without asking/, 'Do not ask')
-  await until('that it is on', () => laptop.main.run('[...document.querySelectorAll(".switch")].some((it) => it.ariaChecked === "true" && it.textContent.includes("pictures and the like"))'))
+  await laptop.see('except for pictures and the like')
   await laptop.shot(laptop.main, 'unasked')
   const picture = join(work, 'out', 'sunset.jpg')
   writeFileSync(picture, 'a picture')

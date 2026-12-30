@@ -559,6 +559,7 @@ impl App {
         let device = self.device(device).await?;
         let ask = Ask::Permissions {
             now: device.permissions.clone(),
+            unasked_files: device.unasked_files,
             wanted,
             administrator: hosting_here().1,
             clipboard: self.0.options.clipboard.is_some(),
@@ -1141,15 +1142,17 @@ impl Run {
                 return false;
             }
         }
-        if !request.needs_no_answer().await {
-            return false;
-        }
         let files = request.files().iter();
-        let count = |it: &TransferMeta| it.folder.as_ref().map_or(1, |it| it.files.into());
+        let count = |it: &TransferMeta| {
+            let inside = it.folder.as_ref();
+            1 + inside.map_or(0, |it| u64::from(it.files) + u64::from(it.folders))
+        };
         let (bytes, files) = files.fold((0u64, 0u64), |(bytes, files), it| {
             (bytes.saturating_add(it.total_size), files + count(it))
         });
-        lock(&self.app.0.unasked).take(&device.id, bytes, files, Instant::now())
+        let fits = lock(&self.app.0.unasked).take(&device.id, bytes, files, Instant::now());
+        // Last, because from then on the session ends with that permission.
+        fits && request.needs_no_answer().await
     }
 
     /// Files offered by a paired device.

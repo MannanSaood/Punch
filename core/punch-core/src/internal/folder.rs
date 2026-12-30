@@ -643,7 +643,15 @@ mod tests {
         let hidden = about(&["a.jpg", "b.jpg", "c.jpg", "d.jpg", "z.pdf"]);
         assert!(!hidden.is_plain());
         assert_eq!(hidden.folder.unwrap().riskiest[0], "z.pdf");
-        for path in ["a.exe", "a", ".a.jpg", "a.jpg/b", "x{1}/a.jpg", ".x/a.jpg"] {
+        for path in [
+            "a.exe",
+            "a",
+            ".a.jpg",
+            "a.jpg/b",
+            "x{1}/a.jpg",
+            ".x/a.jpg",
+            "p/CMakeLists.txt",
+        ] {
             assert!(!about(&["a.txt", path]).is_plain(), "{path}");
         }
         // Whoever lies about it is found out with the list.

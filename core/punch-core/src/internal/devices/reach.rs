@@ -1008,7 +1008,14 @@ impl Asked {
         }
     }
 
-    pub async fn accept(mut self) -> anyhow::Result<Session> {
+    /// A person said yes.
+    pub async fn accept(self) -> anyhow::Result<Session> {
+        refusals(|all| all.remove(&(self.session.device.id().to_string(), self.wanted)));
+        self.let_in().await
+    }
+
+    /// The same, but nobody was asked. So earlier refusals still count.
+    async fn let_in(mut self) -> anyhow::Result<Session> {
         let session = &mut self.session;
         let refusal = if Instant::now() >= self.until {
             "it is too late to answer"
@@ -1020,8 +1027,6 @@ impl Asked {
         {
             "the other device has left"
         } else {
-            let key = (session.device.id().to_string(), self.wanted);
-            refusals(|all| all.remove(&key));
             return match session.go_direct().await {
                 Ok(()) => Ok(self.session),
                 Err(error) => {
@@ -1104,7 +1109,10 @@ impl FilesRequest {
             .unasked(self.unasked);
         self.record(chosen, &folder.to_string_lossy()).await?;
         tokio::fs::create_dir_all(folder).await?;
-        let session = self.asked.accept().await?;
+        let session = match self.unasked {
+            true => self.asked.let_in().await?,
+            false => self.asked.accept().await?,
+        };
         let fetching = fetch_files(&wanted, &session.connection, context);
         let fetching = session.context.cancellable(fetching);
         let result = session.while_allowed(fetching).await;
@@ -1129,7 +1137,12 @@ impl FilesRequest {
             let accepted = chosen.contains(&index);
             let folder = if accepted { folder } else { "" };
             let size = meta.total_size;
-            safety::log_decision(&consent, size, accepted, folder, &device.name).await?;
+            let decision = match (accepted, self.unasked) {
+                (true, true) => "accepted without asking",
+                (true, false) => "accepted",
+                (false, _) => "rejected",
+            };
+            safety::log_decision(&consent, size, decision, folder, &device.name).await?;
         }
         Ok(())
     }

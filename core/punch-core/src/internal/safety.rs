@@ -359,13 +359,17 @@ pub fn classify_path(path: &str) -> RiskLevel {
 
 /// Pictures, sound, video and plain text: what a device may send without anybody
 /// being asked, if a person allowed that. This names what is allowed, so a type
-/// that nobody thought of still asks. Nothing that a program could follow a link
-/// in or start something with, such as playlists or documents.
+/// that nobody thought of still asks, and so do playlists and documents. Punch
+/// only knows the name: a program can still find something else in the file.
 const PLAIN_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "avif", "tif", "tiff", "mp3",
     "m4a", "aac", "ogg", "oga", "opus", "flac", "wav", "mp4", "m4v", "mov", "webm", "mkv", "avi",
     "3gp", "txt",
 ];
+
+/// Text by its ending, but some programs follow what is in it when they open the
+/// folder.
+const NOT_PLAIN: &[&str] = &["cmakelists.txt", "conanfile.txt", "requirements"];
 
 /// Whether a file, with `/` between the parts of its path, is one of those and
 /// has nothing strange in its name.
@@ -376,6 +380,9 @@ pub fn is_plain(path: &str) -> bool {
     (folders.is_empty() || folders.split('/').all(is_plain_folder))
         && classify_path(path) == RiskLevel::Low
         && !name.starts_with('.')
+        && !NOT_PLAIN
+            .iter()
+            .any(|it| name.to_lowercase().starts_with(it))
         && !name.chars().any(is_hidden)
         && PLAIN_EXTENSIONS.contains(&extension.as_str())
 }
@@ -453,7 +460,8 @@ pub struct AcceptanceRecord {
     pub fingerprint: String,
     pub risk_level: String,
     pub sender_addr: String,
-    pub decision: String, // "accepted" | "rejected" | "timeout"
+    /// "accepted", "accepted without asking" or "rejected".
+    pub decision: String,
     pub dest_path: String,
     /// The name of the paired device it came from. Empty if a code was used.
     #[serde(default)]
@@ -468,14 +476,15 @@ pub async fn log_acceptance(
     accepted: bool,
     dest_path: &str,
 ) -> anyhow::Result<()> {
-    log_decision(consent, total_size, accepted, dest_path, "").await
+    let decision = if accepted { "accepted" } else { "rejected" };
+    log_decision(consent, total_size, decision, dest_path, "").await
 }
 
 /// The same, for a file from a paired device.
 pub(crate) async fn log_decision(
     consent: &TransferConsent,
     total_size: u64,
-    accepted: bool,
+    decision: &str,
     dest_path: &str,
     device: &str,
 ) -> anyhow::Result<()> {
@@ -487,7 +496,7 @@ pub(crate) async fn log_decision(
         fingerprint: consent.fingerprint.clone(),
         risk_level: consent.risk.label().to_string(),
         sender_addr: consent.sender_addr.clone(),
-        decision: if accepted { "accepted" } else { "rejected" }.to_string(),
+        decision: decision.to_string(),
         dest_path: dest_path.to_string(),
         device: device.to_string(),
     };
