@@ -225,7 +225,7 @@ async fn handle_ws(mut socket: WebSocket, state: Arc<DashboardState>) {
         "timestamp": chrono::Utc::now().to_rfc3339(),
         "data": { "message": "Punch dashboard connected" }
     });
-    if dashboard_send(&mut socket, WsMessage::Text(welcome.to_string()))
+    if dashboard_send(&mut socket, WsMessage::Text(welcome.to_string().into()))
         .await
         .is_err()
     {
@@ -235,7 +235,7 @@ async fn handle_ws(mut socket: WebSocket, state: Arc<DashboardState>) {
     loop {
         tokio::select! {
             Ok(msg) = rx.recv() => {
-                if dashboard_send(&mut socket, WsMessage::Text(msg)).await.is_err() { break; }
+                if dashboard_send(&mut socket, WsMessage::Text(msg.into())).await.is_err() { break; }
             }
             msg = socket.recv() => {
                 match msg {

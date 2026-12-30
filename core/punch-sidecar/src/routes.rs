@@ -385,17 +385,17 @@ pub fn app(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/sessions", get(list_sessions).post(create_session))
-        .route("/session/:name", get(get_session).delete(delete_session))
-        .route("/session/:name/generate", post(generate))
-        .route("/session/:name/connect", post(connect))
-        .route("/session/:name/send", post(send_file))
-        .route("/session/:name/receive", post(receive_file))
-        .route("/session/:name/forward", post(forward))
-        .route("/session/:name/forward-connect", post(forward_connect))
-        .route("/session/:name/pipe-send", post(pipe_send))
-        .route("/session/:name/pipe-recv", post(pipe_receive))
-        .route("/session/:name/consent", post(consent))
-        .route("/session/:name/cancel", post(cancel))
+        .route("/session/{name}", get(get_session).delete(delete_session))
+        .route("/session/{name}/generate", post(generate))
+        .route("/session/{name}/connect", post(connect))
+        .route("/session/{name}/send", post(send_file))
+        .route("/session/{name}/receive", post(receive_file))
+        .route("/session/{name}/forward", post(forward))
+        .route("/session/{name}/forward-connect", post(forward_connect))
+        .route("/session/{name}/pipe-send", post(pipe_send))
+        .route("/session/{name}/pipe-recv", post(pipe_receive))
+        .route("/session/{name}/consent", post(consent))
+        .route("/session/{name}/cancel", post(cancel))
         .route("/ws", get(websocket))
         .fallback(not_found)
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
@@ -1204,7 +1204,10 @@ async fn websocket_client(mut socket: axum::extract::ws::WebSocket, state: AppSt
     let Ok(payload) = serde_json::to_string(&Event::connected(state.store.list().await)) else {
         return;
     };
-    if send_ws(&mut socket, Message::Text(payload)).await.is_err() {
+    if send_ws(&mut socket, Message::Text(payload.into()))
+        .await
+        .is_err()
+    {
         return;
     }
     loop {
@@ -1223,7 +1226,7 @@ async fn websocket_client(mut socket: axum::extract::ws::WebSocket, state: AppSt
             event = events.recv() => match event {
                 Ok(event) => {
                     let Ok(payload) = serde_json::to_string(&event) else { continue };
-                    if send_ws(&mut socket, Message::Text(payload)).await.is_err() { break; }
+                    if send_ws(&mut socket, Message::Text(payload.into())).await.is_err() { break; }
                 }
                 Err(RecvError::Lagged(dropped)) => {
                     let event = Event::new(
@@ -1240,7 +1243,7 @@ async fn websocket_client(mut socket: axum::extract::ws::WebSocket, state: AppSt
                         }),
                     );
                     let Ok(payload) = serde_json::to_string(&event) else { continue };
-                    if send_ws(&mut socket, Message::Text(payload)).await.is_err() { break; }
+                    if send_ws(&mut socket, Message::Text(payload.into())).await.is_err() { break; }
                 }
                 Err(RecvError::Closed) => break,
             }

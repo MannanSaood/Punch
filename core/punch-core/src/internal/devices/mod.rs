@@ -22,7 +22,7 @@ use super::private_fs;
 use super::safety::is_hidden;
 use anyhow::Context;
 use chacha20poly1305::aead::{Aead, KeyInit};
-use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use chacha20poly1305::XChaCha20Poly1305;
 use chrono::{DateTime, Utc};
 use iroh::{PublicKey, SecretKey};
 pub use keystore::{KeyProtection, SecretStore};
@@ -920,15 +920,15 @@ fn encode(list: &List, identity: &SecretKey) -> anyhow::Result<Vec<u8>> {
     let nonce: [u8; NONCE_LENGTH] = rand::random();
     let plain = Zeroizing::new(serde_json::to_vec(list)?);
     let sealed = cipher(identity)
-        .encrypt(XNonce::from_slice(&nonce), plain.as_slice())
+        .encrypt((&nonce).into(), plain.as_slice())
         .map_err(|_| anyhow::anyhow!("could not encrypt the list of devices"))?;
     Ok([nonce.as_slice(), &sealed].concat())
 }
 
 fn decode(raw: &[u8], identity: &SecretKey, at_least: u64) -> anyhow::Result<List> {
-    let (nonce, sealed) = raw.split_at_checked(NONCE_LENGTH).context(DAMAGED)?;
+    let (nonce, sealed) = raw.split_first_chunk::<NONCE_LENGTH>().context(DAMAGED)?;
     let plain = cipher(identity)
-        .decrypt(XNonce::from_slice(nonce), sealed)
+        .decrypt(nonce.into(), sealed)
         .map(Zeroizing::new)
         .map_err(|_| anyhow::anyhow!(DAMAGED))?;
     let list: List = serde_json::from_slice(&plain).context(DAMAGED)?;

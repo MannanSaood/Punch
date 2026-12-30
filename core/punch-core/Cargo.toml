@@ -15,11 +15,11 @@ path = "src/lib.rs"
 [dependencies]
 tokio             = { version = "1",    features = ["full"] }
 # The system's own TLS would need OpenSSL on Linux and Android.
-tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 rustls            = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde             = { version = "1",    features = ["derive"] }
 serde_json        = "1"
-chacha20poly1305  = "0.10"
+chacha20poly1305  = "0.11"
 anyhow            = "1"
 dirs              = "7"
 data-encoding     = "2"
@@ -28,7 +28,7 @@ rand              = "0.10"
 uuid              = { version = "1", features = ["v4"] }
 chrono            = { version = "0.4", features = ["serde"] }
 futures-util      = "0.3"
-axum              = { version = "0.7", features = ["ws"] }
+axum              = { version = "0.8", features = ["ws"] }
 sha2              = "0.11"
 # The unstable feature only adds Endpoint::net_report, which says what kind of
 # network this is. It may change in any release, so check it when updating.
@@ -76,7 +76,7 @@ required-features = ["nat-lab"]
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "1.1", default-features = false }
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
