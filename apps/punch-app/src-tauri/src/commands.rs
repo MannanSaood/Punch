@@ -140,14 +140,9 @@ pub async fn paste_code(webview: Webview, handle: AppHandle) -> Result<String> {
 #[tauri::command]
 pub async fn scan_code(webview: Webview, handle: AppHandle) -> Result<Option<String>> {
     only(Page::Main, &webview)?;
-    #[cfg(target_os = "android")]
-    let seen = pages::scan(&handle).await?;
-    #[cfg(not(target_os = "android"))]
-    let seen: Option<String> = {
-        let _ = handle;
-        return Err(Error::new(Code::Other, "this device cannot scan a code"));
+    let Some(seen) = pages::scan(&handle).await? else {
+        return Ok(None);
     };
-    let Some(seen) = seen else { return Ok(None) };
     let code = punch_core::code::PairingCode::from_qr(&seen)?;
     Ok(Some(code.reveal().to_string()))
 }
