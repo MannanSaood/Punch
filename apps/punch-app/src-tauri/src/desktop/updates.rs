@@ -2,24 +2,29 @@
 //! key into `tauri.conf.json`: see docs/apps/DESKTOP_RELEASE.md.
 //!
 //! Only a person starts an update, by the answer to a question in a window of
-//! its own. What GitHub says about a version is not signed, so nothing of it is
-//! shown but the number, and that has to be the one in the signature.
+//! its own. What GitHub says about a version is not signed until the file is
+//! there, so nothing of it is shown but a plain number like 1.2.3, and only the
+//! file whose signature has the same number is installed.
 
 use crate::pages::{self, Updated, Updates};
 use punch_app::{App, Code, Error, Result};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
+use tauri::utils::config::BundleType;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// Nothing of Punch is that large.
 const LARGEST: usize = 300 << 20;
+/// After a no. The page can ask again as often as it likes.
+const PAUSE: Duration = Duration::from_secs(60);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Default)]
 pub struct Newer {
     /// What was found last.
     version: Mutex<Option<String>>,
+    refused: Mutex<Option<Instant>>,
     /// One at a time.
     work: tokio::sync::Mutex<()>,
 }
@@ -46,8 +51,14 @@ pub fn state(handle: &AppHandle) -> Updates {
         return Updates::Off;
     }
     // Packages belong to the package manager. Replacing one needs the password
-    // of the administrator, and Punch does not ask for that.
-    if cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_none() {
+    // of the administrator, and Punch does not ask for that. The variable alone
+    // does not count: it can come from another AppImage that started this one,
+    // and names the file that would be replaced.
+    let is_appimage = || {
+        tauri::utils::platform::bundle_type() == Some(BundleType::AppImage)
+            && std::env::var_os("APPIMAGE").is_some()
+    };
+    if cfg!(target_os = "linux") && !is_appimage() {
         return Updates::ByHand;
     }
     Updates::Works
@@ -63,7 +74,9 @@ async fn look(handle: &AppHandle) -> Result<Option<Update>> {
     if state(handle) == Updates::Off {
         return Err(Error::new(Code::Other, "this Punch cannot look for updates"));
     }
-    let mut updater = handle.updater_builder().timeout(Duration::from_secs(30));
+    let updater = handle.updater_builder().timeout(Duration::from_secs(30));
+    // Windows starts the new one with the arguments of this one, and then this.
+    let mut updater = updater.installer_arg(super::UPDATED);
     match for_tests() {
         // Also what GitHub redirects to.
         None => updater = updater.configure_client(|it| it.https_only(true)),
@@ -74,6 +87,10 @@ async fn look(handle: &AppHandle) -> Result<Option<Update>> {
     }
     let update = updater.build().map_err(failed)?.check().await;
     let update = update.map_err(failed)?;
+    if update.as_ref().is_some_and(|it| !is_plain(&it.version)) {
+        let message = "the newest release has a version that Punch does not understand";
+        return Err(Error::new(Code::Other, message));
+    }
     found(handle, update.as_ref().map(|it| it.version.clone()));
     Ok(update)
 }
@@ -83,11 +100,24 @@ fn found(handle: &AppHandle, version: Option<String>) {
     *state.version.lock().unwrap_or_else(PoisonError::into_inner) = version;
 }
 
+/// Like `1.2.3`. Anything longer could carry a message of its own.
+fn is_plain(version: &str) -> bool {
+    let parts: Vec<_> = version.split('.').collect();
+    let is_number = |it: &&str| (1..=5).contains(&it.len()) && it.bytes().all(|it| it.is_ascii_digit());
+    parts.len() == 3 && parts.iter().all(is_number)
+}
+
 fn failed(error: tauri_plugin_updater::Error) -> Error {
     use tauri_plugin_updater::Error as E;
     tracing::warn!("no update: {error}");
     let message = match error {
-        E::Reqwest(_) | E::Network(_) | E::ReleaseNotFound => {
+        E::ReleaseNotFound => "the newest release of Punch has no update for this app",
+        E::PreviousAppNotRestored(path) => {
+            let path = path.display();
+            let message = format!("the update failed. Punch is now here: {path}. Move it back");
+            return Error::new(Code::Other, message);
+        }
+        E::Reqwest(_) | E::Network(_) => {
             let message = "the releases of Punch cannot be reached now";
             return Error::new(Code::Offline, message);
         }
@@ -101,6 +131,9 @@ fn failed(error: tauri_plugin_updater::Error) -> Error {
         | E::SignedVersionMismatch { .. } => {
             "the new version does not have the signature of Punch, so it was not installed"
         }
+        _ if cfg!(target_os = "macos") => {
+            "the new version could not be installed. Move Punch to Applications and try again"
+        }
         _ => "the new version could not be installed",
     };
     Error::new(Code::Other, message)
@@ -112,6 +145,11 @@ pub async fn update(handle: &AppHandle, app: &App) -> Result<Updated> {
     let Ok(_one) = shared.work.try_lock() else {
         return Err(Error::new(Code::Busy, "Punch is looking already"));
     };
+    let refused = || shared.refused.lock().unwrap_or_else(PoisonError::into_inner);
+    if refused().is_some_and(|it| it.elapsed() < PAUSE) {
+        let message = "you said no a moment ago; try again in a minute";
+        return Err(Error::new(Code::Busy, message));
+    }
     let Some(mut update) = look(handle).await? else {
         return Ok(Updated::Newest);
     };
@@ -120,6 +158,7 @@ pub async fn update(handle: &AppHandle, app: &App) -> Result<Updated> {
         return Ok(Updated::ByHand { version });
     }
     if !app.ask_update(&update.version).await? {
+        *refused() = Some(Instant::now());
         // Said again after a day, if at all.
         found(handle, None);
         return Ok(Updated::Kept);
@@ -129,7 +168,12 @@ pub async fn update(handle: &AppHandle, app: &App) -> Result<Updated> {
     app.stop_all().await;
     // On Windows this does not return: the installer starts Punch again.
     update.install(bytes).map_err(failed)?;
-    handle.restart()
+    // Not `restart`, which repeats the arguments: `--hidden` would show nothing,
+    // and `--send` would offer the same files again.
+    handle.cleanup_before_exit();
+    let mut env = handle.env();
+    env.args_os.truncate(1);
+    tauri::process::restart(&env)
 }
 
 /// Checks the signature too.
@@ -149,7 +193,8 @@ async fn download(update: &Update) -> Result<Vec<u8>> {
     }
 }
 
-/// Says that there is something new, if the person wants that. Installs nothing.
+/// Says that there is something new, if the person wants that: soon after the
+/// start, and then once a day. Installs nothing.
 pub async fn watch(handle: AppHandle, app: App) {
     let mut last: Option<Instant> = None;
     loop {
@@ -158,6 +203,25 @@ pub async fn watch(handle: AppHandle, app: App) {
         if due && app.settings().look_for_updates && state(&handle) != Updates::Off {
             last = Some(Instant::now());
             let _ = look(&handle).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_version_is_a_number_and_no_message() {
+        assert!(super::is_plain("0.11.0") && super::is_plain("10.0.12345"));
+        for bad in [
+            "",
+            "1.2",
+            "1.2.3.4",
+            "1.2.",
+            "1.2.123456",
+            "9.0.0-get.it.from.example.org",
+            "1.0.0+x",
+        ] {
+            assert!(!super::is_plain(bad), "{bad}");
         }
     }
 }

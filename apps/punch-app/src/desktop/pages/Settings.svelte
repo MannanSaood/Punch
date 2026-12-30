@@ -193,8 +193,8 @@
     </div>
     {#if desk.desktop && desk.desktop.updates !== 'off'}
       <div class="rows">
-        <Switch label="Look for updates once a day" on={now.look_for_updates} change={(on) => change({ look_for_updates: on })}>
-          GitHub then sees the IP address of this computer. Punch installs nothing without asking.
+        <Switch label="Look for updates by itself" on={now.look_for_updates} change={(on) => change({ look_for_updates: on })}>
+          After each start and once a day. GitHub then sees the IP address of this computer. Punch installs nothing without asking.
         </Switch>
       </div>
     {/if}

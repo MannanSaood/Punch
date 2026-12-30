@@ -24,6 +24,9 @@ test('the file for updates has every platform, and refuses what an app would ref
     assert.throws(() => make(VERSION, ''), /no key/)
     const other = Buffer.from(Buffer.from(KEY, 'base64').toString().replace('RWTX', 'RWTY')).toString('base64')
     assert.throws(() => make(VERSION, other), /another key/)
+    assert.throws(() => make(VERSION, ` ${KEY}`), /space/)
+    writeFileSync(join(folder, names[1]!), 'tesT')
+    assert.throws(() => make(), /signature is wrong/)
     rmSync(join(folder, names[1]!))
     assert.throws(() => make(), /darwin-aarch64/)
   } finally {
@@ -36,7 +39,6 @@ test('an app only takes updates that are signed for their version, over https', 
   assert.deepEqual(rest, { requireSignedVersion: true })
   assert.deepEqual(endpoints, ['https://github.com/MannanSaood/Punch/releases/latest/download/latest.json'])
   assert.equal(typeof pubkey, 'string')
-  // Only a release makes them, because that needs the private key.
+  // Building must never need the private key: the job `sign` signs what is built.
   assert.equal(read('../src-tauri/tauri.conf.json').bundle.createUpdaterArtifacts, undefined)
-  assert.deepEqual(read('../src-tauri/release.conf.json'), { bundle: { createUpdaterArtifacts: true } })
 })

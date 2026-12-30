@@ -260,9 +260,8 @@ async function updates(page: Page) {
     return looking
   }
   assert.deepEqual(await look('0.9.0'), { is: 'newest' })
-  assert.deepEqual(await look(VERSION, 'Not now'), { is: 'kept' })
+  assert.match(await look('9.0.0-get.it.from.example.org'), /does not understand/)
   assert.deepEqual(await known(), { updates: 'works', newer: null })
-  assert.equal(newer.downloads, 0)
   // An old file with a new number.
   assert.match(await look('3.0.0', 'Install'), /does not have the signature of Punch/)
   newer.data = 'tesT'
@@ -272,6 +271,12 @@ async function updates(page: Page) {
   // as it can without replacing anything.
   assert.match(await look(VERSION, 'Install'), /could not be installed/)
   assert.equal(newer.downloads, 3)
+  assert.deepEqual(await known(), { updates: 'works', newer: VERSION })
+  assert.deepEqual(await look(VERSION, 'Not now'), { is: 'kept' })
+  assert.deepEqual(await known(), { updates: 'works', newer: null })
+  assert.equal(newer.downloads, 3)
+  // A page cannot ask again and again.
+  assert.match(await look(VERSION), /you said no a moment ago/)
   await page.invoke('overview')
 }
 

@@ -27,6 +27,8 @@ use tauri_plugin_opener::OpenerExt;
 const KILL: &str = "Ctrl+Alt+K";
 /// The files after it are for sending. The menu of the file manager uses it.
 const SEND: &str = "--send";
+/// Comes last, after an update. What comes before it was for the old one.
+const UPDATED: &str = "--updated";
 
 /// Whether [`KILL`] works, as far as anybody could find out.
 struct Keys(Mutex<Shortcut>);
@@ -96,7 +98,11 @@ pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
 
 /// Only when the system started it. Not if there are files to send.
 fn is_hidden(args: &[OsString]) -> bool {
-    args.get(1).is_some_and(|it| it == autostart::HIDDEN)
+    args.get(1).is_some_and(|it| it == autostart::HIDDEN) && !is_updated(args)
+}
+
+fn is_updated(args: &[OsString]) -> bool {
+    args.last().is_some_and(|it| it == UPDATED)
 }
 
 /// Punch was started again, while this one runs.
@@ -114,7 +120,7 @@ fn started(handle: &AppHandle, args: &[OsString], folder: &Path) {
 /// Everything after [`SEND`], as a file of the folder where it was typed.
 fn files(args: &[OsString], folder: &Path) -> Vec<PathBuf> {
     match args.get(1) {
-        Some(first) if first == SEND => args[2..].iter().map(|it| folder.join(it)).collect(),
+        Some(first) if first == SEND && !is_updated(args) => args[2..].iter().map(|it| folder.join(it)).collect(),
         _ => vec![],
     }
 }
@@ -523,6 +529,9 @@ mod tests {
         };
         assert_eq!(read(&["punch"]), (vec![], false));
         assert_eq!(read(&["punch", "--hidden"]), (vec![], true));
+        let nothing = (vec![], false);
+        assert_eq!(read(&["punch", "--hidden", "--updated"]), nothing);
+        assert_eq!(read(&["punch", "--send", "a", "--updated"]), nothing);
         assert_eq!(read(&["punch", "a.txt"]), (vec![], false));
         assert_eq!(read(&["punch", "--send"]), (vec![], false));
         let sent = vec![folder.join("a b.txt"), folder.join("--hidden")];

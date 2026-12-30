@@ -49,31 +49,34 @@ The app can update itself, but it is switched off because there is no key. Setti
 
 An app that was installed before the key was there cannot update itself. Its owner has to install the next one by hand.
 
-The update file is `latest.json` in the latest release on GitHub. If a release of the command line comes without the app, or a release is marked as a trial, apps find no newer version there.
+The update file is `latest.json` in the latest release on GitHub. **Once there was a release with the app, every later one needs the app too.** If the newest one has only the command line, apps say that there is no update for them. Apps never see a release that is marked as a trial.
 
 ### 4. The environment on GitHub
 
 In the settings of the repository, under "Environments":
 
 1. Make one named `app-release`, with yourself as "Required reviewer", and only for tags that start with `v`. **Without the reviewer, everybody who can push a tag can sign.**
-2. Put these secrets into it, not into the secrets of the whole repository:
+2. Before you approve, check that the commit of the tag is on `main` and is the one you want. A tag can bring its own, changed `release.yml`.
+3. Put these secrets into it, not into the secrets of the whole repository:
 
 | Secret | Needed | What |
 |---|---|---|
 | `TAURI_SIGNING_PRIVATE_KEY` | Always | The text of the private key for updates |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Always | Its password |
-| `APPLE_CERTIFICATE` | For macOS without a warning | The exported certificate, as base64 |
+| `APPLE_CERTIFICATE` | For macOS without a warning | The exported certificate, as base64 in one line |
 | `APPLE_CERTIFICATE_PASSWORD` | With it | The password of the export |
 | `APPLE_SIGNING_IDENTITY` | With it | `Developer ID Application: <name> (<team>)` |
 | `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_KEY_CONTENT` | With it | Issuer ID, key ID, and the text of the `.p8` file |
 
-3. Make a variable of the repository (not a secret) named `APP_RELEASE` with the value `true`. Without it, a release contains only the command line, as before.
+4. Make a variable of the repository (not a secret) named `APP_RELEASE` with the value `true`. Without it, a release contains only the command line, as before.
+
+GitHub asks you twice for each release: for macOS, which signs while it packs, and for the job `sign`. That one alone has the key for updates. It builds nothing.
 
 **The certificate for Windows is not connected yet.** How depends on which one you buy: Azure needs a login step and `signCommand` in the configuration, others need their own tool. Tell whoever continues this which one it is. Without it, the app still updates itself, and Windows shows its warning when somebody installs it.
 
 ### 5. A decision to release
 
-The version in `package.json` and `tauri.conf.json`, notes, a tag, and the text of the download page. With the variable above, `release.yml` builds the app for a tag, signs it, checks that every file has a signature by the key in the app and for this version, writes `latest.json`, and publishes everything together. If one part fails, nothing is published.
+The version in `package.json` and `tauri.conf.json`, notes, a tag, and the text of the download page. With the variable above, `release.yml` builds the app for a tag, signs it, checks every signature with the key in the app and for this version, writes `latest.json`, and publishes everything together. If one part fails, nothing is published.
 
 **`release.yml` does not install and start the app.** The checks in `apps.yml` do that, for the change on `main`. Tag only a change whose checks have passed, and install each file by hand once before you tell people about it.
 
@@ -81,6 +84,6 @@ The version in `package.json` and `tauri.conf.json`, notes, a tag, and the text 
 
 1. The signature for Windows, once there is a certificate.
 2. Installers for Intel Macs, and for ARM if somebody asks for them.
-3. The first real run. Try it with a version that is marked as a trial, then update an installed app with the next one.
+3. The first real run. Start with a trial such as `v0.11.0-rc.1`, which shows whether building and signing work. Updating an installed app can only be tried with two normal releases.
 
 Prices and rules above change. Check them before paying.
