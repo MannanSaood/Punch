@@ -25,7 +25,7 @@
 | Windows app and Windows app | Passed | Passed | Passed | pair |
 | Windows app and command on Windows, both directions | Passed | Passed | Passed | both |
 | Command and command | Passed | Passed | Passed | core |
-| Android app and command | Files and chat passed. Ports **not tested** | Pairing and giving a permission passed. Taking one away and removing **not tested** | Passed, from the phone to the computer | phone |
+| Android app and command | Files, folders and chat passed. A port of the computer passed; sharing one of the phone is **not tested** | Passed | Passed, from the phone to the computer | phone |
 | Android app and Windows app | **Not tested** | **Not tested** | **Not tested** | |
 | Android app and macOS or Linux app | **Not tested** | **Not tested** | **Not tested** | |
 | Windows app and macOS or Linux app | **Not tested** | **Not tested** | **Not tested** | |
@@ -70,8 +70,16 @@ The apps for macOS and Linux are built, installed, started and removed in CI. No
 | Terminal on the computer, with the extra keys; four more right after a new start | Passed |
 | Throwing the app away ends everything. "Back" does not | Passed |
 | The same key after a new start | Passed |
-| Continue with the same code after an interruption | **Not tested** |
-| Ports, taking a permission away, removing a device | **Not tested** |
+| Continue with the same code after Android ended the app | Passed |
+| Receive a whole folder, beside one of the same name | Passed |
+| Choose a whole folder in the dialog of the system, and send it | Passed, with a folder on the phone. Folders of other storage apps: **not tested** |
+| Use a port of the computer, until the computer takes the permission away | Passed |
+| The phone takes a permission away, and nothing is asked any more | Passed |
+| Remove a device, and it cannot come back | Passed |
+| Scan a QR code | Passed with a picture in place of the camera. Another QR code is refused and not opened. A real camera: **not tested** |
+| Stay reachable: off at first, asks, a file comes without a window, the notification turns it off, after a restart of the phone | Passed. Battery, and a phone that lies still for hours: **not tested** |
+| The tile switches it on and off, and asks before the first time | Passed |
+| Android replaces the window because its colours change | Passed |
 | A computer cannot open a terminal on the phone | Not tried from outside. The code that starts a terminal is left out of the build for phones, and pairing on a phone does not offer it |
 
 With the desktop app, one more measurement: the app removed the command in under 0.1 seconds. With `punch devices deny`, a terminal ended about 1 second after the command was started.
@@ -88,7 +96,8 @@ With the desktop app, one more measurement: the app removed the command in under
 | Mobile data | **Not tested** | |
 | Changing the network during a transfer | **Not tested** | |
 | App in the background | Passed in the emulator, for minutes. Hours, and phones that end apps early: **not tested** | phone |
-| Phone locked, phone restarted | **Not tested** | |
+| Phone restarted | Passed in the emulator | phone |
+| Phone locked | **Not tested** | |
 | An older version with a newer one | **Not tested**. The only published version, v0.9.2, cannot use the present server at all | |
 
 ## Found on the way
@@ -99,7 +108,8 @@ With the desktop app, one more measurement: the app removed the command in under
 | The server lets one address connect about 20 times a minute. Several devices in one home share an address, so a busy home could reach that | **Open.** The limit also slows down guessing of codes. A decision for the owner, together with real use |
 | After the other side is cut off without a goodbye, the sender takes about 30 seconds to say "Connection lost" | Works as designed. The code stays valid meanwhile |
 | Two tests that share a port twice with one code hung, once each, in CI. One sent a single UDP packet without repeating it, which may have been its reason. The other does not use UDP. Afterwards both passed 250 times each on Windows and Linux machines of GitHub | **Open, not explained.** A possible reason: the goodbye of one side got lost, and the other side then waits about 30 seconds and does not count that session. Both tests now say how far they came |
-| In one run, the page of a terminal on the phone closed by itself a second after it had opened | **Open, not explained.** Not seen in the 11 terminals opened since. Every run now writes down what closes such a page |
+| In one run, the page of a terminal on the phone closed by itself a second after it had opened | **Open.** Not seen since. A possible reason was found later: right after its start, Android may replace every window because the colours of the wallpaper change, and Punch then begins at its start page. That was never seen together with a terminal |
+| When Android replaced the window of the app, the page in the old one went on unseen | Fixed: it ends with its window |
 | Guessing a port works by chance. It made 244 of 245 connections in the lab direct, half of them within 2.4 seconds, and the slowest took 5.4. The other one stayed on the relay | Expected. The lab now tries a second time, and says so |
 | Debug builds send about 5 MB/s on one computer | Not a measurement of the product: builds for people are optimised. Measure it with the installers |
 
@@ -131,6 +141,9 @@ This needs an Android phone and a second computer. **About an hour.** Write "yes
 6. Stop the terminal with the sign on the computer. Does it end at once?
 7. Remove the phone on the computer while a terminal is open. Does it end within a second?
 8. Restart the phone. Is the computer still in the list, and reachable?
+9. In the dark and in daylight, scan the code on the screen of the computer. Is it read within a second or two?
+10. Turn on "Stay reachable", close the app, and leave the phone alone for a night. Can the computer still send it a file in the morning? How much battery did Punch use?
+11. Send a folder from a cloud storage app, if you have one.
 
 More steps for the phone, if you have the time, are in the [contract](APP_CONTRACT.md#test-on-a-real-phone).
 

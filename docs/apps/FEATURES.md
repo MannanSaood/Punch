@@ -65,7 +65,8 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 | AN8 | Fingerprint lock before every shell | v1 | Checked by the desktop, not only by the phone |
 | AN9 | Warning before using mobile data | v1 | Shows the size; can be switched off |
 | AN10 | Scan a QR code | v1 | Same as S13 |
-| AN11 | Quick Settings tile | Later | Comes with staying reachable (P4) |
+| AN11 | Quick Settings tile | v1 | Switches staying reachable on and off, and shows which it is |
+| AN12 | Stay reachable for paired devices while the app is closed | v1 | Off until switched on. A permanent notification can turn it off |
 
 ## Approved changes to the brief
 
