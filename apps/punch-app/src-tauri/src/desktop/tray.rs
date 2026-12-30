@@ -255,6 +255,7 @@ mod tests {
             about: String::new(),
             disguised: false,
             fingerprint: String::new(),
+            folder: None,
         };
         Session {
             id: "1".into(),
