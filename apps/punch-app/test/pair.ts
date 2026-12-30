@@ -127,8 +127,9 @@ class Side {
     await look?.(page)
     await this.shot(page, `question-${answer}`)
     await page.run('dispatchEvent(new Event("focus"))')
+    // The window closes at once, so the click has to come after this was told.
     await until(answer, () =>
-      page.run(`(() => { const it = [...document.querySelectorAll('button')].find((one) => one.textContent === ${JSON.stringify(answer)}); if (!it || it.ariaDisabled === 'true') return false; it.click(); return true })()`))
+      page.run(`(() => { const it = [...document.querySelectorAll('button')].find((one) => one.textContent === ${JSON.stringify(answer)}); if (!it || it.ariaDisabled === 'true') return false; setTimeout(() => it.click(), 50); return true })()`))
     page.close()
     await until('the end of the question', async () => !(await this.has('/question.html')))
   }
@@ -281,12 +282,14 @@ async function main() {
     await desk.press('Laptop')
     await desk.press('More about this device')
     await desk.press('Send my clipboard here')
+    await desk.asked(/^Send your clipboard to Laptop with a shortcut/, 'Turn on')
     await desk.see('Works from any program')
     await until('that it is on', () => desk.main.run('[...document.querySelectorAll(".switch")].at(-1).ariaChecked === "true"'))
     await laptop.go('Devices')
     await laptop.press('Desk')
     await laptop.press('More about this device')
     await laptop.press('Send my clipboard here')
+    await laptop.asked(/^Send your clipboard to Desk with a shortcut/, 'Turn on')
     await laptop.see('Another program uses')
     await laptop.press('Send my clipboard here')
     copy('with the shortcut')

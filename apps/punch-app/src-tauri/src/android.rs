@@ -78,6 +78,7 @@ pub fn options(app: &tauri::App) -> anyhow::Result<Options> {
             Ok(saved.value)
         })),
         only_files: true,
+        clipboard: None,
         delivered_to: Some("Downloads/Punch".into()),
     })
 }
@@ -399,9 +400,10 @@ pub async fn choose_files(handle: &AppHandle) -> Result<Vec<Picked>> {
     files.pick(&app).into_iter().collect()
 }
 
-pub async fn send_clipboard(handle: &AppHandle, device: &str) -> Result<String> {
-    let copied = clipboard(handle).await;
-    app(handle).send_clipboard(device, copied).await
+/// The bridge only tells the first characters, which is enough for a code.
+pub async fn send_clipboard(_: &AppHandle, _: &str) -> Result<String> {
+    let message = "the clipboard cannot be sent from this device yet";
+    Err(Error::new(Code::Other, message))
 }
 
 pub async fn choose_whole_folder(_: &AppHandle) -> Result<Vec<Picked>> {

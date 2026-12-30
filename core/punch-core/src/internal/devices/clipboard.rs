@@ -54,6 +54,7 @@ impl Text {
         About {
             bytes: self.0.len() as u32,
             lines: self.0.lines().count() as u32,
+            hidden: self.0.chars().any(is_unseen),
         }
     }
 
@@ -69,11 +70,18 @@ fn is_command(character: char) -> bool {
     character.is_control() && !matches!(character, '\n' | '\r' | '\t')
 }
 
+fn is_unseen(character: char) -> bool {
+    !character.is_control() && crate::safety::is_hidden(character)
+}
+
 /// What a person gets to know before taking it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct About {
     pub bytes: u32,
     pub lines: u32,
+    /// It has characters that cannot be seen or that change the direction. Some
+    /// languages and emoji need them, but they can also hide what is pasted.
+    pub hidden: bool,
 }
 
 impl About {
@@ -105,6 +113,11 @@ impl ClipboardRequest {
         self.asked.decline().await;
     }
 
+    /// This device has no clipboard, and nobody was asked.
+    pub async fn turn_away(self) {
+        self.asked.turn_away().await;
+    }
+
     /// Fetch the text and hand it to `take`. The other device only hears that it
     /// arrived if that worked.
     pub async fn accept<F, R>(self, take: F, context: &OperationContext) -> anyhow::Result<()>
@@ -119,11 +132,7 @@ impl ClipboardRequest {
         let work = async {
             // One byte more than agreed is an error, not cut off.
             let bytes = session.recv.read_to_end(about.bytes as usize).await?;
-            take(Text::received(Zeroizing::new(bytes), &about)?).await?;
-            wire::send(&mut session.send, &Reply::Received).await?;
-            session.send.finish()?;
-            let _ = session.send.stopped().await;
-            Ok(())
+            take(Text::received(Zeroizing::new(bytes), &about)?).await
         };
         let work = async {
             tokio::time::timeout(TIMEOUT, work)
@@ -132,6 +141,16 @@ impl ClipboardRequest {
         };
         let work = context.cancellable(ending.cancellable(work));
         let result = super::reach::while_allowed(&pass, &connection, work).await;
+        if result.is_ok() {
+            // The text is there now, whatever the other device does.
+            let telling = async {
+                wire::send(&mut session.send, &Reply::Received).await?;
+                session.send.finish()?;
+                let _ = session.send.stopped().await;
+                anyhow::Ok(())
+            };
+            let _ = tokio::time::timeout(Duration::from_secs(5), telling).await;
+        }
         session.close().await;
         result
     }
@@ -140,8 +159,17 @@ impl ClipboardRequest {
 impl Caller {
     /// Offer text for the clipboard there, and send it once the person says yes.
     pub async fn send_text(&self, name: &str, text: &Text) -> anyhow::Result<()> {
-        let About { bytes, lines } = text.about();
-        let mut called = self.call(name, Request::Clipboard { bytes, lines }).await?;
+        let About {
+            bytes,
+            lines,
+            hidden,
+        } = text.about();
+        let request = Request::Clipboard {
+            bytes,
+            lines,
+            hidden,
+        };
+        let mut called = self.call(name, request).await?;
         let sent = async {
             called.accepted(&self.context).await?;
             let sending = async {
@@ -183,7 +211,11 @@ mod tests {
         assert!(Text::new(String::new()).is_err());
         assert!(Text::new("a".repeat(MAX_TEXT + 1)).is_err());
 
-        let about = |bytes, lines| About { bytes, lines };
+        let about = |bytes, lines| About {
+            bytes,
+            lines,
+            hidden: false,
+        };
         let received = |text: &str, about| {
             Text::received(Zeroizing::new(text.as_bytes().to_vec()), &about).is_ok()
         };
@@ -193,6 +225,9 @@ mod tests {
         assert!(!received("a\u{1b}", about(2, 1)));
         assert!(!received("ls\rrm", about(5, 1)));
         assert!(Text::received(Zeroizing::new(vec![0xff]), &about(1, 1)).is_err());
+        let turned = Text::new("abc\u{202e}def".into()).unwrap();
+        assert!(turned.about().hidden);
+        assert!(!received(turned.reveal(), about(9, 1)), "nobody was told");
         assert!(about(1, 1).is_possible());
         for (bytes, lines) in [(0, 0), (0, 1), (3, 0), (3, 4), (MAX_TEXT as u32 + 1, 1)] {
             assert!(!about(bytes, lines).is_possible());

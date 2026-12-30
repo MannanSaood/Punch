@@ -782,7 +782,7 @@ async fn answer(
                 "\n{name} wants to send you text: {} lines, {} bytes.",
                 about.lines, about.bytes
             );
-            println!("It is shown here, because this command has no clipboard.");
+            println!("It is shown here, because this command has no clipboard. It then stays in this window.");
             let accepted =
                 keyboard.ask("Accept? (yes/no)", "yes", QUESTION_TIMEOUT, request.gone());
             if accepted.await != Some(true) {
@@ -790,7 +790,10 @@ async fn answer(
                 return Ok(());
             }
             let show = |text: punch_core::devices::clipboard::Text| async move {
-                println!("\n{}\n", text.reveal());
+                // Nobody should take a line of it for one of Punch.
+                for line in text.reveal().lines() {
+                    println!("  | {}", punch_core::safety::visible(line));
+                }
                 Ok(())
             };
             sessions.spawn(async move { request.accept(show, &context).await });

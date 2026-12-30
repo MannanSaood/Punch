@@ -73,6 +73,7 @@ pub(crate) enum Request {
     Clipboard {
         bytes: u32,
         lines: u32,
+        hidden: bool,
     },
 }
 
@@ -773,8 +774,16 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
             })
             .await;
         }
-        Request::Clipboard { bytes, lines } => {
-            let about = About { bytes, lines };
+        Request::Clipboard {
+            bytes,
+            lines,
+            hidden,
+        } => {
+            let about = About {
+                bytes,
+                lines,
+                hidden,
+            };
             anyhow::ensure!(about.is_possible(), UNEXPECTED);
             ask(&desk, session, Permission::Clipboard, |asked| {
                 Incoming::Clipboard(ClipboardRequest { asked, about })
@@ -1019,6 +1028,13 @@ impl Asked {
         }
         self.session.answer(Reply::Declined).await;
     }
+
+    /// This device cannot do that at all, and nobody was asked. So the pause is
+    /// short and does not grow. It only keeps a program from asking without end.
+    pub(super) async fn turn_away(self) {
+        pause(self.session.device.id(), self.wanted);
+        self.session.answer(Reply::Declined).await;
+    }
 }
 
 /// A paired device wants to send files.
@@ -1061,12 +1077,10 @@ impl FilesRequest {
         result
     }
 
-    /// This device cannot take them. No person refused, so the pause is short
-    /// and does not grow. It only keeps a program from offering without end.
+    /// This device cannot take them, and nobody was asked.
     pub async fn turn_away(self) -> anyhow::Result<()> {
-        pause(self.asked.session.device.id(), self.asked.wanted);
         let recorded = self.record(&[], "").await;
-        self.asked.session.answer(Reply::Declined).await;
+        self.asked.turn_away().await;
         recorded
     }
 

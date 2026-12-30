@@ -458,6 +458,7 @@ impl App {
             now: device.permissions.clone(),
             wanted,
             administrator: hosting_here().1,
+            clipboard: self.0.options.clipboard.is_some(),
         };
         let Some(answer) = self.ask_here(Some(&device), ask).await? else {
             return Ok(false);
@@ -515,6 +516,7 @@ impl App {
         let yes = self.ask_here(Some(&device), Ask::Remove).await?.is_some();
         if yes {
             self.devices().await?.remove(&device.id).await?;
+            self.forget_device(&device.id).await?;
         }
         Ok(yes)
     }
@@ -1036,7 +1038,7 @@ impl Run {
 
     async fn take_text(self, request: ClipboardRequest) -> anyhow::Result<()> {
         let Some(put) = self.app.0.options.clipboard.clone() else {
-            request.decline().await;
+            request.turn_away().await;
             let message = "Punch cannot use the clipboard of this device.";
             return Err(Error::new(Code::Other, message).into());
         };
@@ -1044,6 +1046,7 @@ impl Run {
         let ask = Ask::Clipboard {
             bytes: about.bytes,
             lines: about.lines,
+            hidden: about.hidden,
         };
         match self.ask(ask, THEIR_QUESTION, request.gone()).await {
             Answered::Yes(_) => {}
@@ -1055,7 +1058,13 @@ impl Run {
         self.met();
         self.state(State::Running);
         let take = |text: Text| async move {
-            tokio::task::spawn_blocking(move || put(text.reveal())).await?
+            // Dropped when somebody stops this. What was started goes on alone.
+            let wanted = Arc::new(());
+            let still = Arc::downgrade(&wanted);
+            let putting = move || put(text.reveal(), &|| still.strong_count() > 0);
+            let put = tokio::task::spawn_blocking(putting).await?;
+            drop(wanted);
+            put
         };
         request.accept(take, &self.context).await
     }

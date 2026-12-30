@@ -36,15 +36,16 @@ struct Keys {
 }
 
 pub fn plugins(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
-    let shortcut = tauri_plugin_global_shortcut::Builder::new().with_handler(|handle, keys, event| {
-        if event.state() != ShortcutState::Pressed {
-            return;
-        }
-        match CLIPBOARD.parse::<tauri_plugin_global_shortcut::Shortcut>() {
-            Ok(clipboard) if clipboard == *keys => clipboard::pressed(handle),
-            _ => stop_terminals(handle),
-        }
-    });
+    let shortcut =
+        tauri_plugin_global_shortcut::Builder::new().with_handler(|handle, keys, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            match CLIPBOARD.parse::<tauri_plugin_global_shortcut::Shortcut>() {
+                Ok(clipboard) if clipboard == *keys => clipboard::pressed(handle),
+                _ => stop_terminals(handle),
+            }
+        });
     // Has to be the first one.
     let builder = match may_run_twice() {
         true => builder,
@@ -282,8 +283,7 @@ async fn watch(handle: AppHandle, app: App, mut tray: Option<tray::Shown>) {
     // Once at the start, so that the settings can say that it is taken.
     arm(&handle, true);
     let mut armed = true;
-    let wanted = app.settings().clipboard_to.is_some();
-    take_keys(&handle, CLIPBOARD, wanted, |it| &it.clipboard);
+    take_clipboard_key(&handle);
     loop {
         let sessions = app.overview().sessions;
         let controlled = sessions.iter().any(controls_this_computer);
@@ -302,6 +302,8 @@ async fn watch(handle: AppHandle, app: App, mut tray: Option<tray::Shown>) {
         };
         match event {
             Ok(Event::Question { question }) => ask(&handle, &app, &question.id),
+            // Its device may have been removed.
+            Ok(Event::Settings) => take_clipboard_key(&handle),
             Ok(Event::QuestionClosed { id }) => {
                 if let Some(window) = handle.get_webview_window(&format!("question-{id}")) {
                     let _ = window.destroy();
@@ -371,11 +373,15 @@ fn shortcut(handle: &AppHandle) -> Shortcut {
     *lock(&handle.state::<Keys>().kill)
 }
 
-pub async fn set_clipboard_key(handle: &AppHandle, device: Option<String>) -> Result<()> {
-    let on = device.is_some();
-    app(handle).set_clipboard_to(device).await?;
+pub async fn set_clipboard_key(handle: &AppHandle, device: Option<String>) -> Result<bool> {
+    let changed = app(handle).set_clipboard_to(device).await?;
+    take_clipboard_key(handle);
+    Ok(changed)
+}
+
+fn take_clipboard_key(handle: &AppHandle) {
+    let on = app(handle).settings().clipboard_to.is_some();
     take_keys(handle, CLIPBOARD, on, |it| &it.clipboard);
-    Ok(())
 }
 
 pub async fn send_clipboard(handle: &AppHandle, device: &str) -> Result<String> {

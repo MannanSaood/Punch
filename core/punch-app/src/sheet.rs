@@ -120,10 +120,13 @@ fn in_order(files: &[FileInfo]) -> Vec<usize> {
 impl Question {
     /// What a device can do here at all, for the choices of
     /// [`Ask::Permissions`].
-    fn permissions(can_host: bool) -> Vec<Permission> {
-        let all = Permission::ALL.into_iter();
-        all.filter(|it| can_host || *it != Permission::Terminal)
-            .collect()
+    fn permissions(can_host: bool, clipboard: bool) -> Vec<Permission> {
+        let possible = |it: &Permission| match it {
+            Permission::Terminal => can_host,
+            Permission::Clipboard => clipboard,
+            _ => true,
+        };
+        Permission::ALL.into_iter().filter(possible).collect()
     }
 
     pub fn sheet(&self) -> Sheet {
@@ -258,7 +261,23 @@ impl Question {
                 sheet.title = format!("{who} wants to chat");
                 sheet.lines = vec!["The chat is not saved on this device.".into()];
             }
-            Ask::Clipboard { bytes, lines } => {
+            Ask::ClipboardKey => {
+                sheet.title = format!("Send your clipboard to {who} with a shortcut?");
+                sheet.lines = vec![
+                    "It then works from any program, also while the window of Punch is closed. \
+                     Nobody here is asked again."
+                        .into(),
+                    "Only one device can have it. It has to allow text from this one.".into(),
+                ];
+                sheet.yes = "Turn on".into();
+                sheet.no = "Keep as it is".into();
+                sheet.careful = true;
+            }
+            Ask::Clipboard {
+                bytes,
+                lines,
+                hidden,
+            } => {
                 sheet.title = format!("{who} sends you text to paste");
                 let lines = match lines {
                     1 => "One line".to_string(),
@@ -272,6 +291,11 @@ impl Question {
                     "Paste it only where you expect it. A terminal can run each line as a command."
                         .into(),
                 ];
+                if *hidden {
+                    let text = "It has characters that nobody can see. Some languages and emoji \
+                                need them, but they can also hide what it does.";
+                    sheet.warning = Some(text.into());
+                }
                 sheet.yes = "Put on clipboard".into();
             }
             Ask::Terminal {
@@ -339,10 +363,11 @@ impl Question {
                 now,
                 wanted,
                 administrator,
+                clipboard,
             } => {
                 sheet.title = format!("What may {who} do?");
                 sheet.lines = vec!["You can change this at any time.".into()];
-                for permission in Self::permissions(can_host) {
+                for permission in Self::permissions(can_host, *clipboard) {
                     let (text, detail) = sentence(permission);
                     sheet.choices.push(Choice {
                         text: text.into(),
@@ -504,8 +529,8 @@ impl Question {
                 // Nothing chosen is a no.
                 answer.yes &= !reply.chosen.is_empty();
             }
-            Ask::Permissions { .. } => {
-                let all = Self::permissions(can_host);
+            Ask::Permissions { clipboard, .. } => {
+                let all = Self::permissions(can_host, *clipboard);
                 answer.permissions = Some(reply.chosen.iter().map(|it| all[*it]).collect());
             }
             _ => {}
@@ -609,10 +634,11 @@ mod tests {
             now: vec![Permission::Chat],
             wanted: vec![],
             administrator: false,
+            clipboard: false,
         });
         let phone = asked.sheet_on(false);
-        assert_eq!(phone.choices.len(), 4);
-        assert_eq!(asked.sheet_on(true).choices.len(), 5);
+        assert_eq!(phone.choices.len(), 3);
+        assert_eq!(asked.sheet_on(true).choices.len(), 4);
         let chosen = phone.choices.iter().position(|it| it.chosen).unwrap();
         let reply = Reply {
             yes: true,

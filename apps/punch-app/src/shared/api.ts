@@ -73,8 +73,9 @@ export const usePort = (device: string, port: T.SharedPort, localPort: number | 
   invoke<string>('use_port', { device, port, localPort })
 /** The text on the clipboard here, for the clipboard there. Call it from a click. */
 export const sendClipboard = (device: string) => invoke<string>('send_clipboard', { device })
-/** Computers only: which device gets it with the shortcut. `null` turns that off. */
-export const setClipboardKey = (device: string | null) => invoke<void>('set_clipboard_key', { device })
+/** Computers only: which device gets it with the shortcut. Opens a question and
+ * returns `false` if the answer was no. `null` turns the shortcut off at once. */
+export const setClipboardKey = (device: string | null) => invoke<boolean>('set_clipboard_key', { device })
 export const chat = (target: T.Target) => invoke<string>('chat', { with: target })
 export const pair = () => invoke<string>('pair')
 

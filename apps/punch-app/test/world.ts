@@ -51,7 +51,7 @@ export function world(): World {
       { kind: 'receive', device: 'work-laptop', began: ago(1500), ended: ago(1499), outcome: 'declined', connection: null, files: [{ name: 'setup.exe', size: 1 }, { name: 'b', size: 1 }], port: null, unattended: false },
       { kind: 'hosted_terminal', device: 'work-laptop', began: ago(3000), ended: ago(2900), outcome: 'done', connection: 'direct', files: [], port: null, unattended: true },
     ],
-    here: { name: 'Desk', hosting: true, can_host: true, administrator: false, idle_minutes: 10, max_minutes: 60 },
+    here: { name: 'Desk', hosting: true, can_host: true, can_paste: true, administrator: false, idle_minutes: 10, max_minutes: 60 },
     settings: { server: 'wss://punch.example', relay: '', direct_only: false, chat_log: false, keep_history: true, warn_mobile_data: true, keep_running: true, folder: null, clipboard_to: null, saved_in: 'C:\\Users\\Sam\\Downloads' },
     desktop: { tray: true, autostart: false, shortcut: 'works', clipboard_to: null, clipboard_shortcut: 'works' },
     services: [

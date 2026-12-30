@@ -48,7 +48,7 @@ impl Side {
         let settings = format!(r#"{{"server":"{server}","chat_log":true}}"#);
         std::fs::write(home.join("app.json"), settings).unwrap();
         let copied = folder.join("clipboard");
-        let clipboard: Clipboard = Arc::new(move |text| Ok(std::fs::write(&copied, text)?));
+        let clipboard: Clipboard = Arc::new(move |text, _| Ok(std::fs::write(&copied, text)?));
         let app = App::new(Options {
             clipboard: Some(clipboard),
             downloads: folder.join("downloads"),
@@ -341,7 +341,15 @@ async fn text_gets_to_the_clipboard_only_with_a_permission_and_a_yes() {
         let sent = sent.await.unwrap();
         let question = computer.yes().await;
         let (bytes, lines) = (secret.len() as u32, 2);
-        assert_eq!(question.ask, Ask::Clipboard { bytes, lines });
+        let hidden = false;
+        assert_eq!(
+            question.ask,
+            Ask::Clipboard {
+                bytes,
+                lines,
+                hidden
+            }
+        );
         assert_eq!(phone.over(&sent).await.state, State::Done);
         let taken = computer.over(&question.session.unwrap()).await;
         assert_eq!(taken.state, State::Done);
@@ -374,6 +382,25 @@ async fn text_gets_to_the_clipboard_only_with_a_permission_and_a_yes() {
         }
         assert!(phone.app.overview().questions.is_empty());
         assert!(phone.app.send_clipboard(&there, "\0".into()).await.is_err());
+
+        // A shortcut for it is chosen by a person, and ends with the pairing.
+        for wanted in [false, true] {
+            let app = phone.app.clone();
+            let to = there.clone();
+            let choosing = tokio::spawn(async move { app.set_clipboard_to(Some(to)).await });
+            let answer = Answer {
+                yes: wanted,
+                ..Answer::default()
+            };
+            assert_eq!(phone.answer(answer).await.ask, Ask::ClipboardKey);
+            assert_eq!(choosing.await.unwrap().unwrap(), wanted);
+            assert_eq!(phone.app.settings().clipboard_to.is_some(), wanted);
+        }
+        let app = phone.app.clone();
+        let removing = tokio::spawn(async move { app.ask_remove(&there).await });
+        phone.yes().await;
+        assert!(removing.await.unwrap().unwrap());
+        assert_eq!(phone.app.settings().clipboard_to, None);
     })
     .await;
 }

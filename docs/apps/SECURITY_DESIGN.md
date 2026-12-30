@@ -265,12 +265,13 @@ v1 does not confine the shell and does not claim to.
 
 ### Clipboard
 
-- **Only a person sends it**: with a button, or with a shortcut that is off at first and goes to the one device that was chosen for it. Nothing watches the clipboard, and nothing is sent when it changes. The button only works while a window of Punch is in front, and Rust reads the clipboard itself, so the main page never sees the text.
+- **Only a person sends it**: with a button, or with a shortcut that is off at first and goes to the one device that was chosen for it, in a question that Rust opens. Removing that device turns it off. Nothing watches the clipboard, and nothing is sent when it changes. The button only works while a window of Punch is in front, and Rust reads the clipboard itself, so the main page never sees the text.
 - A device can never ask for the clipboard of another one. There is no message for that.
 - **Only text, up to 1 MB.** Pictures, files and formatted text are not sent. Control characters are removed before sending, and text that contains some is refused on arrival, because a terminal could take them as commands.
-- **The receiver is asked each time.** The question says how many bytes and lines it is, before the text is sent, and warns that a terminal can run each line. It does not show the text, because that could be a password and others may see the screen. What arrives has to have exactly the announced size and number of lines.
-- **Never kept or logged.** The history says that text was sent, to whom and when. The copies in Punch's memory are wiped afterwards.
+- **The receiver is asked each time.** The question says how many bytes and lines it is, before the text is sent, and warns that a terminal can run each line. If the text has characters that nobody can see, it says so. It does not show the text, because that could be a password and others may see the screen. What arrives has to be exactly what was announced. Nothing gets onto the clipboard after somebody stopped it.
+- **Never kept or logged.** The history says that text was sent, to whom and when. Punch wipes its own copies afterwards. Those of the libraries for the network and the clipboard are not wiped, and on Linux Punch holds the text for as long as it is on the clipboard.
 - What arrives is marked so that the clipboard history of Windows, its shared clipboard, and programs on macOS and Linux that respect such a mark do not keep it.
+- `punch listen` has no clipboard. It shows the text after a yes, where it stays until the window is cleared.
 - One at a time for each device, so a key that is held down sends once.
 
 ## The apps
@@ -337,7 +338,7 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Empty folders do not count for the risk | Nothing in them can start |
 | Text that was accepted for the clipboard can be a harmful command | The question says how many lines it is, and warns. Punch cannot know what somebody pastes where |
 | Other programs of the same user can read the clipboard, and some keep what was on it | That is how clipboards work. Punch only asks them not to |
-| Script in the main page can send the clipboard to a paired device that allows it, while a window of Punch is in front, and choose which device the shortcut goes to | It never sees the text, and cannot make another device allow it. The page loads nothing from outside and runs no added script |
+| Script in the main page can send the clipboard to a paired device that allows it, while a window of Punch is in front | It never sees the text, and cannot make another device allow it. The page loads nothing from outside and runs no added script |
 | Power that fails right after a folder arrived can damage small files in it | Waiting for the disk after each of thousands of files would take too long. A single file is written safely |
 | People tap "They match" without comparing | Making one side pick the right words from three would help. It changes the approved mockups, so it is a suggestion for the owner |
 | Nobody independent has audited this. The review was done by an AI reviewer | An audit costs money and time. Worth it before promising security to others |
