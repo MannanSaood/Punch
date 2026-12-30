@@ -35,7 +35,7 @@
   .wall { width: 100%; --wall: 52rem; margin-bottom: 1rem; }
   .title { font-size: min(2.25rem, 9.5cqi); }
   .buttons { justify-content: center; margin-top: 1.25rem; }
-  .typed { font-size: 1.5rem; font-weight: 700; letter-spacing: 0.04em; }
+  .typed { font-size: 1.5rem; font-weight: 700; }
   .steps { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
   .steps i { width: 0.5rem; height: 0.5rem; border-radius: 0.25rem; background: var(--control); transition: width 0.5s var(--spring), background 0.2s; }
   .steps .on { width: 1.75rem; background: var(--text); }

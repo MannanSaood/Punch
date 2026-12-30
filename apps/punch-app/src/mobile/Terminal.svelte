@@ -161,7 +161,7 @@
     const unwatch = watchTextSize()
     const scale = Number(document.documentElement.style.getPropertyValue('--s')) || 1
     const it = (screen = new Terminal({
-      fontFamily: "'Courier Prime', 'Courier New', monospace",
+      fontFamily: "'Punch Code', Consolas, Menlo, 'Courier New', monospace",
       // The page enlarges text by itself, except here: this program measures
       // its characters in another way.
       fontSize: Math.round(14 * Math.min(scale, 1.6)),
@@ -173,7 +173,7 @@
     it.loadAddon(fit)
     let shown: ResizeObserver | undefined
     // Characters are measured once, so the font has to be there first.
-    void document.fonts.load("14px 'Courier Prime'").then(async () => {
+    void document.fonts.load("14px 'Punch Code'").then(async () => {
       it.open(place)
       fit.fit()
       it.onData((keys) => (isReply(keys) ? send(keys) : type(keys)))

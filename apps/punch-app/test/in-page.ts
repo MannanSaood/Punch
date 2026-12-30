@@ -71,10 +71,9 @@ export function helpers() {
       if (height < 12.9 * rem) wrong.push(`${height}px text: ${said}`)
       const least = it.closest(':disabled') ? 3 : 4.5
       if (contrast(it) < least) wrong.push(`contrast ${contrast(it).toFixed(2)}: ${said}`)
-      if (style.fontFamily.startsWith('Cinzel')) {
-        if (it.closest('.name, .big-code, .code')) wrong.push(`a name in Cinzel: ${said}`)
-        if (!it.closest('button') && height < 19.9 * rem) wrong.push(`small Cinzel: ${said}`)
-      }
+      const font = it.closest('.machine, .big-code, .code, kbd') ? '"Punch Code"' : /^"Punch (Sans|Code)"/.exec(style.fontFamily)?.[0]
+      if (!font || !style.fontFamily.startsWith(font)) wrong.push(`in ${style.fontFamily}: ${said}`)
+      else if (!document.fonts.check(`${style.fontWeight} 16px ${font}`)) wrong.push(`${font} is not there`)
       const box = it.getBoundingClientRect()
       if (box.right > innerWidth + 1) wrong.push(`text outside: ${said}`)
     }

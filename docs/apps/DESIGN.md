@@ -43,15 +43,18 @@ The apps are dark only in v1. They must still work with the system's high-contra
 
 | Use | Font | Smallest size |
 |---|---|---|
-| Titles, the names of the main actions | Cinzel 700 to 800, letter spacing up to 0.04em | 16 px |
-| Buttons, text, lists, forms | The font of the system | 15 px desktop, 16 sp Android |
-| Small notes | The font of the system | 13 px desktop, 14 sp Android |
-| Codes | Courier Prime 700 | 40 px desktop, fills the width on Android |
-| Verification words, fingerprints, addresses, commands, terminal | Courier Prime | 13 px |
+| Titles, the names of the main actions | Punch Sans 700 to 800, letter spacing -0.01em | 16 px |
+| Buttons, text, lists, forms | Punch Sans 400 to 600 | 15 px desktop, 16 sp Android |
+| Small notes | Punch Sans | 13 px desktop, 14 sp Android |
+| Codes | Punch Code 700 | 40 px desktop, fills the width on Android |
+| Verification words, fingerprints, addresses, commands, terminal | Punch Code | 13 px |
 
-- Package both fonts with the apps. They have an open licence (OFL). The dashboard only names them, so most people see a substitute.
-- Both cover Latin letters only. File names, chat and terminal text need a system fallback for other scripts.
-- Never put file names, device names, codes or addresses in Cinzel.
+- **Why these.** The first design used Cinzel, Roman capitals that few people liked, together with Courier Prime and the font of the system. The owner asked for a better one on 30 December 2026. The round ends of Punch Sans fit the waves of the shapes, and all systems now look and measure the same.
+- **Where they come from.** Punch Sans is Google Sans Flex with round ends, and Punch Code is Google Sans Code. Both are reduced to what the apps use, 95 KB together. Their licence (OFL 1.1) allows that, and reserves no name. "Google Sans" is a trademark, so the changed files have names of their own. `src/shared/fonts/build.py` makes them again. The licences are installed with the apps.
+- Both cover Latin letters only. Names, chat and terminal text in other scripts come from the fonts of the system.
+- Numbers that change, such as progress, all have the same width.
+- Codes and whatever a machine reads are always in Punch Code. It tells `0` and `O`, and `1`, `l` and `I` apart.
+- The dashboard and the website still name Cinzel. The owner decides about them.
 - Text follows the system font size, and screens still work at 200%.
 
 ## Shapes and motion
