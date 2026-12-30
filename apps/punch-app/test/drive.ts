@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { phone } from './phone.ts'
+import { phone, scan } from './phone.ts'
 
 const { values: args } = parseArgs({
   options: {
@@ -22,6 +22,10 @@ const { values: args } = parseArgs({
     punch: { type: 'string' },
     server: { type: 'string' },
     shots: { type: 'string' },
+    // The camera sees a QR code that is not from Punch.
+    camera: { type: 'boolean', default: false },
+    // The camera sees this code. Only that is tested, with an app that was used.
+    scan: { type: 'string' },
   },
 })
 assert(args.punch && args.server && (args.app || args.adb), 'see the start of this file')
@@ -267,7 +271,10 @@ async function attach() {
   })
 }
 
+const tools = { PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach }
+
 async function main() {
+  if (args.scan) return scan(tools, args.scan)
   await open()
   const page = await Page.at('/index.html').catch(() => Page.at('/'))
 
@@ -417,7 +424,7 @@ async function main() {
     assert((await again.invoke('history')).some((it: any) => it.kind === 'send'))
     again.close()
 
-    await phone({ PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach })
+    await phone(tools, args.camera)
   }
 }
 

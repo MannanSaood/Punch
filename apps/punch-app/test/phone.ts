@@ -5,7 +5,6 @@ import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { picture } from './qr-picture.ts'
 
 type Page = { run(it: string): Promise<any>; invoke(command: string, args?: object): Promise<any>; close(): void; early(source: string): void }
 type Command = { child: { stdin: { write(it: string): void } | null; kill(): void }; said: string; ended: number | null | undefined }
@@ -25,7 +24,26 @@ type Tools = {
 const sleep = (time: number) => new Promise((done) => setTimeout(done, time))
 const CODE = /\b[0-9]{4}-[0-9A-Z]{3}-[0-9A-Z]{3}\b/
 
-export async function phone(tools: Tools) {
+/** Scans the code that the camera sees. */
+export async function scan({ PACKAGE, adb, until, step, shot, open, attach }: Tools, code: string) {
+  step('scans the code of another device')
+  adb('shell', 'am', 'force-stop', PACKAGE)
+  adb('shell', 'pm', 'grant', PACKAGE, 'android.permission.CAMERA')
+  await open()
+  const page = await attach()
+  for (const name of ['Receive', 'Scan'])
+    await until(`the button ${name}`, () => page.run(`(() => {
+      const it = [...document.querySelectorAll('main button')].find((it) => (it.getAttribute('aria-label') ?? it.innerText).trim().startsWith('${name}'))
+      it?.click()
+      return !!it
+    })()`))
+  // Nobody waits there, but it was tried like a code that was typed.
+  await until('the answer to the code', () => page.run(`document.querySelector('main input')?.value === '${code}' && !!document.querySelector('main [role=alert]')`))
+  shot('phone-scanned')
+  page.close()
+}
+
+export async function phone(tools: Tools, camera: boolean) {
   const { PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach } = tools
   let page = await attach()
   const shell = (...rest: string[]) => adb('shell', ...rest)
@@ -185,9 +203,8 @@ export async function phone(tools: Tools) {
     }
   })
 
-  const camera = process.env.PUNCH_CAMERA
   if (camera) {
-    await part('scans the code of another device, and nothing else', async () => {
+    await part('does not open what a strange QR code says', async () => {
       await home()
       await press('Receive')
       await title('Receive')
@@ -198,11 +215,6 @@ export async function phone(tools: Tools) {
       await tap('Type it instead')
       await title('Receive')
       assert.equal(await page.run(`document.querySelector('main input').value`), '')
-      picture(camera, 'PUNCH:7421-K7M-Q2X')
-      await press('Scan')
-      // Nobody waits there, but it was tried like a code that was typed.
-      await until('the answer to the code', () => page.run(`document.querySelector('main input')?.value === '7421-K7M-Q2X' && !!document.querySelector('main [role=alert]')`))
-      shot('phone-scanned')
       await home()
     })
   }
