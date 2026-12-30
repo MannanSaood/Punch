@@ -57,12 +57,13 @@
   })
 
   // Something that another device started, once the person here said yes. Only
-  // from a start page, so that it never takes away what somebody is doing.
+  // from a start page, so that it never takes away what somebody is doing. What
+  // is short may be done before this page hears of it.
   const asked = new Set<string>()
   $effect(() => {
     for (const it of punch.sessions) {
       if (it.state.is === 'question') asked.add(it.id)
-      else if (asked.delete(it.id) && !isOver(it) && nav.isTab) nav.go({ at: 'session', id: it.id })
+      else if (asked.delete(it.id) && (!isOver(it) || it.state.is === 'done') && nav.isTab) nav.go({ at: 'session', id: it.id })
     }
   })
 
