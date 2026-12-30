@@ -69,9 +69,10 @@ const scenes: Scene[] = [
   s('declined', `kind: 'send', state: { is: 'declined' }`),
   s('declined-here', `state: { is: 'declined' }`),
   s('failed', `kind: 'send', state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`),
+  s('failed-relay', `kind: 'send', can_relay: true, state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`),
   s('stopped', `state: { is: 'stopped' }`),
-  s('port-shared', `kind: 'share_port', files: [], progress: null, port: { port: 8080, protocol: 'tcp', name: '', local_port: null }, streams: 2`),
-  s('port-used', `kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }, streams: 1`),
+  s('port-shared', `kind: 'share_port', files: [], progress: null, port: { port: 8080, protocol: 'tcp', name: '', local_port: null }, streams: 2, bytes: 48_200_000`),
+  s('port-used', `kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }, streams: 1, bytes: 1_400_000`),
   s('port-closed', `kind: 'use_port', files: [], state: { is: 'done' }, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }`),
   s('paired', `kind: 'pair', files: [], state: { is: 'done' }`),
   { name: 'chat', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'chat', files: [], progress: null })], answers: { messages: [{ mine: false, text: 'Is the file there?', time: '2026-06-15T10:00:00Z' }, { mine: true, text: 'Yes. https://example.org/a/very/long/address/that/does/not/fit/into/one/line', time: '2026-06-15T10:01:00Z' }] } }` },
@@ -79,6 +80,7 @@ const scenes: Scene[] = [
   { name: 'terminal', page: 'terminal.html' },
   { name: 'terminal-asking', page: 'terminal.html', make: `{ terminal: { state: { is: 'asking' } } }` },
   { name: 'terminal-over', page: 'terminal.html', make: `{ terminal: { state: { is: 'done' }, end: 'idle' } }` },
+  { name: 'terminal-relay', page: 'terminal.html', make: `{ terminal: { can_relay: true, state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } } } }` },
 ]
 const looks = [
   { name: 'small', width: 360, height: 640, text: 16 },
@@ -399,6 +401,20 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     // With a code, there is nothing to try again with.
     await tab.show({ name: 'code', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'send', peer: null, ${failed} })] }` })
     assert.equal(await tab.run(`[...document.querySelectorAll('button')].some((it) => it.innerText.toLowerCase().includes('try again'))`), false)
+  },
+  async 'a relay is only offered if it helps, and the question decides'(tab) {
+    const failed = `state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`
+    const screen = { at: 'session', id: 's' }
+    await tab.show({ name: 'theirs', screen, make: `{ sessions: [session({ kind: 'send', ${failed} })] }` })
+    assert.equal(await tab.run(`document.body.innerText.toLowerCase().includes('use a relay')`), false)
+    for (const answer of ['null', `'t'`]) {
+      await tab.show({ name: 'once', screen, make: `{ sessions: [session({ kind: 'use_port', can_relay: true, ${failed} }), session({ id: 't' })], answers: { relay_once: ${answer} } }` })
+      await tab.tap('Use a relay')
+      await sleep(100)
+      assert.deepEqual(await tab.calls('relay_once'), [{ id: 's' }])
+      const stays = await tab.run(`document.body.innerText.toLowerCase().includes('use a relay')`)
+      assert.equal(stays, answer === 'null')
+    }
   },
   async 'everything starts at home'(tab) {
     await tab.show({ name: 'modes' })

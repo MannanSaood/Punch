@@ -30,6 +30,7 @@
     "pair",
     "paste_code",
     "reach",
+    "relay_once",
     "retry",
     "say",
     "scan_code",
@@ -60,6 +61,7 @@
     "sign_stop",
     // The page of a terminal
     "terminal_close",
+    "terminal_relay",
     "terminal_resize",
     "terminal_shown",
     "terminal_start",

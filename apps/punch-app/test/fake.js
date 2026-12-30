@@ -10,7 +10,7 @@
   const session = (it) => ({
     id: 's', kind: 'receive', peer: { id: 'pc', name: 'Studio PC' }, state: { is: 'running' }, connection: 'direct',
     files: [file('Holiday photos from the summer in the mountains.zip', 48_200_000)], progress: { done: 20_100_000, total: 48_200_000 },
-    saved: [], port: null, streams: 0, end: null, since: day(0, '10:00'), ended: null, ...it,
+    saved: [], port: null, streams: 0, bytes: 0, can_relay: false, end: null, since: day(0, '10:00'), ended: null, ...it,
   })
   const devices = [
     { id: 'pc', name: 'Studio PC', platform: 'windows', paired_at: day(3, '10:00'), permissions: ['files', 'ports'], has_unlock: false, unattended_until: null },

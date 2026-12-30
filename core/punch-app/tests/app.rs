@@ -372,6 +372,9 @@ async fn paired_devices_send_chat_and_share_ports() {
         assert_eq!(&seen, b"served");
         serving.await.unwrap();
         computer.session(&sharing, |it| it.streams == 1).await;
+        // Both sides say how much went through, a moment later.
+        computer.session(&sharing, |it| it.bytes == 6).await;
+        phone.session(&using, |it| it.bytes == 6).await;
         // Taking the permission away ends both sides.
         let ports = Permission::Ports;
         computer.app.deny(&known, ports).await.unwrap();

@@ -74,6 +74,9 @@ export async function copy(text: string) {
 export const send = (files: string[], to: T.Target, copies = 1) =>
   invoke<string>('send', { files, to, copies })
 export const retry = (id: string) => invoke<string>('retry', { id })
+/** For a session with `can_relay`. Asks in a question of its own, and starts the
+ * same again. Nothing if the person said no. "Direct only" stays on. */
+export const relayOnce = (id: string) => invoke<string | null>('relay_once', { id })
 export const openCode = (code: string) => invoke<string>('open_code', { code })
 export const sharePort = (share: T.SharePort) => invoke<string>('share_port', { share })
 export const usePort = (device: string, port: T.SharedPort, localPort: number | null = null) =>
@@ -154,6 +157,8 @@ export const terminal = {
     invoke<void>('terminal_resize', { ticket: terminal.ticket, columns, rows }),
   shown: (bytes: number) => invoke<void>('terminal_shown', { ticket: terminal.ticket, bytes }),
   close: () => invoke<void>('terminal_close'),
+  /** Like `relayOnce`. Tells the page that has to replace this one. */
+  relay: () => invoke<string | null>('terminal_relay', { ticket: terminal.ticket }),
 }
 
 /** Whatever was thrown, as something to show. */

@@ -89,11 +89,13 @@ export const say = {
     busy_code: ['Someone else is using that code', 'It works once. Ask for a new one.'],
     offline: ['You are offline', 'The server of Punch cannot be reached. Check your network and try again.'],
     not_reachable: ['Not reachable', 'Open Punch on the other device and try again.'],
-    no_direct_path: ['No direct connection', '"Direct only" is on, so nothing was sent. Try another network on either device, or turn it off in Settings. A relay cannot read your files.'],
+    no_direct_path: ['No direct connection', '"Direct only" is on, here or on the other device, so nothing was sent. Another network on either device may help.'],
     other_is_older: ['The other device has an older Punch', 'Update it there, then try again.'],
     other_is_newer: ['The other device has a newer Punch', 'Update this app, then try again.'],
     removed: ['Not paired any more', 'Pair the two devices again to connect without a code.'],
   } as Partial<Record<string, [string, string]>>,
+
+  relay: { once: 'Use a relay this once', note: 'A relay cannot read what you send. "Direct only" stays on.' },
 
   code: {
     title: 'Your code',
@@ -253,6 +255,7 @@ export const say = {
     range: 'A port is a number from 1 to 65535',
     shared: 'Port shared',
     connections: (count: number) => (count === 1 ? '1 connection now' : `${count} connections now`),
+    passed: (size: string) => `${size} so far, both ways`,
     open: 'Port open',
     who: 'Who can reach it',
     openNote: 'Every app on this phone, while it is open. The other device cannot reach your phone.',

@@ -203,6 +203,14 @@ pub async fn retry(webview: Webview, app: App<'_>, id: String) -> Result<String>
     app.retry(&id).await
 }
 
+/// Asks whether a session that found no direct way may use a relay, and starts
+/// it again then. Nothing if the person said no.
+#[tauri::command]
+pub async fn relay_once(webview: Webview, app: App<'_>, id: String) -> Result<Option<String>> {
+    only(Page::Main, &webview)?;
+    app.relay_once(&id).await
+}
+
 // Commands that start something are async, so that they run where Tokio does.
 #[tauri::command]
 pub async fn open_code(webview: Webview, app: App<'_>, code: String) -> Result<String> {
@@ -588,6 +596,25 @@ pub fn terminal_shown(
     only(Page::Terminal, &webview)?;
     app.shown(&terminals.session(webview.label(), &ticket)?, bytes);
     Ok(())
+}
+
+/// The same as [`relay_once`] for this terminal. Tells the page that has to take
+/// the place of this one, because each page starts only one terminal.
+#[tauri::command]
+pub async fn terminal_relay(
+    webview: Webview,
+    app: App<'_>,
+    terminals: State<'_, pages::Terminals>,
+    ticket: String,
+) -> Result<Option<String>> {
+    only(Page::Terminal, &webview)?;
+    let session = terminals.session(webview.label(), &ticket)?;
+    let device = app.session(&session)?.peer;
+    let device = device.ok_or_else(|| pages::other("this terminal has no device"))?;
+    if app.relay_once(&session).await?.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(terminals.expect(webview.label(), device)))
 }
 
 /// Ends the terminal, closes its page, and goes back to the main one.

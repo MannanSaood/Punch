@@ -58,6 +58,10 @@ export type Session = {
   saved: string[]
   port: Port | null
   streams: number
+  /** How much went through the port, both ways. */
+  bytes: number
+  /** Only "Direct only" of this device stopped it. See `relayOnce`. */
+  can_relay: boolean
   end: End | null
   since: string
   ended: string | null

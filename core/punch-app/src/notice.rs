@@ -156,6 +156,8 @@ mod tests {
             saved: vec![],
             port: None,
             streams: 0,
+            bytes: 0,
+            can_relay: false,
             end: None,
             since: chrono::Utc::now(),
             ended: None,

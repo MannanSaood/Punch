@@ -123,10 +123,25 @@ struct Entry {
     code: Option<String>,
     /// How many devices can use the code.
     uses: u32,
+    /// How to start the same again with a relay, if there is no direct way.
+    again: Option<Again>,
+    /// For a terminal: the next one to this device may use a relay.
+    relay_next: bool,
     /// What is being sent, to try again.
     sources: Vec<(FileInfo, File)>,
     /// Files that are complete.
     arrived: Vec<PathBuf>,
+}
+
+/// What a person started, to start it again.
+enum Again {
+    /// With [`Entry::sources`].
+    Files,
+    Code(String),
+    Port(String, SharedPort, Option<u16>),
+    Chat(Target),
+    /// The page of the terminal starts it.
+    Terminal,
 }
 
 struct Open {
@@ -622,7 +637,13 @@ impl App {
         }
     }
 
-    fn add(&self, kind: Kind, peer: Option<Peer>, context: OperationContext) -> String {
+    fn add(
+        &self,
+        kind: Kind,
+        peer: Option<Peer>,
+        context: OperationContext,
+        again: Option<Again>,
+    ) -> String {
         let number = self.0.numbers.fetch_add(1, Ordering::Relaxed);
         let session = Session {
             id: number.to_string(),
@@ -635,6 +656,8 @@ impl App {
             saved: vec![],
             port: None,
             streams: 0,
+            bytes: 0,
+            can_relay: false,
             end: None,
             since: chrono::Utc::now(),
             ended: None,
@@ -651,6 +674,8 @@ impl App {
             met: false,
             code: None,
             uses: 1,
+            again,
+            relay_next: false,
             sources: vec![],
             arrived: vec![],
         };

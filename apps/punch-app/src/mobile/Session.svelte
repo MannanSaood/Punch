@@ -102,6 +102,17 @@
   const again = $derived(session.kind === 'send' && phase.is === 'failed' && session.peer !== null)
   const lost = $derived(phase.is === 'failed' && phase.error.code === 'lost' && !session.peer && ui.code !== '')
 
+  // The question for it is a dialog of the system.
+  const relay = () =>
+    run(() =>
+      mind(session.kind === 'send' ? total : 0, () =>
+        void run(async () => {
+          const id = await api.relayOnce(session.id)
+          if (id) nav.replace({ at: 'session', id })
+        }),
+      ),
+    )
+
   const copy = () =>
     run(async () => {
       await api.copy(code)
@@ -235,6 +246,7 @@
         <div class="panel">
           <p class="name large">{subject(session)}</p>
           <p class="n t2">{say.ports.connections(session.streams)}</p>
+          {#if session.bytes}<p class="n t2">{say.ports.passed(size(session.bytes))}</p>{/if}
         </div>
       </div>
     </div>
@@ -249,6 +261,7 @@
           <p class="name">{subject(session)}</p>
           {#if session.port?.local_port}<p class="machine chosen">localhost:{session.port.local_port}</p>{/if}
           <p class="n t2">{say.ports.connections(session.streams)}</p>
+          {#if session.bytes}<p class="n t2">{say.ports.passed(size(session.bytes))}</p>{/if}
         </div>
         <More title={say.ports.who}><p>{say.ports.openNote}</p></More>
       </div>
@@ -284,6 +297,10 @@
         <Wall {...drawing(session)} />
         {#if over}<Problem title={over.what[0]} text={over.what[1]} />{:else}<p>{session.kind === 'chat' ? say.chat.ended : say.ports.closedNote}</p>{/if}
         {#if files || session.port}<p class="name">{subject(session)}</p>{/if}
+        {#if session.can_relay}
+          <button class="btn s" onclick={relay}>{say.relay.once}</button>
+          <p class="n t2">{say.relay.note}</p>
+        {/if}
       </div>
     </div>
     {#snippet foot()}
