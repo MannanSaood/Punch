@@ -46,11 +46,6 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  override fun onDestroy() {
-    super.onDestroy()
-    if (!isChangingConfigurations) Phone.closed(this)
-  }
-
   private fun taken() = insets?.getInsets(
     WindowInsetsCompat.Type.systemBars() or
       WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
@@ -124,6 +119,7 @@ class MainActivity : TauriActivity() {
       it.destroy()
     }
     page = null
+    if (!isChangingConfigurations) Phone.closed(this)
   }
 
   override fun onWebViewCreate(webView: WebView) {
