@@ -696,7 +696,7 @@ mod tests {
                 clipboard: false,
             });
             (
-                asked.sheet().warning.is_some(),
+                asked.sheet_on(true).warning.is_some(),
                 asked.sheet_on(false).warning.is_some(),
             )
         };
