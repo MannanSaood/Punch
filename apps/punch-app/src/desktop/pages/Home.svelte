@@ -40,6 +40,16 @@
   </section>
 </div>
 
+{#if desk.punch.picked.length}
+  <section class="recent stack tight">
+    <h2>Not sent yet</h2>
+    <div class="row">
+      <Icon name="file" />
+      <span class="grow name" dir="ltr">{files(desk.punch.picked.map((it) => it.file))}</span>
+      <button onclick={() => desk.go('send')}>Choose who gets this</button>
+    </div>
+  </section>
+{/if}
 {#if arrived.length}
   <section class="recent stack tight">
     <h2>Just arrived</h2>

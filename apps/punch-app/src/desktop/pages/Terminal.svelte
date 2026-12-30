@@ -8,8 +8,11 @@
 
   const desk = useDesk()
   const near = $derived(desk.punch.devices.filter((it) => !isPhone(it.platform) && desk.reachable?.includes(it.id)))
+  // Somebody may have changed it there, so also after everything that ended.
+  const look = () => near.forEach((it) => void desk.look(it.id))
   $effect(() => {
-    for (const it of near) void desk.look(it.id)
+    void desk.over
+    look()
   })
 
   function about(device: Device): [allowed: boolean, text: string] {
@@ -23,6 +26,7 @@
   }
 </script>
 
+<svelte:window onfocus={look} />
 <h1 id="title" tabindex="-1">Open a terminal</h1>
 <p class="lead">
   Choose a computer that allows it. The person there approves every session. It opens in a window of its own.

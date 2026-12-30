@@ -10,10 +10,8 @@
   const open = $derived(chats.filter((it) => !isOver(it)))
   // The device that was chosen, or the first one.
   const device = $derived(desk.device() ?? desk.punch.devices[0])
-  const session = $derived.by(() => {
-    const own = chats.filter((it) => it.peer?.id === device?.id)
-    return own.find((it) => !isOver(it)) ?? own.find((it) => desk.punch.messages[it.id]?.length)
-  })
+  const own = $derived(chats.filter((it) => it.peer?.id === device?.id))
+  const session = $derived(own.find((it) => !isOver(it)) ?? own.find((it) => desk.punch.messages[it.id]?.length))
   const talking = $derived(session && ['running', 'trying'].includes(session.state.is))
 </script>
 
@@ -31,8 +29,9 @@
     <div><button onclick={() => desk.stop(session)}>Cancel</button></div>
   {/if}
   {#if !session || isOver(session)}
+    {#if own[0] && own[0] !== session}<p>{status(own[0])}</p>{/if}
     <p class="lead">
-      {session ? 'This chat is over.' : 'No messages yet.'} The other person has to accept a chat. Messages are gone when you
+      {session ? 'This chat is over.' : own[0] ? '' : 'No messages yet.'} The other person has to accept a chat. Messages are gone when you
       quit Punch.
     </p>
     <div>

@@ -12,6 +12,7 @@
     "choose_folder",
     "deny",
     "deny_unattended",
+    "desktop",
     "devices",
     "dismiss",
     "history",
@@ -29,6 +30,7 @@
     "say",
     "send",
     "services",
+    "set_autostart",
     "set_name",
     "set_terminal_limits",
     "settings",
@@ -46,6 +48,10 @@
     // The page of a question
     "answer",
     "question",
+    // The sign
+    "sign_open",
+    "sign_read",
+    "sign_stop",
     // The page of a terminal
     "terminal_close",
     "terminal_resize",

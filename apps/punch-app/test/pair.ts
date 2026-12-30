@@ -1,0 +1,379 @@
+// Two real desktop apps on this computer do with each other whatever Punch can
+// do: pair, permissions, files, ports, chat, a terminal, and everything that
+// stops one. All of it through their own pages, like a person. Windows only,
+// because only its web view can be driven, and only a debug build.
+//
+//   node --experimental-strip-types test/pair.ts --app <punch-app.exe> --server ws://127.0.0.1:8080 [--shots <folder>]
+//
+// It uses folders of its own. It turns "Start Punch when I log in" on and off
+// again, but only if this account has no such entry.
+import assert from 'node:assert/strict'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
+import { Browser } from './browser.ts'
+import { helpers } from './in-page.ts'
+
+const { values: args } = parseArgs({ options: { app: { type: 'string' }, server: { type: 'string' }, shots: { type: 'string' } } })
+assert(process.platform === 'win32' && args.app && args.server, 'see the start of this file')
+if (args.shots) mkdirSync(args.shots, { recursive: true })
+const program = resolve(args.app)
+const work = mkdtempSync(join(tmpdir(), 'punch-pair-'))
+const started: ChildProcess[] = []
+const began = Date.now()
+const step = (text: string) => console.log(`${((Date.now() - began) / 1000).toFixed(0).padStart(4)} s  ${text}`)
+const sleep = (time: number) => new Promise((done) => setTimeout(done, time))
+const script = fileURLToPath(new URL('windows.ps1', import.meta.url))
+const shell = (id: number, what: string) => ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-do', what, '-id', String(id)]
+const windows = (id: number, what: string) => execFileSync('powershell', shell(id, what), { encoding: 'utf8' })
+
+async function until<T>(what: string, look: () => T | Promise<T>, time = 30_000): Promise<NonNullable<T>> {
+  const end = Date.now() + time
+  let last: unknown
+  for (;;) {
+    try {
+      const found = await look()
+      if (found) return found as NonNullable<T>
+      last = undefined
+    } catch (error) {
+      last = error
+    }
+    if (Date.now() > end) throw new Error(`waited in vain for ${what}${last ? `: ${last}` : ''}`)
+    await sleep(100)
+  }
+}
+
+class Side {
+  main!: Browser
+  child!: ChildProcess
+  readonly saved: string
+  name: string
+  port: number
+
+  constructor(name: string, port: number) {
+    this.name = name
+    this.port = port
+    this.saved = join(work, name, 'saved')
+    mkdirSync(this.saved, { recursive: true })
+  }
+
+  async start(...rest: string[]) {
+    const home = join(work, this.name, 'home')
+    mkdirSync(home, { recursive: true })
+    writeFileSync(join(home, 'app.json'), JSON.stringify({ server: args.server, folder: this.saved }))
+    this.child = spawn(program, rest, {
+      env: {
+        ...process.env, PUNCH_HOME: home, PUNCH_KEY_STORE: 'file', PUNCH_TEST_TWICE: '1',
+        PUNCH_TEST_WEBVIEW: join(work, this.name, 'webview'), PUNCH_TEST_PORT: String(this.port),
+      },
+      stdio: 'inherit',
+    })
+    started.push(this.child)
+    this.main = await this.page('/index.html', '/')
+    await this.see('Send')
+  }
+
+  async page(...paths: string[]) {
+    const page = await until(`${paths[0]} of ${this.name}`, async () => {
+      for (const path of paths) {
+        const found = await Browser.attach(this.port, path)
+        if (found) return found
+      }
+      return undefined
+    })
+    // Also after it was loaded once more, as the first page of an app may be.
+    const script = `(${helpers})()`
+    await page.call('Page.addScriptToEvaluateOnNewDocument', { source: script })
+    await until('a page that is ready', () => page.run('document.readyState === "complete"'))
+    await page.run(script)
+    return page
+  }
+
+  has = async (path: string) => (await Browser.pages(this.port)).some((it) => new URL(it.url).pathname === path)
+  text = () => this.main.run('document.body.innerText') as Promise<string>
+  see = (text: string, time?: number) =>
+    until(`"${text}" at ${this.name}`, async () => (await this.text()).toLowerCase().includes(text.toLowerCase()), time).catch(async (error) => {
+      throw new Error(`${error.message}. It shows: ${(await this.text()).replace(/\s+/g, ' ')}`)
+    })
+  press = (text: string) => until(`${text} at ${this.name}`, () => this.main.run(`press(${JSON.stringify(text)}); true`), 15_000)
+  async go(section: string) {
+    await this.press(section)
+  }
+
+  /** Types into the field that has the focus or the id. */
+  async type(id: string, text: string) {
+    await until(id, () => this.main.run(`(() => { const it = document.getElementById(${JSON.stringify(id)}); it.focus(); it.select(); return document.activeElement === it })()`))
+    await this.main.type(text)
+  }
+
+  /** The question that is open, and the answer of a person. */
+  async asked(title: RegExp, answer: string, look?: (page: Browser) => Promise<void>) {
+    const page = await this.page('/question.html')
+    await until('the question', () => page.run('!!document.querySelector("h1")'))
+    assert.match(await page.run('document.querySelector("h1").textContent'), title)
+    await look?.(page)
+    await this.shot(page, `question-${answer}`)
+    await page.run('dispatchEvent(new Event("focus"))')
+    await until(answer, () =>
+      page.run(`(() => { const it = [...document.querySelectorAll('button')].find((one) => one.textContent === ${JSON.stringify(answer)}); if (!it || it.ariaDisabled === 'true') return false; it.click(); return true })()`))
+    page.close()
+    await until('the end of the question', async () => !(await this.has('/question.html')))
+  }
+
+  async shot(page: Browser, name: string) {
+    if (!args.shots) return
+    const picture = await page.picture().catch(() => undefined)
+    if (picture) writeFileSync(join(args.shots, `real-${this.name}-${name}.png`), picture)
+  }
+
+  /** Main window, question and sign, as Windows sees them. */
+  windows = () => windows(this.child.pid!, 'list').trim().split(/\r?\n/)
+}
+
+const [desk, laptop] = [new Side('Desk', 9341), new Side('Laptop', 9342)]
+const words = (into: string[]) => async (page: Browser) => {
+  into.push(await page.run('[...document.querySelectorAll(".words li")].map((it) => it.textContent).join(" ")'))
+}
+/** Turns on everything that the question offers. */
+const all = (page: Browser) => page.run('document.querySelectorAll("input[type=checkbox]:not(:checked)").forEach((it) => it.click())')
+
+const RUN = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+function entry() {
+  try {
+    return execFileSync('reg', ['query', RUN, '/v', 'Punch'], { encoding: 'utf8', stdio: 'pipe' })
+  } catch {
+    return ''
+  }
+}
+
+async function main() {
+  mkdirSync(join(work, 'out'))
+  const sent = { 'invoice.pdf': randomBytes(3_000_000), 'notes for you.txt': randomBytes(40_000) }
+  const paths = Object.entries(sent).map(([name, data]) => {
+    writeFileSync(join(work, 'out', name), data)
+    return join(work, 'out', name)
+  })
+
+  step('two apps start, one of them with files from the menu of the file manager')
+  await Promise.all([desk.start('--send', ...paths), laptop.start('--send', paths[0]!)])
+  await desk.see('notes for you.txt')
+  await laptop.see('invoice.pdf')
+
+  step('each gets a name')
+  for (const side of [desk, laptop]) {
+    await side.go('Settings')
+    await side.type('own-name', side.name)
+    await side.press('Save')
+    await side.see('Name saved.')
+  }
+
+  step('they pair, and both show the same words')
+  await desk.go('Devices')
+  await desk.press('Pair a device')
+  await desk.press('Show a code')
+  const code = await until('the code', () => desk.main.run('document.querySelector(".big-code span")?.textContent'))
+  await laptop.go('Home')
+  await laptop.type('code', code.toLowerCase())
+  await laptop.press('Receive')
+  const shown: string[] = []
+  await Promise.all([desk.asked(/^Does .* show the same words/, 'They match', words(shown)), laptop.asked(/^Does .* show the same words/, 'They match', words(shown))])
+  assert.equal(shown[0], shown[1])
+  assert(shown[0]!.split(' ').length >= 4, shown[0])
+  await Promise.all([desk.asked(/^What may Laptop do/, 'Save', all), laptop.asked(/^What may Desk do/, 'Save', all)])
+  await Promise.all([desk.see('Laptop is paired'), laptop.see('Desk is paired')])
+  assert(!(await desk.text()).includes(code) && !(await laptop.text()).includes(code), 'the code is gone')
+
+  step('sends two files to the paired device')
+  await desk.go('Home')
+  await desk.press('Choose who gets this')
+  await until('the device', () => desk.main.run('press("Laptop"); document.querySelector("input:checked").value !== ""'))
+  await desk.press('Send')
+  await laptop.asked(/^Desk sends you 2 files/, 'Accept')
+  await desk.see('unchanged')
+  await laptop.go('Home')
+  await laptop.see('Just arrived')
+  for (const [name, data] of Object.entries(sent)) assert(readFileSync(join(laptop.saved, name)).equals(data), name)
+
+  step('sends with a code, and the other side declines')
+  await laptop.press('Choose who gets this')
+  await laptop.press('Make a code')
+  const second = await until('the code', () => laptop.main.run('document.querySelector(".big-code span")?.textContent'))
+  await desk.go('Home')
+  await desk.type('code', second)
+  await desk.press('Receive')
+  await desk.asked(/sends you a file/, 'Decline')
+  await desk.see('Declined')
+  await laptop.see('Declined')
+  assert.deepEqual(readdirSync(desk.saved), [])
+
+  step('closing a question with the cross means no')
+  await laptop.press('Close')
+  await laptop.go('Chat')
+  await laptop.press('Start a chat')
+  await until('the question', () => desk.has('/question.html'))
+  await until('its window', () => desk.windows().includes('Punch asks you|True'))
+  windows(desk.child.pid!, 'close-question')
+  await until('the end of the question', async () => !(await desk.has('/question.html')))
+  await laptop.see('Declined')
+
+  step('they chat, once the pause after a refusal is over')
+  await laptop.press('Start a chat')
+  await laptop.see('refused a moment ago')
+  await until('a question', async () => {
+    if (await desk.has('/question.html')) return true
+    await laptop.press('Start a chat').catch(() => {})
+    await sleep(2500)
+  }, 90_000)
+  await desk.asked(/^Laptop wants to chat/, 'Accept')
+  const hello = 'Hello <b>there</b>, ' + 'x'.repeat(200)
+  await until('the field', () => laptop.main.run(`(() => { const it = document.querySelector('[aria-label=Message]'); it?.focus(); return !!it })()`))
+  await laptop.main.type(hello)
+  await laptop.main.key('Enter')
+  await desk.go('Chat')
+  await desk.see(hello)
+  await desk.press('Leave the chat')
+  await laptop.see('This chat is over')
+
+  step('a shared port works, and stops when it is stopped')
+  const web = createServer((_, response) => void response.end('from the other computer'))
+  await new Promise<void>((done) => web.listen(0, '127.0.0.1', done))
+  await desk.go('Ports')
+  await desk.type('port', String((web.address() as AddressInfo).port))
+  await until('the device', () => desk.main.run('press("Laptop"); [...document.querySelectorAll("input:checked")].some((it) => it.value.length > 9)'))
+  await desk.press('Share this port')
+  await desk.see('nothing else')
+  await laptop.go('Ports')
+  await laptop.press('Open port')
+  const address = await until('the address', async () => (await laptop.text()).match(/localhost:\d+/)?.[0])
+  assert.equal(await (await fetch(`http://${address}`)).text(), 'from the other computer')
+  await desk.press('Stop sharing')
+  await until('the end of the port', () => fetch(`http://${address}`, { signal: AbortSignal.timeout(1000) }).then(() => false, () => true))
+  web.close()
+
+  step('a terminal needs hosting to be on, and a person')
+  await desk.go('Settings')
+  const hosting = 'Paired devices may ask for a terminal here'
+  await desk.press(hosting)
+  await desk.asked(/^Let paired devices ask/, 'Turn on')
+  await until('hosting', () => desk.main.run(`document.querySelectorAll('.settings')[2].querySelector('.switch').ariaChecked === 'true'`))
+  const other = spawn('powershell', shell(0, 'take'), { stdio: ['ignore', 'pipe', 'inherit'] })
+  started.push(other)
+  await new Promise<void>((done) => other.stdout!.on('data', (it) => String(it).includes('taken') && done()))
+  const terminal = async () => {
+    await laptop.go('Terminal')
+    await laptop.press('Ask Desk for a terminal')
+    await desk.asked(/^Laptop wants to control this computer/, 'Allow this once')
+    const page = await laptop.page('/terminal.html')
+    await desk.see('controls this computer')
+    return page
+  }
+  let page = await terminal()
+
+  step('the person here is told that another program has the shortcut, and when it is free again')
+  await desk.see('Ctrl+Alt+K is used by another program')
+  other.kill()
+  await until('the shortcut', async () => !(await desk.text()).includes('used by another program'))
+
+  step('what is typed there is seen here')
+  await until('the shell', async () => (await page.run('document.querySelector(".xterm-rows")?.textContent')).includes('>'))
+  await page.run('document.querySelector(".xterm-helper-textarea").focus()')
+  await page.type('echo pun^ch%OS%')
+  await page.key('Enter')
+  await desk.press('Watch')
+  await until('the output', async () => /punchWindows_NT|pun.*%OS%/.test(await desk.main.run('document.querySelector(".xterm-rows")?.textContent')))
+  await desk.shot(desk.main, 'watch')
+
+  step('the window closes to the tray, and the sign takes its place')
+  windows(desk.child.pid!, 'close')
+  const sign = await desk.page('/sign.html')
+  await until('the name', async () => (await sign.run('document.body.innerText')).includes('Laptop'))
+  await until('only the sign', () => desk.windows().join() === 'Someone controls this computer|True')
+  await desk.shot(sign, 'sign')
+  windows(desk.child.pid!, 'close-sign')
+  await sleep(700)
+  assert.deepEqual(desk.windows(), ['Someone controls this computer|True'], 'it cannot be closed')
+  await sign.run('press("Stop")')
+  await until('the end', async () => !(await desk.has('/sign.html')))
+  await until('the end there', async () => /stopped/.test(await page.run('document.body.innerText')))
+  page.close()
+
+  step('the shortcut stops the next one, from any program')
+  page = await terminal()
+  await sleep(700)
+  windows(0, 'press')
+  await until('the end there', async () => /stopped/.test(await page.run('document.body.innerText')))
+  page.close()
+  await until('no sign', async () => !(await desk.has('/sign.html')))
+
+  step('turning a permission off needs no question, and counts at once')
+  await desk.go('Devices')
+  await desk.press('Laptop')
+  await desk.press('Can ask to open a terminal')
+  await until('it is off', () => desk.main.run('[...document.querySelectorAll(".switch")].at(3).ariaChecked === "false"'))
+  await laptop.main.run('dispatchEvent(new Event("focus"))')
+  await laptop.see('Does not allow this')
+
+  step('starts with the system only when it is turned on')
+  if (entry()) step('  skipped: this account has such an entry')
+  else {
+    await desk.go('Settings')
+    const press = () => desk.press('Start Punch when I log in')
+    try {
+      await press()
+      await until('the entry', () => entry().includes(`"${program}" --hidden`))
+      await press()
+      await until('no entry', () => !entry())
+    } finally {
+      if (entry()) execFileSync('reg', ['delete', RUN, '/v', 'Punch', '/f'])
+    }
+  }
+
+  step('the history has it, and can be cleared')
+  await desk.go('History')
+  for (const text of ['2 files', 'Sent to Laptop', 'Terminal on this computer', 'Used by Laptop']) await desk.see(text)
+  await desk.shot(desk.main, 'history')
+  await desk.press('Clear history')
+  await desk.asked(/^Clear the history/, 'Clear history')
+  await desk.see('Nothing here yet')
+
+  step('removing a device ends it for both')
+  await desk.go('Devices')
+  await desk.press('Laptop')
+  await desk.press('Remove device')
+  await desk.asked(/^Remove Laptop/, 'Remove device')
+  await desk.see('No paired devices yet')
+
+  for (const side of [desk, laptop]) assert.deepEqual(side.main.problems, [], side.name)
+}
+
+try {
+  await main()
+  step('All of it works.')
+} catch (error) {
+  console.error(error)
+  for (const side of [desk, laptop]) {
+    for (const it of await Browser.pages(side.port).catch(() => [])) {
+      const path = new URL(it.url).pathname
+      const page = await Browser.attach(side.port, path).catch(() => undefined)
+      const text = await page?.run('document.body.innerText').catch(String)
+      console.error(`${side.name} ${path}: ${String(text).replace(/\s+/g, ' ')}`, page?.problems)
+      if (page) await side.shot(page, `failed-${path.replace(/\W/g, '')}`)
+    }
+  }
+  process.exitCode = 1
+} finally {
+  for (const it of started) it.kill()
+  await sleep(1500)
+  try {
+    rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+  } catch (error) {
+    console.error(`some files stay in ${work}: ${error}`)
+  }
+}
+process.exit()

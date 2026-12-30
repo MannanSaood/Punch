@@ -14,6 +14,7 @@ test('names of others cannot hide anything in a list', () => {
   assert.equal(title(it), 'Sending a\ufffdfdp.exe')
   assert.equal(status(it), 'Looking for Pi\ufffdxel')
   assert.equal(trouble({ code: 'busy', message: '' }, it), 'Pi\ufffdxel is busy')
+  assert.equal(trouble({ code: 'other', message: '' }, { ...it, kind: 'use_port' }), 'This port is closed')
   const port = { port: 80, protocol: 'tcp' as const, name: 'We\u202eb', local_port: null }
   assert.equal(title(session({ kind: 'use_port', port })), 'Port 80, We\ufffdb')
 })

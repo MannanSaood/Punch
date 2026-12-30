@@ -11,7 +11,7 @@ const PLACES = [
 ]
 
 export class Browser {
-  #child: ChildProcess
+  #child: ChildProcess | undefined
   #folder: string
   #socket!: WebSocket
   #next = 1
@@ -21,9 +21,33 @@ export class Browser {
   requests: string[] = []
   #script = ''
 
-  private constructor(child: ChildProcess, folder: string) {
+  private constructor(child?: ChildProcess, folder = '') {
     this.#child = child
     this.#folder = folder
+  }
+
+  /** The pages of a program that lets this in. */
+  static async pages(port: number): Promise<{ type: string; url: string; webSocketDebuggerUrl: string }[]> {
+    const all: any[] = await (await fetch(`http://127.0.0.1:${port}/json`)).json()
+    return all.filter((it) => it.type === 'page')
+  }
+
+  static async attach(port: number, path: string): Promise<Browser | undefined> {
+    const found = (await Browser.pages(port)).find((it) => new URL(it.url).pathname === path)
+    if (!found) return undefined
+    const it = new Browser()
+    await it.#connect(found.webSocketDebuggerUrl)
+    return it
+  }
+
+  async #connect(address: string) {
+    this.#socket = new WebSocket(address)
+    await new Promise((done, failed) => {
+      this.#socket.onopen = done
+      this.#socket.onerror = failed
+    })
+    this.#socket.onmessage = ({ data }) => this.#heard(JSON.parse(String(data)))
+    for (const domain of ['Page', 'Runtime', 'Log', 'Network']) await this.call(`${domain}.enable`)
   }
 
   static async start(): Promise<Browser> {
@@ -46,14 +70,7 @@ export class Browser {
       })
       child.on('exit', () => failed(new Error(`Chrome ended: ${said}`)))
     })
-    const targets: any[] = await (await fetch(`http://127.0.0.1:${port}/json`)).json()
-    it.#socket = new WebSocket(targets.find((one) => one.type === 'page').webSocketDebuggerUrl)
-    await new Promise((done, failed) => {
-      it.#socket.onopen = done
-      it.#socket.onerror = failed
-    })
-    it.#socket.onmessage = ({ data }) => it.#heard(JSON.parse(String(data)))
-    for (const domain of ['Page', 'Runtime', 'Log', 'Network']) await it.call(`${domain}.enable`)
+    await it.#connect((await Browser.pages(Number(port)))[0]!.webSocketDebuggerUrl)
     // As if this window were in front, or nothing gets the focus.
     await it.call('Emulation.setFocusEmulationEnabled', { enabled: true })
     return it
@@ -131,8 +148,13 @@ export class Browser {
     return Buffer.from((await this.call('Page.captureScreenshot', { format: 'png' })).data, 'base64')
   }
 
+  close() {
+    this.#socket.close()
+  }
+
   async end() {
-    const gone = new Promise((done) => this.#child.once('exit', done))
+    if (!this.#child) return this.close()
+    const gone = new Promise((done) => this.#child!.once('exit', done))
     this.#socket.close()
     this.#child.kill()
     await gone

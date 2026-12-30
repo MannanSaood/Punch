@@ -93,7 +93,7 @@ export function trouble(problem: Problem, session?: Session): string {
     case 'other_is_older':
     case 'other_is_newer': return 'Punch has to be updated'
     case 'cannot_host': return 'Terminals cannot be turned on here'
-    default: return 'Something went wrong'
+    default: return session?.kind === 'use_port' ? 'This port is closed' : 'Something went wrong'
   }
 }
 

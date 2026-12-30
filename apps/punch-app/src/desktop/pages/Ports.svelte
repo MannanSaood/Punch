@@ -26,8 +26,11 @@
 
   const device = $derived(desk.device(to))
   const near = $derived(desk.punch.devices.filter((it) => desk.reachable?.includes(it.id)))
+  // Ports come and go there, so also after everything that ended.
+  const look = () => near.forEach((it) => void desk.look(it.id))
   $effect(() => {
-    for (const it of near) void desk.look(it.id)
+    void desk.over
+    look()
   })
 
   async function share() {
@@ -62,6 +65,7 @@
   }
 </script>
 
+<svelte:window onfocus={look} />
 <h1 id="title" tabindex="-1">Share a port</h1>
 <p class="lead">
   Let another device use one program that runs on this computer. This list is only for you: nothing is shared until you

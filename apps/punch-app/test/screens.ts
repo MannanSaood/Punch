@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import type * as T from '../src/shared/types.ts'
 import { Browser } from './browser.ts'
+import { helpers } from './in-page.ts'
 import { file, install, pixel, session, world, type World } from './world.ts'
 
 const { values: args } = parseArgs({ options: { shots: { type: 'string' }, only: { type: 'string', default: '' } } })
@@ -38,88 +39,6 @@ const server = createServer((request, response) => {
 await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
 const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
-// ─── What every page has to keep. Runs in the page ───
-
-function helpers() {
-  const shown = (it: Element) => it.checkVisibility({ visibilityProperty: true }) && !it.closest('[aria-hidden=true]')
-  const name = (it: Element) =>
-    (it.getAttribute('aria-label') ??
-      it.getAttribute('aria-labelledby')?.split(' ').map((id) => document.getElementById(id)?.textContent).join(' ') ??
-      ((it as HTMLInputElement).labels?.[0]?.textContent || it.textContent) ?? '').trim().replace(/\s+/g, ' ')
-  const press = (text: string) => {
-    const all = [...document.querySelectorAll<HTMLElement>('button, label, input')].filter(shown)
-    const it = all.find((one) => name(one) === text) ?? all.find((one) => name(one).startsWith(text))
-    if (!it) throw new Error(`no control "${text}" in: ${all.map(name).join(' | ')}`)
-    it.focus()
-    it.click()
-  }
-
-  const parse = (color: string) => {
-    const [r = 0, g = 0, b = 0, a = 1] = (color.match(/[\d.]+/g) ?? []).map(Number)
-    return [r, g, b, a] as const
-  }
-  type Color = readonly [number, number, number, number]
-  const over = (top: Color, under: Color): Color => {
-    const mix = (index: 0 | 1 | 2) => top[index] * top[3] + under[index] * (1 - top[3])
-    return [mix(0), mix(1), mix(2), 1]
-  }
-  const light = ([r, g, b]: Color) => {
-    const part = (it: number) => ((it /= 255) <= 0.04045 ? it / 12.92 : ((it + 0.055) / 1.055) ** 2.4)
-    return 0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b)
-  }
-  const ground = (it: Element | null): Color => {
-    if (!it) return [8, 8, 8, 1]
-    const own = parse(getComputedStyle(it).backgroundColor)
-    return own[3] === 1 ? own : over(own, ground(it.parentElement))
-  }
-  const contrast = (it: Element) => {
-    const under = ground(it)
-    const [a, b] = [light(over(parse(getComputedStyle(it).color), under)), light(under)]
-    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
-  }
-
-  function check(page: string): string[] {
-    const wrong: string[] = []
-    const titles = [...document.querySelectorAll('h1')].filter(shown)
-    if (titles.length !== 1 || !titles[0]!.textContent!.trim()) wrong.push(`${titles.length} titles`)
-    const wide = document.documentElement
-    if (wide.scrollWidth > innerWidth) wrong.push(`the page is ${wide.scrollWidth} wide in ${innerWidth}`)
-    for (const box of document.querySelectorAll('#page, .sheet, .active, .nav, .host'))
-      if (box.scrollWidth > box.clientWidth + 1) wrong.push(`${box.className} is ${box.scrollWidth} wide in ${box.clientWidth}`)
-    for (const it of document.querySelectorAll<HTMLElement>('button, input, select, a, [tabindex="0"]')) {
-      if (!shown(it) || it.closest('.xterm')) continue
-      if (!name(it)) wrong.push(`no name: ${it.outerHTML.slice(0, 120)}`)
-      const box = (it.closest('label') ?? it).getBoundingClientRect()
-      if (box.height < 31.5 && !it.matches('.switch')) wrong.push(`only ${box.height} high: ${name(it)}`)
-      if (box.left < -1 || box.right > innerWidth + 1) wrong.push(`outside: ${name(it)}`)
-      if (/onclick|javascript:|https?:/.test(it.outerHTML)) wrong.push(`a link: ${name(it)}`)
-    }
-    const text = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
-    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16
-    while (text.nextNode()) {
-      const said = text.currentNode.textContent!.trim()
-      const it = text.currentNode.parentElement!
-      if (!said || !shown(it) || it.closest('.xterm, script, style, .sr')) continue
-      const style = getComputedStyle(it)
-      const height = parseFloat(style.fontSize)
-      if (/undefined|NaN|\[object|\bnull\b/.test(said)) wrong.push(`broken text: ${said}`)
-      if (/[\u2013\u2014\u202e\u200b]/.test(said)) wrong.push(`a character that must not be there: ${said}`)
-      if (height < 12.9 * rem) wrong.push(`${height}px text: ${said}`)
-      const least = it.closest(':disabled') ? 3 : 4.5
-      if (contrast(it) < least) wrong.push(`contrast ${contrast(it).toFixed(2)}: ${said}`)
-      if (style.fontFamily.startsWith('Cinzel')) {
-        if (it.closest('.name, .big-code, .code')) wrong.push(`a name in Cinzel: ${said}`)
-        if (!it.closest('button') && height < 19.9 * rem) wrong.push(`small Cinzel: ${said}`)
-      }
-      const box = it.getBoundingClientRect()
-      if (box.right > innerWidth + 1) wrong.push(`text outside: ${said}`)
-    }
-    if (page === 'index' && document.activeElement === document.body) wrong.push('nothing has the focus')
-    return wrong
-  }
-  Object.assign(window, { press, check, nameOf: name })
-}
-
 // ─── The scenes ───
 
 type Scene = { name: string; page?: string; set?: (all: World) => void; open?: string[] }
@@ -143,6 +62,7 @@ const scenes: Scene[] = [
   { name: 'home-first', set: (all) => { all.history = []; all.devices = [] } },
   { name: 'home-offline', set: (all) => { all.overview.online = false } },
   { name: 'home-arrived', set: one({ kind: 'receive', files: [invoice], saved: ['invoice.pdf'], state: { is: 'done' } }) },
+  { name: 'home-picked', set: (all) => { all.overview.picked = [{ id: 'f1', file: trick }] } },
   { name: 'home-dragging', open: ['emit({ type: "dragging", over: true })'] },
   { name: 'home-problem', open: ['emit({ type: "picked", files: [], problems: [{ code: "other", message: "a folder cannot be sent" }] })'] },
   { name: 'home-question', open: ['emit({ type: "question", question: { id: "q" } })'] },
@@ -210,7 +130,8 @@ const SIZES: Record<string, [width: number, height: number, text: number][]> = {
 async function enter(browser: Browser, scene: Scene, text = 100) {
   const all = world()
   scene.set?.(all)
-  const script = `(${install})(${JSON.stringify(all)});(${helpers})();localStorage.setItem('punch-text-size', ${text});
+  // Tauri freezes it too (`freezePrototype`), and not every package expects that.
+  const script = `Object.freeze(Object.prototype);(${install})(${JSON.stringify(all)});(${helpers})();localStorage.setItem('punch-text-size', ${text});
     window.go = (id) => { const it = world.overview.sessions.find((one) => one.id === id); emit({ type: 'session', session: { ...it, state: { is: 'calling' } } }); return new Promise((done) => setTimeout(() => { press('Sending'); emit({ type: 'session', session: it }); done() }, 50)) }`
   await browser.open(`${address}/${scene.page ?? 'index'}.html`, script)
   await browser.until(scene.page ? 'document.querySelector("h1, [role=alert]")' : 'document.getElementById("title") && window.world')
@@ -368,6 +289,14 @@ const tasks: Task[] = [
     await browser.until('!document.querySelector(".host")')
     assert.match(await browser.run('document.querySelector(".toast").textContent'), /work-laptop no longer controls/)
     assert.notEqual(await browser.run('document.activeElement.tagName'), 'BODY')
+  }],
+  ['the first message of a chat is there', one({ id: 'c', kind: 'chat', peer: pixel }), async (browser) => {
+    await browser.key('Ctrl+5')
+    await browser.until(title('Chat'))
+    for (const text of ['first', 'second'])
+      await browser.run(`emit({ type: 'message', session: 'c', message: { mine: false, text: '${text}', time: new Date().toISOString() } })`)
+    await browser.until('document.querySelectorAll(".messages li").length === 2')
+    assert.match(await browser.run('document.querySelector(".messages").textContent'), /first.*second/)
   }],
   ['F6 goes around the parts', one({ files: [invoice], progress }), async (browser) => {
     const seen = new Set<string>()
