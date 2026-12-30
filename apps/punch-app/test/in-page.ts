@@ -53,6 +53,11 @@ export function helpers() {
       if (box.left < -1 || box.right > innerWidth + 1) wrong.push(`outside: ${name(it)}`)
       if (/onclick|javascript:|https?:/.test(it.outerHTML)) wrong.push(`a link: ${name(it)}`)
     }
+    for (const it of document.querySelectorAll<HTMLElement>('button, select, summary, input[type=radio], input[type=checkbox], label:has(input[type=radio], input[type=checkbox])')) {
+      if (!shown(it) || it.closest('.xterm')) continue
+      const hand = !it.matches(':disabled, [aria-disabled=true]')
+      if ((getComputedStyle(it).cursor === 'pointer') !== hand) wrong.push(`${hand ? 'no hand' : 'a hand'} over: ${name(it)}`)
+    }
     const text = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16
     while (text.nextNode()) {
