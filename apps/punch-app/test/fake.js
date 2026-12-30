@@ -68,6 +68,7 @@
       const answer = answers[command]
       if (command === 'set_reach') answers.reach.on = args.on && answer
       if (answer?.throw) throw answer.throw
+      if (answer?.never) return new Promise(() => {})
       const kept = answers.settings
       if (command === 'save_port') kept.saved_ports = [{ id: '3000-pc', device: 'pc', port: 3000, protocol: 'tcp', name: args.name, local_port: 3000 }]
       if (command === 'forget_port') kept.saved_ports = kept.saved_ports.filter((it) => it.id !== args.id)

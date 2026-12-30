@@ -2,8 +2,8 @@
   // What other devices offer to this phone, and one port of this phone for them.
   import * as api from '../shared/api.ts'
   import { visible } from '../shared/format.ts'
-  import type { Protocol, Target } from '../shared/types.ts'
-  import { active, punch, start, subject, who } from './app.svelte.ts'
+  import type { Protocol, SavedPort, Target } from '../shared/types.ts'
+  import { active, punch, run, start, subject, who } from './app.svelte.ts'
   import { Looks } from './look.svelte.ts'
   import { nav } from './nav.svelte.ts'
   import Row from './Row.svelte'
@@ -14,11 +14,22 @@
   $effect(() => looks.watch(() => punch.devices.map((it) => it.id), true))
 
   const open = $derived(active().filter((it) => it.kind === 'use_port' || it.kind === 'share_port'))
+  let kept = $state<SavedPort[]>([])
+  $effect(() => void run(async () => (kept = (await api.settings()).saved_ports)))
+  type Same = { port: number; protocol: Protocol }
+  const isOpen = (device: string, port: Same) =>
+    open.some((it) => it.kind === 'use_port' && it.peer?.id === device && it.port?.port === port.port && it.port.protocol === port.protocol)
+  const saved = $derived(
+    kept.flatMap((port) => {
+      const device = punch.devices.find((it) => it.id === port.device)
+      return device && !isOpen(device.id, port) ? [{ device, port }] : []
+    }),
+  )
   const offers = $derived(
     punch.devices.flatMap((device) =>
       (looks.of[device.id]?.ports ?? [])
-        // One that is open already is in the list above.
-        .filter((port) => !open.some((it) => it.kind === 'use_port' && it.peer?.id === device.id && it.port?.port === port.port && it.port.protocol === port.protocol))
+        // One that is open or saved is in a list above.
+        .filter((port) => !isOpen(device.id, port) && !saved.some((it) => it.device.id === device.id && it.port.port === port.port))
         .map((port) => ({ device, port })),
     ),
   )
@@ -45,7 +56,15 @@
           {/each}
         </section>
       {/if}
-      {#if punch.devices.length}
+      {#if saved.length}
+        <section>
+          <h2 class="lab">{say.ports.saved}</h2>
+          {#each saved as { device, port } (port.id)}
+            <Row icon="port" title={visible(port.name)} note={`${visible(device.name)}, ${say.ports.port(port.port, port.protocol)}`} onclick={() => start(() => api.openSaved(port.id), 'list')} />
+          {/each}
+        </section>
+      {/if}
+      {#if punch.devices.length && (offers.length || !saved.length)}
         <section>
           <h2 class="lab">{say.ports.offered}</h2>
           {#each offers as { device, port } (`${device.id} ${port.port} ${port.protocol}`)}

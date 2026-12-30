@@ -9,6 +9,7 @@ use punch_core::devices::terminal::End;
 use punch_core::devices::Permission;
 use punch_core::ForwardProtocol;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -39,6 +40,14 @@ impl Side {
     }
 
     async fn with(server: &str, name: &str, deliver: Option<Deliver>) -> Self {
+        let options = Options {
+            deliver,
+            ..Options::default()
+        };
+        Self::with_options(server, name, options).await
+    }
+
+    async fn with_options(server: &str, name: &str, options: Options) -> Self {
         setup();
         let folder = std::env::temp_dir().join(format!("punch-app-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&folder).unwrap();
@@ -53,8 +62,7 @@ impl Side {
             clipboard: Some(clipboard),
             downloads: folder.join("downloads"),
             home: Some(home),
-            deliver,
-            ..Options::default()
+            ..options
         })
         .unwrap();
         app.set_name(name).await.unwrap();
@@ -339,6 +347,54 @@ async fn allow_files(side: &mut Side, device: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn pictures_stop_when_the_network_starts_to_cost_money() {
+    within(async {
+        let server = switchboard().await;
+        // How often it is still free.
+        let free = Arc::new(AtomicUsize::new(0));
+        let left = Arc::clone(&free);
+        let count = move || {
+            let one_less = |it: usize| it.checked_sub(1);
+            left.fetch_update(SeqCst, SeqCst, one_less).is_err()
+        };
+        let options = Options {
+            metered: Some(Arc::new(count)),
+            ..Options::default()
+        };
+        let mut computer = Side::with_options(&server, "computer", options).await;
+        let mut phone = Side::new(&server, "phone").await;
+        let (known, there) = pair(&mut computer, &mut phone, &[]).await;
+        allow_files(&mut computer, &known).await;
+        let (app, id) = (computer.app.clone(), known.clone());
+        let asking = tokio::spawn(async move { app.ask_unasked_files(&id).await });
+        computer.yes().await;
+        assert!(asking.await.unwrap().unwrap());
+
+        // Free when it starts, and not any more right after that.
+        free.store(1, SeqCst);
+        let picked = [phone.pick("large.jpg", &vec![7; 20_000_000]).await];
+        let to = device(&there);
+        let sending = phone.app.send(&picked, &to, 1).await.unwrap();
+        assert_ne!(phone.over(&sending).await.state, State::Done);
+        let received = computer.app.overview().sessions.into_iter();
+        let received = received.last().unwrap();
+        let got = computer.over(&received.id).await;
+        let State::Failed { error } = &got.state else {
+            panic!("{got:?}");
+        };
+        assert!(error.message.contains("costs money"), "{error:?}");
+        assert!(got.unasked && got.saved.is_empty(), "{got:?}");
+
+        // Then a person decides.
+        let sending = phone.app.retry(&sending).await.unwrap();
+        let question = computer.yes().await;
+        assert!(matches!(question.ask, Ask::Files { .. }));
+        assert_eq!(phone.over(&sending).await.state, State::Done);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn pictures_come_without_a_question_only_after_a_yes() {
     within(async {
         let server = switchboard().await;
@@ -589,6 +645,8 @@ async fn paired_devices_send_chat_and_share_ports() {
         assert_eq!(view.ports[0].name, "My site");
         let shared = view.ports[0].clone();
         let using = phone.app.use_port(&there, shared, None).await.unwrap();
+        // Until the other device agreed, the page could have made it up.
+        assert!(phone.app.save_port(&using, "Early").await.is_err());
         // The connection may be there a moment before the port is.
         let is_open = |it: &Session| it.port.as_ref().is_some_and(|it| it.local_port.is_some());
         let open = phone.session(&using, is_open).await.port.unwrap();
@@ -899,14 +957,12 @@ async fn files_that_could_not_be_saved_are_tried_again() {
     // What is left of one that was delivered already.
     std::fs::create_dir(folder.join("1.punch_done")).unwrap();
     std::fs::write(folder.join("1.punch_done/half.jpg"), b"data").unwrap();
+    let mut late = side.app.late();
     side.app.start().await.unwrap();
-    within(async {
-        // Nothing waits for it, because a large folder takes a while.
-        while taken.lock().unwrap().is_empty() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await;
+    // Nothing waits for it, because a large folder takes a while. But a person is
+    // told in the end.
+    within(late.changed()).await.unwrap();
+    assert_eq!(*late.borrow(), ["photo.jpg"]);
     assert_eq!(*taken.lock().unwrap(), ["photo.jpg"]);
     assert!(!folder.join("1.punch_done").exists());
     std::fs::write(folder.join("later.jpg"), b"data").unwrap();

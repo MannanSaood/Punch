@@ -31,7 +31,9 @@ export async function run(work: () => Promise<unknown>) {
 
 /** A title and an explanation. */
 export function words(problem: Problem): [string, string] {
-  return say.problems[problem.code] ?? [visible(problem.message), '']
+  // The rest comes from Rust, where a message starts in lower case.
+  const message = visible(problem.message)
+  return say.problems[problem.code] ?? [message.charAt(0).toUpperCase() + message.slice(1), '']
 }
 
 /** The shape of this phone. */
@@ -51,7 +53,7 @@ export function drawing(session: Session): { how: How; mine: Form; theirs: Form;
     case 'question': return { how: 'offer', ...forms }
     case 'trying': return { how: 'knock', ...forms }
     case 'running': {
-      const flow = session.kind === 'send' ? 'out' : session.kind === 'receive' ? 'in' : session.streams ? 'both' : undefined
+      const flow = session.kind === 'send' || session.kind === 'send_clipboard' ? 'out' : session.kind === 'receive' || session.kind === 'receive_clipboard' ? 'in' : session.streams ? 'both' : undefined
       return { how: session.connection === 'relay' ? 'relay' : 'direct', flow, ...forms }
     }
     case 'code':

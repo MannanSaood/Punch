@@ -24,7 +24,7 @@
 
   const near = $derived(looks.near(id))
   // A phone never lets anybody open a terminal on it, so that is not a choice.
-  const mine: [Permission, IconName][] = [['files', 'file'], ['ports', 'port'], ['chat', 'chat']]
+  const mine: [Permission, IconName][] = [['files', 'file'], ['clipboard', 'clipboard'], ['ports', 'port'], ['chat', 'chat']]
 
   // What runs with it now, and what it offers besides.
   const open = $derived(active().filter((it) => it.peer?.id === id && (it.kind === 'use_port' || it.kind === 'share_port')))
@@ -34,11 +34,13 @@
 
   // Turning something on opens a question. Turning it off works at once.
   let busy = $state(false)
-  const change = (permission: Permission, on: boolean) =>
+  const change = (permission: Permission, on: boolean) => set(() => (on ? api.askPermissions(id, [permission]) : api.deny(id, permission)))
+  const unasked = (on: boolean) => set(() => (on ? api.askUnaskedFiles(id) : api.denyUnaskedFiles(id)))
+  const set = (work: () => Promise<unknown>) =>
     run(async () => {
       busy = true
       try {
-        await (on ? api.askPermissions(id, [permission]) : api.deny(id, permission))
+        await work()
         await punch.loadDevices()
       } finally {
         busy = false
@@ -59,9 +61,10 @@
           <p class="name large">{name}</p>
           <p class="n t2" role="status">{looks.reach(id)}</p>
         </div>
-        <div class="does">
+        <div class={['does', { four: computer }]}>
           <button onclick={() => nav.go({ at: 'send', to: id })}><Icon name="up" />{say.device.send}</button>
           <button onclick={() => start(() => api.chat({ with: 'device', id }), 'list')}><Icon name="chat" />{say.device.chat}</button>
+          <button aria-label={say.device.clipboardLabel} onclick={() => start(() => api.sendClipboard(id), 'list')}><Icon name="clipboard" />{say.clipboard}</button>
           {#if computer}
             <button disabled={!allowed} aria-describedby={allowed ? undefined : 'no-terminal'} onclick={() => run(() => api.openTerminal(id))}><Icon name={allowed ? 'terminal' : 'lock'} />{say.device.terminal}</button>
           {/if}
@@ -84,7 +87,10 @@
           <h2 class="lab">{say.device.here}</h2>
           {#each mine as [permission, icon] (permission)}
             {const on = $derived(device.permissions.includes(permission))}
-            <Switch {icon} title={say.device.may[permission]} label={say.device.mayLabel[permission]} note={on ? say.device.how[permission] : say.off} {on} {busy} change={(on) => change(permission, on)} />
+            <Switch {icon} title={say.device.may[permission]} label={say.device.mayLabel[permission]} note={!on ? say.off : permission === 'files' && device.unasked_files ? say.device.howUnasked : say.device.how[permission]} {on} {busy} change={(on) => change(permission, on)} />
+            {#if permission === 'files' && on}
+              <Switch icon="image" title={say.device.unasked} note={device.unasked_files ? say.device.unaskedNote : say.off} on={device.unasked_files} {busy} change={unasked} />
+            {/if}
           {/each}
         </section>
         <More title={say.device.more}>
@@ -98,6 +104,7 @@
 </Step>
 
 <style>
+  .four button { flex-basis: 40%; }
   .who { display: grid; justify-items: center; gap: 4px; text-align: center; }
   .who :global(.shape) { margin-bottom: 10px; }
 </style>

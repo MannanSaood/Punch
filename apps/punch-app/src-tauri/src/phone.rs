@@ -11,6 +11,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use zeroize::Zeroizing;
 
 struct Kotlin {
     vm: JavaVM,
@@ -38,11 +39,12 @@ pub fn call<T: DeserializeOwned>(what: &str, with: impl Serialize) -> anyhow::Re
         error: Option<String>,
     }
     let kotlin = KOTLIN.get().context("Android has not started this app")?;
-    let with = serde_json::to_string(&with)?;
+    // It can be a secret.
+    let with = Zeroizing::new(serde_json::to_string(&with)?);
     let mut env = kotlin.vm.attach_current_thread()?;
     let said = env.with_local_frame(8, |env| -> anyhow::Result<String> {
         let what = env.new_string(what)?;
-        let with = env.new_string(with)?;
+        let with = env.new_string(&*with)?;
         let types = "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;";
         let said = env.call_static_method(
             &kotlin.class,

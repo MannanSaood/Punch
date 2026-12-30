@@ -229,6 +229,7 @@ jobs:
       - name: Drive it in an emulator
         run: |
           (cd core && cargo build --locked -p punch-cli --target-dir ../apps/punch-app/src-tauri/target)
+          (cd core && cargo build --locked -p punch-app --example clipboard --target-dir ../apps/punch-app/src-tauri/target)
           (cd server && go build -o ../punch-server ./cmd)
           apk=$(find apps/punch-app/src-tauri/gen/android/app/build/outputs/apk -name '*x86_64*.apk')
           .github/scripts/test-app-android.sh "$apk" apps/punch-app/src-tauri/target/debug/punch \

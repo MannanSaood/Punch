@@ -129,7 +129,7 @@ class Side {
     await page.run('dispatchEvent(new Event("focus"))')
     // The window closes at once, so the click has to come after this was told.
     await until(answer, () =>
-      page.run(`(() => { const it = [...document.querySelectorAll('button')].find((one) => one.textContent === ${JSON.stringify(answer)}); if (!it || it.ariaDisabled === 'true') return false; setTimeout(() => it.click(), 50); return true })()`))
+      page.run(`(() => { const it = [...document.querySelectorAll('button')].find((one) => one.textContent === ${JSON.stringify(answer)}); if (!it || it.ariaDisabled === 'true') return false; setTimeout(() => it.click(), 300); return true })()`))
     page.close()
     await until('the end of the question', async () => !(await this.has('/question.html')))
   }
@@ -349,6 +349,9 @@ async function main() {
     await desk.see('controls this computer')
     return page
   }
+  // The server lets one address connect about 20 times a minute, and here both
+  // devices have the same one.
+  await sleep(40_000)
   let page = await terminal()
 
   step('the person here is told that another program has the shortcut, and when it is free again')

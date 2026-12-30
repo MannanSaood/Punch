@@ -7,6 +7,7 @@ use crate::Sheet;
 use punch_core::safety::visible;
 use punch_core::ConnectionKind;
 use serde::Serialize;
+use std::collections::{BTreeSet, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Notice {
@@ -120,28 +121,77 @@ impl Overview {
     }
 }
 
-impl Session {
-    /// Files that are here now although nobody was asked, so somebody has to be
-    /// told.
-    pub fn arrived(&self) -> Option<Notice> {
-        // Also if only some of them came.
-        if !self.unasked || !self.state.is_over() || self.saved.is_empty() {
-            return None;
+/// Files that are here now although nobody was asked, so somebody has to be told.
+/// They add up until the notification is gone: a second one must not hide what
+/// the first one said.
+#[derive(Debug, Default)]
+pub struct Arrivals {
+    seen: HashSet<String>,
+    names: Vec<String>,
+    folders: bool,
+    from: BTreeSet<String>,
+    late: bool,
+}
+
+impl Arrivals {
+    /// Whether something new came with it. Also if the rest of it never arrived.
+    pub fn add(&mut self, session: &Session) -> bool {
+        let new = session.unasked
+            && session.state.is_over()
+            && !session.saved.is_empty()
+            && self.seen.insert(session.id.clone());
+        if new {
+            self.names.extend(session.saved.iter().cloned());
+            self.folders |= session.files.iter().any(|it| it.folder.is_some());
+            let peer = session.peer.iter().map(|it| visible(&it.name));
+            self.from.extend(peer);
         }
-        let peer = self.peer.as_ref()?;
-        Some(Notice {
-            title: match (self.files.as_slice(), self.saved.len()) {
-                ([one], _) => format!("{} arrived", visible(&one.name)),
-                (_, 1) => "1 file arrived".into(),
-                (_, all) => format!("{all} files arrived"),
+        new
+    }
+
+    /// Files that could only be saved now, because Punch ended before.
+    pub fn add_late(&mut self, names: Vec<String>) -> bool {
+        self.late |= !names.is_empty();
+        let new = !names.is_empty();
+        self.names.extend(names);
+        new
+    }
+
+    /// The notification is gone, so somebody knows about these.
+    pub fn told(&mut self) {
+        let seen = std::mem::take(&mut self.seen);
+        *self = Self {
+            seen,
+            ..Self::default()
+        };
+    }
+
+    pub fn notice(&self) -> Notice {
+        let mut from = self.from.iter();
+        let mut text = match (from.next(), from.count()) {
+            (Some(one), 0) => format!("From {one}. You allowed that."),
+            (Some(one), more) => format!("From {one} and {more} more. You allowed that."),
+            (None, _) => String::new(),
+        };
+        if self.late {
+            text += match text.is_empty() {
+                true => "Punch was closed before it could save this.",
+                false => " Some came before Punch was closed.",
+            };
+        }
+        Notice {
+            title: match self.names.as_slice() {
+                [one] => format!("{} arrived", visible(one)),
+                all if self.folders => format!("{} files and folders arrived", all.len()),
+                all => format!("{} files arrived", all.len()),
             },
-            text: format!("From {}. You allowed that.", visible(&peer.name)),
+            text,
             locked_title: "Files arrived".into(),
             locked_text: String::new(),
             percent: None,
             stop: String::new(),
             awake: false,
-        })
+        }
     }
 }
 
@@ -253,20 +303,37 @@ mod tests {
 
     #[test]
     fn only_files_that_nobody_was_asked_about_are_told_afterwards() {
-        let asked = session(Kind::Receive, State::Done);
-        assert_eq!(asked.arrived(), None);
-        let mut unasked = asked.clone();
-        unasked.unasked = true;
-        assert_eq!(unasked.arrived(), None, "nothing came");
-        unasked.saved = vec!["a.png".into()];
-        let notice = unasked.arrived().unwrap();
-        assert!(notice.title.ends_with(" arrived") && !notice.title.contains('\u{202e}'));
-        assert!(notice.text.contains("Studio PC") && notice.stop.is_empty());
-        assert!(!format!("{}{}", notice.locked_title, notice.locked_text).contains("Studio"));
-        // The other device left before the rest came.
-        unasked.state = State::Stopped;
-        assert!(unasked.arrived().is_some());
-        unasked.state = State::Running;
-        assert_eq!(unasked.arrived(), None);
+        let mut all = Arrivals::default();
+        let mut one = session(Kind::Receive, State::Done);
+        one.saved = vec!["a\u{202e}gpj.jpg".into()];
+        assert!(!all.add(&one));
+        one.unasked = true;
+        one.state = State::Running;
+        assert!(!all.add(&one));
+        // Also if the other device left before the rest.
+        one.state = State::Stopped;
+        assert!(all.add(&one) && !all.add(&one));
+        let notice = all.notice();
+        assert_eq!(notice.title, "a\u{fffd}gpj.jpg arrived");
+        assert_eq!(notice.text, "From Studio PC. You allowed that.");
+        let locked = format!("{}{}", notice.locked_title, notice.locked_text);
+        assert!(!locked.contains("Studio") && !locked.contains("gpj"));
+
+        // Nothing arrived.
+        (one.id, one.saved) = ("2".into(), vec![]);
+        assert!(!all.add(&one));
+        // The next one does not hide the first.
+        (one.id, one.saved) = ("3".into(), vec!["b.jpg".into(), "c.jpg".into()]);
+        one.peer.as_mut().unwrap().name = "Laptop".into();
+        assert!(all.add(&one));
+        let notice = all.notice();
+        assert_eq!(notice.title, "3 files arrived");
+        assert_eq!(notice.text, "From Laptop and 1 more. You allowed that.");
+
+        all.told();
+        assert!(!all.add(&one) && !all.add_late(vec![]));
+        assert!(all.add_late(vec!["d.jpg".into()]));
+        assert_eq!(all.notice().title, "d.jpg arrived");
+        assert!(!all.notice().text.contains("allowed"));
     }
 }

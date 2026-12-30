@@ -1010,16 +1010,22 @@ impl App {
         let own = [DONE, "punch_partial", "punch_state", "punch_tmp"];
         let all = folder.flatten().map(|it| it.path());
         let (own, files): (Vec<_>, Vec<_>) = all.partition(|it| has(it, &own));
+        let app = self.clone();
         // A large folder takes a while, and nothing else has to wait for it.
         tokio::spawn(async move {
             // Folders that were delivered, but not completely deleted.
             for path in own.into_iter().filter(|it| has(it, &[DONE])) {
                 let _ = tokio::fs::remove_dir_all(path).await;
             }
+            let mut saved = vec![];
             for path in files {
-                if let Err(error) = deliver_one(&deliver, path).await {
-                    tracing::warn!("a received file could not be saved: {error}");
+                match deliver_one(&deliver, path).await {
+                    Ok(name) => saved.push(name),
+                    Err(error) => tracing::warn!("a received file could not be saved: {error}"),
                 }
+            }
+            if !saved.is_empty() {
+                app.0.late.send_replace(saved);
             }
         });
     }
@@ -1129,6 +1135,23 @@ impl Run {
         Ok(())
     }
 
+    async fn costs_money(&self) -> bool {
+        let Some(metered) = self.app.0.options.metered.clone() else {
+            return false;
+        };
+        let metered = tokio::task::spawn_blocking(move || metered()).await;
+        metered.unwrap_or(true)
+    }
+
+    /// Ends what nobody was asked about once the network costs money: a connection
+    /// outlives the way from Wi-Fi to mobile data.
+    async fn until_it_costs_money(&self) {
+        while !self.costs_money().await {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        self.context.cancellation_token().cancel();
+    }
+
     /// Whether a person allowed this device to send such files without a question,
     /// and it did not send too much yet.
     async fn is_unasked(&self, request: &mut FilesRequest) -> bool {
@@ -1136,11 +1159,8 @@ impl Run {
         if !device.unasked_files || !request.is_plain() {
             return false;
         }
-        if let Some(metered) = self.app.0.options.metered.clone() {
-            let metered = tokio::task::spawn_blocking(move || metered()).await;
-            if metered.unwrap_or(true) {
-                return false;
-            }
+        if self.costs_money().await {
+            return false;
         }
         let files = request.files().iter();
         let count = |it: &TransferMeta| {
@@ -1158,7 +1178,8 @@ impl Run {
     /// Files offered by a paired device.
     async fn fetch(self, mut request: FilesRequest) -> anyhow::Result<()> {
         let folder = self.app.folder();
-        let answered = if self.is_unasked(&mut request).await {
+        let unasked = self.is_unasked(&mut request).await;
+        let answered = if unasked {
             self.update(|it| it.unasked = true);
             Answered::Yes(Answer::default())
         } else {
@@ -1180,10 +1201,21 @@ impl Run {
         }
         self.state(State::Running);
         let conflict = OnConflict::KeepBoth;
-        request
-            .accept(&folder, &chosen, conflict, &self.context)
-            .await?;
-        Ok(())
+        let taking = request.accept(&folder, &chosen, conflict, &self.context);
+        let mut taking = std::pin::pin!(taking);
+        if unasked && self.app.0.options.metered.is_some() {
+            tokio::select! {
+                taken = &mut taking => return taken.map(drop),
+                () = self.until_it_costs_money() => {}
+            }
+            // It ends by itself now, and keeps what is there to go on later.
+            if taking.await.is_err() {
+                let message = "The network costs money now, so Punch stopped. If it is sent again, Punch asks you first.";
+                return Err(Error::new(Code::Other, message).into());
+            }
+            return Ok(());
+        }
+        taking.await.map(drop)
     }
 
     async fn join_chat(self, request: ChatRequest) -> anyhow::Result<()> {

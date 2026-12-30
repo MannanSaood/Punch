@@ -44,6 +44,8 @@
     return say.history.hours(Math.floor(seconds / 3600)) + (minutes ? ` ${say.history.minutes(minutes)}` : '')
   }
 
+  const used = (it: Past) => lasted(it) + (it.traffic ? `, ${size(it.traffic)}` : '')
+
   function title(it: Past) {
     const [first] = it.files
     if (first) return visible(first.name) + (it.files.length > 1 ? ` ${say.history.more(it.files.length - 1)}` : '')
@@ -59,9 +61,9 @@
     const total = size(it.files.reduce((sum, file) => sum + file.size, 0))
     const from = (words: (name: string) => string) => (name ? words(name) : say.history.withCode)
     if (it.kind === 'send') return `${say.history.sent(from(say.history.toName))}, ${total}`
-    if (it.kind === 'receive') return `${say.history.received(from(say.history.fromName))}, ${total}`
-    if (it.kind === 'share_port') return `${say.history.portShared} ${from(say.history.toName)}, ${lasted(it)}`
-    if (it.kind === 'use_port') return `${say.history.portUsed} ${from(say.history.fromName)}, ${lasted(it)}`
+    if (it.kind === 'receive') return [say.history.received(from(say.history.fromName)), total, it.unattended ? say.history.unasked : ''].filter(Boolean).join(', ')
+    if (it.kind === 'share_port') return `${say.history.portShared} ${from(say.history.toName)}, ${used(it)}`
+    if (it.kind === 'use_port') return `${say.history.portUsed} ${from(say.history.fromName)}, ${used(it)}`
     if (it.kind === 'terminal') return `${from(say.history.onName)}, ${lasted(it)}`
     if (it.kind === 'send_clipboard') return say.history.sent(from(say.history.toName))
     if (it.kind === 'receive_clipboard') return say.history.received(from(say.history.fromName))
@@ -69,7 +71,7 @@
     return `${from(say.history.withName)}, ${lasted(it)}`
   }
 
-  const icons: Partial<Record<Past['kind'], IconName>> = { send: 'up', receive: 'down', share_port: 'port', use_port: 'port', chat: 'chat', pair: 'devices', terminal: 'terminal', hosted_terminal: 'terminal' }
+  const icons: Partial<Record<Past['kind'], IconName>> = { send: 'up', receive: 'down', share_port: 'port', use_port: 'port', chat: 'chat', pair: 'devices', terminal: 'terminal', hosted_terminal: 'terminal', send_clipboard: 'clipboard', receive_clipboard: 'clipboard' }
   const end = (it: Past) =>
     [
       time.format(new Date(it.ended)),

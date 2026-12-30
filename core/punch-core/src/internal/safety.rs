@@ -322,15 +322,13 @@ const SETTINGS_FOLDERS: &[&str] = &[
 
 /// Some file systems ignore characters that nobody sees, and take the old long
 /// form of s for the usual one.
-fn as_found(name: &str) -> String {
-    let seen = name.chars().filter(|it| !is_hidden(*it));
-    seen.collect::<String>()
-        .to_lowercase()
-        .replace('\u{17f}', "s")
-}
-
 fn is_settings_folder(name: &str) -> bool {
-    SETTINGS_FOLDERS.contains(&as_found(name).as_str())
+    let seen = name.chars().filter(|it| !is_hidden(*it));
+    let name = seen
+        .collect::<String>()
+        .to_lowercase()
+        .replace('\u{17f}', "s");
+    SETTINGS_FOLDERS.contains(&name.as_str())
 }
 
 /// The same for the name of a folder.
@@ -359,6 +357,11 @@ pub fn classify_path(path: &str) -> RiskLevel {
     folders.max().unwrap_or(RiskLevel::Low).max(own)
 }
 
+/// Also what only says how to draw the character before it, such as an emoji.
+fn is_unseen(character: char) -> bool {
+    is_hidden(character) || matches!(character, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
 /// Pictures, sound, video and plain text: what a device may send without anybody
 /// being asked, if a person allowed that. This names what is allowed, so a type
 /// that nobody thought of still asks, and so do playlists and documents. Punch
@@ -378,18 +381,21 @@ const NOT_PLAIN: &[&str] = &["cmakelists.txt", "conanfile.txt", "requirements"];
 pub fn is_plain(path: &str) -> bool {
     let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
     let extension = Path::new(name).extension().and_then(|it| it.to_str());
-    let extension = extension.map(str::to_lowercase).unwrap_or_default();
+    // Not `to_lowercase`, which makes a K of the sign for Kelvin.
+    let extension = extension.map(str::to_ascii_lowercase).unwrap_or_default();
     (folders.is_empty() || folders.split('/').all(is_plain_folder))
         && classify_path(path) == RiskLevel::Low
         && !name.starts_with('.')
-        && !NOT_PLAIN.iter().any(|it| as_found(name).starts_with(it))
-        && !name.chars().any(is_hidden)
+        && !NOT_PLAIN
+            .iter()
+            .any(|it| name.to_lowercase().starts_with(it))
+        && !name.chars().any(is_unseen)
         && PLAIN_EXTENSIONS.contains(&extension.as_str())
 }
 
 /// Windows takes a folder with a `{number}` in its name for something else.
 pub fn is_plain_folder(name: &str) -> bool {
-    classify_folder(name) == RiskLevel::Low && !name.chars().any(|it| it == '{' || is_hidden(it))
+    classify_folder(name) == RiskLevel::Low && !name.chars().any(|it| it == '{' || is_unseen(it))
 }
 
 /// Generate a short session fingerprint for verbal verification.

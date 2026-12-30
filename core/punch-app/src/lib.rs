@@ -24,7 +24,7 @@ mod work;
 pub use error::{Code, Error, Result};
 pub use history::{Outcome, Past, PastFile};
 pub use model::*;
-pub use notice::Notice;
+pub use notice::{Arrivals, Notice};
 pub use settings::{Change, SavedPort, Settings, DEFAULT_SERVER};
 pub use sheet::{size, Choice, Reply, Sheet};
 pub use work::{Screen, SharePort};
@@ -44,7 +44,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use tokio::sync::{broadcast, mpsc, oneshot, Semaphore};
+use tokio::sync::{broadcast, mpsc, oneshot, watch, Semaphore};
 use work::Answered;
 
 /// How long a question about something this side started stays open.
@@ -112,6 +112,8 @@ struct Inner {
     watched: Mutex<work::Watched>,
     /// What each device sent without anybody being asked.
     unasked: Mutex<unasked::Allowance>,
+    /// Files of an earlier run that could only be saved now.
+    late: watch::Sender<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -221,6 +223,7 @@ impl App {
             turn: AtomicU64::new(0),
             watched: Mutex::default(),
             unasked: Mutex::default(),
+            late: watch::Sender::default(),
         })))
     }
 
@@ -250,6 +253,12 @@ impl App {
 
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.0.events.subscribe()
+    }
+
+    /// Files that arrived before Punch was closed, once they are saved. No session
+    /// tells about them any more.
+    pub fn late(&self) -> watch::Receiver<Vec<String>> {
+        self.0.late.subscribe()
     }
 
     pub fn overview(&self) -> Overview {

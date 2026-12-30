@@ -399,11 +399,6 @@ pub async fn ask_permissions(
 #[tauri::command]
 pub async fn ask_unasked_files(webview: Webview, app: App<'_>, device: String) -> Result<bool> {
     only(Page::Main, &webview)?;
-    // The page of the phone has no switch for it yet.
-    if cfg!(target_os = "android") {
-        let message = "This does not work on a phone yet.";
-        return Err(Error::new(Code::Other, message));
-    }
     app.ask_unasked_files(&device).await
 }
 
