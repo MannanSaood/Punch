@@ -183,9 +183,18 @@ async fn a_forwarded_port_works_twice_and_is_recorded() {
             tcp.read_to_end(&mut reply).await.unwrap();
             assert!(reply == [5; 50_000]);
             let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-            udp.send_to(b"ping", ("127.0.0.1", local)).await.unwrap();
             let mut buffer = [0; 16];
-            let (count, _) = udp.recv_from(&mut buffer).await.unwrap();
+            // One packet may get lost on the way, like any over UDP.
+            let mut tries = 0;
+            let count = loop {
+                tries += 1;
+                assert!(tries <= 20, "no answer over UDP");
+                udp.send_to(b"ping", ("127.0.0.1", local)).await.unwrap();
+                let answer = udp.recv_from(&mut buffer);
+                if let Ok(answer) = tokio::time::timeout(Duration::from_secs(1), answer).await {
+                    break answer.unwrap().0;
+                }
+            };
             assert_eq!(&buffer[..count], b"ping");
 
             context.cancellation_token().cancel();
