@@ -17,6 +17,17 @@
     <string name="scan_settings">Open settings</string>
     <string name="scan_broken">The camera cannot be used</string>
     <string name="scan_broken_note">Another app may be using it. You can type the code.</string>
+    <!-- Staying reachable: the tile and its notifications -->
+    <string name="reach">Stay reachable</string>
+    <string name="reach_on">On</string>
+    <string name="reach_off">Off</string>
+    <string name="reach_open">Open Punch</string>
+    <string name="reach_title">Punch stays reachable</string>
+    <string name="reach_online">Paired devices can reach this phone.</string>
+    <string name="reach_offline">Not connected right now.</string>
+    <string name="reach_stop">Turn off</string>
+    <string name="reach_lost">Punch is not reachable</string>
+    <string name="reach_lost_note">Android ended it. Open Punch to go on.</string>
     <!-- The names of notifications in the settings of Android -->
     <string name="channel_running">What runs now</string>
     <string name="channel_questions">Questions</string>

@@ -69,6 +69,10 @@ export type Session = {
   saved: string[]
   port: Port | null
   streams: number
+  /** How much went through the port, both ways. */
+  bytes: number
+  /** Only "Direct only" of this device stopped it. See `relayOnce`. */
+  can_relay: boolean
   end: End | null
   since: string
   ended: string | null
@@ -188,6 +192,13 @@ export type Sign = { controls: { name: string; since: string }[]; shortcut: Shor
 // ─── The page of a terminal ───
 
 export type FromTerminal = { is: 'output'; text: string } | { is: 'session'; session: Session }
+
+/** Whether paired devices reach this phone while Punch is closed. */
+export type Reach = {
+  on: boolean
+  /** Android may still pause Punch to save battery. */
+  limited: boolean
+}
 
 /** What the system has at the top of the screen, in pixels of the page. */
 export type Edges = {

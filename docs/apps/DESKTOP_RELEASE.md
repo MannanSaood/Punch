@@ -8,9 +8,9 @@ The job `Unsigned installer` in `apps.yml` builds these for every pull request a
 
 | System | File | What a person sees, because it is not signed |
 |---|---|---|
-| Windows 10 and 11, 64 bit | `Punch_..._x64-setup.exe`. For one account, without administrator rights. Adds "Send with Punch" to the menu of files | "Windows protected your PC". It only continues after "More info", "Run anyway" |
-| macOS, Apple silicon | `Punch_..._aarch64.dmg` | It cannot be opened at first. Someone has to allow it in System Settings, Privacy & Security |
-| Linux, 64 bit | `.deb` for Debian and Ubuntu, `.AppImage` for others. Built on Ubuntu 22.04, so older systems do not work | Nothing |
+| Windows 10 and 11, 64 bit | `Punch_..._x64-setup.exe`. For one account, without administrator rights. Adds "Send with Punch" to the menu of files and folders | "Windows protected your PC". It only continues after "More info", "Run anyway" |
+| macOS, Apple silicon | `Punch_..._aarch64.dmg`. "Send with Punch" is a service in the menu of the Finder | It cannot be opened at first. Someone has to allow it in System Settings, Privacy & Security |
+| Linux, 64 bit | `.deb` for Debian and Ubuntu, `.AppImage` for others. Built on Ubuntu 22.04, so older systems do not work. Only the `.deb` adds "Send with Punch" to file managers | Nothing |
 
 Each artifact has a file `SHA256SUMS`.
 

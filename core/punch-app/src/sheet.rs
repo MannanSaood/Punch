@@ -456,6 +456,18 @@ impl Question {
                 sheet.no = "Only while open".into();
                 sheet.careful = true;
             }
+            Ask::RelayOnce => {
+                sheet.title = "Use a relay this once?".into();
+                sheet.lines = vec![
+                    "There is no direct way to the other device now. Only this one try may go \
+                     through a relay. \"Direct only\" stays on for everything else."
+                        .into(),
+                    "A relay learns how much you send and when, but not what.".into(),
+                ];
+                sheet.yes = "Use a relay once".into();
+                sheet.no = "Stay direct only".into();
+                sheet.careful = true;
+            }
         }
         if self.session.is_some() {
             sheet.details.push(NO_ANSWER.into());
@@ -610,6 +622,13 @@ mod tests {
         for cost in ["battery", "server learns", "Some phones end it"] {
             assert!(all.contains(cost), "{cost}");
         }
+    }
+
+    #[test]
+    fn a_relay_for_once_says_what_it_learns_and_what_stays() {
+        let sheet = question(Ask::RelayOnce).sheet();
+        let all = sheet.lines.join(" ");
+        assert!(sheet.careful && all.contains("learns how much") && all.contains("stays on"));
     }
 
     #[test]

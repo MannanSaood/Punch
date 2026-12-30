@@ -28,7 +28,7 @@
 
   // What runs with it now, and what it offers besides.
   const open = $derived(active().filter((it) => it.peer?.id === id && (it.kind === 'use_port' || it.kind === 'share_port')))
-  const offers = $derived((view?.ports ?? []).filter((port) => !open.some((it) => it.kind === 'use_port' && it.port?.port === port.port)))
+  const offers = $derived((view?.ports ?? []).filter((port) => !open.some((it) => it.kind === 'use_port' && it.port?.port === port.port && it.port.protocol === port.protocol)))
   const computer = $derived(device && device.platform !== 'android' && device.platform !== 'ios')
   const allowed = $derived(view?.permissions.includes('terminal') ?? false)
 
@@ -75,7 +75,7 @@
             {/each}
             {#each offers as port (`${port.port} ${port.protocol}`)}
               <Row
-                icon="port" title={visible(port.name) || say.ports.port(port.port)} note={port.name ? say.ports.port(port.port) : say.device.portOffered}
+                icon="port" title={visible(port.name) || say.ports.port(port.port, port.protocol)} note={port.name ? say.ports.port(port.port, port.protocol) : say.device.portOffered}
                 onclick={() => start(() => api.usePort(id, $state.snapshot(port)), 'list')} />
             {/each}
           </section>

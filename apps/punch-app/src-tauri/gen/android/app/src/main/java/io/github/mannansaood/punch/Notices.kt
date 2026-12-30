@@ -14,7 +14,8 @@ import org.json.JSONObject
 
 /**
  * The notifications, in the words of `notice.rs`. A tap opens the app. The only
- * button stops what runs. Nothing here can answer a question.
+ * button stops what runs, or stops being reachable. Nothing here can answer a
+ * question.
  */
 class Notices(private val context: Context) {
   private val manager = context.getSystemService(NotificationManager::class.java)
@@ -29,20 +30,41 @@ class Notices(private val context: Context) {
   }
 
   fun running(notice: JSONObject): Notification {
-    val builder = builder(RUNS, notice)
-      .setOngoing(true)
-      .setOnlyAlertOnce(true)
-      .setCategory(Notification.CATEGORY_PROGRESS)
+    val builder = builder(RUNS, notice).setCategory(Notification.CATEGORY_PROGRESS)
     if (!notice.isNull("percent")) builder.setProgress(100, notice.getInt("percent"), false)
+    return permanent(builder, notice.getString("stop"), Keeper.STOP)
+  }
+
+  /**
+   * Paired devices reach this phone. The words are not in `notice.rs`, because
+   * Android wants to see them before Rust runs. They say nothing private.
+   */
+  fun waiting(online: Boolean): Notification {
+    val text = if (online) R.string.reach_online else R.string.reach_offline
+    val builder = plain(R.string.reach_title, text).setCategory(Notification.CATEGORY_SERVICE)
+    return permanent(builder, context.getString(R.string.reach_stop), Keeper.OFF)
+  }
+
+  private fun permanent(builder: Notification.Builder, name: String, what: String): Notification {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
       builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
     }
-    val intent = Intent(context, Keeper::class.java).setAction(Keeper.STOP)
+    val intent = Intent(context, Keeper::class.java).setAction(what)
     val stop = PendingIntent.getService(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
     return builder
-      .addAction(Notification.Action.Builder(null, notice.getString("stop"), stop).build())
+      .setOngoing(true)
+      .setOnlyAlertOnce(true)
+      .addAction(Notification.Action.Builder(null, name, stop).build())
       .build()
   }
+
+  /** Android did not let the app start by itself, and somebody relies on it. */
+  fun lost() {
+    val builder = plain(R.string.reach_lost, R.string.reach_lost_note).setAutoCancel(true)
+    manager.notify(LOST, builder.build())
+  }
+
+  fun found() = manager.cancel(LOST)
 
   fun show(running: Notification) = manager.notify(RUNNING, running)
 
@@ -50,12 +72,25 @@ class Notices(private val context: Context) {
   fun nothing(): Notification =
     Notification.Builder(context, RUNS).setSmallIcon(R.drawable.notice).build()
 
+  /** Questions that ended. The call to show one may come after that. */
+  private val over = HashSet<String>()
+
+  @Synchronized
   fun ask(id: String, notice: JSONObject) {
+    if (id in over) return
     val builder = builder(ASKS, notice).setCategory(Notification.CATEGORY_CALL)
     manager.notify(id, QUESTION, builder.setAutoCancel(true).build())
   }
 
-  fun forget(id: String) = manager.cancel(id, QUESTION)
+  @Synchronized
+  fun forget(id: String) {
+    over.add(id)
+    manager.cancel(id, QUESTION)
+  }
+
+  /** From before this process. */
+  fun forgetAll() = manager.activeNotifications.filter { it.id == QUESTION }
+    .forEach { manager.cancel(it.tag, it.id) }
 
   private fun builder(channel: String, notice: JSONObject): Notification.Builder {
     // What a locked phone shows has no names.
@@ -64,15 +99,25 @@ class Notices(private val context: Context) {
       .setContentTitle(notice.getString("locked_title"))
       .setContentText(notice.getString("locked_text"))
       .build()
-    val open = Intent(context, MainActivity::class.java)
-      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     return Notification.Builder(context, channel)
       .setSmallIcon(R.drawable.notice)
       .setContentTitle(notice.getString("title"))
       .setContentText(notice.getString("text"))
       .setVisibility(Notification.VISIBILITY_PRIVATE)
       .setPublicVersion(locked)
-      .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE))
+      .setContentIntent(open())
+  }
+
+  private fun plain(title: Int, text: Int) = Notification.Builder(context, RUNS)
+    .setSmallIcon(R.drawable.notice)
+    .setContentTitle(context.getString(title))
+    .setContentText(context.getString(text))
+    .setVisibility(Notification.VISIBILITY_PUBLIC)
+    .setContentIntent(open())
+
+  private fun open(): PendingIntent {
+    val app = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return PendingIntent.getActivity(context, 0, app, PendingIntent.FLAG_IMMUTABLE)
   }
 
   /** Asks once. Without it, everything works, but nobody sees that it runs. */
@@ -89,6 +134,7 @@ class Notices(private val context: Context) {
   companion object {
     const val RUNNING = 1
     private const val QUESTION = 2
+    private const val LOST = 3
     private const val RUNS = "running"
     private const val ASKS = "questions"
 

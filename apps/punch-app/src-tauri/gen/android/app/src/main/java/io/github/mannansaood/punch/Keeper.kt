@@ -13,26 +13,57 @@ import java.io.IOException
 
 /**
  * Lets everything go on while the app is not visible, with a notification that
- * says what runs and can stop it. It does nothing else: the work is in Rust.
- * Only used on the main thread.
+ * says what runs and can stop it, or that paired devices reach this phone. It
+ * does nothing else: the work is in Rust. Only used on the main thread.
  */
 class Keeper : Service() {
   override fun onBind(intent: Intent?) = null
 
+  /** The last start that came here. */
+  private var last = 0
+
   override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
-    if (intent?.action == STOP) {
-      onStop()
-      if (running == null) stopSelf()
-      return START_NOT_STICKY
+    last = id
+    when (intent?.action) {
+      STOP -> Phone.happened("stop")
+      OFF -> Reach.set(this, false)
+      else -> return keepOn()
     }
+    if (running == null) stopSelf(id)
+    return if (waits()) START_STICKY else START_NOT_STICKY
+  }
+
+  private fun waits() = running != null && Reach.isOn(this)
+
+  private fun keepOn(): Int {
+    val reach = Reach.isOn(this)
+    val notices = Notices(this)
+    // After Android ended the app, it starts this again without a word.
+    if (wanted == null && reach) onlyWait(notices.waiting(false))
     // Android ends an app that does not do this after each start, also if
     // everything was over before the start came here.
-    val notification = wanted ?: Notices(this).nothing()
-    startForeground(Notices.RUNNING, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+    val notification = wanted ?: notices.nothing()
+    try {
+      startForeground(Notices.RUNNING, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+    } catch (error: IllegalStateException) {
+      if (!isTooLate(error)) throw error
+      wanted = null
+      if (reach) notices.lost()
+      stopSelf(last)
+      return START_NOT_STICKY
+    }
     running = this
-    if (wanted == null) end() else stayAwake()
-    // If Android ends the app, the connections are gone. Nothing could go on.
-    return START_NOT_STICKY
+    if (wanted == null) {
+      end()
+      return START_NOT_STICKY
+    }
+    stayAwake()
+    // What ran is over if Android ends the app, because the connections are
+    // gone. Being reachable is not.
+    if (!reach) return START_NOT_STICKY
+    notices.found()
+    Phone.alone(this)
+    return START_STICKY
   }
 
   private var lock: PowerManager.WakeLock? = null
@@ -49,35 +80,68 @@ class Keeper : Service() {
   private fun end() {
     running = null
     stopForeground(STOP_FOREGROUND_REMOVE)
-    stopSelf()
+    // Not if another start is on its way: Android ends an app that promised to
+    // go on and does not. That start sees by itself that nothing is wanted.
+    stopSelf(last)
   }
 
   override fun onDestroy() {
     lock?.release()
     lock = null
-    if (running === this) running = null
+    if (running !== this) return
+    // Android did this, and not `end`.
+    running = null
+    wanted = null
+    Phone.happened("ended")
+    ReachTile.seen?.show()
   }
 
   companion object {
     const val STOP = "stop"
-
-    /** Somebody tapped the button in the notification. */
-    var onStop: () -> Unit = {}
+    const val OFF = "off"
 
     private var running: Keeper? = null
     private var wanted: Notification? = null
+
+    /** Whether `wanted` only says that paired devices reach this phone. */
+    private var waiting = false
     private var awake = false
 
-    fun keep(context: Context, notices: Notices, notice: JSONObject) {
-      val notification = notices.running(notice)
-      val first = wanted == null
+    private fun onlyWait(notification: Notification) {
       wanted = notification
+      waiting = true
+      // It would empty the battery. A call from outside wakes the phone up,
+      // unless Android holds the network back.
+      awake = false
+    }
+
+    /** Something runs. */
+    fun keep(context: Context, notices: Notices, notice: JSONObject) {
+      wanted = notices.running(notice)
+      waiting = false
       awake = notice.getBoolean("awake")
-      val now = running
-      if (now != null) {
-        notices.show(notification)
-        now.stayAwake()
-      } else if (first) start(context)
+      show(context, notices)
+    }
+
+    /** Nothing runs, but paired devices reach this phone. */
+    fun wait(context: Context, notices: Notices, online: Boolean) {
+      onlyWait(notices.waiting(online))
+      show(context, notices)
+    }
+
+    /** Whether Android lets the app go on now. */
+    fun isOn() = wanted != null
+
+    /** Like `wait`, before Rust knows anything about it. */
+    fun begin(context: Context) {
+      // Starting it again tells Android that it may not stay away.
+      if (wanted == null) wait(context, Notices(context), false) else start(context)
+    }
+
+    private fun show(context: Context, notices: Notices) {
+      val now = running ?: return start(context)
+      wanted?.let { notices.show(it) }
+      now.stayAwake()
     }
 
     private fun start(context: Context) {
@@ -85,18 +149,25 @@ class Keeper : Service() {
         context.startForegroundService(Intent(context, Keeper::class.java))
       } catch (error: IllegalStateException) {
         // Android allows this only while the app is visible, or was just now.
-        wanted = null
-        val late = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-          error is ForegroundServiceStartNotAllowedException
-        throw if (late) IOException("Android does not let the app go on now") else error
+        if (running == null) wanted = null
+        throw if (isTooLate(error)) IOException("Android does not let the app go on now") else error
       }
     }
+
+    private fun isTooLate(error: IllegalStateException) =
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        error is ForegroundServiceStartNotAllowedException
 
     fun rest() {
       wanted = null
       awake = false
       // One that is only starting sees that it is not wanted any more.
       running?.end()
+    }
+
+    /** What runs goes on. */
+    fun stopWaiting() {
+      if (waiting) rest()
     }
   }
 }

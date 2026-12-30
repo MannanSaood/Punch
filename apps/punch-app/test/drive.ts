@@ -241,6 +241,7 @@ async function answer(yes: string) {
     return
   }
   const page = await Page.at('/question.html')
+  await until('its scripts', () => page.run(`!!window.__TAURI_INTERNALS__`))
   // Only the main page may start anything, and only this one may answer.
   await page.refused('overview')
   await page.refused('terminal_start', { ticket: '', columns: 80, rows: 24, channel: 0 })

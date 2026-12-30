@@ -408,6 +408,9 @@ async fn paired_devices_send_chat_and_share_ports() {
         assert_eq!(&seen, b"served");
         serving.await.unwrap();
         computer.session(&sharing, |it| it.streams == 1).await;
+        // Both sides say how much went through, a moment later.
+        computer.session(&sharing, |it| it.bytes == 6).await;
+        phone.session(&using, |it| it.bytes == 6).await;
         // Taking the permission away ends both sides.
         let ports = Permission::Ports;
         computer.app.deny(&known, ports).await.unwrap();
@@ -673,9 +676,21 @@ async fn files_that_could_not_be_saved_are_tried_again() {
     for name in ["photo.jpg", "film.mp4.0123.punch_partial"] {
         std::fs::write(folder.join(name), b"data").unwrap();
     }
+    // What is left of one that was delivered already.
+    std::fs::create_dir(folder.join("1.punch_done")).unwrap();
+    std::fs::write(folder.join("1.punch_done/half.jpg"), b"data").unwrap();
     side.app.start().await.unwrap();
+    within(async {
+        // Nothing waits for it, because a large folder takes a while.
+        while taken.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
     assert_eq!(*taken.lock().unwrap(), ["photo.jpg"]);
+    assert!(!folder.join("1.punch_done").exists());
     std::fs::write(folder.join("later.jpg"), b"data").unwrap();
     side.app.start().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(taken.lock().unwrap().len(), 1);
 }
