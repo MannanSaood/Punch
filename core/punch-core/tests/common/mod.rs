@@ -23,7 +23,7 @@ async fn read(socket: &mut Socket) -> Option<Value> {
 }
 
 async fn write(socket: &mut Socket, value: Value) {
-    let _ = socket.send(Message::Text(value.to_string())).await;
+    let _ = socket.send(Message::Text(value.to_string().into())).await;
 }
 
 /// One room, one guest at a time, recording everything the server gets to see.
