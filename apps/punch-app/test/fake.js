@@ -1,5 +1,5 @@
 // Takes the place of Rust in a web view, so that screens can be looked at
-// without a phone. `screens.ts` puts it in front of the scripts of the app.
+// without a phone. `phone-screens.ts` puts it in front of the scripts of the app.
 // Nothing of this is part of the app.
 ;(() => {
   // Like `freezePrototype` in `tauri.conf.json`. Some libraries break with it.

@@ -10,13 +10,11 @@ Last checked against the code: 30 December 2026.
 |---|---|---|
 | `core/punch-app` | Everything an app does, without any window: sessions, questions, devices, history, settings. Has its own tests | Track A, or a small separate pull request |
 | `apps/punch-app/src-tauri` | Connects that to Tauri. `commands.rs` and `pages.rs` are for both apps | Separate pull request |
-| `apps/punch-app/src-tauri/src/desktop.rs` | Windows, tray, dialogs, the shortcut | C2 |
+| `apps/punch-app/src-tauri/src/desktop.rs`, `desktop/` | Windows, dialogs, the shortcut, the tray, the sign, starting with the system | C2 |
 | `apps/punch-app/src-tauri/src/android.rs`, `gen/android` | The Kotlin bridge, manifest, native dialogs | B2 |
 | `apps/punch-app/src/shared` | `api.ts` (all commands), `types.ts`, `state.svelte.ts`, `format.ts`, `theme.css`, the page of a terminal | Separate pull request |
-| `apps/punch-app/src/desktop/Main.svelte` | The desktop screens. Now only a test page | C2 |
-| `apps/punch-app/src/mobile/Main.svelte` | The mobile screens. Now only a test page | B2 |
-
-`src/shared/Bench.svelte` is a plain test page with every function on it. **It is not a design.** Delete it once both apps have their own screens.
+| `apps/punch-app/src/desktop` | The desktop screens, the question window and the sign | C2 |
+| `apps/punch-app/src/mobile` | The Android screens. All their words are in `text.ts` | B2 |
 
 ```powershell
 cd apps/punch-app; npm ci; npm run tauri dev
@@ -56,6 +54,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `stop(session)`, `stopAll()`, `stopTerminals()` | Always possible, without a question |
 | `retry(session)` | Sends the same files again to the same device |
 | `dismiss(session)` | Takes something that is over off the list |
+| `desktop()`, `setAutostart(on)` | Computers only: whether there is a tray, starting with the system, and whether Ctrl+Alt+K works, is taken, or cannot work |
 | `watched()` | What a controlled computer showed last. New text comes as the event `watched` |
 | `devices()`, `online()`, `look(device)` | The list, who is reachable now, and what this device may do there |
 | `askPermissions`, `askUnattended`, `askHosting`, `askRemove`, `askClearHistory` | Open a question. They return `false` if nothing was changed |
@@ -149,7 +148,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | Drop files | `Punch.dragging`, then `Punch.picked`. Works on the whole window. Pages never see a path |
 | Send: compose, checking, code, asking, trying, sending, lost, done, failed | `picked`, `send`, states. "Remove" on a file is `unpick` |
 | Receive | `openCode`, states and problems |
-| Accept a file, several files, a port, a chat, a terminal | The question window. **C2 designs `src/desktop/Question.svelte`** |
+| Accept a file, several files, a port, a chat, a terminal | The question window, `src/desktop/Question.svelte` |
 | Devices, one device | As in M1. "What … may do here" is `device.permissions`: turning on is `askPermissions(device, [permission])`, turning off is `deny` |
 | Pair: code, words, permissions | `pair` or `openCode`. Words and permissions are two questions, one after the other |
 | Ports: choose, share, shared | `services()` for the list with names, `sharePort`, `stop` |
@@ -159,14 +158,18 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | The red bar "… controls this computer" | The same session, on every page, with `stopTerminals()` |
 | Chat | As in M1 |
 | History with filters | `history()`, filter by `kind` |
-| Settings | All but "Start Punch when I log in". "Try a direct connection before sending" is always on, so leave the switch out |
+| Settings | "Start Punch when I log in" is `setAutostart`. "Try a direct connection before sending" is always on, so leave the switch out |
 | Network check | `checkNetwork()`; `copy` for "Copy result" |
 | Active now | Sessions that are not over |
-| Tray menu | "Open", "Stop all terminals" and "Quit" exist. **C2 adds the rest** |
+| Tray menu | Done, in `desktop/tray.rs`. It never shows a code |
+| The sign: somebody controls this computer, and the window is not in front | Done. A page of its own (`sign.html`) that can only stop them or show the main window |
+| "Send with Punch" in the menu of files | Done on Windows, by the installer. `punch-app --send <files>` works everywhere |
 | Quit while something runs | Done, in `desktop.rs` |
-| Ctrl+Alt+K | Done. Registered only while somebody controls this computer. If another program has it, only the log says so: **C2 has to tell the person** |
+| Ctrl+Alt+K | Done. Registered only while somebody controls this computer, and tried once at the start. If another program has it, the main window, the settings and the sign say so, and Punch tries again until it is free. Not possible on Wayland, which they say too |
 
-**C2 still has to build:** the screens, the design of the question window, a sign on the screen while the window is hidden and somebody controls this computer (the design rules require it), starting with the system, installers, and updates (need signing keys, which only the owner can provide).
+**Not built:** updates and signed installers. They need keys that only the owner can provide: [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md).
+
+While a mocked page is enough, `npm run screens` looks at every desktop screen in Chrome with a pretended Rust. `test/pair.ts` lets two real apps use every feature with each other (Windows, debug build).
 
 ## Android bridge
 
@@ -201,7 +204,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `cargo test -p punch-app` in `core` | The app without windows, between two "devices" |
 | `cargo test` in `apps/punch-app/src-tauri` | Every command is declared, checked and given to one page |
 | `npm test`, `npm run check` in `apps/punch-app` | Names, sizes, terminal keys and types |
-| `node test/screens.ts` in `apps/punch-app`, after `TAURI_ENV_PLATFORM=android npm run build` | Every Android screen in a browser, with `fake.js` instead of Rust: in four sizes and with 200% text, nothing is cut off, too small to tap or without a name. Then typing codes, going back, mobile data and terminal keys |
+| `node test/phone-screens.ts` in `apps/punch-app`, after `TAURI_ENV_PLATFORM=android npm run build` | Every Android screen in a browser, with `fake.js` instead of Rust: in four sizes and with 200% text, nothing is cut off, too small to tap or without a name. Then typing codes, going back, mobile data and terminal keys |
 | `node test/drive.ts …` | The real app: what pages may do, receiving, declining, and on Android sending a shared file and everything in `test/phone.ts`: screens, background, notifications, pairing and a terminal. CI runs it on Windows and in an Android emulator |
 
 ## Test on a real phone

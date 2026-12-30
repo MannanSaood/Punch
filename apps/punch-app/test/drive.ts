@@ -36,7 +36,18 @@ const started: ChildProcess[] = []
 const sleep = (time: number) => new Promise((done) => setTimeout(done, time))
 const hash = (data: Buffer) => createHash('sha256').update(data).digest('hex')
 const step = (text: string) => console.log(`- ${text}`)
-const adb = (...rest: string[]) => execFileSync('adb', rest, { encoding: 'utf8' })
+/** Emulators go offline for a moment now and then. Then nothing was done yet. */
+function adbRaw(...rest: string[]): Buffer {
+  for (let left = 3; ; left -= 1)
+    try {
+      return execFileSync('adb', rest, { maxBuffer: 1 << 26 })
+    } catch (error) {
+      if (!left || !/device offline|no devices/.test(String((error as { stderr?: Buffer }).stderr))) throw error
+      console.log('  the emulator was offline')
+      execFileSync('adb', ['wait-for-device'], { timeout: 60_000 })
+    }
+}
+const adb = (...rest: string[]) => adbRaw(...rest).toString()
 
 async function until<T>(what: string, look: () => T | Promise<T>, time = 60_000): Promise<NonNullable<T>> {
   const end = Date.now() + time
@@ -60,14 +71,19 @@ type Target = { type: string; url: string; webSocketDebuggerUrl: string }
 class Page {
   #socket: WebSocket
   #next = 1
-  #open = new Map<number, (answer: any) => void>()
+  #open = new Map<number, { done: (answer: any) => void; failed: (error: Error) => void }>()
 
   private constructor(socket: WebSocket) {
     this.#socket = socket
     socket.onmessage = ({ data }) => {
       const answer = JSON.parse(String(data))
-      this.#open.get(answer.id)?.(answer)
+      this.#open.get(answer.id)?.done(answer)
       this.#open.delete(answer.id)
+    }
+    // The page or the app ended.
+    socket.onclose = () => {
+      for (const { failed } of this.#open.values()) failed(new Error('the page is gone'))
+      this.#open.clear()
     }
   }
 
@@ -92,7 +108,8 @@ class Page {
   async run(expression: string): Promise<any> {
     const id = this.#next++
     const answer = await new Promise<any>((done, failed) => {
-      this.#open.set(id, done)
+      if (this.#socket.readyState !== WebSocket.OPEN) return failed(new Error('the page is gone'))
+      this.#open.set(id, { done, failed })
       setTimeout(() => failed(new Error(`no answer to ${expression}`)), 30_000).unref()
       const params = { expression, awaitPromise: true, returnByValue: true }
       this.#socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params }))
@@ -150,14 +167,15 @@ async function tap(text: string) {
 function shot(name: string) {
   if (!args.shots || !args.adb) return
   mkdirSync(args.shots, { recursive: true })
-  const png = execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 1 << 26 })
+  const png = adbRaw('exec-out', 'screencap', '-p')
   writeFileSync(join(args.shots, `${name}.png`), png)
 }
 
-async function open() {
+async function open(byIcon = true) {
   if (args.adb) {
     adb('reverse', `tcp:${new URL(server).port}`, `tcp:${new URL(server).port}`)
-    adb('shell', 'am', 'start', '-W', '-n', `${PACKAGE}/.MainActivity`)
+    const icon = ['-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER']
+    adb('shell', 'am', 'start', '-W', '-n', `${PACKAGE}/.MainActivity`, ...(byIcon ? icon : []))
     await until('the web view', () => {
       const id = adb('shell', 'pidof', PACKAGE).trim()
       adb('forward', `tcp:${PORT}`, `localabstract:webview_devtools_remote_${id}`)
@@ -225,7 +243,8 @@ async function main() {
   const page = await Page.at('/index.html').catch(() => Page.at('/'))
 
   step('the page shows something, and Rust answers it')
-  await until('the main page', () => page.run(`!!document.querySelector('main h1')`))
+  const there = args.adb ? `!!document.querySelector('main h1')` : `!!document.getElementById('title')`
+  await until('the first page', () => page.run(there))
   const before = await page.invoke('settings')
   assert.equal(typeof before.saved_in, 'string')
   const here = await page.invoke('this_device')
@@ -377,8 +396,12 @@ try {
   await main()
   console.log('All of it works.')
 } catch (error) {
-  shot('failed')
   console.error(error)
+  try {
+    shot('failed')
+  } catch (error) {
+    console.error(`no picture: ${error}`)
+  }
   const pages = await fetch(`http://127.0.0.1:${PORT}/json`).then((it) => it.json(), () => [])
   for (const it of pages) console.error(`page: ${it.type} ${it.url} ${it.title}`)
   for (const it of started) console.error(`${it.spawnfile}: ${it.exitCode ?? 'still runs'}`)

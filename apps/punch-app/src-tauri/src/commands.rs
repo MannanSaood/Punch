@@ -2,7 +2,7 @@
 //! and checks that itself, although the capabilities already say so: one
 //! mistake in a JSON file must not be enough to approve something.
 
-use crate::pages::{self, Page};
+use crate::pages::{self, Desktop, Page, Sign};
 use punch_app::*;
 use punch_core::devices::{DeviceInfo, Permission};
 use serde::Serialize;
@@ -330,6 +330,19 @@ pub async fn this_device(webview: Webview, app: App<'_>) -> Result<ThisDevice> {
     app.this_device().await
 }
 
+/// The tray, starting with the system, and the shortcut.
+#[tauri::command]
+pub async fn desktop(webview: Webview, handle: AppHandle) -> Result<Desktop> {
+    only(Page::Main, &webview)?;
+    pages::desktop(&handle)
+}
+
+#[tauri::command]
+pub async fn set_autostart(webview: Webview, on: bool) -> Result<()> {
+    only(Page::Main, &webview)?;
+    pages::set_autostart(on)
+}
+
 #[tauri::command]
 pub async fn set_name(webview: Webview, app: App<'_>, name: String) -> Result<()> {
     only(Page::Main, &webview)?;
@@ -409,6 +422,28 @@ pub fn answer(webview: Webview, app: App<'_>, reply: Reply) -> Result<()> {
     only(Page::Question, &webview)?;
     let id = pages::question_of(&webview)?;
     app.answer(id, app.question(id)?.answer(&reply)?)
+}
+
+// ─── The sign ────────────────────────────────────────────────────────────────
+
+/// `height` is what the text needs. The window becomes that high.
+#[tauri::command]
+pub async fn sign_read(webview: Webview, handle: AppHandle, height: f64) -> Result<Sign> {
+    only(Page::Sign, &webview)?;
+    pages::sign_read(&handle, height)
+}
+
+/// Shows what is done on this computer, in the main window.
+#[tauri::command]
+pub async fn sign_open(webview: Webview, handle: AppHandle) -> Result<()> {
+    only(Page::Sign, &webview)?;
+    pages::sign_open(&handle)
+}
+
+#[tauri::command]
+pub async fn sign_stop(webview: Webview, app: App<'_>) -> Result<()> {
+    only(Page::Sign, &webview)?;
+    app.stop_terminals().await
 }
 
 // ─── The page of a terminal ──────────────────────────────────────────────────
@@ -547,6 +582,7 @@ mod tests {
         let capabilities = [
             ("main", include_str!("../capabilities/main.json")),
             ("question", include_str!("../capabilities/question.json")),
+            ("sign", include_str!("../capabilities/sign.json")),
             ("terminal", include_str!("../capabilities/terminal.json")),
         ];
         for name in declared {
@@ -555,6 +591,7 @@ mod tests {
             let pages: Vec<_> = pages.map(|it| it.0).collect();
             let expected = match *name {
                 "answer" | "question" => "question",
+                it if it.starts_with("sign_") => "sign",
                 it if it.starts_with("terminal_") => "terminal",
                 _ => "main",
             };

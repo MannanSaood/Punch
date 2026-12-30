@@ -43,6 +43,7 @@ pub fn run() {
             commands::choose_folder,
             commands::deny,
             commands::deny_unattended,
+            commands::desktop,
             commands::devices,
             commands::dismiss,
             commands::history,
@@ -62,12 +63,16 @@ pub fn run() {
             commands::say,
             commands::send,
             commands::services,
+            commands::set_autostart,
             commands::set_name,
             commands::set_terminal_limits,
             commands::settings,
             commands::share_code,
             commands::share_port,
             commands::show_saved,
+            commands::sign_open,
+            commands::sign_read,
+            commands::sign_stop,
             commands::stop,
             commands::stop_all,
             commands::stop_hosting,
@@ -109,7 +114,12 @@ pub fn run() {
         })
         .build(tauri::generate_context!());
     match app {
-        Ok(app) => app.run(|_, _event| {
+        Ok(app) => app.run(|_handle, _event| {
+            // A click on the icon in the dock, while the window is hidden.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                pages::show(_handle);
+            }
             // Without its window, the app still has to end what runs. `android.rs`
             // does that, and then ends the app.
             #[cfg(target_os = "android")]
