@@ -62,8 +62,8 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `desktop()`, `setAutostart(on)` | Computers only: whether there is a tray, starting with the system, and whether Ctrl+Alt+K works, is taken, or cannot work. The same for the clipboard: `clipboard_to` is the device, `clipboard_shortcut` whether Ctrl+Alt+Shift+V works |
 | `watched()` | What a controlled computer showed last. New text comes as the event `watched` |
 | `devices()`, `online()`, `look(device)` | The list, who is reachable now, and what this device may do there |
-| `askPermissions`, `askUnattended`, `askHosting`, `askRemove`, `askClearHistory` | Open a question. They return `false` if nothing was changed |
-| `deny(device, permission)`, `denyUnattended(device)`, `stopHosting()` | Taking something away needs no question |
+| `askPermissions`, `askUnattended`, `askUnaskedFiles(device)`, `askHosting`, `askRemove`, `askClearHistory` | Open a question. They return `false` if nothing was changed |
+| `deny(device, permission)`, `denyUnattended(device)`, `denyUnaskedFiles(device)`, `stopHosting()` | Taking something away needs no question |
 | `thisDevice()`, `setName(name)`, `setTerminalLimits(idle, max)` | This device. Longer limits open a question |
 | `services()` | Programs that run here and their ports, for "Share a port". Takes up to a second |
 | `history()`, `checkNetwork()` | The lists for these screens. The check takes several seconds |

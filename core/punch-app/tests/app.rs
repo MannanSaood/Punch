@@ -367,10 +367,8 @@ async fn pictures_come_without_a_question_only_after_a_yes() {
         }
 
         let received = |side: &Side| {
-            let all = side.app.overview().sessions;
-            all.into_iter()
-                .filter(|it| it.kind == Kind::Receive)
-                .next_back()
+            let mut all = side.app.overview().sessions.into_iter();
+            all.rfind(|it| it.kind == Kind::Receive)
         };
         let folder = phone.folder.join("trip");
         std::fs::create_dir_all(folder.join("day 1")).unwrap();

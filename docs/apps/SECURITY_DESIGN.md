@@ -263,6 +263,16 @@ v1 does not confine the shell and does not claim to.
 - On Android, offers with a folder are declined until the app can put whole folders where a person finds them.
 - Permissions and times are not sent, so nothing arrives as executable.
 
+### Files without a question
+
+- Off at first, for each device. A person turns it on in a question that Rust opens, and off with one click. Taking away the permission for files, or removing the device, ends it as well. If that happens while such files arrive, they stop.
+- **A list of what may come, not of what may not:** pictures, sound, video and plain text, by their ending. A type that nobody thought of still asks, and so do documents, web pages, archives, playlists and files without an ending. So does a hidden file, and a name with characters that nobody can see.
+- One other file in an offer is enough for a question about all of it. **In a folder every file counts**, and every name of a folder. The offer names the files that need a question first. The whole list is checked before anything is created, so an offer that lies about it saves nothing.
+- At most 1 GB and 1,000 files a day for each device. After that Punch asks again. The amount is counted from the offer and kept in memory, so it starts again with the app.
+- On a phone, Punch asks while the network costs money.
+- They go into the usual folder, never replace anything and are never opened by Punch. Home and the history say that nobody was asked, and the log of transfers has them like all others.
+- `punch listen` still asks about every file.
+
 ### Clipboard
 
 - **Only a person sends it**: with a button, or with a shortcut that is off at first and goes to the one device that was chosen for it, in a question that Rust opens. Removing that device turns it off. If it was removed with the command, the next press does. Nothing watches the clipboard, and nothing is sent when it changes. The button only works while a window of Punch is in front, and Rust reads the clipboard itself, so the main page never sees the text.
@@ -337,6 +347,7 @@ There is one version of the paired protocol. It is part of the name of the proto
 | A risky file with a harmless ending is not noticed, also inside a folder | Punch goes by names and never looks inside files |
 | A program that changes a file, keeps its length and sets back its time of change is not noticed on Windows. The same goes for writing through memory, as databases do, and for disks that keep the time only to two seconds | Reading the whole file again for every request would make large ones far too slow. The receiver notices, and does not keep the file |
 | Empty folders do not count for the risk | Nothing in them can start |
+| Whoever has a device that may send pictures without a question can put some here at any time, and one can attack the program that shows it, also when only a preview is made | The question says so. It is off at first, and only a few kinds of files get through. Keep the system up to date |
 | Text that was accepted for the clipboard can be a harmful command | The question says how many lines it is, and warns. Punch cannot know what somebody pastes where |
 | Other programs of the same user can read the clipboard, and some keep what was on it | That is how clipboards work. Punch only asks them not to |
 | Script in the main page can send the clipboard to a paired device that allows it, while a window of Punch is in front | It never sees the text, and cannot make another device allow it. The page loads nothing from outside and runs no added script |

@@ -62,6 +62,7 @@ const saved = (all: World) => {
     { ...port, id: '22-gone', device: 'gone', port: 22, name: 'Old server' },
   ]
 }
+const photo: T.FileInfo = { ...invoice, name: 'sunset.jpg' }
 const hosted = session({ id: 'h', kind: 'hosted_terminal', peer: { id: 'd2', name: 'work-laptop' }, connection: 'direct' })
 const progress = { done: 960_000, total: 2_400_000 }
 const web: T.Port = { port: 3000, protocol: 'tcp', name: 'Web', local_port: null }
@@ -101,6 +102,9 @@ const scenes: Scene[] = [
   { name: 'device-phone', open: ['press("Devices")', 'press("Pixel")'] },
   { name: 'device-computer', open: ['press("Devices")', 'press("work-laptop")'] },
   { name: 'device-unattended', set: (all) => { all.devices[1]!.unattended_until = new Date(Date.now() + 8e7).toISOString(); all.here.hosting = false }, open: ['press("Devices")', 'press("work-laptop")'] },
+  { name: 'device-unasked', set: (all) => { all.devices[0]!.unasked_files = true }, open: ['press("Devices")', 'press("Pixel")', 'press("More about this device")'] },
+  { name: 'receive-unasked', set: show({ kind: 'receive', files: [photo], saved: ['sunset.jpg'], peer: pixel, unasked: true, state: { is: 'done' } }), open: start },
+  { name: 'home-unasked', set: one({ kind: 'receive', files: [photo], saved: ['sunset.jpg'], peer: pixel, unasked: true, state: { is: 'done' } }) },
   { name: 'device-away', open: ['press("Devices")', 'press("Studio")'] },
   { name: 'device-shortcut', set: (all) => { all.desktop.clipboard_to = 'd1'; all.desktop.clipboard_shortcut = 'taken' }, open: ['press("Devices")', 'press("Pixel")', 'press("More about this device")'] },
   { name: 'clipboard-sent', set: show({ kind: 'send_clipboard', peer: pixel, connection: 'direct', state: { is: 'done' } }), open: start },

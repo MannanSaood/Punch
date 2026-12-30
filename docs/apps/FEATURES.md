@@ -32,7 +32,7 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 | S15 | Whole folders | v1 | New |
 | S16 | Share the clipboard | v1 | Text only, with a click or a shortcut, never by itself |
 | S17 | Saved connections, such as "Jellyfin on the home server" | v1 | In the app. A name for a port of a paired device, which still decides each time |
-| S18 | Accept low-risk files from chosen devices without asking | Later | New |
+| S18 | Accept low-risk files from chosen devices without asking | v1 | Only pictures, sound, video and plain text, up to 1 GB a day. Off at first |
 
 ## Desktop only
 
