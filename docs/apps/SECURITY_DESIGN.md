@@ -269,7 +269,7 @@ v1 does not confine the shell and does not claim to.
 - **A list of what may come, not of what may not:** pictures, sound, video and plain text, by their ending. A type that nobody thought of still asks, and so do documents, web pages, archives, playlists and files without an ending. So does a hidden file, and a name with characters that nobody can see.
 - One other file in an offer is enough for a question about all of it. **In a folder every file counts**, and every name of a folder. The offer names the files that need a question first. The whole list is checked before anything is created, so an offer that lies about it saves nothing.
 - At most 1 GB and 1,000 files a day for each device. After that Punch asks again. The amount is counted from the offer and kept in memory, so it starts again with the app.
-- On a phone, Punch asks while the network costs money.
+- On a phone, Punch asks while the network costs money. A silent notification says what came and from whom, and a locked phone shows no names. Android ends apps more often than a computer does, so the limit for a day also starts again more often there.
 - They go into the usual folder, never replace anything and are never opened by Punch. Home and the history say that nobody was asked, and the log of transfers has them like all others.
 - `punch listen` still asks about every file.
 

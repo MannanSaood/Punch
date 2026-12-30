@@ -51,7 +51,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `savePort(session, name)`, `openSaved(id)`, `forgetPort(id)` | Keeps the port that a `use_port` session with a paired device uses, under a name. The list is in `settings().saved_ports`. Opening one is the same as `usePort`: the other device decides again. If it is open already, the number of that session comes back |
 | `openPort(session)` | Opens that port in the browser |
 | `chat(to)`, `say(session, text)`, `messages(session)` | Chat. Kept in memory only |
-| `sendClipboard(device)` | Sends the text on the clipboard here to the clipboard there. Call it from a click: on computers it is refused while no window of Punch is in front. Rust reads the clipboard, so the page never gets the text. The session has the kind `send_clipboard`, and `receive_clipboard` on the other side, which is only reached if `Options.clipboard` can put text there. **Android has neither yet**: `clipboard` in `Options` and `send_clipboard` in `android.rs` are still to be built, with a call of the bridge that does not cut the text and marks it as sensitive. Until then `thisDevice().can_paste` is `false`: do not offer the permission |
+| `sendClipboard(device)` | Sends the text on the clipboard here to the clipboard there. Call it from a click: on computers it is refused while no window of Punch is in front. Rust reads the clipboard, so the page never gets the text. The session has the kind `send_clipboard`, and `receive_clipboard` on the other side, which is only reached if `Options.clipboard` can put text there. On Android it can, up to 512 KB, and the text is marked as sensitive. Where `thisDevice().can_paste` is `false`, do not offer the permission |
 | `setClipboardKey(device)` | Computers only: which device gets it with the shortcut. Choosing one opens a question, and `false` means that nothing was changed. `null` turns the shortcut off |
 | `pair()` | Makes a code to pair with. To type a code, use `openCode` |
 | `openTerminal(device)` | Opens the page of a terminal |
@@ -132,7 +132,8 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | Terminal: Choose a computer | `devices()` and `look()`: computers whose `permissions` contain `terminal` |
 | Unlock | The system asks, with the name of the computer. Comes by itself after `openTerminal` |
 | Waiting for approval, Terminal, Stopped by the computer | `terminal.html`. The extra keys are in `keys.ts`. Android uses its own page, `src/mobile/Terminal.svelte` |
-| Ports, Port open | `look()` for each reachable device, `usePort`, `openPort`. `traffic` is how much went through |
+| Ports, Port open | `look()` for each reachable device, `usePort`, `openPort`. `traffic` is how much went through. Saved ports are above those that are offered; the name is given on the page of the port, below "Open it often?" |
+| Pictures without asking | A switch below "Files" on the page of a device: `askUnaskedFiles`, `denyUnaskedFiles`. What came that way is told in a silent notification, on its page (`session.unasked`) and in the history |
 | Share a port, Port shared | `sharePort`, `streams` is the number of connections, and `traffic` how much went through both ways, about once a second. With a paired device it counts all of its connections since the port was shared |
 | Chat, Chat: other side left | `chat`, `say`, `Punch.messages`; over means the other side left |
 | History, No history | `history()`. Load it again when a session ends |
@@ -143,8 +144,8 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 
 **B2 built all of it**, in `src/mobile`. Different from the mockup:
 
-- "Use the relay once" does not exist. The screen says which setting to change.
 - Added: "Clear history", and "List chats in the history" in the settings.
+- Also added, because it came later: scanning a QR code, whole folders, the clipboard, staying reachable and its tile, saved ports, and pictures without asking. None of it is a new button on Home.
 - Going back from a terminal asks first, because it ends the terminal and a swipe is quickly made.
 - The grain in the background cannot follow the battery saver, because a page is not told about it. It follows "reduce motion" and high contrast.
 
