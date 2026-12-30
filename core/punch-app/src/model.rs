@@ -307,6 +307,8 @@ pub enum Ask {
     },
     /// Delete the history of the app and of the `punch` command?
     ClearHistory,
+    /// Let paired devices reach this phone while the app is not open?
+    StayReachable,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
