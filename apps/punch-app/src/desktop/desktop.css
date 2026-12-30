@@ -168,6 +168,7 @@ details .row { padding-inline: 0; background: none; }
 .tag { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2rem; padding: 0.25rem 0.875rem; border-radius: 1rem; background: var(--raised); font-size: 0.875rem; font-weight: 600; }
 .tag i { width: 0.625rem; height: 0.625rem; border: 2px solid var(--text); border-radius: 50%; }
 .tag i.on { background: var(--text); }
+.scene > .drops { --wide: 11rem; margin: 0.5rem; }
 .percent { font: 700 3.25rem/1 var(--display); font-variant-numeric: tabular-nums; }
 .percent small { font: 600 0.4em/1 var(--sans); color: var(--text-2); margin-left: 0.1em; }
 .code-box { background: var(--card); border-radius: 1.75rem; padding: 1.75rem 1.25rem 1.25rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; justify-items: center; text-align: center; }

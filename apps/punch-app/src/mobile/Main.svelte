@@ -9,6 +9,7 @@
   import Chat from './Chat.svelte'
   import Device from './Device.svelte'
   import Devices from './Devices.svelte'
+  import { watchEdges } from './edges.svelte.ts'
   import Edit from './Edit.svelte'
   import Guide from './Guide.svelte'
   import History from './History.svelte'
@@ -28,7 +29,7 @@
   import { say } from './text.ts'
 
   onMount(() => {
-    const stops = [nav.start(), watchTextSize()]
+    const stops = [nav.start(), watchTextSize(), watchEdges()]
     void run(() => punch.start())
     void loadHere()
     return () => stops.forEach((stop) => stop())

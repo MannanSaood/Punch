@@ -75,6 +75,8 @@
     <p class="note">The other side sees the same ones, if nothing changed on the way.</p>
   {/if}
 {/snippet}
+<!-- The same drawing until the last drop is there, also when it is over. -->
+{#if (kind === 'send' || kind === 'receive') && (now.is === 'running' || now.is === 'done')}<Path {session} />{/if}
 {#if now.is === 'preparing'}
   <div class="scene">
     <Shape turns={['cookie', 'pill', 'clover', 'gem', 'sun', 'triangle']} size={5.5} />
@@ -132,7 +134,7 @@
 {:else if kind === 'chat'}
   <Conversation {session} />
 {:else if now.is === 'trying' || now.is === 'running'}
-  <Path {session} />
+  {#if now.is === 'trying' || (kind !== 'send' && kind !== 'receive')}<Path {session} />{/if}
   {#if kind === 'send' || kind === 'receive'}
     {#if now.is === 'running'}<Progress {session} />{/if}
     <div><button onclick={() => desk.stop(session)}><Icon name="stop" />Stop</button></div>
@@ -158,7 +160,7 @@
     <div><button onclick={() => desk.stop(session)}><Icon name="stop" />Stop</button></div>
   {/if}
 {:else if now.is === 'done'}
-  {#if kind === 'send' || kind === 'receive' || kind === 'pair'}<Path {session} />{/if}
+  {#if kind === 'pair'}<Path {session} />{/if}
   {#if kind === 'send'}
     <p class="lead"><b class="name">{files(session.files)}</b> arrived{session.peer ? ` on ${visible(session.peer.name)}` : ''} unchanged.</p>
     {#if session.files.some((it) => it.fingerprint)}<More>{@render fingerprints()}</More>{/if}

@@ -6,7 +6,7 @@
 :root { --s: 1; --z: 1; --unit: 16px; }
 html, body, #app { height: 100%; }
 body { font: 400 1rem/1.45 var(--sans); overflow: hidden; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
-main { height: 100%; display: flex; flex-direction: column; position: relative; container-type: inline-size; overflow: clip; --from: 0; --rise: 14px; }
+main { height: 100%; padding-top: var(--top, 0px); display: flex; flex-direction: column; position: relative; container-type: inline-size; overflow: clip; --from: 0; --rise: 14px; }
 main.in { --from: 34px; --rise: 0; }
 main.out { --from: -34px; --rise: 0; }
 main button, main input { font: inherit; color: inherit; background: none; border: 0; border-radius: 0; padding: 0; min-height: 0; text-align: inherit; }

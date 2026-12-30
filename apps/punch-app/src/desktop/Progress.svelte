@@ -1,6 +1,5 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import Wave from '../shared/alive/Wave.svelte'
   import { size } from '../shared/format.ts'
   import type { Session } from '../shared/types.ts'
 
@@ -32,7 +31,6 @@
 
 <div class="stack tight">
   <p class="percent">{percent}<small>%</small></p>
-  <Wave value={percent} label="Progress" />
   {#if progress}
     <p class="note">{[
       `${size(progress.done)} of ${size(progress.total)}`,

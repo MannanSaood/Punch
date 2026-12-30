@@ -94,6 +94,11 @@ export class Body {
     return moves
   }
 
+  /** How far it reaches into a direction, compared with its size. */
+  far(to: number): number {
+    return this.#now[Math.round(((to + Math.PI / 2) / FULL) * COUNT + COUNT) % COUNT]!
+  }
+
   settle() {
     this.#now = FORMS[this.#form].slice()
     this.#speed.fill(0)

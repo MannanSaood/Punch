@@ -137,6 +137,7 @@ export const say = {
     seconds: (count: number) =>
       count < 60 ? `about ${count} seconds left` : `about ${Math.round(count / 60)} minutes left`,
     files: (count: number) => `${count} files`,
+    how: (how: string, name: string, receives: boolean) => (name ? `${how}, ${receives ? 'from' : 'to'} ${name}` : how),
     cancel: 'Cancel transfer',
     sent: 'Sent',
     received: 'Received',

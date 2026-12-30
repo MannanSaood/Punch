@@ -2,18 +2,28 @@ package io.github.mannansaood.punch
 
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.view.WindowManager
 import android.webkit.WebView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import app.tauri.plugin.JSObject
+import org.json.JSONObject
 
 class MainActivity : TauriActivity() {
   private var page: WebView? = null
+  private var insets: WindowInsetsCompat? = null
+
+  /** The page draws behind the status bar too, and keeps its content below it. */
+  private var toTop = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     val dark = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -24,12 +34,53 @@ class MainActivity : TauriActivity() {
     // The page stays clear of the bars, the camera and the keyboard. Older web
     // views do not tell a page where those are.
     ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, all ->
-      val types = WindowInsetsCompat.Type.systemBars() or
-        WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
-      val edges = all.getInsets(types)
-      view.setPadding(edges.left, edges.top, edges.right, edges.bottom)
+      insets = all
+      arrange(view)
       WindowInsetsCompat.CONSUMED
     }
+  }
+
+  private fun taken() = insets?.getInsets(
+    WindowInsetsCompat.Type.systemBars() or
+      WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
+  ) ?: Insets.NONE
+
+  private fun arrange(view: View) {
+    val edges = taken()
+    view.setPadding(edges.left, if (toTop) 0 else edges.top, edges.right, edges.bottom)
+  }
+
+  /** For the page, so in its own pixels. */
+  fun edges(all: Boolean): JSObject {
+    toTop = all
+    arrange(findViewById(android.R.id.content))
+    val scale = resources.displayMetrics.density.toDouble()
+    val hole = camera()?.let {
+      val size = minOf(it.width(), it.height())
+      JSObject().apply {
+        put("x", (it.exactCenterX() - taken().left) / scale)
+        // Some phones say that it reaches up to the edge.
+        put("y", (it.bottom - size / 2.0) / scale)
+        put("size", size / scale)
+      }
+    }
+    return JSObject().apply {
+      put("top", taken().top / scale)
+      put("hole", hole ?: JSONObject.NULL)
+    }
+  }
+
+  /** What is cut out of the screen at the top. */
+  private fun camera(): Rect? {
+    val cutout = insets?.toWindowInsets()?.displayCutout ?: return null
+    val top = cutout.boundingRectTop
+    if (top.isEmpty) return null
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return top
+    // The box around it is often larger than the hole.
+    val exact = RectF()
+    cutout.cutoutPath?.computeBounds(exact, true)
+    val hole = Rect().also { exact.roundOut(it) }
+    return hole.takeIf { !it.isEmpty && Rect.intersects(it, top) } ?: top
   }
 
   /** The list of recent apps must not show a code. */

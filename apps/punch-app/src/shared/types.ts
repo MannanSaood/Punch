@@ -176,3 +176,11 @@ export type Sign = { controls: { name: string; since: string }[]; shortcut: Shor
 // ─── The page of a terminal ───
 
 export type FromTerminal = { is: 'output'; text: string } | { is: 'session'; session: Session }
+
+/** What the system has at the top of the screen, in pixels of the page. */
+export type Edges = {
+  /** Where the status bar ends. */
+  top: number
+  /** The camera in the screen, by its middle. */
+  hole: { x: number; y: number; size: number } | null
+}
