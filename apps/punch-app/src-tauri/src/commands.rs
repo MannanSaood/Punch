@@ -204,6 +204,25 @@ pub async fn send(
     app.send(&files, &to, copies).await
 }
 
+/// Keep the port that a session uses, with a name.
+#[tauri::command]
+pub async fn save_port(webview: Webview, app: App<'_>, id: String, name: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.save_port(&id, &name).await
+}
+
+#[tauri::command]
+pub async fn forget_port(webview: Webview, app: App<'_>, id: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.forget_port(&id).await
+}
+
+#[tauri::command]
+pub async fn open_saved(webview: Webview, app: App<'_>, id: String) -> Result<String> {
+    only(Page::Main, &webview)?;
+    app.open_saved(&id).await
+}
+
 #[tauri::command]
 pub async fn retry(webview: Webview, app: App<'_>, id: String) -> Result<String> {
     only(Page::Main, &webview)?;
@@ -373,6 +392,20 @@ pub async fn ask_permissions(
 ) -> Result<bool> {
     only(Page::Main, &webview)?;
     app.ask_permissions(&device, wanted).await
+}
+
+/// Asks first. Then pictures and the like of that device are saved without a
+/// question for each of them.
+#[tauri::command]
+pub async fn ask_unasked_files(webview: Webview, app: App<'_>, device: String) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    app.ask_unasked_files(&device).await
+}
+
+#[tauri::command]
+pub async fn deny_unasked_files(webview: Webview, app: App<'_>, device: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.deny_unasked_files(&device).await
 }
 
 #[tauri::command]

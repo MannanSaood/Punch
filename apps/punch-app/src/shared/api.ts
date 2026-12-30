@@ -83,6 +83,12 @@ export const openCode = (code: string) => invoke<string>('open_code', { code })
 export const sharePort = (share: T.SharePort) => invoke<string>('share_port', { share })
 export const usePort = (device: string, port: T.SharedPort, localPort: number | null = null) =>
   invoke<string>('use_port', { device, port, localPort })
+/** Keeps the port that this session uses. Only for paired devices. The list is
+ * in `settings().saved_ports`. */
+export const savePort = (session: string, name: string) => invoke<void>('save_port', { id: session, name })
+export const forgetPort = (id: string) => invoke<void>('forget_port', { id })
+/** Opens it like the first time, so the other device decides again. */
+export const openSaved = (id: string) => invoke<string>('open_saved', { id })
 /** The text on the clipboard here, for the clipboard there. Call it from a click. */
 export const sendClipboard = (device: string) => invoke<string>('send_clipboard', { device })
 /** Computers only: which device gets it with the shortcut. Opens a question and
@@ -112,6 +118,10 @@ export const denyUnattended = (device: string) => invoke<void>('deny_unattended'
 // These ask the person first, outside this page. False if nothing was changed.
 export const askPermissions = (device: string, wanted: T.Permission[] = []) =>
   invoke<boolean>('ask_permissions', { device, wanted })
+/** Opens a question. Then pictures, sound, video and plain text of that device
+ * are saved without asking, up to a limit for each day. */
+export const askUnaskedFiles = (device: string) => invoke<boolean>('ask_unasked_files', { device })
+export const denyUnaskedFiles = (device: string) => invoke<void>('deny_unasked_files', { device })
 export const askUnattended = (device: string, hours: number) =>
   invoke<boolean>('ask_unattended', { device, hours })
 export const askHosting = () => invoke<boolean>('ask_hosting')
@@ -150,6 +160,8 @@ export const sign = {
   stop: () => invoke<void>('sign_stop'),
 }
 
+let typed: Promise<unknown> = Promise.resolve()
+
 /** Only for the page of a terminal. */
 export const terminal = {
   // Shows Rust that this is the page that was opened for this terminal.
@@ -159,7 +171,13 @@ export const terminal = {
     channel.onmessage = on
     return invoke<T.Peer>('terminal_start', { ticket: this.ticket, columns, rows, channel })
   },
-  type: (keys: string) => invoke<void>('terminal_type', { ticket: terminal.ticket, keys }),
+  /** One call after the other: two at once may reach Rust in any order, and then
+   * letters change places. */
+  type(keys: string) {
+    const it = typed.then(() => invoke<void>('terminal_type', { ticket: terminal.ticket, keys }))
+    typed = it.catch(() => {})
+    return it
+  },
   resize: (columns: number, rows: number) =>
     invoke<void>('terminal_resize', { ticket: terminal.ticket, columns, rows }),
   shown: (bytes: number) => invoke<void>('terminal_shown', { ticket: terminal.ticket, bytes }),

@@ -231,6 +231,9 @@ pub async fn list(server: String) -> anyhow::Result<()> {
             "    May use here: {}",
             show_permissions(&device.permissions)
         );
+        if device.unasked_files {
+            println!("    The app saves its pictures and the like WITHOUT asking");
+        }
         if let Some(until) = device.unattended_until {
             println!(
                 "    Opens terminals WITHOUT asking until {}",

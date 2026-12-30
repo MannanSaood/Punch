@@ -88,6 +88,18 @@ class Notices(private val context: Context) {
     manager.cancel(id, QUESTION)
   }
 
+  /** Rust forgets what it said when the process ends. What it said then stays. */
+  private val process = System.currentTimeMillis().toString()
+
+  /** Files that nobody was asked about, all since the last one was dismissed. */
+  fun arrived(notice: JSONObject) =
+    // A group of its own. Otherwise Android puts it together with "Punch stays
+    // reachable", and a tap on both opens the app and leaves this one there.
+    manager.notify(process, ARRIVED, builder(RUNS, notice).setGroup("arrived").setAutoCancel(true).build())
+
+  fun isArrivedShown() =
+    manager.activeNotifications.any { it.id == ARRIVED && it.tag == process }
+
   /** From before this process. */
   fun forgetAll() = manager.activeNotifications.filter { it.id == QUESTION }
     .forEach { manager.cancel(it.tag, it.id) }
@@ -135,6 +147,7 @@ class Notices(private val context: Context) {
     const val RUNNING = 1
     private const val QUESTION = 2
     private const val LOST = 3
+    private const val ARRIVED = 4
     private const val RUNS = "running"
     private const val ASKS = "questions"
 

@@ -9,7 +9,8 @@ use std::future::Future;
 use std::time::Duration;
 use zeroize::Zeroizing;
 
-pub const MAX_TEXT: usize = 1024 * 1024;
+/// Android takes less than 1 MB for all that an app hands to the system at once.
+pub const MAX_TEXT: usize = 512 * 1024;
 /// For all of it to arrive and be taken, also through a slow relay.
 const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -63,7 +64,8 @@ impl Text {
     }
 }
 
-const TOO_LONG: &str = "this text is too long for the clipboard of another device (1 MB); send it \
+const TOO_LONG: &str =
+    "this text is too long for the clipboard of another device (512 KB); send it \
                         as a file";
 
 fn is_command(character: char) -> bool {

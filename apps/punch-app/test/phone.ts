@@ -6,7 +6,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 type Page = { run(it: string): Promise<any>; invoke(command: string, args?: object): Promise<any>; close(): void; early(source: string): void }
 type Command = { child: { stdin: { write(it: string): void } | null; kill(): void }; said: string; ended: number | null | undefined }
@@ -20,6 +20,7 @@ type Tools = {
   tap: (text: string) => Promise<void>
   answer: (yes: string) => Promise<void>
   command: (home: string, ...rest: string[]) => Command
+  clipboard: (home: string, ...rest: string[]) => Command
   open: (byIcon?: boolean) => Promise<void>
   attach: () => Promise<Page>
   /** How many pages there are. */
@@ -50,8 +51,19 @@ export async function scan({ PACKAGE, adb, until, step, shot, open, attach }: To
   page.close()
 }
 
+/** Writes to the log of Android why the page of a terminal goes away. */
+const WATCH = `(() => {
+  const tell = (it) => console.warn('watch ' + location.pathname + ' ' + Math.round(performance.now()) + ': ' + it)
+  tell('starts, entries: ' + history.length)
+  navigation.addEventListener('navigate', (it) => tell(['navigate', it.navigationType, it.destination.url, it.destination.index, it.userInitiated].join(' ')))
+  for (const name of ['popstate', 'pagehide', 'click', 'keydown', 'focusin', 'focusout'])
+    addEventListener(name, (it) => tell([name, it.target?.tagName, it.isTrusted, document.hasFocus()].join(' ')), true)
+  for (const name of ['back', 'go'])
+    Object.defineProperty(history, name, { value: (...rest) => { tell(name + new Error().stack); History.prototype[name].apply(history, rest) } })
+})()`
+
 export async function phone(tools: Tools, camera: boolean) {
-  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach, pages } = tools
+  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, clipboard, open, attach, pages } = tools
   let page = await attach()
   const shell = (...rest: string[]) => adb('shell', ...rest)
   const key = (name: string) => shell('input', 'keyevent', name)
@@ -152,6 +164,9 @@ export async function phone(tools: Tools, camera: boolean) {
       shell('cmd', 'statusbar', 'collapse')
       shell('settings', 'put', 'system', 'font_scale', '1.0')
       page.close()
+      // It may still have a terminal open, and would be busy for the next part.
+      host?.child.kill()
+      host = undefined
       shell('am', 'force-stop', PACKAGE)
       await sleep(1000)
       await open()
@@ -494,6 +509,75 @@ export async function phone(tools: Tools, camera: boolean) {
     shot('phone-device')
   })
 
+  await part('text comes to the clipboard after a yes, and goes back', async () => {
+    const { name, phone } = device!
+    const question = (it: Command) =>
+      until('the question', () => {
+        assert(it.ended === undefined, `it ended: ${it.said}`)
+        return screen().includes('sends you text to paste')
+      })
+    // Two lines, and something that no log may have.
+    const secret = `hello-${randomBytes(6).toString('hex')}`
+    const text = `${secret}\nüñ 🙂`
+    const early = clipboard('pc', 'send', phone, text)
+    await until('the end of the command', () => early.ended !== undefined)
+    assert.match(early.said, /does not allow that/)
+    await home()
+    await press('Devices')
+    await press(name)
+    await title('Device')
+    await press('May send you text')
+    await tap('Save')
+    await until('the permission', async () => (await page.invoke('devices'))[0].permissions.includes('clipboard'))
+    // What arrives only opens from a start page.
+    await home()
+    const sending = clipboard('pc', 'send', phone, text)
+    await question(sending)
+    assert(!screen().includes(secret), 'the question shows the text')
+    assert.match(screen(), /2 lines/)
+    shot('phone-text-question')
+    await answer('Put on clipboard')
+    await until('the end of the command', () => sending.ended !== undefined)
+    assert.equal(sending.ended, 0, sending.said)
+    await title('Ready to paste')
+    shot('phone-text')
+
+    const allowing = command('pc', 'devices', 'allow', phone, 'clipboard')
+    await until('an answer', () => allowing.ended !== undefined || allowing.said.includes('(yes/no):'))
+    if (allowing.ended === undefined) await type(allowing, 'yes')
+    await until('the end of the command', () => allowing.ended === 0)
+    const taking = clipboard('pc', 'take')
+    await says(taking, 'ready')
+    await home()
+    await press('Devices')
+    await press(name)
+    await title('Device')
+    await press('Send what you copied')
+    await until('the end of the command', () => taking.ended !== undefined, 90_000)
+    assert.equal(taking.ended, 0, taking.said)
+    assert(taking.said.includes(`took ${JSON.stringify(text)}`), taking.said)
+    await title('Sent')
+    assert(!adb('logcat', '-d').includes(secret), 'the text is in the log')
+    assert(!JSON.stringify(await page.invoke('history')).includes(secret), 'the text is in the history')
+
+    // As long as it may be. Whoever only reads the first 100 characters for a
+    // code gets half of the emoji.
+    const long = join(work, 'long.txt')
+    writeFileSync(long, `${'a'.repeat(99)}🙂`.padEnd(512 * 1024 - 2, 'b'))
+    await home()
+    const filling = clipboard('pc', 'send', phone, `@${long}`)
+    await question(filling)
+    await answer('Put on clipboard')
+    await until('the end of the command', () => filling.ended !== undefined)
+    assert.equal(filling.ended, 0, filling.said)
+    await title('Ready to paste')
+    await home()
+    await press('Receive')
+    await press('Paste')
+    await until('the answer', () => page.run(`document.body.innerText.includes('There is no code to paste')`))
+    await home()
+  })
+
   await part('a question that comes in the background is only a notification', async () => {
     await home()
     await press('Chat')
@@ -550,9 +634,18 @@ export async function phone(tools: Tools, camera: boolean) {
     }
     const listening = (host = command('pc', 'listen', '--dest', work))
     await says(listening, 'Ready.')
+    const watching = await attach()
+    watching.early(WATCH)
     await terminal(listening)
     const shown = (text: string, times = 1) => until(`the terminal to show ${text}`, () => page.run(`document.querySelector('.xterm-rows')?.innerText.split(${JSON.stringify(text)}).length > ${times}`))
-    await page.run(`document.querySelector('.xterm-helper-textarea').focus()`)
+    // A script may not open the keyboard, but a finger does.
+    const middle = await page.run(`(() => {
+      const it = document.querySelector('.screen').getBoundingClientRect()
+      return [it.left + it.width / 2, it.top + it.height / 2].map((at) => String(Math.round(at * devicePixelRatio)))
+    })()`)
+    shell('input', 'tap', ...middle)
+    await until('the keyboard', () => /mInputShown=true/.test(shell('dumpsys', 'input_method')))
+    await sleep(1000)
     shell('input', 'text', 'echo%spun\\"\\"ch')
     key('KEYCODE_ENTER')
     await shown('punch')
@@ -568,13 +661,15 @@ export async function phone(tools: Tools, camera: boolean) {
     shot('phone-leave-terminal')
     await press('End terminal')
     await says(listening, 'The terminal is closed')
+    watching.close()
     page.close()
     page = await attach()
     await title('Terminal')
   })
 
   await part('a terminal right after a new start stays open', async () => {
-    const listening = (host ??= command('pc', 'listen', '--dest', work))
+    if (!host) await says((host = command('pc', 'listen', '--dest', work)), 'Ready.')
+    const listening = host
     for (let left = 4; left > 0; left -= 1) {
       page.close()
       shell('am', 'force-stop', PACKAGE)
@@ -583,20 +678,13 @@ export async function phone(tools: Tools, camera: boolean) {
       const watching = await attach()
       page = await attach()
       // To the log of Android, in case the page goes away by itself.
-      watching.early(`(() => {
-        const tell = (it) => console.warn('watch ' + location.pathname + ' ' + Math.round(performance.now()) + ': ' + it)
-        tell('starts, entries: ' + history.length)
-        navigation.addEventListener('navigate', (it) => tell(['navigate', it.navigationType, it.destination.url, it.destination.index, it.userInitiated].join(' ')))
-        for (const name of ['popstate', 'pagehide', 'click', 'focusin'])
-          addEventListener(name, (it) => tell([name, it.target?.tagName, it.isTrusted].join(' ')), true)
-        for (const name of ['back', 'go'])
-          Object.defineProperty(history, name, { value: (...rest) => { tell(name + new Error().stack); History.prototype[name].apply(history, rest) } })
-      })()`)
+      watching.early(WATCH)
       await terminal(listening)
       if (left % 2) await sleep(3000)
       shell('input', 'text', 'echo%sagain')
       await sleep(2000)
       assert.equal(await page.run('location.pathname'), '/terminal.html', `it went away: ${listening.said}`)
+      step(`  the terminal shows: ${await page.run(`document.querySelector('.xterm-rows').innerText.trim()`)}`)
       await press('Stop')
       await says(listening, 'The terminal is closed')
       watching.close()
@@ -633,6 +721,23 @@ export async function phone(tools: Tools, camera: boolean) {
       // The way that the browser of the phone goes.
       adb('forward', 'tcp:18471', `tcp:${local}`)
       const load = async () => (await fetch('http://127.0.0.1:18471/', { signal: AbortSignal.timeout(5000) })).text()
+      assert.equal(await until('the page of the computer', load), 'hello from the computer')
+      await until('the amount', async () => (await session((it) => it.kind === 'use_port' && it.state.is === 'running'))?.traffic > 20)
+
+      // With a name, one tap opens it again, at the same address.
+      await page.run(`[...document.querySelectorAll('main summary')].find((it) => it.innerText.startsWith('Open it often')).click()`)
+      await touchField()
+      shell('input', 'text', 'Jellyfin')
+      await press('Save')
+      await until('the name', () => page.run(`document.body.innerText.includes('Saved as Jellyfin')`))
+      shot('phone-port-saved')
+      await press('Stop')
+      await until('the end of the port', async () => !(await session((it) => it.kind === 'use_port' && it.state.is === 'running')))
+      await home()
+      await press('Ports')
+      await press('Jellyfin')
+      const again = await until('the port again', async () => await session((it) => it.kind === 'use_port' && it.state.is === 'running'))
+      assert.equal(again.port.local_port, local)
       assert.equal(await until('the page of the computer', load), 'hello from the computer')
       const denying = command('pc', 'devices', 'deny', phone, 'ports')
       await until('the end of the command', () => denying.ended === 0)
@@ -768,6 +873,60 @@ export async function phone(tools: Tools, camera: boolean) {
     throwAway()
     await sleep(3000)
     await offer(small)
+    await home()
+  })
+
+  await part('pictures come without a question after a yes to that, and the phone says so', async () => {
+    const unasked = async () => (await page.invoke('devices'))[0].unasked_files
+    const settings = async () => {
+      await home()
+      await press('Devices')
+      await press(device!.name)
+      await title('Device')
+    }
+    const photo = join(work, 'beach.png')
+    const sunset = join(work, 'sunset.png')
+    const bill = join(work, 'bill.pdf')
+    for (const it of [photo, sunset, bill]) writeFileSync(it, randomBytes(50_000))
+    assert.equal(await unasked(), false)
+    await settings()
+    await press('Pictures and the like')
+    await until('the question', () => screen().includes('without asking?'))
+    shot('phone-unasked-question')
+    await answer('Do not ask')
+    await until('the switch', unasked)
+    shot('phone-unasked')
+    throwAway()
+    await sleep(3000)
+    const send = async (file: string) => {
+      const sender = command('pc', 'send', file, '--to', device!.phone)
+      await until('the end of the command', () => sender.ended !== undefined, 120_000)
+      assert.equal(sender.ended, 0, sender.said)
+      await until('the picture', () => shell('ls', '/sdcard/Download/Punch').includes(basename(file)))
+    }
+    await send(photo)
+    await notice('beach.png arrived')
+    // A second one does not hide the first.
+    await send(sunset)
+    await notice('2 files arrived')
+    assert(isAway(), 'the app came to the front by itself')
+    shell('cmd', 'statusbar', 'expand-notifications')
+    await sleep(1500)
+    shot('phone-unasked-notification')
+    await tap('2 files arrived')
+    await until('no notification of it', () => !notices().some((it) => it.includes('files arrived')))
+    await open()
+    page = await attach()
+    throwAway()
+    await sleep(3000)
+    // Anything else still asks.
+    await offer(bill)
+    await settings()
+    await press('Pictures and the like')
+    await until('the switch', async () => !(await unasked()))
+    throwAway()
+    await sleep(3000)
+    await offer(photo)
     await home()
   })
 

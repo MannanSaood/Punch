@@ -15,7 +15,7 @@ use punch_core::devices::SecretStore;
 use punch_core::folder::{Folder, FolderFile};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -90,6 +90,7 @@ pub fn core() -> anyhow::Result<App> {
     let threads = phone::threads();
     threads.spawn(ask_all(app.clone(), app.subscribe()));
     threads.spawn(keep(app.clone(), app.subscribe()));
+    threads.spawn(tell(app.clone(), app.subscribe()));
     threads.spawn(live(app.clone()));
     *core = Some(app.clone());
     Ok(app)
@@ -140,7 +141,16 @@ fn options() -> anyhow::Result<Options> {
         deliver: Some(Arc::new(|path: &Path| {
             phone::call("deliver", json!({ "path": path }))
         })),
-        clipboard: None,
+        clipboard: Some(Arc::new(
+            |text: &str, is_wanted: &dyn Fn() -> bool| match is_wanted() {
+                true => phone::call("putText", BTreeMap::from([("text", text)])),
+                false => Ok(()),
+            },
+        )),
+        metered: Some(Arc::new(|| {
+            // Rather one question too many.
+            phone::call("isMetered", ()).unwrap_or(true)
+        })),
         delivered_to: Some("Downloads/Punch".into()),
     })
 }
@@ -309,6 +319,40 @@ async fn ask_all(app: App, mut events: broadcast::Receiver<Event>) {
             asked
                 .entry(id)
                 .or_insert_with(|| tokio::spawn(ask(app.clone(), question)).abort_handle());
+        }
+    }
+}
+
+/// Say which files came without a question. That is all that a person hears
+/// about them while the app is closed.
+async fn tell(app: App, mut events: broadcast::Receiver<Event>) {
+    let (mut all, mut late) = (Arrivals::default(), app.late());
+    // Some may be there already.
+    late.mark_changed();
+    loop {
+        let (sessions, names) = tokio::select! {
+            event = events.recv() => match event {
+                Ok(Event::Session { session }) => (vec![session], vec![]),
+                Ok(_) => continue,
+                Err(RecvError::Lagged(_)) => (app.overview().sessions, vec![]),
+                Err(RecvError::Closed) => return,
+            },
+            Ok(()) = late.changed() => (vec![], late.borrow_and_update().clone()),
+        };
+        // Most events are progress, and asking Android each time would be slow.
+        let over = |it: &Session| it.unasked && it.state.is_over();
+        if !sessions.iter().any(over) && names.is_empty() {
+            continue;
+        }
+        if !phone::ask("isArrivedShown", ()).await.unwrap_or(false) {
+            all.told();
+        }
+        let new = sessions.iter().filter(|it| all.add(it)).count() > 0;
+        if !(all.add_late(names) || new) {
+            continue;
+        }
+        if let Err(error) = phone::ask::<()>("arrived", all.notice()).await {
+            tracing::warn!("nobody hears about files that arrived: {error}");
         }
     }
 }
@@ -605,12 +649,6 @@ pub async fn choose_files(handle: &AppHandle) -> Result<Vec<Picked>> {
     files.pick(&app).into_iter().collect()
 }
 
-/// The bridge only tells the first characters, which is enough for a code.
-pub async fn send_clipboard(_: &AppHandle, _: &str) -> Result<String> {
-    let message = "the clipboard cannot be sent from this device yet";
-    Err(Error::new(Code::Other, message))
-}
-
 pub async fn choose_whole_folder(handle: &AppHandle) -> Result<Vec<Picked>> {
     #[derive(Deserialize)]
     struct Chosen {
@@ -654,6 +692,18 @@ pub async fn choose_whole_folder(handle: &AppHandle) -> Result<Vec<Picked>> {
     });
     let folder = Folder::new(listed.name, files.collect(), listed.empty, listed.left_out)?;
     Ok(vec![app.pick_folder(folder)?])
+}
+
+pub async fn send_clipboard(handle: &AppHandle, device: &str) -> Result<String> {
+    let (app, bridge) = parts(handle);
+    // Reading it shows a notice of Android, so not for nothing.
+    if !app.list_devices().await?.iter().any(|it| it.id == device) {
+        let message = "this device is not paired any more";
+        return Err(Error::new(Code::Removed, message));
+    }
+    // Android refuses this while no window of Punch is in front.
+    let copied: Value<String> = bridge.call("copied", ()).await?;
+    app.send_clipboard(device, copied.value).await
 }
 
 /// Received files always go to Downloads/Punch, where other apps find them.

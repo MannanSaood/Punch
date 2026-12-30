@@ -281,15 +281,17 @@ pub struct Session {
     pub port: Option<Port>,
     /// How many connections use the port.
     pub streams: u32,
-    /// How much went through the port, both ways.
-    pub bytes: u64,
-    /// There was no direct way, and only the setting of this device keeps it from
-    /// using a relay. See `App::relay_once`.
-    pub can_relay: bool,
+    /// How many bytes went through the port, both ways.
+    pub traffic: u64,
     /// Why a terminal is over.
     pub end: Option<End>,
     pub since: DateTime<Utc>,
     pub ended: Option<DateTime<Utc>>,
+    /// Files that were saved without anybody being asked.
+    pub unasked: bool,
+    /// It failed because only direct connections are allowed here, and can be
+    /// tried once more over a relay. See [`crate::App::relay_once`].
+    pub can_relay: bool,
 }
 
 /// Something that gives access or cannot be undone. Only a question window or a
@@ -351,6 +353,8 @@ pub enum Ask {
     /// What may this device do here? `wanted` is what to preselect.
     Permissions {
         now: Vec<Permission>,
+        /// It already sends pictures and the like without a question.
+        unasked_files: bool,
         wanted: Vec<Permission>,
         administrator: bool,
         /// Text from other devices can be put on the clipboard here.
@@ -373,6 +377,12 @@ pub enum Ask {
         relay: Option<String>,
         allow_relay: bool,
     },
+    /// Save pictures, sound, video and plain text of that device without asking?
+    UnaskedFiles {
+        bytes_a_day: u64,
+    },
+    /// Let one session use a relay, although only direct connections are allowed?
+    RelayOnce,
     /// Let terminals of this computer stay open longer?
     Limits {
         idle_minutes: u32,
@@ -382,8 +392,6 @@ pub enum Ask {
     ClearHistory,
     /// Let paired devices reach this phone while the app is not open?
     StayReachable,
-    /// Let one session use a relay, although only direct ones are allowed?
-    RelayOnce,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

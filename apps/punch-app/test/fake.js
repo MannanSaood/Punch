@@ -10,27 +10,29 @@
   const session = (it) => ({
     id: 's', kind: 'receive', peer: { id: 'pc', name: 'Studio PC' }, state: { is: 'running' }, connection: 'direct',
     files: [file('Holiday photos from the summer in the mountains.zip', 48_200_000)], progress: { done: 20_100_000, total: 48_200_000 },
-    saved: [], port: null, streams: 0, bytes: 0, can_relay: false, end: null, since: day(0, '10:00'), ended: null, ...it,
+    saved: [], port: null, streams: 0, traffic: 0, can_relay: false, unasked: false, end: null, since: day(0, '10:00'), ended: null, ...it,
   })
   const devices = [
-    { id: 'pc', name: 'Studio PC', platform: 'windows', paired_at: day(3, '10:00'), permissions: ['files', 'ports'], has_unlock: false, unattended_until: null },
-    { id: 'phone', name: 'A tablet with a name that is far too long for one line \u202Egpj.exe', platform: 'android', paired_at: day(9, '10:00'), permissions: [], has_unlock: true, unattended_until: null },
+    { id: 'pc', name: 'Studio PC', platform: 'windows', paired_at: day(3, '10:00'), permissions: ['files', 'ports'], has_unlock: false, unattended_until: null, unasked_files: false },
+    { id: 'phone', name: 'A tablet with a name that is far too long for one line \u202Egpj.exe', platform: 'android', paired_at: day(9, '10:00'), permissions: [], has_unlock: true, unattended_until: null, unasked_files: false },
   ]
-  const past = (it) => ({ kind: 'send', device: 'Studio PC', began: day(0, '09:58'), ended: day(0, '10:00'), outcome: 'done', connection: 'direct', files: [{ name: 'report.pdf', size: 1_400_000 }], port: null, unattended: false, ...it })
+  const past = (it) => ({ kind: 'send', device: 'Studio PC', began: day(0, '09:58'), ended: day(0, '10:00'), outcome: 'done', connection: 'direct', files: [{ name: 'report.pdf', size: 1_400_000 }], port: null, traffic: 0, unattended: false, ...it })
   const answers = {
     devices,
     online: ['pc'],
     look: { permissions: ['files', 'chat', 'terminal'], ports: [{ port: 3000, protocol: 'tcp', name: 'Web server' }, { port: 5432, protocol: 'tcp', name: '' }] },
-    settings: { server: 'wss://punch.example.org', relay: '', direct_only: false, chat_log: false, keep_history: true, warn_mobile_data: true, keep_running: false, folder: null, saved_in: 'Downloads/Punch' },
-    this_device: { name: 'Pixel 6', hosting: false, can_host: false, can_paste: false, administrator: false, idle_minutes: 15, max_minutes: 120 },
+    settings: { server: 'wss://punch.example.org', relay: '', direct_only: false, chat_log: false, keep_history: true, warn_mobile_data: true, keep_running: false, folder: null, clipboard_to: null, saved_ports: [], saved_in: 'Downloads/Punch' },
+    this_device: { name: 'Pixel 6', hosting: false, can_host: false, can_paste: true, administrator: false, idle_minutes: 15, max_minutes: 120 },
     history: [past(), past({ kind: 'receive', device: '', connection: 'relay', files: [{ name: 'a.iso', size: 4e9 }, { name: 'b', size: 2 }] }), past({ kind: 'terminal', files: [], began: day(1, '08:00'), ended: day(1, '09:10') }), past({ kind: 'use_port', port: 3000, files: [], ended: day(5, '10:00'), outcome: 'failed' })],
     check_network: { outlook: 'mixed', advice: ['Turn on UPnP in the settings of your router.'], found: { online: true, ipv4: true, ipv6: false, nat: 'hard', port_mapping: 'unavailable', vpn: true } },
-    choose_files: [], choose_whole_folder: [{ id: 'f', file: { ...file('Summer in the mountains', 2_400_000_000), folder: { files: 312, folders: 14, risky: [], left_out: 2 } } }], messages: [], is_metered: false, edges: { top: 0, hole: null }, paste_code: '7421-K7M-Q2X', scan_code: '7421-K7M-Q2X', reach: { on: false, limited: true }, set_reach: true, open_code: 's', send: 's', pair: 's', chat: 's', share_port: 's', use_port: 's',
+    choose_files: [], choose_whole_folder: [{ id: 'f', file: { ...file('Summer in the mountains', 2_400_000_000), folder: { files: 312, folders: 14, risky: [], left_out: 2 } } }], messages: [], is_metered: false, edges: { top: 0, hole: null }, paste_code: '7421-K7M-Q2X', scan_code: '7421-K7M-Q2X', reach: { on: false, limited: true }, set_reach: true, open_code: 's', send: 's', pair: 's', chat: 's', share_port: 's', use_port: 's', send_clipboard: 's',
     ask_permissions: true, change_settings: true, ask_remove: true, ask_clear_history: true,
     terminal_start: { id: 'pc', name: 'Studio PC' },
   }
   const made = scene.make ? new Function('session', 'file', 'devices', 'past', `return ${scene.make}`)(session, file, devices, past) : {}
   Object.assign(answers, made.answers)
+  if (made.saved) answers.settings.saved_ports = made.saved
+  answers.open_saved = 's'
   const callbacks = new Map()
   const called = (window.fakeCalls = [])
   let next = 1
@@ -63,9 +65,15 @@
         window.fakeState(made.terminal ?? {})
         if (!made.terminal) window.fakeOutput('C:\\Users\\studio> dir\r\n 12 files\r\nC:\\Users\\studio> ')
       }
+      // Rust gets calls that are made at once in any order.
+      if (command === 'terminal_type' && called.filter((it) => it[0] === command).length === 1) await new Promise((done) => setTimeout(done, 50))
       const answer = answers[command]
       if (command === 'set_reach') answers.reach.on = args.on && answer
       if (answer?.throw) throw answer.throw
+      if (answer?.never) return new Promise(() => {})
+      const kept = answers.settings
+      if (command === 'save_port') kept.saved_ports = [{ id: '3000-pc', device: 'pc', port: 3000, protocol: 'tcp', name: args.name, local_port: 3000 }]
+      if (command === 'forget_port') kept.saved_ports = kept.saved_ports.filter((it) => it.id !== args.id)
       return structuredClone(answer)
     },
   }

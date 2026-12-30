@@ -129,7 +129,7 @@ class Side {
     await page.run('dispatchEvent(new Event("focus"))')
     // The window closes at once, so the click has to come after this was told.
     await until(answer, () =>
-      page.run(`(() => { const it = [...document.querySelectorAll('button')].find((one) => one.textContent === ${JSON.stringify(answer)}); if (!it || it.ariaDisabled === 'true') return false; setTimeout(() => it.click(), 50); return true })()`))
+      page.run(`(() => { const it = [...document.querySelectorAll('button')].find((one) => one.textContent === ${JSON.stringify(answer)}); if (!it || it.ariaDisabled === 'true') return false; setTimeout(() => it.click(), 300); return true })()`))
     page.close()
     await until('the end of the question', async () => !(await this.has('/question.html')))
   }
@@ -312,6 +312,21 @@ async function main() {
   await laptop.press('Open port')
   const address = await until('the address', async () => (await laptop.text()).match(/localhost:\d+/)?.[0])
   assert.equal(await (await fetch(`http://${address}`)).text(), 'from the other computer')
+  await laptop.see('went through it')
+  await desk.see('went through it')
+  await laptop.press('Open it often?')
+  await laptop.type('keep', 'My site')
+  await laptop.press('Save')
+  await laptop.see('under Ports')
+  await laptop.shot(laptop.main, 'port-saved')
+  await laptop.press('Stop')
+  await laptop.see('You stopped it')
+
+  step('one click opens it again, at the same address')
+  await laptop.go('Ports')
+  await laptop.press('Open My site')
+  await laptop.see(address)
+  assert.equal(await (await fetch(`http://${address}`)).text(), 'from the other computer')
   await desk.press('Stop sharing')
   await until('the end of the port', () => fetch(`http://${address}`, { signal: AbortSignal.timeout(1000) }).then(() => false, () => true))
   web.close()
@@ -334,6 +349,9 @@ async function main() {
     await desk.see('controls this computer')
     return page
   }
+  // The server lets one address connect about 20 times a minute, and here both
+  // devices have the same one.
+  await sleep(40_000)
   let page = await terminal()
 
   step('the person here is told that another program has the shortcut, and when it is free again')
@@ -417,6 +435,27 @@ async function main() {
   await desk.press('Clear history')
   await desk.asked(/^Clear the history/, 'Clear history')
   await desk.see('Nothing here yet')
+
+  step('a picture of a chosen device comes without a question')
+  await laptop.go('Devices')
+  await laptop.press('Desk')
+  await laptop.press('More about this device')
+  await laptop.press('Save its pictures and the like')
+  await laptop.asked(/^Save pictures and the like from Desk without asking/, 'Do not ask')
+  await laptop.see('except for pictures and the like')
+  await laptop.shot(laptop.main, 'unasked')
+  const picture = join(work, 'out', 'sunset.jpg')
+  writeFileSync(picture, 'a picture')
+  desk.child.kill()
+  await sleep(1500)
+  await desk.start('--send', picture)
+  await until('the device', () => desk.main.run('press("Laptop"); document.querySelector("input:checked").value !== ""'))
+  await desk.press('Send')
+  await desk.see('unchanged')
+  assert(!(await laptop.has('/question.html')))
+  await laptop.go('Home')
+  await laptop.see('Nobody was asked')
+  assert.equal(readFileSync(join(laptop.saved, 'sunset.jpg'), 'utf8'), 'a picture')
 
   step('removing a device ends it for both')
   await desk.go('Devices')

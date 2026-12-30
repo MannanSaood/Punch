@@ -36,6 +36,16 @@
     return connection(session)
   })
 
+  /** Each page starts one terminal, so another page takes the place of this one. */
+  async function relay() {
+    try {
+      const page = await terminal.relay()
+      if (page) location.replace(`/${page}`)
+    } catch (it) {
+      error = problem(it).message
+    }
+  }
+
   onMount(() => {
     // The size of text that was chosen in the settings of the desktop app.
     const size = Number(localStorage.getItem('punch-text-size')) || 100
@@ -95,6 +105,7 @@
     <b class="name">{visible(name)}</b>
     <span class="note" role="status">{status}</span>
     <span class="note keys">F6: to this bar and back</span>
+    {#if session?.can_relay}<button onclick={relay}>Use the relay once</button>{/if}
     <button bind:this={button} onclick={() => terminal.close()}>{session && isOver(session) ? 'Close' : 'End'}</button>
   </header>
   <div class="screen" bind:this={place}></div>

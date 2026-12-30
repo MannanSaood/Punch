@@ -361,6 +361,7 @@ impl Question {
             }
             Ask::Permissions {
                 now,
+                unasked_files,
                 wanted,
                 administrator,
                 clipboard,
@@ -368,7 +369,10 @@ impl Question {
                 sheet.title = format!("What may {who} do?");
                 sheet.lines = vec!["You can change this at any time.".into()];
                 for permission in Self::permissions(can_host, *clipboard) {
-                    let (text, detail) = sentence(permission);
+                    let (text, mut detail) = sentence(permission);
+                    if permission == Permission::Files && *unasked_files {
+                        detail = "You accept each time, except for pictures and the like.";
+                    }
                     sheet.choices.push(Choice {
                         text: text.into(),
                         detail: detail.into(),
@@ -376,8 +380,20 @@ impl Question {
                         careful: permission == Permission::Terminal,
                     });
                 }
+                let mut warnings = vec![];
+                let terminal = Permission::Terminal;
+                if can_host && wanted.contains(&terminal) && !now.contains(&terminal) {
+                    warnings.push(
+                        "Did a caller, a message or a website tell you to allow a terminal? \
+                         Then cancel this."
+                            .to_string(),
+                    );
+                }
                 if can_host && *administrator {
-                    sheet.warning = Some(format!("With a terminal: {ADMINISTRATOR}"));
+                    warnings.push(format!("With a terminal: {ADMINISTRATOR}"));
+                }
+                if !warnings.is_empty() {
+                    sheet.warning = Some(warnings.join(" "));
                 }
                 sheet.yes = "Save".into();
                 sheet.no = "Cancel".into();
@@ -461,6 +477,37 @@ impl Question {
                 sheet.no = "Keep as it is".into();
                 sheet.careful = true;
             }
+            Ask::UnaskedFiles { bytes_a_day } => {
+                sheet.title = format!("Save pictures and the like from {who} without asking?");
+                sheet.lines = vec![
+                    format!(
+                        "Only pictures, sound, video and plain text, up to {} a day. Everything \
+                         else still asks.",
+                        size(*bytes_a_day)
+                    ),
+                    "Whoever uses that device can then put such files here at any time. A picture \
+                     can attack the program that opens it, if that has a flaw."
+                        .into(),
+                ];
+                sheet.yes = "Do not ask".into();
+                sheet.no = "Keep asking".into();
+                sheet.careful = true;
+            }
+            Ask::RelayOnce => {
+                sheet.title = match &self.peer {
+                    Some(_) => format!("Use a relay with {who} this one time?"),
+                    None => "Use a relay this one time?".into(),
+                };
+                sheet.lines = vec![
+                    "You allow only direct connections, and there was no direct way.".into(),
+                    "A relay learns how much you send and when, but not what. The setting stays \
+                     as it is."
+                        .into(),
+                ];
+                sheet.yes = "Use it once".into();
+                sheet.no = "Do not use it".into();
+                sheet.careful = true;
+            }
             Ask::Limits {
                 idle_minutes,
                 max_minutes,
@@ -499,18 +546,6 @@ impl Question {
                 ];
                 sheet.yes = "Stay reachable".into();
                 sheet.no = "Only while open".into();
-                sheet.careful = true;
-            }
-            Ask::RelayOnce => {
-                sheet.title = "Use a relay this once?".into();
-                sheet.lines = vec![
-                    "There is no direct way to the other device now. Only this one try may go \
-                     through a relay. \"Direct only\" stays on for everything else."
-                        .into(),
-                    "A relay learns how much you send and when, but not what.".into(),
-                ];
-                sheet.yes = "Use a relay once".into();
-                sheet.no = "Stay direct only".into();
                 sheet.careful = true;
             }
         }
@@ -644,6 +679,7 @@ mod tests {
     fn a_phone_is_never_asked_about_its_terminal() {
         let asked = question(Ask::Permissions {
             now: vec![Permission::Chat],
+            unasked_files: false,
             wanted: vec![],
             administrator: false,
             clipboard: false,
@@ -651,6 +687,21 @@ mod tests {
         let phone = asked.sheet_on(false);
         assert_eq!(phone.choices.len(), 3);
         assert_eq!(asked.sheet_on(true).choices.len(), 4);
+        let warned = |wanted| {
+            let asked = question(Ask::Permissions {
+                now: vec![],
+                unasked_files: false,
+                wanted: vec![wanted],
+                administrator: false,
+                clipboard: false,
+            });
+            (
+                asked.sheet_on(true).warning.is_some(),
+                asked.sheet_on(false).warning.is_some(),
+            )
+        };
+        assert_eq!(warned(Permission::Terminal), (true, false));
+        assert_eq!(warned(Permission::Files), (false, false));
         let chosen = phone.choices.iter().position(|it| it.chosen).unwrap();
         let reply = Reply {
             yes: true,
@@ -674,7 +725,7 @@ mod tests {
     fn a_relay_for_once_says_what_it_learns_and_what_stays() {
         let sheet = question(Ask::RelayOnce).sheet();
         let all = sheet.lines.join(" ");
-        assert!(sheet.careful && all.contains("learns how much") && all.contains("stays on"));
+        assert!(sheet.careful && all.contains("learns how much") && all.contains("stays as it is"));
     }
 
     #[test]

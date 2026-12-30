@@ -14,16 +14,18 @@ mod error;
 mod history;
 mod model;
 mod notice;
+mod ports;
 mod services;
 mod settings;
 mod sheet;
+mod unasked;
 mod work;
 
 pub use error::{Code, Error, Result};
 pub use history::{Outcome, Past, PastFile};
 pub use model::*;
-pub use notice::Notice;
-pub use settings::{Change, Settings, DEFAULT_SERVER};
+pub use notice::{Arrivals, Notice};
+pub use settings::{Change, SavedPort, Settings, DEFAULT_SERVER};
 pub use sheet::{size, Choice, Reply, Sheet};
 pub use work::{Screen, SharePort};
 
@@ -42,7 +44,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use tokio::sync::{broadcast, mpsc, oneshot, Semaphore};
+use tokio::sync::{broadcast, mpsc, oneshot, watch, Semaphore};
 use work::Answered;
 
 /// How long a question about something this side started stays open.
@@ -74,6 +76,9 @@ pub struct Options {
     /// Puts text on the clipboard. Without it, nobody can send any here. May
     /// block. It must not keep the text anywhere else.
     pub clipboard: Option<Clipboard>,
+    /// Whether using the network costs money now. Then files are only taken after
+    /// a question. May block.
+    pub metered: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     /// What to call that place, for example "Downloads/Punch".
     pub delivered_to: Option<String>,
 }
@@ -105,6 +110,10 @@ struct Inner {
     turn: AtomicU64,
     /// What a terminal of this computer showed last.
     watched: Mutex<work::Watched>,
+    /// What each device sent without anybody being asked.
+    unasked: Mutex<unasked::Allowance>,
+    /// Files of an earlier run that could only be saved now.
+    late: watch::Sender<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -213,6 +222,8 @@ impl App {
             started: AtomicBool::new(false),
             turn: AtomicU64::new(0),
             watched: Mutex::default(),
+            unasked: Mutex::default(),
+            late: watch::Sender::default(),
         })))
     }
 
@@ -242,6 +253,12 @@ impl App {
 
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.0.events.subscribe()
+    }
+
+    /// Files that arrived before Punch was closed, once they are saved. No session
+    /// tells about them any more.
+    pub fn late(&self) -> watch::Receiver<Vec<String>> {
+        self.0.late.subscribe()
     }
 
     pub fn overview(&self) -> Overview {
@@ -447,16 +464,6 @@ impl App {
         Ok(true)
     }
 
-    /// Settings that are about a device which is not paired any more.
-    async fn forget_device(&self, device: &str) -> Result<()> {
-        let _one = self.0.changing.lock().await;
-        let mut settings = self.settings();
-        match settings.clipboard_to.take_if(|it| it == device) {
-            Some(_) => self.save(settings).await,
-            None => Ok(()),
-        }
-    }
-
     // ─── Settings ───────────────────────────────────────────────────────────
 
     pub fn settings(&self) -> Settings {
@@ -548,6 +555,11 @@ impl App {
     /// Taking something away needs no question, and works at once.
     pub async fn deny(&self, device: &str, permission: Permission) -> Result<()> {
         Ok(self.devices().await?.deny(device, permission).await?)
+    }
+
+    /// Ask about every file of that device again.
+    pub async fn deny_unasked_files(&self, device: &str) -> Result<()> {
+        Ok(self.devices().await?.deny_unasked_files(device).await?)
     }
 
     pub async fn deny_unattended(&self, device: &str) -> Result<()> {
@@ -725,11 +737,12 @@ impl App {
             saved: vec![],
             port: None,
             streams: 0,
-            bytes: 0,
-            can_relay: false,
+            traffic: 0,
             end: None,
             since: chrono::Utc::now(),
             ended: None,
+            can_relay: false,
+            unasked: false,
         };
         let entry = Entry {
             session: session.clone(),

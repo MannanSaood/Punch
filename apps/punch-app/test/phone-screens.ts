@@ -37,6 +37,8 @@ const over = (it: string) => `{ sessions: [session({ ${it} })] }`
 const at = (name: string, screen: object = { at: name }): Scene => ({ name, screen })
 const s = (name: string, it: string): Scene => ({ name, screen: { at: 'session', id: 's' }, make: over(it) })
 const PICKED = `[{ id: '1', file: file('Holiday photos from the summer in the mountains.zip', 48200000) }, { id: '2', file: file('setup.exe', 1200000, 'high') }]`
+const SAVED = `[{ id: '3000-pc', device: 'pc', port: 3000, protocol: 'tcp', name: 'Jellyfin', local_port: 3000 }]`
+const USED = `kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }, streams: 1, traffic: 1_400_000`
 const scenes: Scene[] = [
   { name: 'first', make: '{ answers: { devices: [], history: [] } }' },
   { name: 'home', make: over('') },
@@ -45,6 +47,11 @@ const scenes: Scene[] = [
   ...['chat', 'terminal', 'ports'].map((it) => ({ ...at(`${it}-none`, { at: it }), make: '{ answers: { devices: [] } }' })),
   { ...at('chats-open', { at: 'chat' }), make: over(`kind: 'chat', files: [], progress: null`) },
   { ...at('ports-open', { at: 'ports' }), make: over(`kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }`) },
+  { ...at('ports-saved', { at: 'ports' }), make: `{ saved: ${SAVED} }` },
+  { ...at('port-saved', { at: 'session', id: 's' }), make: `{ saved: ${SAVED}, sessions: [session({ ${USED} })] }` },
+  { ...at('device-unasked', { at: 'device', id: 'pc' }), make: `{ answers: { devices: [{ ...devices[0], unasked_files: true }, devices[1]] } }` },
+  s('received-unasked', `kind: 'receive', unasked: true, state: { is: 'done' }, saved: ['Beach.jpg'], files: [file('Beach.jpg', 2400000)]`),
+  { ...at('history-unasked', { at: 'history' }), make: `{ answers: { history: [past({ kind: 'receive', unattended: true, files: [{ name: 'Beach.jpg', size: 2400000 }] }), past({ kind: 'use_port', port: 3000, files: [], traffic: 48200000 }), past({ kind: 'send_clipboard', files: [] })] } }` },
   { ...at('terminals-strict', { at: 'terminal' }), make: `{ answers: { look: { permissions: [], ports: [] } } }` },
   { ...at('send-files', { at: 'send' }), make: `{ picked: ${PICKED} }` },
   { ...at('send-folder', { at: 'send' }), make: `{ picked: [{ id: 'f', file: { ...file('Summer in the mountains', 2_400_000_000), folder: { files: 312, folders: 14, risky: [], left_out: 2 } } }] }` },
@@ -70,12 +77,16 @@ const scenes: Scene[] = [
   s('declined', `kind: 'send', state: { is: 'declined' }`),
   s('declined-here', `state: { is: 'declined' }`),
   s('failed', `kind: 'send', state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`),
+  s('failed-partly', `kind: 'receive', unasked: true, saved: ['Beach.jpg', 'Sunset.jpg'], files: [file('Beach.jpg', 2400000), file('Sunset.jpg', 2400000), file('Long.mp4', 900000000)], state: { is: 'failed', error: { code: 'lost', message: 'x' } }`),
   s('failed-relay', `kind: 'send', can_relay: true, state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`),
   s('stopped', `state: { is: 'stopped' }`),
-  s('port-shared', `kind: 'share_port', files: [], progress: null, port: { port: 8080, protocol: 'tcp', name: '', local_port: null }, streams: 2, bytes: 48_200_000`),
-  s('port-used', `kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }, streams: 1, bytes: 1_400_000`),
+  s('port-shared', `kind: 'share_port', files: [], progress: null, port: { port: 8080, protocol: 'tcp', name: '', local_port: null }, streams: 2, traffic: 48_200_000`),
+  s('port-used', `kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }, streams: 1, traffic: 1_400_000`),
   s('port-udp', `kind: 'use_port', files: [], progress: null, port: { port: 27015, protocol: 'udp', name: '', local_port: 27015 }, streams: 0`),
   s('port-closed', `kind: 'use_port', files: [], state: { is: 'done' }, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }`),
+  s('text-sent', `kind: 'send_clipboard', files: [], progress: null, state: { is: 'done' }`),
+  s('text-taken', `kind: 'receive_clipboard', files: [], progress: null, state: { is: 'done' }`),
+  s('text-declined', `kind: 'receive_clipboard', files: [], progress: null, state: { is: 'declined' }`),
   s('paired', `kind: 'pair', files: [], state: { is: 'done' }`),
   { name: 'chat', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'chat', files: [], progress: null })], answers: { messages: [{ mine: false, text: 'Is the file there?', time: '2026-06-15T10:00:00Z' }, { mine: true, text: 'Yes. https://example.org/a/very/long/address/that/does/not/fit/into/one/line', time: '2026-06-15T10:01:00Z' }] } }` },
   { name: 'chat-over', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'chat', files: [], state: { is: 'done' } })], answers: { messages: [{ mine: false, text: 'Bye', time: '2026-06-15T10:00:00Z' }] } }` },
@@ -219,7 +230,7 @@ const examine = `(() => {
     if (!shown(it) || it.closest('.xterm')) continue
     const at = it.getBoundingClientRect()
     if (at.height < 47.5 || at.width < 47.5) wrong.push('too small to tap: ' + name(it) + ' ' + Math.round(at.width) + 'x' + Math.round(at.height))
-    if (!(it.getAttribute('aria-label') || it.innerText.trim())) wrong.push('has no name: ' + it.outerHTML.slice(0, 90))
+    if (!(it.getAttribute('aria-label') || it.textContent.trim())) wrong.push('has no name: ' + it.outerHTML.slice(0, 90))
     if (at.right > innerWidth + 1 || at.left < -1) wrong.push('beside the screen: ' + name(it))
     if (!it.closest('.scroll, .mid') && (at.bottom > innerHeight + 1 || at.top < -1)) wrong.push('out of reach: ' + name(it))
   }
@@ -259,6 +270,15 @@ async function examineAll() {
 // ─── What people do ───
 
 const flows: Record<string, (tab: Tab) => Promise<void>> = {
+  // First, because a tab remembers 50 pages at most, and this counts them.
+  async 'the main page comes back after a terminal'(tab) {
+    await tab.show({ name: 'return' })
+    const entries = await tab.run('history.length')
+    await tab.run(`location.href = '/terminal.html'`).catch(() => {})
+    await tab.until('the terminal', `location.pathname === '/terminal.html' && document.querySelector('.xterm') && history.length > ${entries + 1}`)
+    await tab.run('history.go(-2)')
+    await tab.title('Punch')
+  },
   async 'back goes through the screens'(tab) {
     await tab.show({ name: 'back' })
     await tab.tap('Devices')
@@ -368,6 +388,17 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     assert.deepEqual(await tab.calls('send'), [{ files: ['1', '2'], to: { with: 'device', id: 'pc' }, copies: 1 }])
     assert.deepEqual(await tab.calls('unpick'), [])
   },
+  async 'the clipboard goes to a device, and the page never has the text'(tab) {
+    await tab.show({ name: 'text', screen: { at: 'device', id: 'pc' } })
+    await tab.tap('Send what you copied')
+    await sleep(100)
+    assert.deepEqual(await tab.calls('send_clipboard'), [{ device: 'pc' }])
+    await tab.run(`fakeSession({ kind: 'send_clipboard', files: [], progress: null, state: { is: 'asking' } })`)
+    await tab.title('Waiting for approval')
+    await tab.run(`fakeSession({ kind: 'send_clipboard', files: [], progress: null, state: { is: 'done' } })`)
+    await tab.title('Sent')
+    await tab.says('on the clipboard of Studio PC')
+  },
   async 'a whole folder is chosen and sent'(tab) {
     await tab.show({ name: 'folder', screen: { at: 'send' } })
     await tab.tap('A folder')
@@ -465,6 +496,47 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await sleep(100)
     assert.equal((await tab.calls('share_port'))[0].share.protocol, 'udp')
   },
+  async 'a port that is opened often gets a name, and loses it again'(tab) {
+    await tab.show({ name: 'keep', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ ${USED} })] }` })
+    await tab.until('the port', `!!document.querySelector('.stack summary')`)
+    await tab.run(`[...document.querySelectorAll('summary')].find((it) => it.innerText === 'Open it often?').click()`)
+    await tab.says('Studio PC still decides each time')
+    await tab.type('details input', 'Jellyfin')
+    await tab.tap('Save')
+    await tab.says('Saved as Jellyfin')
+    assert.deepEqual(await tab.calls('save_port'), [{ id: 's', name: 'Jellyfin' }])
+    await tab.tap('Remove from saved')
+    await tab.says('Open it often?')
+    assert.deepEqual(await tab.calls('forget_port'), [{ id: '3000-pc' }])
+    await tab.show({ name: 'saved', screen: { at: 'ports' }, make: `{ saved: ${SAVED} }` })
+    await tab.says('Jellyfin')
+    // It is offered as well, but once is enough.
+    assert(!(await tab.run('document.body.innerText')).includes('Web server'))
+    await tab.tap('Jellyfin')
+    await sleep(100)
+    assert.deepEqual(await tab.calls('open_saved'), [{ id: '3000-pc' }])
+    await tab.show({ name: 'gone', screen: { at: 'ports' }, make: `{ saved: ${SAVED}, answers: { devices: [] } }` })
+    assert(!(await tab.run('document.body.innerText')).includes('Jellyfin'), 'its device is not paired any more')
+  },
+  async 'pictures without asking are a choice of their own, below files'(tab) {
+    const show = (more: string) => tab.show({ name: 'unasked', screen: { at: 'device', id: 'pc' }, make: `{ answers: { devices: [{ ...devices[0], ${more} }] } }` })
+    const flip = () => tab.run(`document.querySelector('[role=switch][aria-label^=Pictures]').click()`)
+    await show('')
+    await tab.says('Pictures and the like without asking')
+    await flip()
+    await sleep(100)
+    // It opens a question, and shows nothing as on before that is answered.
+    assert.deepEqual(await tab.calls('ask_unasked_files'), [{ device: 'pc' }])
+    assert.equal(await tab.run(`document.querySelector('[role=switch][aria-label^=Pictures]').getAttribute('aria-checked')`), 'false')
+    await show('unasked_files: true')
+    await tab.says('except for what is below')
+    await flip()
+    await sleep(100)
+    assert.deepEqual(await tab.calls('deny_unasked_files'), [{ device: 'pc' }])
+    await show('permissions: []')
+    await tab.says('Remove device')
+    assert(!(await tab.run('document.body.innerText')).includes('without asking'))
+  },
   async 'the shapes at home can be turned, and only a tap opens something'(tab) {
     await tab.show({ name: 'turn' })
     await sleep(1200)
@@ -524,19 +596,21 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.title('Punch')
     await tab.run('fakeSession({})')
     await tab.title('Receiving')
+    // Over before the page hears of it.
+    await tab.show({ name: 'quick' })
+    await tab.run(`fakeSession({ state: { is: 'question', id: 'q' } }), fakeSession({ state: { is: 'declined' } })`)
+    await sleep(100)
+    await tab.title('Punch')
+    const text = `kind: 'receive_clipboard', files: [], progress: null`
+    await tab.run(`fakeSession({ id: 't', ${text}, state: { is: 'question', id: 'q' } })`)
+    await sleep(100)
+    await tab.run(`fakeSession({ id: 't', ${text}, state: { is: 'done' } })`)
+    await tab.title('Ready to paste')
   },
   async 'the first message of a chat is there'(tab) {
     await tab.show({ name: 'message', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'chat', files: [], progress: null })], answers: { messages: undefined } }` })
     await tab.run(`fakeEvent({ type: 'message', session: 's', message: { mine: false, text: 'the first one', time: '2026-06-15T10:00:00Z' } })`)
     await tab.says('the first one')
-  },
-  async 'the main page comes back after a terminal'(tab) {
-    await tab.show({ name: 'return' })
-    const entries = await tab.run('history.length')
-    await tab.run(`location.href = '/terminal.html'`).catch(() => {})
-    await tab.until('the terminal', `location.pathname === '/terminal.html' && document.querySelector('.xterm') && history.length > ${entries + 1}`)
-    await tab.run('history.go(-2)')
-    await tab.title('Punch')
   },
   async 'names cannot write into the page'(tab) {
     const name = '<img src=x onerror=fakeErrors.push(1)>'
@@ -571,6 +645,66 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.do('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' })
     await sleep(100)
     assert.equal((await tab.calls('terminal_type')).map((it: { keys: string }) => it.keys).join(''), 'lz\x7fs x\r')
+  },
+  // Each question is a connection, and the server refuses too many of them.
+  async 'a device is never asked twice at the same time'(tab) {
+    await tab.show({ name: 'once', screen: { at: 'devices' }, make: `{ answers: { look: { never: true } } }` })
+    for (let left = 3; left > 0; left -= 1) {
+      await tab.tap('Studio PC')
+      await tab.until('the device', `document.querySelector('main h1').innerText.toLowerCase() === 'device'`)
+      await sleep(100)
+      await tab.run('history.back()')
+      await tab.until('the list', `document.querySelector('main h1').innerText.toLowerCase() === 'devices'`)
+    }
+    assert.deepEqual(await tab.calls('look'), [{ device: 'pc' }])
+  },
+  // Android puts the focus on the first button by itself, if nothing has it.
+  async 'typing never presses the button that ends a terminal'(tab) {
+    await tab.show({ name: 'stop', page: 'terminal.html' })
+    await tab.says('Studio PC')
+    const key = async (key: string, code: string, number: number, text?: string, modifiers = 0) => {
+      const it = { key, code, windowsVirtualKeyCode: number, modifiers }
+      await tab.do('Input.dispatchKeyEvent', { type: 'keyDown', ...it, text })
+      await tab.do('Input.dispatchKeyEvent', { type: 'keyUp', ...it })
+    }
+    const stop = `document.querySelector('.live button')`
+    // Taken from the terminal, the focus comes back at once.
+    await tab.until('the terminal', `document.querySelector('.xterm-helper-textarea')`)
+    await tab.run(`document.querySelector('.xterm-helper-textarea').focus()`)
+    await tab.run(`${stop}.focus()`)
+    assert(await tab.run(`document.activeElement.matches('.xterm-helper-textarea')`), 'the terminal keeps the focus')
+    for (const it of [[' ', 'Space', 32, ' '], ['Enter', 'Enter', 13, '\r'], ['l', 'KeyL', 76, 'l']] as const) {
+      await tab.run(`document.activeElement.blur()`)
+      await tab.run(`${stop}.focus()`)
+      assert(await tab.run(`document.activeElement.matches('.xterm-helper-textarea')`), 'also from nowhere')
+      await key(...it)
+    }
+    // Nothing has the focus.
+    await tab.run(`document.activeElement.blur()`)
+    await key('s', 'KeyS', 83, 's')
+    await sleep(100)
+    assert.deepEqual(await tab.calls('terminal_close'), [])
+    assert.equal((await tab.calls('terminal_type')).map((it: { keys: string }) => it.keys).join(''), ' \rls')
+    // Somebody who goes there with the keyboard means it. 8 is Shift.
+    await tab.run(`document.activeElement.blur()`)
+    await key('Tab', 'Tab', 9, undefined, 8)
+    assert(await tab.run(`document.activeElement === ${stop}`), 'Tab goes to the button')
+    await key('Enter', 'Enter', 13, '\r')
+    await sleep(100)
+    assert.equal((await tab.calls('terminal_close')).length, 1)
+  },
+  async 'what is typed fast keeps its order'(tab) {
+    await tab.show({ name: 'fast', page: 'terminal.html' })
+    await tab.says('Studio PC')
+    await tab.until('the terminal', `document.querySelector('.xterm-helper-textarea')`)
+    await tab.run(`document.querySelector('.xterm-helper-textarea').focus()`)
+    const key = { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, text: 'a' }
+    await tab.do('Input.dispatchKeyEvent', { type: 'keyDown', ...key })
+    await tab.do('Input.dispatchKeyEvent', { type: 'keyDown', ...key, key: 'b', text: 'b' })
+    // The second one waits until Rust has the first.
+    assert.equal((await tab.calls('terminal_type')).length, 1)
+    await sleep(150)
+    assert.equal((await tab.calls('terminal_type')).map((it: { keys: string }) => it.keys).join(''), 'ab')
   },
   async 'going back from a terminal asks first'(tab) {
     await tab.show({ name: 'leave', page: 'terminal.html' })

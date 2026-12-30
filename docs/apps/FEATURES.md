@@ -31,8 +31,8 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 | S14 | Several files at once | v1 | New (P1) |
 | S15 | Whole folders | v1 | New |
 | S16 | Share the clipboard | v1 | Text only, with a click or a shortcut, never by itself |
-| S17 | Saved connections, such as "Jellyfin on the home server" | Later | New |
-| S18 | Accept low-risk files from chosen devices without asking | Later | New |
+| S17 | Saved connections, such as "Jellyfin on the home server" | v1 | In the app. A name for a port of a paired device, which still decides each time |
+| S18 | Accept low-risk files from chosen devices without asking | v1 | Only pictures, sound, video and plain text, up to 1 GB a day. Off at first. |
 
 ## Desktop only
 
@@ -65,7 +65,8 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 | AN8 | Fingerprint lock before every shell | v1 | Checked by the desktop, not only by the phone |
 | AN9 | Warning before using mobile data | v1 | Shows the size; can be switched off |
 | AN10 | Scan a QR code | v1 | Same as S13 |
-| AN11 | Quick Settings tile | Later | Comes with staying reachable (P4) |
+| AN11 | Quick Settings tile | v1 | Switches staying reachable on and off, and shows which it is |
+| AN12 | Stay reachable for paired devices while the app is closed | v1 | Off until switched on. A permanent notification can turn it off |
 
 ## Approved changes to the brief
 

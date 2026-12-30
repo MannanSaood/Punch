@@ -322,13 +322,15 @@ const SETTINGS_FOLDERS: &[&str] = &[
 
 /// Some file systems ignore characters that nobody sees, and take the old long
 /// form of s for the usual one.
-fn is_settings_folder(name: &str) -> bool {
+fn as_found(name: &str) -> String {
     let seen = name.chars().filter(|it| !is_hidden(*it));
-    let name = seen
-        .collect::<String>()
+    seen.collect::<String>()
         .to_lowercase()
-        .replace('\u{17f}', "s");
-    SETTINGS_FOLDERS.contains(&name.as_str())
+        .replace('\u{17f}', "s")
+}
+
+fn is_settings_folder(name: &str) -> bool {
+    SETTINGS_FOLDERS.contains(&as_found(name).as_str())
 }
 
 /// The same for the name of a folder.
@@ -355,6 +357,45 @@ pub fn classify_path(path: &str) -> RiskLevel {
         false => classify(name),
     };
     folders.max().unwrap_or(RiskLevel::Low).max(own)
+}
+
+/// Also what only says how to draw the character before it, such as an emoji.
+fn is_unseen(character: char) -> bool {
+    is_hidden(character) || matches!(character, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
+/// Pictures, sound, video and plain text: what a device may send without anybody
+/// being asked, if a person allowed that. This names what is allowed, so a type
+/// that nobody thought of still asks, and so do playlists and documents. Punch
+/// only knows the name: a program can still find something else in the file.
+const PLAIN_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "avif", "tif", "tiff", "mp3",
+    "m4a", "aac", "ogg", "oga", "opus", "flac", "wav", "mp4", "m4v", "mov", "webm", "mkv", "avi",
+    "3gp", "txt",
+];
+
+/// Text by its ending, but some programs follow what is in it when they open the
+/// folder.
+const NOT_PLAIN: &[&str] = &["cmakelists.txt", "conanfile.txt", "requirements"];
+
+/// Whether a file, with `/` between the parts of its path, is one of those and
+/// has nothing strange in its name.
+pub fn is_plain(path: &str) -> bool {
+    let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let extension = Path::new(name).extension().and_then(|it| it.to_str());
+    // Not `to_lowercase`, which makes a K of the sign for Kelvin.
+    let extension = extension.map(str::to_ascii_lowercase).unwrap_or_default();
+    (folders.is_empty() || folders.split('/').all(is_plain_folder))
+        && classify_path(path) == RiskLevel::Low
+        && !name.starts_with('.')
+        && !NOT_PLAIN.iter().any(|it| as_found(name).starts_with(it))
+        && !name.chars().any(is_unseen)
+        && PLAIN_EXTENSIONS.contains(&extension.as_str())
+}
+
+/// Windows takes a folder with a `{number}` in its name for something else.
+pub fn is_plain_folder(name: &str) -> bool {
+    classify_folder(name) == RiskLevel::Low && !name.chars().any(|it| it == '{' || is_unseen(it))
 }
 
 /// Generate a short session fingerprint for verbal verification.
@@ -425,7 +466,8 @@ pub struct AcceptanceRecord {
     pub fingerprint: String,
     pub risk_level: String,
     pub sender_addr: String,
-    pub decision: String, // "accepted" | "rejected" | "timeout"
+    /// "accepted", "accepted without asking" or "rejected".
+    pub decision: String,
     pub dest_path: String,
     /// The name of the paired device it came from. Empty if a code was used.
     #[serde(default)]
@@ -440,14 +482,15 @@ pub async fn log_acceptance(
     accepted: bool,
     dest_path: &str,
 ) -> anyhow::Result<()> {
-    log_decision(consent, total_size, accepted, dest_path, "").await
+    let decision = if accepted { "accepted" } else { "rejected" };
+    log_decision(consent, total_size, decision, dest_path, "").await
 }
 
 /// The same, for a file from a paired device.
 pub(crate) async fn log_decision(
     consent: &TransferConsent,
     total_size: u64,
-    accepted: bool,
+    decision: &str,
     dest_path: &str,
     device: &str,
 ) -> anyhow::Result<()> {
@@ -459,7 +502,7 @@ pub(crate) async fn log_decision(
         fingerprint: consent.fingerprint.clone(),
         risk_level: consent.risk.label().to_string(),
         sender_addr: consent.sender_addr.clone(),
-        decision: if accepted { "accepted" } else { "rejected" }.to_string(),
+        decision: decision.to_string(),
         dest_path: dest_path.to_string(),
         device: device.to_string(),
     };

@@ -292,7 +292,7 @@ impl App {
             loop {
                 let now = used.borrow_and_update().get(&share.id).copied();
                 let now = now.unwrap_or_default();
-                run.update(|it| (it.streams, it.bytes) = (now.calls, now.bytes));
+                run.update(|it| (it.streams, it.traffic) = (now.calls, now.bytes));
                 if now.calls > 0 {
                     run.met();
                 }
@@ -559,6 +559,7 @@ impl App {
         let device = self.device(device).await?;
         let ask = Ask::Permissions {
             now: device.permissions.clone(),
+            unasked_files: device.unasked_files,
             wanted,
             administrator: hosting_here().1,
             clipboard: self.0.options.clipboard.is_some(),
@@ -609,6 +610,24 @@ impl App {
             let time = Duration::from_secs(u64::from(hours) * 3600);
             let devices = self.devices().await?;
             devices.allow_unattended(&device.id, time).await?;
+        }
+        Ok(yes)
+    }
+
+    /// Ask whether a device may send pictures, sound, video and plain text
+    /// without a question for each of them.
+    pub async fn ask_unasked_files(&self, device: &str) -> Result<bool> {
+        let device = self.device(device).await?;
+        if !device.permissions.contains(&Permission::Files) {
+            let message = "Allow this device to send files first.";
+            return Err(Error::new(Code::NeedsPermission, message));
+        }
+        let bytes_a_day = crate::unasked::BYTES_A_DAY;
+        let ask = Ask::UnaskedFiles { bytes_a_day };
+        let yes = self.ask_here(Some(&device), ask).await?.is_some();
+        if yes {
+            let devices = self.devices().await?;
+            devices.allow_unasked_files(&device.id).await?;
         }
         Ok(yes)
     }
@@ -859,7 +878,7 @@ impl App {
             SessionEvent::ForwardStream { count } => self.update(id, |it| it.streams = count),
             SessionEvent::ForwardTraffic { streams, bytes } => self.update(id, |it| {
                 it.streams = streams;
-                it.bytes += bytes;
+                it.traffic += bytes;
             }),
             SessionEvent::PeerMessage { direction, text } => {
                 let message = Message {
@@ -991,16 +1010,22 @@ impl App {
         let own = [DONE, "punch_partial", "punch_state", "punch_tmp"];
         let all = folder.flatten().map(|it| it.path());
         let (own, files): (Vec<_>, Vec<_>) = all.partition(|it| has(it, &own));
+        let app = self.clone();
         // A large folder takes a while, and nothing else has to wait for it.
         tokio::spawn(async move {
             // Folders that were delivered, but not completely deleted.
             for path in own.into_iter().filter(|it| has(it, &[DONE])) {
                 let _ = tokio::fs::remove_dir_all(path).await;
             }
+            let mut saved = vec![];
             for path in files {
-                if let Err(error) = deliver_one(&deliver, path).await {
-                    tracing::warn!("a received file could not be saved: {error}");
+                match deliver_one(&deliver, path).await {
+                    Ok(name) => saved.push(name),
+                    Err(error) => tracing::warn!("a received file could not be saved: {error}"),
                 }
+            }
+            if !saved.is_empty() {
+                app.0.late.send_replace(saved);
             }
         });
     }
@@ -1110,11 +1135,57 @@ impl Run {
         Ok(())
     }
 
+    async fn costs_money(&self) -> bool {
+        let Some(metered) = self.app.0.options.metered.clone() else {
+            return false;
+        };
+        let metered = tokio::task::spawn_blocking(move || metered()).await;
+        metered.unwrap_or(true)
+    }
+
+    /// Ends what nobody was asked about once the network costs money: a connection
+    /// outlives the way from Wi-Fi to mobile data.
+    async fn until_it_costs_money(&self) {
+        while !self.costs_money().await {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        self.context.cancellation_token().cancel();
+    }
+
+    /// Whether a person allowed this device to send such files without a question,
+    /// and it did not send too much yet.
+    async fn is_unasked(&self, request: &mut FilesRequest) -> bool {
+        let device = request.device();
+        if !device.unasked_files || !request.is_plain() {
+            return false;
+        }
+        if self.costs_money().await {
+            return false;
+        }
+        let files = request.files().iter();
+        let count = |it: &TransferMeta| {
+            let inside = it.folder.as_ref();
+            1 + inside.map_or(0, |it| u64::from(it.files) + u64::from(it.folders))
+        };
+        let (bytes, files) = files.fold((0u64, 0u64), |(bytes, files), it| {
+            (bytes.saturating_add(it.total_size), files + count(it))
+        });
+        let fits = lock(&self.app.0.unasked).take(&device.id, bytes, files, Instant::now());
+        // Last, because from then on the session ends with that permission.
+        fits && request.needs_no_answer().await
+    }
+
     /// Files offered by a paired device.
-    async fn fetch(self, request: FilesRequest) -> anyhow::Result<()> {
+    async fn fetch(self, mut request: FilesRequest) -> anyhow::Result<()> {
         let folder = self.app.folder();
-        let ask = self.files_question(request.files(), &folder);
-        let answered = self.ask(ask, THEIR_QUESTION, request.gone()).await;
+        let unasked = self.is_unasked(&mut request).await;
+        let answered = if unasked {
+            self.update(|it| it.unasked = true);
+            Answered::Yes(Answer::default())
+        } else {
+            let ask = self.files_question(request.files(), &folder);
+            self.ask(ask, THEIR_QUESTION, request.gone()).await
+        };
         self.met();
         let chosen = match answered {
             Answered::Yes(answer) => chosen(answer, request.files().len()),
@@ -1130,10 +1201,21 @@ impl Run {
         }
         self.state(State::Running);
         let conflict = OnConflict::KeepBoth;
-        request
-            .accept(&folder, &chosen, conflict, &self.context)
-            .await?;
-        Ok(())
+        let taking = request.accept(&folder, &chosen, conflict, &self.context);
+        let mut taking = std::pin::pin!(taking);
+        if unasked && self.app.0.options.metered.is_some() {
+            tokio::select! {
+                taken = &mut taking => return taken.map(drop),
+                () = self.until_it_costs_money() => {}
+            }
+            // It ends by itself now, and keeps what is there to go on later.
+            if taking.await.is_err() {
+                let message = "The network costs money now, so Punch stopped. If it is sent again, Punch asks you first.";
+                return Err(Error::new(Code::Other, message).into());
+            }
+            return Ok(());
+        }
+        taking.await.map(drop)
     }
 
     async fn join_chat(self, request: ChatRequest) -> anyhow::Result<()> {

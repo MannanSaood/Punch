@@ -69,14 +69,18 @@ export type Session = {
   saved: string[]
   port: Port | null
   streams: number
-  /** How much went through the port, both ways. */
-  bytes: number
-  /** Only "Direct only" of this device stopped it. See `relayOnce`. */
-  can_relay: boolean
+  /** How many bytes went through the port, both ways. */
+  traffic: number
   end: End | null
   since: string
   ended: string | null
+  /** `relayOnce()` can try it again. Only then show a button for that. */
+  can_relay: boolean
+  /** Nobody was asked about these files. Say so. */
+  unasked: boolean
 }
+/** A port of a paired device that a person kept, with a name of their own. */
+export type SavedPort = { id: string; device: string; port: number; protocol: Protocol; name: string; local_port: number | null }
 export type Message = { mine: boolean; text: string; time: string }
 
 /** Open questions, only to say that there is one. Pages cannot answer them. */
@@ -111,6 +115,8 @@ export type Device = {
   /** It can prove that a person is there before it gets a terminal. */
   has_unlock: boolean
   unattended_until: string | null
+  /** Pictures and the like are saved without a question. */
+  unasked_files: boolean
 }
 export type ThisDevice = {
   name: string
@@ -145,10 +151,11 @@ export type Settings = {
   keep_running: boolean
   folder: string | null
   clipboard_to: string | null
+  saved_ports: SavedPort[]
   /** Where received files go now. */
   saved_in: string
 }
-export type Change = Partial<Omit<Settings, 'folder' | 'clipboard_to' | 'saved_in'>>
+export type Change = Partial<Omit<Settings, 'folder' | 'clipboard_to' | 'saved_ports' | 'saved_in'>>
 export type Past = {
   kind: Kind
   /** Empty if a code was used. */
@@ -160,6 +167,8 @@ export type Past = {
   /** `folder` is how many files were in it, if it was one. */
   files: { name: string; size: number; folder?: number | null }[]
   port: number | null
+  /** How many bytes went through that port. */
+  traffic: number
   unattended: boolean
 }
 export type NetworkCheck = {

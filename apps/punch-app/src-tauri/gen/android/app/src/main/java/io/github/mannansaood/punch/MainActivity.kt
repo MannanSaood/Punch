@@ -125,6 +125,9 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     page = webView
+    // Otherwise the first key gives it the focus of Android, and then the web
+    // view moves on to the first button of the page.
+    webView.requestFocus()
     // The one of wry comes right after this.
     Handler(Looper.getMainLooper()).post {
       webView.webChromeClient?.let { webView.webChromeClient = Chrome(it) }

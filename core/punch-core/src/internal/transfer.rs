@@ -260,6 +260,14 @@ impl TransferMeta {
         safety::classify_folder(&self.filename).max(folder.risk())
     }
 
+    /// Only pictures, sound, video and plain text. See [`safety::is_plain`].
+    pub fn is_plain(&self) -> bool {
+        match &self.folder {
+            None => !self.filename.contains('/') && safety::is_plain(&self.filename),
+            Some(folder) => safety::is_plain_folder(&self.filename) && folder.is_plain(),
+        }
+    }
+
     /// Validate all peer-controlled transfer metadata before consent or allocation.
     pub fn validate(&self) -> anyhow::Result<()> {
         match &self.folder {
@@ -1093,6 +1101,8 @@ pub(crate) struct Wanted {
     conflict: OnConflict,
     /// The permanent key of the device they come from, if it is paired.
     sender: Vec<u8>,
+    /// Nobody was asked, so nothing may come that needs a question.
+    only_plain: bool,
 }
 
 impl Wanted {
@@ -1115,11 +1125,17 @@ impl Wanted {
             folder: folder.to_path_buf(),
             conflict,
             sender: vec![],
+            only_plain: false,
         })
     }
 
     pub fn sent_by(mut self, key: &[u8; 32]) -> Self {
         self.sender = key.to_vec();
+        self
+    }
+
+    pub fn unasked(mut self, unasked: bool) -> Self {
+        self.only_plain = unasked;
         self
     }
 
@@ -1183,6 +1199,11 @@ async fn fetch_each(
             Some(_) => Some(context.cancellable(fetch_list(*index, meta, conn)).await?),
             None => None,
         };
+        anyhow::ensure!(
+            !wanted.only_plain
+                || (meta.is_plain() && list.as_ref().is_none_or(FolderList::is_plain)),
+            "the folder is not what the other device announced"
+        );
         let place = wanted.folder.join(&meta.filename);
         let taken = tokio::fs::symlink_metadata(&place).await.is_ok();
         let same = taken
