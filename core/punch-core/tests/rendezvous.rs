@@ -160,7 +160,7 @@ async fn guests_that_leave_or_send_garbage_do_not_stop_the_host() {
                 ] {
                     let (mut socket, _) = connect_async(format!("{url}/v2/ws")).await.unwrap();
                     let hello = json!({"type": "join", "slot": code.slot()}).to_string();
-                    socket.send(Message::Text(hello)).await.unwrap();
+                    socket.send(Message::Text(hello.into())).await.unwrap();
                     // Wait for the host's hello, so the guest really was seated.
                     while let Some(Ok(message)) = socket.next().await {
                         if message.to_text().unwrap_or("").contains("hello") {
@@ -169,7 +169,7 @@ async fn guests_that_leave_or_send_garbage_do_not_stop_the_host() {
                     }
                     if let Some(garbage) = garbage {
                         let message = json!({"type": "data", "payload": garbage}).to_string();
-                        socket.send(Message::Text(message)).await.unwrap();
+                        socket.send(Message::Text(message.into())).await.unwrap();
                         while let Some(Ok(_)) = socket.next().await {}
                     }
                     drop(socket);

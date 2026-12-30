@@ -19,7 +19,7 @@
 use super::code::PairingCode;
 use chacha20poly1305::{
     aead::{Aead, KeyInit},
-    ChaCha20Poly1305, Key, Nonce,
+    ChaCha20Poly1305, Nonce,
 };
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
@@ -178,8 +178,8 @@ pub struct SecureChannel {
 impl SecureChannel {
     fn new(sealing: &KeyBytes, opening: &KeyBytes) -> Self {
         Self {
-            sealing: ChaCha20Poly1305::new(Key::from_slice(&**sealing)),
-            opening: ChaCha20Poly1305::new(Key::from_slice(&**opening)),
+            sealing: ChaCha20Poly1305::new((&**sealing).into()),
+            opening: ChaCha20Poly1305::new((&**opening).into()),
             sealed: 0,
             opened: 0,
         }

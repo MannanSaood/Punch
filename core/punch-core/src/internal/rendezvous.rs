@@ -24,6 +24,8 @@ pub const MAX_WRONG_CODES: u32 = 5;
 const STEP_TIMEOUT: Duration = Duration::from_secs(20);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_MESSAGE_BYTES: usize = 32 * 1024;
+/// Most messages are small, and a phone waits for others all day.
+const READ_BUFFER_BYTES: usize = 8 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RendezvousError {
@@ -137,11 +139,10 @@ struct Room {
 
 impl Room {
     async fn open(server: &str) -> anyhow::Result<Self> {
-        let config = WebSocketConfig {
-            max_message_size: Some(MAX_MESSAGE_BYTES),
-            max_frame_size: Some(MAX_MESSAGE_BYTES),
-            ..Default::default()
-        };
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(MAX_MESSAGE_BYTES))
+            .max_frame_size(Some(MAX_MESSAGE_BYTES))
+            .read_buffer_size(READ_BUFFER_BYTES);
         let url = format!("{}/v2/ws", server.trim_end_matches('/'));
         let connecting = connect_async_tls_with_config(&url, Some(config), false, Some(tls()?));
         let (ws, _) = tokio::time::timeout(CONNECT_TIMEOUT, connecting)
@@ -164,7 +165,7 @@ impl Room {
 
     async fn send(&mut self, message: &RoomMessage) -> anyhow::Result<()> {
         let text = serde_json::to_string(message)?;
-        self.ws.send(Message::Text(text)).await?;
+        self.ws.send(Message::Text(text.into())).await?;
         Ok(())
     }
 

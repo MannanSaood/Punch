@@ -819,9 +819,11 @@ async fn measure(homes: &Path, only: &str) -> Result<()> {
             // The lab gives out private IPv6 addresses. Iroh only tells the
             // other side about those if a relay has seen them, and sometimes
             // stops asking before one has. Phones have public ones, which are
-            // always told.
+            // always told. Guessing a port works by chance: 244 of the first
+            // 245 sessions in CI became direct.
             let attempts = match expected {
                 Expected::DirectOver(IpVersion::V6) => 3,
+                Expected::Guessed => 2,
                 _ => 1,
             };
             async move {
