@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-type Page = { run(it: string): Promise<any>; invoke(command: string, args?: object): Promise<any>; close(): void }
+type Page = { run(it: string): Promise<any>; invoke(command: string, args?: object): Promise<any>; close(): void; early(source: string): void }
 type Command = { child: { stdin: { write(it: string): void } | null; kill(): void }; said: string; ended: number | null | undefined }
 type Tools = {
   PACKAGE: string
@@ -91,7 +91,11 @@ export async function phone(tools: Tools) {
     } catch (error) {
       failed.push(name)
       console.error(error)
-      console.error(`on the phone: ${[...screen().matchAll(/(?:text|content-desc)="([^"]+)"/g)].map((it) => it[1]).join(' | ')}`)
+      try {
+        console.error(`on the phone: ${[...screen().matchAll(/(?:text|content-desc)="([^"]+)"/g)].map((it) => it[1]).join(' | ')}`)
+      } catch {
+        // The tool that reads the screen fails now and then.
+      }
       shot(`failed-${failed.length}`)
       shell('cmd', 'statusbar', 'collapse')
       shell('settings', 'put', 'system', 'font_scale', '1.0')
@@ -286,6 +290,21 @@ export async function phone(tools: Tools) {
     await page.invoke('stop', { id: waiting.id })
   })
 
+  /** Opens a terminal, allows it on the computer, and waits until it is there. */
+  const terminal = async (listening: Command) => {
+    await home()
+    await press('Terminal')
+    listening.said = ''
+    await press(device!.name)
+    await says(listening, 'means no:')
+    const number = listening.said.match(/type (\S+) to give it a terminal/)![1]!
+    await type(listening, number)
+    await says(listening, 'HAS A TERMINAL')
+    page.close()
+    page = await attach()
+    await until('the terminal', () => page.run(`!!document.querySelector('.xterm-helper-textarea') && !document.querySelector('.cover')`))
+  }
+
   await part('a terminal of the computer, with the keys that phones do not have', async () => {
     const { name } = await page.invoke('this_device')
     for (const rest of [['devices', 'allow', name, 'terminal'], ['devices', 'terminals', 'on']]) {
@@ -296,35 +315,15 @@ export async function phone(tools: Tools) {
     }
     const listening = (host = command('pc', 'listen', '--dest', work))
     await says(listening, 'Ready.')
-    await home()
-    await press('Terminal')
-    await press(device!.name)
-    await says(listening, 'means no:')
-    const number = listening.said.match(/type (\S+) to give it a terminal/)![1]!
-    await type(listening, number)
-    await says(listening, 'HAS A TERMINAL')
-    page.close()
-    page = await attach()
-    const shown = (text: string) => until(`the terminal to show ${text}`, () => page.run(`document.querySelector('.xterm-rows')?.innerText.includes(${JSON.stringify(text)})`))
-    await until('the terminal', () => page.run(`!!document.querySelector('.xterm-helper-textarea') && !document.querySelector('.cover')`))
-    // Written to the log of Android, in case the page goes away by itself.
-    await page.run(`(() => {
-      const tell = (it) => console.warn('terminal page: ' + it)
-      for (const name of ['popstate', 'pagehide', 'click', 'keydown', 'focusin', 'visibilitychange'])
-        addEventListener(name, (it) => tell([name, it.key?.length > 1 ? it.key : '', it.target?.className, it.isTrusted, it.keyCode].join(' ')), true)
-      for (const name of ['back', 'go', 'pushState'])
-        Object.defineProperty(history, name, { value: (...rest) => { tell(name + new Error().stack); History.prototype[name].apply(history, rest) } })
-      document.querySelector('.xterm-helper-textarea').focus()
-    })()`)
-    await sleep(2000)
-    assert.equal(await page.run('location.pathname'), '/terminal.html', `it went away before anything was typed: ${listening.said}`)
-    shot('phone-terminal-before')
-    shell('input', 'text', 'echo%spun""ch')
+    await terminal(listening)
+    const shown = (text: string, times = 1) => until(`the terminal to show ${text}`, () => page.run(`document.querySelector('.xterm-rows')?.innerText.split(${JSON.stringify(text)}).length > ${times}`))
+    await page.run(`document.querySelector('.xterm-helper-textarea').focus()`)
+    shell('input', 'text', 'echo%spun\\"\\"ch')
     key('KEYCODE_ENTER')
     await shown('punch')
     shot('phone-terminal')
     await press('Up')
-    await shown('echo pun""ch')
+    await shown('echo pun""ch', 2)
     await press('Control')
     shell('input', 'text', 'c')
     key('KEYCODE_BACK')
@@ -334,6 +333,39 @@ export async function phone(tools: Tools) {
     shot('phone-leave-terminal')
     await press('End terminal')
     await says(listening, 'The terminal is closed')
+    page.close()
+    page = await attach()
+    await title('Terminal')
+  })
+
+  await part('a terminal right after a new start stays open', async () => {
+    const listening = (host ??= command('pc', 'listen', '--dest', work))
+    for (let left = 4; left > 0; left -= 1) {
+      page.close()
+      shell('am', 'force-stop', PACKAGE)
+      await sleep(1000)
+      await open()
+      const watching = await attach()
+      page = await attach()
+      // To the log of Android, in case the page goes away by itself.
+      watching.early(`(() => {
+        const tell = (it) => console.warn('watch ' + location.pathname + ' ' + Math.round(performance.now()) + ': ' + it)
+        tell('starts, entries: ' + history.length)
+        navigation.addEventListener('navigate', (it) => tell(['navigate', it.navigationType, it.destination.url, it.destination.index, it.userInitiated].join(' ')))
+        for (const name of ['popstate', 'pagehide', 'click', 'focusin'])
+          addEventListener(name, (it) => tell([name, it.target?.tagName, it.isTrusted].join(' ')), true)
+        for (const name of ['back', 'go'])
+          Object.defineProperty(history, name, { value: (...rest) => { tell(name + new Error().stack); History.prototype[name].apply(history, rest) } })
+      })()`)
+      await terminal(listening)
+      if (left % 2) await sleep(3000)
+      shell('input', 'text', 'echo%sagain')
+      await sleep(2000)
+      assert.equal(await page.run('location.pathname'), '/terminal.html', `it went away: ${listening.said}`)
+      await press('Stop')
+      await says(listening, 'The terminal is closed')
+      watching.close()
+    }
     page.close()
     page = await attach()
     await title('Terminal')
@@ -371,7 +403,8 @@ export async function phone(tools: Tools) {
     page = await attach()
     await title('Punch')
     assert.equal((await page.invoke('overview')).sessions.length, 0)
-    assert((await page.invoke('history')).some((it: any) => it.kind === 'terminal'))
+    // A terminal that did not end by itself is not in there.
+    if (!failed.length) assert((await page.invoke('history')).some((it: any) => it.kind === 'terminal'))
     host?.child.kill()
     page.close()
   })

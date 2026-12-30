@@ -119,6 +119,12 @@ class Page {
     return result.value
   }
 
+  /** Runs in every page that opens from now on, before anything of the page. */
+  early(source: string) {
+    for (const [method, params] of [['Page.enable', {}], ['Page.addScriptToEvaluateOnNewDocument', { source }]] as const)
+      this.#socket.send(JSON.stringify({ id: this.#next++, method, params }))
+  }
+
   /** Calls Rust like a script in this page could. */
   invoke(command: string, args: object = {}, secret = 'window.punchPage ?? ""') {
     const headers = `{ headers: { 'punch-page': ${secret} } }`

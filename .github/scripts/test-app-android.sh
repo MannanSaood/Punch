@@ -38,8 +38,10 @@ adb install -g "$apk"
 adb logcat -G 16M
 adb logcat -c
 cd "$(dirname "$0")/../../apps/punch-app"
-if ! node test/drive.ts --adb --punch "$punch" --server ws://127.0.0.1:18470 --shots "$shots"; then
-    adb logcat -d > "$shots/logcat.txt" || true
+worked=true
+node test/drive.ts --adb --punch "$punch" --server ws://127.0.0.1:18470 --shots "$shots" || worked=false
+adb logcat -d > "$shots/logcat.txt" || true
+if ! $worked; then
     adb logcat -d | grep -E "RustStdoutStderr|Tauri/|AndroidRuntime|DEBUG  |chromium|(ActivityManager|ActivityTaskManager|ForegroundService).*mannansaood" \
         | cut -c1-400 | tail -200
     exit 1
