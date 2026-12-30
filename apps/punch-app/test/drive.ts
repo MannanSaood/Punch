@@ -46,7 +46,9 @@ function adbRaw(...rest: string[]): Buffer {
     try {
       return execFileSync('adb', rest, { maxBuffer: 1 << 26 })
     } catch (error) {
-      if (!left || !/device offline|no devices/.test(String((error as { stderr?: Buffer }).stderr))) throw error
+      const { stdout, stderr } = error as { stdout?: Buffer; stderr?: Buffer }
+      if (!left || !/device offline|no devices/.test(String(stderr)))
+        throw new Error(`adb ${rest.join(' ')}: ${stdout} ${stderr}`)
       console.log('  the emulator was offline')
       execFileSync('adb', ['wait-for-device'], { timeout: 60_000 })
     }
