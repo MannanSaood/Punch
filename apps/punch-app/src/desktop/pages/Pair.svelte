@@ -26,6 +26,6 @@
 </div>
 
 <style>
-  .two { display: flex; flex-direction: column; }
-  .word { --word: 1.9em; max-width: 7em; }
+  .two { flex: 1 0 auto; display: flex; flex-direction: column; }
+  .word { --word: 1.7em; max-width: 7em; }
 </style>

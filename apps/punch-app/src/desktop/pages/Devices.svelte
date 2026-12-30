@@ -15,7 +15,7 @@
 
 <h1 id="title" tabindex="-1">Devices</h1>
 {#if !all.length}<p class="lead">No paired devices yet. Pair one to send without a code.</p>{/if}
-<ul class="tiles fill" style:--least="{size + 1.5}rem">
+<ul class="tiles fill" style:--least="calc(var(--unit) * {size} + 2.5rem)">
   {#each all as device (device.id)}
     <li>
       <button class="tile" onclick={() => desk.go('device', device.id)}>

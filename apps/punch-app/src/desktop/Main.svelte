@@ -277,11 +277,11 @@
   {/if}
 </div>
 {#if punch.dragging && desk.place.page !== 'home'}
-  <div class="drop"><Cog size={26} look="light"><Icon name="up" /><p class="big">Drop to send</p><p>Nothing is sent yet.</p></Cog></div>
+  <div class="drop"><Cog size={20} look="light"><Icon name="up" /><p class="big">Drop to send</p><p>Nothing is sent yet.</p></Cog></div>
 {/if}
 {#if desk.toast}<p class="toast">{desk.toast}</p>{/if}
 
 <style>
-  .big { font: 800 2.25rem/1.2 var(--display); }
-  .drop :global(.icon) { width: 4rem; height: 4rem; }
+  .big { font: 800 1.75rem/1.2 var(--display); }
+  .drop :global(.icon) { width: 3rem; height: 3rem; }
 </style>

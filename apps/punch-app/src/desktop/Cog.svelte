@@ -6,7 +6,7 @@
   import { Gears } from '../shared/alive/gears.ts'
 
   type Props = {
-    /** In rem. */
+    /** In rem, or in what a page takes for it. */
     size?: number
     look?: 'light' | 'dark'
     way?: 1 | -1
@@ -44,12 +44,12 @@
 </span>
 
 <style>
-  .cog { position: relative; flex: none; display: block; width: calc(var(--size) * 1rem); height: calc(var(--size) * 1rem); }
+  .cog { position: relative; flex: none; display: block; width: calc(var(--size) * var(--unit, 1rem)); height: calc(var(--size) * var(--unit, 1rem)); }
   svg { position: absolute; inset: 0; width: 100%; height: 100%; }
   .disc { position: absolute; inset: 7%; border-radius: 50%; display: grid; place-items: center; align-content: center; text-align: center; background: var(--raised); color: var(--text); }
   .dark path { fill: var(--raised); }
   .light path { fill: var(--text); }
   .light .disc { background: var(--text); color: var(--bg); }
-  .disc > :global(.icon) { width: min(calc(var(--size) * 0.36rem), 20vw); height: min(calc(var(--size) * 0.36rem), 20vw); }
+  .disc > :global(.icon) { width: min(calc(var(--size) * var(--unit, 1rem) * 0.36), 20vw); height: min(calc(var(--size) * var(--unit, 1rem) * 0.36), 20vw); }
   @media (forced-colors: active) { path { fill: none !important; stroke: CanvasText; stroke-width: 2; } }
 </style>

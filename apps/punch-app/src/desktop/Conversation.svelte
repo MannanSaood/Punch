@@ -72,6 +72,6 @@
   li.mine p { background: var(--text); color: var(--bg); border-radius: 1.25rem 1.25rem 0.375rem 1.25rem; transform-origin: 100% 100%; }
   @keyframes pop { from { transform: scale(0.7); opacity: 0; } }
   form { display: flex; gap: 0.5rem; }
-  .input { min-height: 3.5rem; padding-inline: 1.5rem; border-radius: 1.75rem; }
-  .input:focus { border-radius: 1.75rem; }
+  .input { min-height: 3rem; padding-inline: 1.25rem; border-radius: 1.5rem; }
+  .input:focus { border-radius: 1.5rem; }
 </style>

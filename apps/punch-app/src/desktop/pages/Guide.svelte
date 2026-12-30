@@ -32,8 +32,8 @@
 
 <style>
   .scene { align-content: center; gap: 0.875rem; }
-  .wall { width: 100%; --wall: 52rem; margin-bottom: 1rem; }
-  .title { font-size: min(2.25rem, 9.5cqi); }
+  .wall { width: 100%; --wall: 38rem; margin-bottom: 1rem; }
+  .title { font-size: min(1.75rem, 9.5cqi); }
   .buttons { justify-content: center; margin-top: 1.25rem; }
   .typed { font-size: 1.5rem; font-weight: 700; }
   .steps { display: flex; gap: 0.5rem; margin-top: 0.5rem; }

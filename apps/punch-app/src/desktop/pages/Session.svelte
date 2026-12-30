@@ -286,7 +286,7 @@
 
 <style>
   /* As large as the window allows, so that a phone reads it from the chair. */
-  .scan { justify-self: center; width: min(24rem, 100%, 52vh); min-width: min(9rem, 100%); }
+  .scan { justify-self: center; width: min(18rem, 100%, 52vh); min-width: min(9rem, 100%); }
   .steps { display: flex; flex-wrap: wrap; gap: 0.25rem; color: var(--text-2); font-size: 0.8125rem; }
   .steps li { padding: 0.375rem 0.875rem; border-radius: 1rem; background: var(--card); }
   .steps [aria-current] { color: var(--bg); background: var(--text); font-weight: 600; }
