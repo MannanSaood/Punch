@@ -500,6 +500,12 @@ impl App {
         Ok(yes)
     }
 
+    /// Ask whether paired devices may reach this phone while the app is not
+    /// open. The app itself does it, and remembers it.
+    pub async fn ask_stay_reachable(&self) -> Result<bool> {
+        Ok(self.ask_here(None, Ask::StayReachable).await?.is_some())
+    }
+
     /// A question that the person here started. One of a kind at a time, so
     /// that a page cannot pile them up.
     pub(crate) async fn ask_here(

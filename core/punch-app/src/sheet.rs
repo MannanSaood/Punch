@@ -409,6 +409,23 @@ impl Question {
                 sheet.no = "Keep history".into();
                 sheet.careful = true;
             }
+            Ask::StayReachable => {
+                sheet.title = "Stay reachable while Punch is closed?".into();
+                sheet.lines = vec![
+                    "Paired devices can then call this phone at any time, also after it was \
+                     restarted. A notification tells you when Punch has a question."
+                        .into(),
+                    "It uses more battery, because the phone stays connected to the server. The \
+                     server learns when this phone is online."
+                        .into(),
+                    "Some phones end it anyway to save battery. A notification shows that it is \
+                     on, and turns it off."
+                        .into(),
+                ];
+                sheet.yes = "Stay reachable".into();
+                sheet.no = "Only while open".into();
+                sheet.careful = true;
+            }
         }
         if self.session.is_some() {
             sheet.details.push(NO_ANSWER.into());
@@ -529,6 +546,16 @@ mod tests {
         };
         let answer = asked.answer_on(false, &reply).unwrap();
         assert_eq!(answer.permissions, Some(vec![Permission::Chat]));
+    }
+
+    #[test]
+    fn staying_reachable_says_what_it_costs() {
+        let sheet = question(Ask::StayReachable).sheet();
+        assert!(sheet.careful && sheet.details.len() < 2);
+        let all = sheet.lines.join(" ");
+        for cost in ["battery", "server learns", "Some phones end it"] {
+            assert!(all.contains(cost), "{cost}");
+        }
     }
 
     #[test]
