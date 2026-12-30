@@ -1,22 +1,33 @@
-//! Android: one web view, and `Bridge.kt` for everything that only the system
-//! can do. No page can call that bridge, because it has no permission entry.
+//! Android: one web view, and Kotlin for everything that only the system can do.
+//! `Phone.kt` works without a window, and `Bridge.kt` needs one. No page can call
+//! either: the first is no part of Tauri, and the other has no permission entry.
+//!
+//! A process can have no window: Android starts it after a restart of the phone,
+//! or somebody threw the window away and wants to stay reachable. So whatever has
+//! to go on belongs to the process, and a window only joins it.
 
-use crate::pages::{self, Listening, Page, Showing, Terminals, MAIN};
+use crate::pages::{self, Listening, Page, Reach, Showing, Terminals, MAIN};
+use crate::phone;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use punch_app::*;
 use punch_core::devices::unlock::UnlockKey;
 use punch_core::devices::SecretStore;
+use punch_core::folder::{Folder, FolderFile};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashMap;
 use std::fs::File;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tauri::plugin::PluginHandle;
-use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Manager, Webview, WebviewUrl, WebviewWindowBuilder, Wry};
-use tokio::sync::{broadcast::error::RecvError, watch};
+use tauri::webview::{PageLoadEvent, PermissionResponse};
+use tauri::{
+    AppHandle, Manager, RunEvent, Webview, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry,
+};
+use tokio::sync::{broadcast, broadcast::error::RecvError, watch};
+use tokio::task::AbortHandle;
 use zeroize::Zeroizing;
 
 #[derive(Clone)]
@@ -26,11 +37,6 @@ impl Bridge {
     async fn call<T: DeserializeOwned>(&self, what: &str, with: impl Serialize) -> Result<T> {
         let answer = self.0.run_mobile_plugin_async(what, with).await;
         answer.map_err(pages::other)
-    }
-
-    async fn is_metered(&self) -> bool {
-        let metered: Result<Value<bool>> = self.call("isMetered", ()).await;
-        metered.is_ok_and(|it| it.value)
     }
 
     /// Never on the thread of the user interface, which has to do the work.
@@ -52,49 +58,102 @@ pub fn plugins(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             Ok(())
         })
         .build();
-    builder.plugin(plugin)
+    // The app may use the camera to scan a code. A page never may, and without
+    // this it could as soon as the person has allowed it to the app.
+    let deny = |_, _| PermissionResponse::Deny;
+    builder.plugin(plugin).on_permission_request(deny)
 }
 
-pub fn options(app: &tauri::App) -> anyhow::Result<Options> {
+/// The bridge as long as there is a window.
+static WINDOW: LazyLock<watch::Sender<Option<Bridge>>> = LazyLock::new(|| watch::Sender::new(None));
+static VISIBLE: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(false));
+/// Whether to stay reachable without a window. `Phone.kt` keeps it.
+static REACH: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(false));
+/// Changes when Android ended the service, although Punch still wants it.
+static ENDED: LazyLock<watch::Sender<()>> = LazyLock::new(|| watch::Sender::new(()));
+
+fn lock<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
+    it.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The app of this process, which starts at the first call.
+pub fn core() -> anyhow::Result<App> {
+    static CORE: Mutex<Option<App>> = Mutex::new(None);
+    let mut core = lock(&CORE);
+    if let Some(app) = &*core {
+        return Ok(app.clone());
+    }
+    let app = App::new(options()?)?;
+    REACH.send_replace(phone::call("reach", ())?);
+    // Questions of a process that Android ended. Nobody can answer them now.
+    phone::call::<()>("forgetAll", ())?;
+    let threads = phone::threads();
+    threads.spawn(ask_all(app.clone(), app.subscribe()));
+    threads.spawn(keep(app.clone(), app.subscribe()));
+    threads.spawn(live(app.clone()));
+    *core = Some(app.clone());
+    Ok(app)
+}
+
+/// Android started a service. There may be no window, now or ever.
+pub fn alone() {
+    phone::threads().spawn(async {
+        match tokio::task::spawn_blocking(core).await {
+            Ok(Ok(app)) => start(&app).await,
+            Ok(Err(error)) => tracing::error!("Punch cannot start: {error:#}"),
+            Err(error) => tracing::error!("Punch cannot start: {error}"),
+        }
+    });
+}
+
+async fn start(app: &App) {
+    if let Err(error) = app.start().await {
+        tracing::warn!("paired devices cannot reach this one: {error}");
+    }
+    // It takes a while, and somebody may have turned it off meanwhile.
+    pause(app);
+}
+
+/// Unless there is a reason to be reachable now.
+fn pause(app: &App) {
+    let needed = *VISIBLE.borrow() || *REACH.borrow();
+    if !needed && !app.is_busy() {
+        app.pause();
+    }
+}
+
+fn options() -> anyhow::Result<Options> {
     #[derive(Deserialize)]
     struct Folders {
         /// Private to this app, and in no backup.
         home: PathBuf,
     }
-    let bridge = app.state::<Bridge>().inner().clone();
-    let Folders { home } = bridge.wait("folders", ())?;
+    let Folders { home } = phone::call("folders", ())?;
     // Parts of the core look there by themselves. Nothing else runs yet that
     // could read it at the same moment.
     std::env::set_var("PUNCH_HOME", home.join("punch"));
-    let vault = Arc::new(bridge);
-    let deliver = Arc::clone(&vault);
-    let network = Arc::clone(&vault);
     Ok(Options {
         downloads: home.join("arriving"),
         home: None,
-        key_store: Some(vault.clone()),
-        unlock: Some(vault),
-        deliver: Some(Arc::new(move |path: &Path| {
-            let saved: Value<String> = deliver.wait("deliver", json!({ "path": path }))?;
-            Ok(saved.value)
+        key_store: Some(Arc::new(Vault)),
+        unlock: Some(Arc::new(Finger)),
+        deliver: Some(Arc::new(|path: &Path| {
+            phone::call("deliver", json!({ "path": path }))
         })),
-        only_files: true,
         clipboard: None,
-        metered: Some(Arc::new(move || {
-            // Rather one question too many.
-            let metered: anyhow::Result<Value<bool>> = network.wait("isMetered", ());
-            metered.map_or(true, |it| it.value)
-        })),
+        metered: None,
         delivered_to: Some("Downloads/Punch".into()),
     })
 }
 
 /// The key of this device, encrypted with a key that never leaves Android
 /// Keystore.
-impl SecretStore for Bridge {
+struct Vault;
+
+impl SecretStore for Vault {
     fn load(&self) -> anyhow::Result<Option<Zeroizing<Vec<u8>>>> {
-        let secret: Value<Option<String>> = self.wait("loadSecret", ())?;
-        let Some(text) = secret.value.map(Zeroizing::new) else {
+        let secret: Option<String> = phone::call("loadSecret", ())?;
+        let Some(text) = secret.map(Zeroizing::new) else {
             return Ok(None);
         };
         Ok(Some(Zeroizing::new(STANDARD.decode(&*text)?)))
@@ -102,33 +161,85 @@ impl SecretStore for Bridge {
 
     fn save(&self, secret: &[u8]) -> anyhow::Result<()> {
         let text = Zeroizing::new(STANDARD.encode(secret));
-        self.wait("saveSecret", json!({ "value": &*text }))
+        phone::call("saveSecret", json!({ "value": &*text }))
     }
 
     fn delete(&self) -> anyhow::Result<()> {
-        self.wait("deleteSecret", ())
+        phone::call("deleteSecret", ())
     }
 }
 
 /// A key that needs a finger, the face or the screen lock for each use.
-impl UnlockKey for Bridge {
+struct Finger;
+
+impl UnlockKey for Finger {
     fn public_key(&self) -> anyhow::Result<Vec<u8>> {
-        let key: Value<String> = self.wait("unlockKey", ())?;
-        Ok(STANDARD.decode(key.value)?)
+        let key: String = phone::call("unlockKey", ())?;
+        Ok(STANDARD.decode(key)?)
     }
 
     fn sign(&self, message: &[u8], computer: &str) -> anyhow::Result<Vec<u8>> {
+        let window = WINDOW.borrow().clone();
+        let bridge = window.ok_or_else(|| anyhow::anyhow!("open Punch to unlock"))?;
         let message = STANDARD.encode(message);
         let computer = punch_core::safety::visible(computer);
         let with = json!({ "message": message, "computer": computer });
-        let signature: Value<String> = self.wait("unlock", with)?;
+        let signature: Value<String> = bridge.wait("unlock", with)?;
         Ok(STANDARD.decode(signature.value)?)
     }
 }
 
+/// The first window of this process.
 pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
-    WebviewWindowBuilder::new(handle, MAIN, WebviewUrl::App("index.html".into()))
-        .on_navigation(pages::is_own)
+    let (app, bridge) = parts(handle);
+    tauri::async_runtime::spawn(shared(app, bridge));
+    window(handle, None)
+}
+
+/// An activity that came while the window before it was still there.
+static NEXT: Mutex<Option<i32>> = Mutex::new(None);
+
+/// What Tauri says about the windows, on its own thread.
+pub fn heard(handle: &AppHandle, event: RunEvent) {
+    let opened = match event {
+        // Without its window, the app still has to end what runs. `leave` does
+        // that, and then ends the app.
+        RunEvent::ExitRequested { api, .. } => return api.prevent_exit(),
+        // Somebody opened the app, and this process had no window any more.
+        RunEvent::ActivityRequested { activity_id, .. } => {
+            if handle.get_webview_window(MAIN).is_some() {
+                *lock(&NEXT) = Some(activity_id);
+                return;
+            }
+            window(handle, Some(activity_id))
+        }
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Destroyed,
+            ..
+        } if label == MAIN => {
+            WINDOW.send_replace(None);
+            match lock(&NEXT).take() {
+                Some(activity) => window(handle, Some(activity)),
+                None => return,
+            }
+        }
+        _ => return,
+    };
+    if let Err(error) = opened {
+        tracing::error!("the app cannot be opened again: {error:#}");
+        // An empty window helps nobody. The app starts again from the beginning.
+        let app = parts(handle).0;
+        tauri::async_runtime::spawn(async move { leave(&app, true).await });
+    }
+}
+
+fn window(handle: &AppHandle, activity: Option<i32>) -> anyhow::Result<()> {
+    let mut new = WebviewWindowBuilder::new(handle, MAIN, WebviewUrl::App("index.html".into()));
+    if let Some(activity) = activity {
+        new = new.activity_id(activity);
+    }
+    new.on_navigation(pages::is_own)
         .on_page_load(|window, load| {
             // Only for a page that is really loaded, and not when a script
             // changes the address.
@@ -161,12 +272,7 @@ pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
             }
         })
         .build()?;
-    let (app, bridge) = parts(handle);
-    tauri::async_runtime::spawn(ask_all(app.clone(), bridge.clone()));
-    tauri::async_runtime::spawn(shared(app.clone(), bridge.clone()));
-    let (visible, watch) = watch::channel(true);
-    tauri::async_runtime::spawn(keep(app.clone(), bridge.clone(), watch));
-    tauri::async_runtime::spawn(live(app, bridge, visible));
+    WINDOW.send_replace(Some(parts(handle).1));
     Ok(())
 }
 
@@ -176,92 +282,150 @@ fn parts(handle: &AppHandle) -> (App, Bridge) {
 }
 
 /// Ask every question with a native dialog, where no script can touch it.
-async fn ask_all(app: App, bridge: Bridge) {
-    let mut events = app.subscribe();
-    let mut asked = std::collections::HashSet::new();
+async fn ask_all(app: App, mut events: broadcast::Receiver<Event>) {
+    let mut asked: HashMap<String, AbortHandle> = HashMap::new();
     loop {
         let new = match events.recv().await {
             Ok(Event::Question { question }) => vec![question],
             Ok(Event::QuestionClosed { id }) => {
-                asked.remove(&id);
-                let _: Result<()> = bridge.call("unask", json!({ "id": id })).await;
+                if let Some(task) = asked.remove(&id) {
+                    task.abort();
+                }
+                unask(&id).await;
                 continue;
             }
             Err(RecvError::Lagged(_)) => {
                 // Some may have ended without a word.
-                let _: Result<()> = bridge.call("unaskAll", ()).await;
-                asked.clear();
+                for (id, task) in std::mem::take(&mut asked) {
+                    task.abort();
+                    unask(&id).await;
+                }
                 app.overview().questions
             }
             Err(RecvError::Closed) => return,
             Ok(_) => continue,
         };
         for question in new {
-            if !asked.insert(question.id.clone()) {
-                continue;
-            }
-            let (app, bridge) = (app.clone(), bridge.clone());
-            tauri::async_runtime::spawn(async move {
-                #[derive(Deserialize)]
-                struct Said {
-                    /// The dialog is gone because the question is.
-                    #[serde(default)]
-                    gone: bool,
-                    #[serde(default)]
-                    yes: bool,
-                    #[serde(default)]
-                    chosen: Vec<usize>,
-                }
-                let warn = app.settings().warn_mobile_data;
-                let sheet = match warn && bridge.is_metered().await {
-                    true => question.sheet_on_mobile_data(),
-                    false => question.sheet(),
-                };
-                // While the app is not visible, a notification says that there
-                // is a question. It can only open the app.
-                let with = json!({ "sheet": sheet, "notice": sheet.notice() });
-                let said: Result<Said> = bridge.call("ask", with).await;
-                let answer = match said {
-                    Ok(Said { gone: true, .. }) => return,
-                    Ok(Said { yes, chosen, .. }) => question.answer(&Reply { yes, chosen }),
-                    Err(error) => Err(error),
-                };
-                if let Err(error) = &answer {
-                    tracing::warn!("no answer to a question: {error}");
-                }
-                let answered = app.answer(&question.id, answer.unwrap_or_default());
-                if answered.is_err_and(|it| it.code == Code::TooSoon) {
-                    let _ = app.answer(&question.id, Answer::default());
-                }
-            });
+            let id = question.id.clone();
+            asked
+                .entry(id)
+                .or_insert_with(|| tokio::spawn(ask(app.clone(), question)).abort_handle());
         }
     }
 }
 
-/// As long as something runs, Android lets the app go on without its window, and
-/// shows a notification about it.
-async fn keep(app: App, bridge: Bridge, visible: watch::Receiver<bool>) {
-    let mut events = app.subscribe();
-    let mut shown = None;
+/// Nobody has to answer any more.
+async fn unask(id: &str) {
+    let with = json!({ "id": id });
+    let _: Result<()> = phone::ask("forget", &with).await;
+    let window = WINDOW.borrow().clone();
+    if let Some(bridge) = window {
+        let _: Result<()> = bridge.call("unask", with).await;
+    }
+}
+
+async fn ask(app: App, question: Question) {
+    #[derive(Deserialize)]
+    struct Said {
+        /// The dialog is gone because the question is.
+        #[serde(default)]
+        gone: bool,
+        #[serde(default)]
+        yes: bool,
+        #[serde(default)]
+        chosen: Vec<usize>,
+    }
+    let with = async || {
+        let warn = app.settings().warn_mobile_data;
+        let sheet = match warn && metered().await {
+            true => question.sheet_on_mobile_data(),
+            false => question.sheet(),
+        };
+        json!({ "id": question.id, "sheet": sheet, "notice": sheet.notice() })
+    };
+    // While the app is not visible, a notification says that there is a
+    // question. It can only open the app, and never answer.
+    let mut window = WINDOW.subscribe();
+    let closed = window.borrow().is_none();
+    if closed {
+        if let Err(error) = phone::ask::<()>("notice", with().await).await {
+            tracing::warn!("nobody hears about a question: {error}");
+        }
+    }
+    let bridge = match window.wait_for(|it| it.is_some()).await {
+        Ok(bridge) => bridge.clone(),
+        Err(_) => return,
+    };
+    let Some(bridge) = bridge else { return };
+    // Only now, because the phone may be on another network than before.
+    let said: Result<Said> = bridge.call("ask", with().await).await;
+    let answer = match said {
+        Ok(Said { gone: true, .. }) => return,
+        Ok(Said { yes, chosen, .. }) => question.answer(&Reply { yes, chosen }),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = &answer {
+        tracing::warn!("no answer to a question: {error}");
+    }
+    let answered = app.answer(&question.id, answer.unwrap_or_default());
+    if answered.is_err_and(|it| it.code == Code::TooSoon) {
+        let _ = app.answer(&question.id, Answer::default());
+    }
+}
+
+/// What the permanent notification says.
+#[derive(PartialEq)]
+enum Shown {
+    Nothing,
+    /// What runs.
+    Running(Notice),
+    /// That paired devices reach this phone, or that it is not connected.
+    Reachable(bool),
+}
+
+/// As long as something runs, or somebody wants to stay reachable, Android lets
+/// the app go on without its window, and shows a notification about it.
+async fn keep(app: App, mut events: broadcast::Receiver<Event>) {
+    let (mut reach, mut ended) = (REACH.subscribe(), ENDED.subscribe());
+    let mut shown = Some(Shown::Nothing);
     loop {
-        let now = app.overview().notice();
-        if now != shown {
+        let wanted = *reach.borrow_and_update();
+        let all = app.overview();
+        let now = match all.notice() {
+            Some(notice) => Shown::Running(notice),
+            None if wanted => Shown::Reachable(all.online),
+            None => Shown::Nothing,
+        };
+        if shown.as_ref() != Some(&now) {
             let done: Result<()> = match &now {
-                Some(notice) => bridge.call("keep", notice).await,
-                None => bridge.call("rest", ()).await,
+                Shown::Running(notice) => phone::ask("keep", notice).await,
+                Shown::Reachable(online) => phone::ask("wait", json!({ "online": online })).await,
+                Shown::Nothing => phone::ask("rest", ()).await,
             };
-            if let Err(error) = done {
-                tracing::warn!("this may stop when the app is left: {error}");
+            if now == Shown::Nothing {
+                pause(&app);
             }
-            if now.is_none() && !*visible.borrow() {
-                app.pause();
-            }
-            shown = now;
+            // What did not work is tried again when something changes.
+            shown = match done {
+                Ok(()) => Some(now),
+                Err(error) => {
+                    tracing::warn!("this may stop when the app is left: {error}");
+                    None
+                }
+            };
             // Often enough for a person, and Android ignores more than that.
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        if let Err(RecvError::Closed) = events.recv().await {
-            return;
+        loop {
+            tokio::select! {
+                it = events.recv() => match it {
+                    Err(RecvError::Closed) => return,
+                    _ => break,
+                },
+                _ = reach.changed() => break,
+                // Not at once: Android had a reason, and could do it again.
+                _ = ended.changed() => shown = None,
+            }
         }
     }
 }
@@ -270,51 +434,83 @@ async fn keep(app: App, bridge: Bridge, visible: watch::Receiver<bool>) {
 /// Somebody who only looks up a code elsewhere is back before this ends.
 const GRACE: Duration = Duration::from_secs(10);
 
-/// Without its activity, the bridge refuses every call. A new activity is there
-/// within this time if somebody opened the app again.
-const PATIENCE: u32 = 3;
-
 /// What happens to the app outside its pages.
-async fn live(app: App, bridge: Bridge, visible: watch::Sender<bool>) {
-    let mut refused = 0;
-    loop {
-        let event: Result<Value<String>> = bridge.call("life", ()).await;
-        refused = if event.is_ok() { 0 } else { refused + 1 };
-        match event.as_ref().map(|it| it.value.as_str()) {
-            Ok("visible") => {
-                visible.send_replace(true);
-                if let Err(error) = app.start().await {
-                    tracing::warn!("paired devices cannot reach this one: {error}");
-                }
+async fn live(app: App) {
+    let Some(mut events) = phone::events() else {
+        return;
+    };
+    while let Some(event) = events.recv().await {
+        let reach = *REACH.borrow();
+        match event.as_str() {
+            "visible" => {
+                VISIBLE.send_replace(true);
+                start(&app).await;
+                // Android may have refused something while nobody saw the app.
+                REACH.send_modify(|_| {});
             }
-            Ok("hidden") => {
-                visible.send_replace(false);
-                let (app, mut visible) = (app.clone(), visible.subscribe());
-                tauri::async_runtime::spawn(async move {
-                    let back = tokio::time::timeout(GRACE, visible.wait_for(|it| *it));
-                    if back.await.is_err() && !app.is_busy() {
-                        app.pause();
+            "hidden" => {
+                VISIBLE.send_replace(false);
+                let app = app.clone();
+                tokio::spawn(async move {
+                    let mut visible = VISIBLE.subscribe();
+                    let back = visible.wait_for(|it| *it);
+                    let back = tokio::time::timeout(GRACE, back).await.is_ok();
+                    if !back {
+                        pause(&app);
                     }
                 });
             }
             // From the notification
-            Ok("stop") => app.stop_all().await,
-            // Somebody threw the app away, so nothing may go on without them.
-            Ok("gone") => leave(&app, &bridge).await,
-            Ok(_) => {}
-            // It went while something else was going on here.
-            Err(_) if refused >= PATIENCE => leave(&app, &bridge).await,
-            Err(error) => {
-                tracing::warn!("nobody says what happens to the app: {error}");
-                tokio::time::sleep(Duration::from_secs(1)).await;
+            "stop" => app.stop_all().await,
+            // Somebody threw the window away, so nothing that they started may
+            // go on without them. Paired devices may still call.
+            "gone" if reach => app.stop_all().await,
+            "gone" => leave(&app, false).await,
+            // The switch, the notification or the tile
+            "reach" => {
+                let on = phone::ask("reach", ()).await.unwrap_or(false);
+                REACH.send_replace(on);
+                match on {
+                    true => start(&app).await,
+                    false => pause(&app),
+                }
             }
+            "ended" => ENDED.send_replace(()),
+            // The tile, before anybody agreed to it
+            "ask" => {
+                let app = app.clone();
+                tokio::spawn(async move {
+                    if let Ok(true) = app.ask_stay_reachable().await {
+                        if let Err(error) = set_reach(true).await {
+                            tracing::warn!("this phone does not stay reachable: {error}");
+                        }
+                    }
+                });
+            }
+            _ => {}
         }
     }
 }
 
-/// The window cannot come back in this process, so it ends once the other side
-/// knows.
-async fn leave(app: &App, bridge: &Bridge) {
+pub async fn reach() -> Result<Reach> {
+    let on = phone::ask("reach", ()).await?;
+    let limited = phone::ask("limited", ()).await?;
+    Ok(Reach { on, limited })
+}
+
+/// Only after a person agreed, or to turn it off.
+pub async fn set_reach(on: bool) -> Result<()> {
+    phone::ask("setReach", json!({ "on": on })).await
+}
+
+pub async fn open_battery() -> Result<()> {
+    phone::ask("openBattery", ()).await
+}
+
+/// Nothing may go on, so the process ends once the other side knows. Not if
+/// somebody wants to stay reachable by then, unless it is `broken`: then it
+/// starts again.
+async fn leave(app: &App, broken: bool) {
     app.pause();
     app.stop_all().await;
     let ended = async {
@@ -323,10 +519,9 @@ async fn leave(app: &App, bridge: &Bridge) {
         }
     };
     let _ = tokio::time::timeout(Duration::from_secs(3), ended).await;
-    // Starts the app again if somebody opened it in the meantime. Usually nobody
-    // did, and without an activity the bridge cannot be reached. The service and
-    // its notification end together with the process.
-    let left: Result<()> = bridge.call("leave", ()).await;
+    // Starts the app again if somebody opened it in the meantime. The service
+    // and its notification end together with the process.
+    let left: Result<()> = phone::ask("leave", json!({ "broken": broken })).await;
     if left.is_err() {
         // `std::process::exit` cleans up what other threads still use, and then
         // Android reports a crash.
@@ -336,7 +531,12 @@ async fn leave(app: &App, bridge: &Bridge) {
 
 /// Files that other apps share with this one.
 async fn shared(app: App, bridge: Bridge) {
+    let mut window = WINDOW.subscribe();
     loop {
+        // Nothing answers without one.
+        if window.wait_for(|it| it.is_some()).await.is_err() {
+            return;
+        }
         match bridge.call::<Files>("shared", ()).await {
             Ok(files) => app.offer(files.pick(&app)),
             Err(error) => {
@@ -412,9 +612,49 @@ pub async fn send_clipboard(_: &AppHandle, _: &str) -> Result<String> {
     Err(Error::new(Code::Other, message))
 }
 
-pub async fn choose_whole_folder(_: &AppHandle) -> Result<Vec<Picked>> {
-    let message = "whole folders cannot be chosen on this device yet";
-    Err(Error::new(Code::Other, message))
+pub async fn choose_whole_folder(handle: &AppHandle) -> Result<Vec<Picked>> {
+    #[derive(Deserialize)]
+    struct Chosen {
+        folder: Option<Listed>,
+    }
+    #[derive(Deserialize)]
+    struct Listed {
+        name: String,
+        tree: String,
+        files: Vec<Inside>,
+        empty: Vec<String>,
+        left_out: u32,
+    }
+    #[derive(Deserialize)]
+    struct Inside {
+        path: String,
+        id: String,
+        size: i64,
+    }
+    let (app, bridge) = parts(handle);
+    let Chosen { folder } = bridge.call("chooseFolder", ()).await?;
+    let Some(listed) = folder else {
+        return Ok(vec![]);
+    };
+    let tree: Arc<str> = listed.tree.into();
+    // Files stay closed until they are read: there can be thousands. All of this
+    // comes from another app, so `Folder` checks every path.
+    let files = listed.files.into_iter().map(|Inside { path, id, size }| {
+        let tree = Arc::clone(&tree);
+        let open = move || {
+            let with = json!({ "tree": &*tree, "id": id });
+            let fd: i32 = phone::call("openInside", with).map_err(std::io::Error::other)?;
+            // SAFETY: `Files.kt` detached it, so nothing else closes it.
+            Ok(File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+        };
+        FolderFile {
+            path,
+            size: size.try_into().unwrap_or_default(),
+            open: Arc::new(open),
+        }
+    });
+    let folder = Folder::new(listed.name, files.collect(), listed.empty, listed.left_out)?;
+    Ok(vec![app.pick_folder(folder)?])
 }
 
 /// Received files always go to Downloads/Punch, where other apps find them.
@@ -444,12 +684,23 @@ pub async fn clipboard(handle: &AppHandle) -> String {
     copied.map(|it| it.value).unwrap_or_default()
 }
 
+/// What a QR code says that looks like one of Punch, or nothing if somebody
+/// closed the camera. `commands.rs` lets only a code through.
+pub async fn scan(handle: &AppHandle) -> Result<Option<String>> {
+    let seen: Value<Option<String>> = parts(handle).1.call("scan", ()).await?;
+    Ok(seen.value)
+}
+
 /// The main page asks for this, and keeps its content below the status bar then.
 pub async fn edges(handle: &AppHandle) -> pages::Edges {
     let edges = parts(handle).1.call("edges", json!({ "all": true })).await;
     edges.unwrap_or_default()
 }
 
-pub async fn is_metered(handle: &AppHandle) -> bool {
-    parts(handle).1.is_metered().await
+pub async fn is_metered(_: &AppHandle) -> bool {
+    metered().await
+}
+
+async fn metered() -> bool {
+    phone::ask("isMetered", ()).await.unwrap_or(false)
 }

@@ -2,8 +2,10 @@
 // on when nobody looks. `drive.ts` calls this with an emulator.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 
 type Page = { run(it: string): Promise<any>; invoke(command: string, args?: object): Promise<any>; close(): void; early(source: string): void }
@@ -20,12 +22,36 @@ type Tools = {
   command: (home: string, ...rest: string[]) => Command
   open: (byIcon?: boolean) => Promise<void>
   attach: () => Promise<Page>
+  /** How many pages there are. */
+  pages: () => Promise<number>
 }
 const sleep = (time: number) => new Promise((done) => setTimeout(done, time))
 const CODE = /\b[0-9]{4}-[0-9A-Z]{3}-[0-9A-Z]{3}\b/
 
-export async function phone(tools: Tools) {
-  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach } = tools
+/** Scans the code that the camera sees. */
+export async function scan({ PACKAGE, adb, until, step, shot, open, attach }: Tools, code: string) {
+  step('scans the code of another device')
+  adb('shell', 'am', 'force-stop', PACKAGE)
+  adb('shell', 'pm', 'grant', PACKAGE, 'android.permission.CAMERA')
+  await open()
+  // Right after its start, Android applies the colours of the wallpaper, and
+  // replaces every window for that.
+  await sleep(15_000)
+  const page = await attach()
+  for (const name of ['Receive', 'Scan'])
+    await until(`the button ${name}`, () => page.run(`(() => {
+      const it = [...document.querySelectorAll('main button')].find((it) => (it.getAttribute('aria-label') ?? it.innerText).trim().startsWith('${name}'))
+      it?.click()
+      return !!it
+    })()`))
+  // Nobody waits there, but it was tried like a code that was typed.
+  await until('the answer to the code', () => page.run(`document.querySelector('main input')?.value === '${code}' && !!document.querySelector('main [role=alert]')`))
+  shot('phone-scanned')
+  page.close()
+}
+
+export async function phone(tools: Tools, camera: boolean) {
+  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach, pages } = tools
   let page = await attach()
   const shell = (...rest: string[]) => adb('shell', ...rest)
   const key = (name: string) => shell('input', 'keyevent', name)
@@ -79,9 +105,35 @@ export async function phone(tools: Tools) {
     await title('Punch')
   }
 
+  const pid = () => {
+    try {
+      return shell('pidof', PACKAGE).trim()
+    } catch {
+      return ''
+    }
+  }
+  /** Swipes the app away in the list of recent apps. */
+  const throwAway = () => {
+    const task = shell('am', 'stack', 'list').match(new RegExp(`taskId=(\\d+): ${PACKAGE}`))?.[1]
+    assert(task, 'no task')
+    page.close()
+    shell('am', 'stack', 'remove', task)
+  }
+  /** Offers a file to the phone, and says yes there, after the notification. */
+  const offer = async (file: string) => {
+    const sender = command('pc', 'send', file, '--to', device!.phone)
+    await notice('sends you a file')
+    assert(isAway(), 'the app came to the front by itself')
+    await open()
+    page = await attach()
+    await answer('Accept')
+    await until('the end of the command', () => sender.ended !== undefined, 120_000)
+    assert.equal(sender.ended, 0, sender.said)
+  }
+
   let other: Command | undefined
   let host: Command | undefined
-  let device: { name: string } | undefined
+  let device: { id: string; name: string; phone: string } | undefined
   /** One that fails does not hide what the others would find. */
   const failed: string[] = []
   const part = async (name: string, test: () => Promise<void>) => {
@@ -157,6 +209,92 @@ export async function phone(tools: Tools) {
     assert.equal(await page.run('window.marker'), 1, 'the page was loaded again')
   })
 
+  await part('new colours of the system replace the window, and no page stays behind', async () => {
+    await page.run('window.before = true')
+    const colours = (value: string) =>
+      shell(`settings put secure theme_customization_overlay_packages '{"android.theme.customization.color_source":"preset","android.theme.customization.system_palette":"${value}","android.theme.customization.accent_color":"${value}"}'`)
+    colours('B52A2A')
+    await sleep(15_000)
+    page.close()
+    page = await attach()
+    if (await page.run('window.before === true')) console.log('  this Android kept the window')
+    assert.equal(await pages(), 1)
+    await home()
+    assert((await page.invoke('settings')).server, 'the new page gets no answers')
+  })
+
+  await part('a page never gets the camera', async () => {
+    // The app has the permission here, which is when a page could try.
+    const tried = `navigator.mediaDevices.getUserMedia({ video: true }).then(() => 'allowed', (it) => it.name)`
+    assert.equal(await page.run(tried), 'NotAllowedError')
+    // A field for a photo or a video goes another way, through a real tap.
+    for (const kind of ['image', 'video']) {
+      await page.run(`(() => {
+        const it = Object.assign(document.createElement('input'), { type: 'file', accept: '${kind}/*', id: 'spy' })
+        it.setAttribute('capture', '')
+        it.style = 'position: fixed; inset: 0; z-index: 9; width: 100vw; height: 100vh'
+        window.spied = ''
+        it.addEventListener('click', () => (window.spied += 'tapped '))
+        it.addEventListener('change', () => (window.spied += 'got ' + it.files.length))
+        it.addEventListener('cancel', () => (window.spied += 'nothing'))
+        document.body.append(it)
+      })()`)
+      await sleep(500)
+      shell('input', 'tap', '500', '1000')
+      await until('the tap', () => page.run(`window.spied.startsWith('tapped')`))
+      await sleep(2000)
+      const front = shell('dumpsys', 'window').match(/mCurrentFocus=.*/)?.[0] ?? ''
+      assert(front.includes(`${PACKAGE}/`), front)
+      assert(!(await page.run('window.spied')).includes('got'))
+      await page.run(`document.getElementById('spy').remove()`)
+    }
+  })
+
+  if (camera) {
+    await part('does not open what a strange QR code says', async () => {
+      await home()
+      await press('Receive')
+      await title('Receive')
+      await press('Scan')
+      // The camera sees a link that only contains a code.
+      await until('the words about another code', () => screen().includes('This is not a code of Punch'))
+      shot('phone-scan-other')
+      await tap('Type it instead')
+      await title('Receive')
+      assert.equal(await page.run(`document.querySelector('main input').value`), '')
+      await home()
+    })
+  }
+
+  await part('without permission for the camera, typing still works', async () => {
+    page.close()
+    shell('pm', 'revoke', PACKAGE, 'android.permission.CAMERA')
+    await sleep(1000)
+    await open()
+    page = await attach()
+    await press('Receive')
+    await title('Receive')
+    await press('Scan')
+    await until('the reason', () => screen().includes('Punch needs the camera'))
+    shot('phone-scan-why')
+    await tap('Continue')
+    await tap('Don.t allow')
+    await until('the reason again', () => screen().includes('Punch needs the camera'))
+    await tap('Continue')
+    await tap('Don.t allow.*')
+    await until('the words about the settings', () => screen().includes('Punch may not use the camera'))
+    shot('phone-scan-denied')
+    key('KEYCODE_BACK')
+    await title('Receive')
+    await typeCode('7421-K7M-Q2X')
+    await home()
+    page.close()
+    shell('pm', 'grant', PACKAGE, 'android.permission.CAMERA')
+    await sleep(1000)
+    await open()
+    page = await attach()
+  })
+
   await part('a question in large text keeps its buttons', async () => {
     mkdirSync(join(work, 'risk'))
     writeFileSync(join(work, 'risk', 'setup.exe'), randomBytes(5000))
@@ -222,6 +360,100 @@ export async function phone(tools: Tools) {
     shell('rm', `/sdcard/Download/Punch/${done.saved[0]}`)
   })
 
+  await part('a file continues with the same code after the app was ended', async () => {
+    const file = join(work, 'risk', 'large.bin')
+    show()
+    await home()
+    const sender = command('two', 'send', file)
+    const used = await code(sender)
+    const first = await page.invoke('open_code', { code: used })
+    await answer('Accept')
+    const before = await until('a part of the file', async () => {
+      const it = await session((it) => it.id === first)
+      assert.equal(sender.ended, undefined, 'it was too fast to end it in between')
+      return it?.progress?.done > 20_000_000 && it.progress.done
+    })
+    page.close()
+    shell('am', 'force-stop', PACKAGE)
+    await says(sender, 'The code still works', 180_000)
+    await open()
+    page = await attach()
+    const second = await page.invoke('open_code', { code: used })
+    await answer('Accept')
+    const start = await until('the first progress', async () => (await session((it) => it.id === second))?.progress?.done)
+    step(`  it had ${before} bytes, and went on with ${start}`)
+    const done = await until('the file', async () => {
+      const it = await session((it) => it.id === second)
+      assert.notEqual(it.state.is, 'failed', JSON.stringify(it.state))
+      return it.state.is === 'done' && it
+    }, 180_000)
+    const sum = shell('sha256sum', `/sdcard/Download/Punch/${done.saved[0]}`).split(' ')[0]
+    assert.equal(sum, execFileSync('sha256sum', [file], { encoding: 'utf8' }).split(' ')[0])
+    shell('rm', `/sdcard/Download/Punch/${done.saved[0]}`)
+    // The next part stops something that runs.
+    await page.invoke('chat', { with: { with: 'code' } })
+    const own = await until('a code', async () => (await session((it) => it.state.is === 'code'))?.state.code)
+    other = command('one', 'connect', own)
+    await until('the chat', () => session((it) => it.kind === 'chat' && it.state.is === 'running'))
+    await notice('Chat')
+  })
+
+  await part('a whole folder arrives in Downloads, beside one of the same name', async () => {
+    const trip = join(work, 'risk', 'trip')
+    mkdirSync(join(trip, 'photos', 'nothing'), { recursive: true })
+    const parts = { 'photos/a.jpg': randomBytes(3_000_000), 'photos/.hidden': randomBytes(10), 'b.txt': Buffer.from('hello') }
+    for (const [name, content] of Object.entries(parts)) writeFileSync(join(trip, name), content)
+    for (const name of ['trip', 'trip (2)']) {
+      const sender = command('two', 'send', trip)
+      const receiving = await page.invoke('open_code', { code: await code(sender) })
+      await answer('Accept')
+      const done = await until('the folder', async () => {
+        const it = await session((it) => it.id === receiving)
+        assert.notEqual(it.state.is, 'failed', JSON.stringify(it.state))
+        return it.state.is === 'done' && it
+      }, 60_000)
+      assert.deepEqual(done.saved, [name])
+      for (const [file, content] of Object.entries(parts)) {
+        const sum = shell(`sha256sum '/sdcard/Download/Punch/${name}/${file}'`).split(' ')[0]
+        assert.equal(sum, createHash('sha256').update(content).digest('hex'), file)
+      }
+      shell(`test -d '/sdcard/Download/Punch/${name}/photos/nothing'`)
+    }
+    assert.equal(shell('ls', '-a', '/sdcard/Download/Punch').includes('.arriving'), false)
+  })
+
+  await part('a whole folder is chosen in the dialog of the system, and sent', async () => {
+    show()
+    await home()
+    await press('Send')
+    await title('Send')
+    await press('A folder')
+    // Android opens where somebody was last, so this goes there from the top.
+    await until('the dialog', () => screen().includes('documentsui'))
+    shot('phone-folder')
+    if (!screen().includes('text="trip"')) {
+      if (!screen().includes('text="Punch"')) await tap('Download')
+      await tap('Punch')
+    }
+    await tap('trip')
+    await tap('USE THIS FOLDER')
+    await tap('ALLOW')
+    await title('Send 1 folder')
+    await until('what is in it', () => page.run(`document.body.innerText.includes('3 files')`))
+    const picked = (await page.invoke('overview')).picked
+    const sending = await page.invoke('send', { files: [picked[0].id], to: { with: 'code' }, copies: 1 })
+    const own = await until('a code', async () => (await session((it) => it.id === sending))?.state.code)
+    mkdirSync(join(work, 'folder'), { recursive: true })
+    const receiver = command('one', 'receive', own, '--dest', join(work, 'folder'))
+    await says(receiver, 'trip')
+    await type(receiver, 'yes')
+    await until('the end of the command', () => receiver.ended !== undefined, 60_000)
+    assert.equal(receiver.ended, 0, receiver.said)
+    const [before, after] = [join(work, 'risk', 'trip'), join(work, 'folder', 'trip')]
+    execFileSync('diff', ['-r', before, after])
+    await home()
+  })
+
   await part('the button in the notification stops what runs', async () => {
     shell('cmd', 'statusbar', 'expand-notifications')
     await tap('Stop')
@@ -257,7 +489,7 @@ export async function phone(tools: Tools) {
     await tap('Save')
     device = await until('the permission', async () => {
       const [it] = await page.invoke('devices')
-      return it?.permissions.includes('files') && it
+      return it?.permissions.includes('files') && { ...it, phone: (await page.invoke('this_device')).name }
     })
     shot('phone-device')
   })
@@ -374,6 +606,68 @@ export async function phone(tools: Tools) {
     await title('Terminal')
   })
 
+  await part('uses a port of the computer, until the computer takes the permission away', async () => {
+    host?.child.kill()
+    const { id, phone } = device!
+    const web = createServer((_, response) => response.end('hello from the computer'))
+    await new Promise<void>((done) => web.listen(0, '127.0.0.1', done))
+    const { port } = web.address() as AddressInfo
+    try {
+      const allowing = command('pc', 'devices', 'allow', phone, 'ports')
+      // It asks nothing if the phone may do that already.
+      await until('an answer', () => allowing.ended !== undefined || allowing.said.includes('(yes/no):'))
+      if (allowing.ended === undefined) await type(allowing, 'yes')
+      await until('the end of the command', () => allowing.ended === 0)
+      host = command('pc', 'listen', '--dest', work, '--share', `${port}=${phone}`)
+      await says(host, 'Ready.')
+      await home()
+      await press('Devices')
+      await press(device!.name)
+      await title('Device')
+      await press(`Port ${port}`)
+      const local: number = await until('the port on the phone', async () => {
+        const it = await session((it) => it.kind === 'use_port' && it.state.is === 'running')
+        return it?.port.local_port
+      })
+      shot('phone-port')
+      // The way that the browser of the phone goes.
+      adb('forward', 'tcp:18471', `tcp:${local}`)
+      const load = async () => (await fetch('http://127.0.0.1:18471/', { signal: AbortSignal.timeout(5000) })).text()
+      assert.equal(await until('the page of the computer', load), 'hello from the computer')
+      const denying = command('pc', 'devices', 'deny', phone, 'ports')
+      await until('the end of the command', () => denying.ended === 0)
+      await until('the end of the port', async () => !(await session((it) => it.kind === 'use_port' && it.state.is === 'running')))
+      await assert.rejects(load())
+      await assert.rejects(page.invoke('use_port', { device: id, port: { port, protocol: 'tcp', name: '' }, localPort: null })
+        .then((it) => until('the end', async () => {
+          const { state } = await session((other) => other.id === it)
+          if (state.is === 'failed') throw new Error(state.error.code)
+          return state.is === 'running'
+        }, 20_000)))
+    } finally {
+      web.closeAllConnections()
+      web.close()
+      host?.child.kill()
+    }
+  })
+
+  await part('the phone takes a permission away, and nothing is asked any more', async () => {
+    await home()
+    await press('Devices')
+    await press(device!.name)
+    await title('Device')
+    await press('May send files')
+    await until('that it is off', async () => !(await page.invoke('devices'))[0].permissions.includes('files'))
+    const small = join(work, 'risk', 'small.bin')
+    const refused = command('pc', 'send', small, '--to', device!.phone)
+    await until('the end of the command', () => refused.ended !== undefined)
+    assert.notEqual(refused.ended, 0, refused.said)
+    assert(!(await session((it) => it.state.is === 'question')), 'there was a question')
+    await press('May send files')
+    await tap('Save')
+    await until('that it is on', async () => (await page.invoke('devices'))[0].permissions.includes('files'))
+  })
+
   await part('without permission for notifications, it still works', async () => {
     page.close()
     shell('pm', 'revoke', PACKAGE, 'android.permission.POST_NOTIFICATIONS')
@@ -389,17 +683,8 @@ export async function phone(tools: Tools) {
   })
 
   await part('throwing the app away ends all of it', async () => {
-    const task = shell('am', 'stack', 'list').match(new RegExp(`taskId=(\\d+): ${PACKAGE}`))?.[1]
-    assert(task, 'no task')
-    page.close()
-    shell('am', 'stack', 'remove', task)
-    await until('the end of the app', () => {
-      try {
-        return !shell('pidof', PACKAGE).trim()
-      } catch {
-        return true
-      }
-    })
+    throwAway()
+    await until('the end of the app', () => !pid())
     await sleep(1000)
     assert.equal(notices().length, 0)
     await open()
@@ -425,6 +710,164 @@ export async function phone(tools: Tools) {
     show()
     await title('Punch')
     assert.equal(await page.run('window.marker'), 2)
+    page.close()
+  })
+
+  const reach = async () => (await page.invoke('reach')).on
+  const small = join(work, 'risk', 'small.bin')
+  const arrived = () => {
+    // It has this name, or one with a number.
+    const all = shell('ls', '-t', '/sdcard/Download/Punch').split('\n').map((it) => it.trim())
+    return all.filter((it) => it.startsWith('small'))
+  }
+
+  await part('staying reachable is off, and turning it on asks', async () => {
+    shell('pm', 'grant', PACKAGE, 'android.permission.POST_NOTIFICATIONS')
+    await open()
+    page = await attach()
+    assert.equal(await reach(), false)
+    await home()
+    await press('Settings')
+    await title('Settings')
+    await press('Stay reachable')
+    await until('the question', () => screen().includes('while Punch is closed'))
+    shot('phone-reach-question')
+    await tap('Only while open')
+    await until('the switch', () => page.run(`document.querySelector('[role=switch][aria-label="Stay reachable"]:enabled')?.ariaChecked === 'false'`))
+    assert.equal(await reach(), false)
+    assert.equal(service(), false)
+    await press('Stay reachable')
+    await answer('Stay reachable')
+    await until('the switch', () => page.run(`document.querySelector('[role=switch][aria-label="Stay reachable"]')?.ariaChecked === 'true'`))
+    await notice('Punch stays reachable')
+    await notice('Paired devices can reach this phone')
+    assert(service(), 'no foreground service')
+    shot('phone-reach')
+  })
+
+  await part('without a window, a paired device can still ask', async () => {
+    const before = pid()
+    throwAway()
+    await sleep(15_000)
+    assert.equal(pid(), before, 'the app ended')
+    assert(service(), 'no foreground service')
+    shell('cmd', 'statusbar', 'expand-notifications')
+    await sleep(1500)
+    shot('phone-reach-notification')
+    shell('cmd', 'statusbar', 'collapse')
+    const count = arrived().length
+    await offer(small)
+    assert.equal(pid(), before, 'it is another process')
+    await until('the file', () => arrived().length > count)
+    // The window that came is as good as the first one.
+    await title('Received')
+    await home()
+    await press('Settings')
+    await title('Settings')
+    // And once more, because the second window is made in another way.
+    throwAway()
+    await sleep(3000)
+    await offer(small)
+    await home()
+  })
+
+  await part('the notification turns it off', async () => {
+    throwAway()
+    await notice('Punch stays reachable')
+    await sleep(2000)
+    shell('cmd', 'statusbar', 'expand-notifications')
+    await tap('Turn off')
+    shell('cmd', 'statusbar', 'collapse')
+    await until('no service', () => !service())
+    await until('no notification', () => notices().length === 0)
+    const late = command('pc', 'send', small, '--to', device!.phone)
+    await until('the end of the command', () => late.ended !== undefined, 120_000)
+    assert.notEqual(late.ended, 0, late.said)
+    assert.equal(notices().length, 0)
+    await open()
+    page = await attach()
+    assert.equal(await reach(), false)
+  })
+
+  const TILE = `${PACKAGE}/.ReachTile`
+  await part('the tile turns it on and off', async () => {
+    shell('cmd', 'statusbar', 'add-tile', TILE)
+    key('KEYCODE_HOME')
+    await until('the launcher', isAway)
+    await sleep(3000)
+    shell('cmd', 'statusbar', 'expand-settings')
+    await sleep(3000)
+    shot('phone-tile-off')
+    shell('cmd', 'statusbar', 'click-tile', TILE)
+    await until('the service', service)
+    step(`  after the tile, the app is ${isAway() ? 'still away' : 'open'}`)
+    shell('cmd', 'statusbar', 'expand-settings')
+    await sleep(3000)
+    shot('phone-tile-on')
+    shell('cmd', 'statusbar', 'click-tile', TILE)
+    await until('no service', () => !service())
+    shell('cmd', 'statusbar', 'collapse')
+    await open()
+    page = await attach()
+    assert.equal(await reach(), false)
+  })
+
+  await part('the tile asks before the first time', async () => {
+    page.close()
+    shell('am', 'force-stop', PACKAGE)
+    // As if nobody ever agreed.
+    shell('run-as', PACKAGE, 'rm', '-f', 'shared_prefs/reach.xml')
+    // Android ignores a tap on a tile that nobody sees.
+    shell('cmd', 'statusbar', 'expand-settings')
+    await sleep(4000)
+    shell('cmd', 'statusbar', 'click-tile', TILE)
+    await until('the question', () => screen().includes('while Punch is closed'))
+    assert.equal(service(), false)
+    await answer('Stay reachable')
+    await until('the service', service)
+    await open()
+    page = await attach()
+    assert.equal(await reach(), true)
+  })
+
+  await part('after a restart of the phone, it is reachable again', async () => {
+    if (!(await reach())) {
+      void page.invoke('set_reach', { on: true }).catch(() => {})
+      await answer('Stay reachable')
+      await until('the service', service)
+    }
+    page.close()
+    // A restart empties it.
+    shell('logcat', '-d', '-f', '/sdcard/Download/before.txt')
+    adb('reboot')
+    await sleep(10_000)
+    adb('wait-for-device')
+    await until('Android', () => shell('getprop', 'sys.boot_completed').trim() === '1', 300_000)
+    adb('reverse', 'tcp:18470', 'tcp:18470')
+    await until('the service', service, 180_000)
+    await until('the notification', () => notices().some((it) => it.includes('Paired devices can reach this phone')), 180_000)
+    assert(isAway(), 'the app opened by itself')
+    shell('input', 'keyevent', 'KEYCODE_WAKEUP')
+    shell('wm', 'dismiss-keyguard')
+    const count = arrived().length
+    await offer(small)
+    await until('the file', () => arrived().length > count)
+    await home()
+  })
+
+  await part('a device that was removed cannot come back', async () => {
+    await press('Devices')
+    await press(device!.name)
+    await title('Device')
+    await press('Remove device')
+    await answer('Remove device')
+    await until('the end of the device', async () => (await page.invoke('devices')).length === 0)
+    const gone = command('pc', 'send', small, '--to', device!.phone)
+    await until('the end of the command', () => gone.ended !== undefined, 120_000)
+    assert.notEqual(gone.ended, 0, gone.said)
+    assert(!(await session((it) => it.state.is === 'question')), 'there was a question')
+    assert.equal(await page.invoke('set_reach', { on: false }), false)
+    await until('no service', () => !service())
     page.close()
   })
 

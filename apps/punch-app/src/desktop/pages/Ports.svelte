@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { askPermissions, forgetPort, openSaved, problem, services, settings, sharePort, usePort } from '../../shared/api.ts'
   import { visible } from '../../shared/format.ts'
   import type { Protocol, SavedPort, Service } from '../../shared/types.ts'
@@ -40,9 +40,10 @@
   const near = $derived(desk.punch.devices.filter((it) => desk.reachable?.includes(it.id)))
   // Ports come and go there, so also after everything that ended.
   const look = () => near.forEach((it) => void desk.look(it.id))
+  const who = $derived(near.map((it) => it.id).join())
   $effect(() => {
-    void desk.over
-    look()
+    void [desk.over, who]
+    untrack(look)
   })
 
   async function share() {

@@ -33,6 +33,7 @@
   const why = $derived.by(() => {
     if (error) return error
     if (!session) return ''
+    if (session.can_relay) return say.problems.no_direct_path?.join('. ') ?? ''
     if (session.state.is === 'failed') return visible(session.state.error.message)
     if (session.state.is === 'declined') return say.shell.declined
     return say.shell[session.end ?? 'left']
@@ -109,7 +110,21 @@
     closing = true
     void terminal.close()
   }
+  /** The page that takes the place of this one. */
+  let next = ''
+  async function relay() {
+    try {
+      const page = await terminal.relay()
+      if (!page) return
+      next = `/${page}`
+      // Back to the first entry, so that this page leaves none behind.
+      history.back()
+    } catch (thrown) {
+      error = problem(thrown).message
+    }
+  }
   function popped() {
+    if (next) return location.replace(next)
     if (closing || over) return history.back()
     history.pushState(null, '')
     leaving = true
@@ -191,7 +206,14 @@
     <div class="cover">
       <div class="top root"><h2 class="h">{say.shell.ended}</h2></div>
       <div class="scroll">
-        <div class="stack"><Problem title={other} text={why} /><p class="t2">{say.shell.history}</p></div>
+        <div class="stack">
+          <Problem title={other} text={why} />
+          {#if session?.can_relay}
+            <button class="btn s" onclick={relay}>{say.relay.once}</button>
+            <p class="n t2">{say.relay.note}</p>
+          {/if}
+          <p class="t2">{say.shell.history}</p>
+        </div>
       </div>
       <div class="foot"><button class="btn p" onclick={close}>{say.finished}</button></div>
     </div>

@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { phone } from './phone.ts'
+import { phone, scan } from './phone.ts'
 
 const { values: args } = parseArgs({
   options: {
@@ -22,6 +22,10 @@ const { values: args } = parseArgs({
     punch: { type: 'string' },
     server: { type: 'string' },
     shots: { type: 'string' },
+    // The camera sees a QR code that is not from Punch.
+    camera: { type: 'boolean', default: false },
+    // The camera sees this code. Only that is tested, with an app that was used.
+    scan: { type: 'string' },
   },
 })
 assert(args.punch && args.server && (args.app || args.adb), 'see the start of this file')
@@ -42,7 +46,9 @@ function adbRaw(...rest: string[]): Buffer {
     try {
       return execFileSync('adb', rest, { maxBuffer: 1 << 26 })
     } catch (error) {
-      if (!left || !/device offline|no devices/.test(String((error as { stderr?: Buffer }).stderr))) throw error
+      const { stdout, stderr } = error as { stdout?: Buffer; stderr?: Buffer }
+      if (!left || !/device offline|no devices/.test(String(stderr)))
+        throw new Error(`adb ${rest.join(' ')}: ${stdout} ${stderr}`)
       console.log('  the emulator was offline')
       execFileSync('adb', ['wait-for-device'], { timeout: 60_000 })
     }
@@ -92,6 +98,10 @@ class Page {
       const all: Target[] = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
       return all.find((it) => it.type === 'page' && new URL(it.url).pathname === path)
     })
+    return Page.of(target)
+  }
+
+  static async of(target: Target): Promise<Page> {
     const socket = new WebSocket(target.webSocketDebuggerUrl)
     await new Promise((done, failed) => {
       socket.onopen = done
@@ -231,6 +241,7 @@ async function answer(yes: string) {
     return
   }
   const page = await Page.at('/question.html')
+  await until('its scripts', () => page.run(`!!window.__TAURI_INTERNALS__`))
   // Only the main page may start anything, and only this one may answer.
   await page.refused('overview')
   await page.refused('terminal_start', { ticket: '', columns: 80, rows: 24, channel: 0 })
@@ -252,16 +263,23 @@ async function answer(yes: string) {
 
 /** The page that Android shows, whichever it is. */
 async function attach() {
-  const page = await until('a page', async () => {
+  return until('a page', async () => {
     const all: Target[] = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
-    const it = all.find((it) => it.type === 'page' && it.url.startsWith('http'))
-    return it && Page.at(new URL(it.url).pathname)
+    // Not by its path: a page that goes away just now would never come back.
+    for (const it of all.filter((it) => it.type === 'page' && it.url.startsWith('http'))) {
+      const page = await Page.of(it)
+      if (await page.run(`document.visibilityState === 'visible' && !!window.punchPage && !!document.querySelector('main h1')`).catch(() => false)) return page
+      page.close()
+    }
   })
-  await until('the page', () => page.run(`!!window.punchPage && !!document.querySelector('main h1')`))
-  return page
 }
+const pages = async (): Promise<number> =>
+  (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).filter((it: Target) => it.type === 'page').length
+
+const tools = { PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach, pages }
 
 async function main() {
+  if (args.scan) return scan(tools, args.scan)
   await open()
   const page = await Page.at('/index.html').catch(() => Page.at('/'))
 
@@ -411,7 +429,7 @@ async function main() {
     assert((await again.invoke('history')).some((it: any) => it.kind === 'send'))
     again.close()
 
-    await phone({ PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach })
+    await phone(tools, args.camera)
   }
 }
 

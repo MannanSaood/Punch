@@ -9,6 +9,8 @@ mod commands;
 #[cfg(not(target_os = "android"))]
 mod desktop;
 mod pages;
+#[cfg(target_os = "android")]
+mod phone;
 
 use punch_app::{Code, Error};
 use tauri::ipc::Invoke;
@@ -17,16 +19,26 @@ use tauri::{Manager, Wry};
 /// Connecting takes far more stack in a debug build than threads usually have.
 const STACK: usize = 8 * 1024 * 1024;
 
-#[cfg_attr(target_os = "android", tauri::mobile_entry_point)]
-pub fn run() {
+/// What everything runs on.
+fn threads() -> tokio::runtime::Runtime {
     let level = tracing_subscriber::filter::LevelFilter::WARN;
     tracing_subscriber::fmt().with_max_level(level).init();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(STACK)
         .build()
-        .expect("the app needs threads");
+        .expect("the app needs threads")
+}
+
+#[cfg_attr(target_os = "android", tauri::mobile_entry_point)]
+pub fn run() {
+    #[cfg(not(target_os = "android"))]
+    let runtime = threads();
+    #[cfg(not(target_os = "android"))]
     tauri::async_runtime::set(runtime.handle().clone());
+    // They may be there already, without a window.
+    #[cfg(target_os = "android")]
+    phone::threads();
 
     let commands: Box<dyn Fn(Invoke<Wry>) -> bool + Send + Sync> =
         Box::new(tauri::generate_handler![
@@ -58,6 +70,7 @@ pub fn run() {
             commands::look,
             commands::messages,
             commands::online,
+            commands::open_battery,
             commands::open_code,
             commands::open_port,
             commands::open_terminal,
@@ -65,16 +78,19 @@ pub fn run() {
             commands::pair,
             commands::paste_code,
             commands::question,
+            commands::reach,
             commands::relay_once,
             commands::retry,
             commands::save_port,
             commands::forget_port,
             commands::open_saved,
             commands::say,
+            commands::scan_code,
             commands::send,
             commands::services,
             commands::set_autostart,
             commands::set_name,
+            commands::set_reach,
             commands::set_terminal_limits,
             commands::settings,
             commands::share_code,
@@ -88,6 +104,7 @@ pub fn run() {
             commands::stop_hosting,
             commands::stop_terminals,
             commands::terminal_close,
+            commands::terminal_relay,
             commands::terminal_resize,
             commands::terminal_shown,
             commands::terminal_start,
@@ -112,7 +129,10 @@ pub fn run() {
             true
         })
         .setup(|app| {
+            #[cfg(not(target_os = "android"))]
             let punch = punch_app::App::new(pages::options(app)?)?;
+            #[cfg(target_os = "android")]
+            let punch = pages::core()?;
             app.manage(punch.clone());
             pages::open(app.handle())?;
             tauri::async_runtime::spawn(async move {
@@ -130,12 +150,8 @@ pub fn run() {
             if let tauri::RunEvent::Reopen { .. } = _event {
                 pages::show(_handle);
             }
-            // Without its window, the app still has to end what runs. `android.rs`
-            // does that, and then ends the app.
             #[cfg(target_os = "android")]
-            if let tauri::RunEvent::ExitRequested { api, .. } = _event {
-                api.prevent_exit();
-            }
+            pages::heard(_handle, _event);
         }),
         Err(error) => {
             eprintln!("Punch cannot start: {error}");
@@ -143,5 +159,6 @@ pub fn run() {
         }
     }
     // Only now, because everything runs on it.
+    #[cfg(not(target_os = "android"))]
     runtime.shutdown_background();
 }

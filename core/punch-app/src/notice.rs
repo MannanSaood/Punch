@@ -120,6 +120,29 @@ impl Overview {
     }
 }
 
+impl Session {
+    /// Files that are here now although nobody was asked, so somebody has to be
+    /// told.
+    pub fn arrived(&self) -> Option<Notice> {
+        if !self.unasked || self.state != State::Done {
+            return None;
+        }
+        let peer = self.peer.as_ref()?;
+        Some(Notice {
+            title: match self.files.as_slice() {
+                [one] => format!("{} arrived", visible(&one.name)),
+                all => format!("{} files arrived", all.len()),
+            },
+            text: format!("From {}. You allowed that.", visible(&peer.name)),
+            locked_title: "Files arrived".into(),
+            locked_text: String::new(),
+            percent: None,
+            stop: String::new(),
+            awake: false,
+        })
+    }
+}
+
 impl Sheet {
     /// For somebody who does not see the question. It can only be opened from
     /// there, and never answered.
@@ -224,5 +247,19 @@ mod tests {
         assert_eq!(many.title, "2 things are running");
         assert_eq!(many.text, "Sending files, Chat");
         assert_eq!(many.stop, "Stop all");
+    }
+
+    #[test]
+    fn only_files_that_nobody_was_asked_about_are_told_afterwards() {
+        let asked = session(Kind::Receive, State::Done);
+        assert_eq!(asked.arrived(), None);
+        let mut unasked = asked.clone();
+        unasked.unasked = true;
+        let notice = unasked.arrived().unwrap();
+        assert!(notice.title.ends_with(" arrived") && !notice.title.contains('\u{202e}'));
+        assert!(notice.text.contains("Studio PC") && notice.stop.is_empty());
+        assert!(!format!("{}{}", notice.locked_title, notice.locked_text).contains("Studio"));
+        unasked.state = State::Running;
+        assert_eq!(unasked.arrived(), None);
     }
 }

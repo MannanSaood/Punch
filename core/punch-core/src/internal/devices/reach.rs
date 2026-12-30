@@ -26,8 +26,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufRead, AsyncWrite};
 use tokio::sync::{mpsc, watch};
@@ -223,16 +222,16 @@ pub struct Shares(Arc<Sharing>);
 #[derive(Debug, Default)]
 struct Sharing {
     all: watch::Sender<Vec<Share>>,
-    /// How many calls use each of them.
-    used: watch::Sender<HashMap<String, u32>>,
-    /// How many bytes went through each of them.
-    traffic: Mutex<HashMap<String, Arc<AtomicU64>>>,
+    used: watch::Sender<HashMap<String, Use>>,
 }
 
-impl Sharing {
-    fn traffic(&self) -> MutexGuard<'_, HashMap<String, Arc<AtomicU64>>> {
-        self.traffic.lock().unwrap_or_else(PoisonError::into_inner)
-    }
+/// How a share is used right now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Use {
+    /// How many connected devices use it.
+    pub calls: u32,
+    /// How much went through it both ways, updated about once a second.
+    pub bytes: u64,
 }
 
 impl Shares {
@@ -276,26 +275,21 @@ impl Shares {
         self.0
             .all
             .send_modify(|all| all.retain(|share| share.id != id));
-        self.0.traffic().remove(id);
+        self.0.used.send_if_modified(|used| {
+            used.get(id).is_some_and(|it| it.calls == 0) && used.remove(id).is_some()
+        });
     }
 
-    /// How many bytes went through a share so far, both ways.
-    pub fn traffic(&self, id: &str) -> u64 {
-        let bytes = self
-            .0
-            .traffic()
-            .get(id)
-            .map(|it| it.load(Ordering::Relaxed));
-        bytes.unwrap_or_default()
+    fn exists(&self, id: &str) -> bool {
+        self.0.all.borrow().iter().any(|share| share.id == id)
     }
 
     pub fn list(&self) -> Vec<Share> {
         self.0.all.borrow().clone()
     }
 
-    /// How many connected devices use each share, by [`Share::id`]. One that
-    /// nobody uses is missing.
-    pub fn used(&self) -> watch::Receiver<HashMap<String, u32>> {
+    /// By [`Share::id`]. One that nobody has used is missing.
+    pub fn used(&self) -> watch::Receiver<HashMap<String, Use>> {
         self.0.used.subscribe()
     }
 
@@ -1118,13 +1112,6 @@ impl FilesRequest {
         result
     }
 
-    /// This device cannot take them, and nobody was asked.
-    pub async fn turn_away(self) -> anyhow::Result<()> {
-        let recorded = self.record(&[], "").await;
-        self.asked.turn_away().await;
-        recorded
-    }
-
     pub async fn decline(self) -> anyhow::Result<()> {
         let recorded = match self.asked.is_over() {
             true => Ok(()),
@@ -1204,17 +1191,25 @@ impl<'a> InUse<'a> {
         shares
             .0
             .used
-            .send_modify(|used| *used.entry(id.into()).or_default() += 1);
+            .send_modify(|used| used.entry(id.into()).or_default().calls += 1);
         Self(shares, id.into())
+    }
+
+    fn passed(&self, bytes: u64) {
+        self.0 .0.used.send_if_modified(|used| {
+            let known = used.get_mut(&self.1).filter(|_| bytes > 0);
+            known.map(|it| it.bytes += bytes).is_some()
+        });
     }
 }
 
 impl Drop for InUse<'_> {
     fn drop(&mut self) {
         self.0 .0.used.send_modify(|used| {
-            let count = used.entry(self.1.clone()).or_default();
-            *count = count.saturating_sub(1);
-            if *count == 0 {
+            let now = used.entry(self.1.clone()).or_default();
+            now.calls = now.calls.saturating_sub(1);
+            // What went through it counts until nothing is shared any more.
+            if now.calls == 0 && !self.0.exists(&self.1) {
                 used.remove(&self.1);
             }
         });
@@ -1228,7 +1223,7 @@ async fn serve_port(mut session: Session, share: Share, shares: &Shares) -> anyh
         session.close().await;
         return Err(error);
     }
-    let _in_use = InUse::new(shares, &share.id);
+    let in_use = InUse::new(shares, &share.id);
     let offer = ForwardOffer {
         port: share.port,
         protocol,
@@ -1237,13 +1232,13 @@ async fn serve_port(mut session: Session, share: Share, shares: &Shares) -> anyh
     let pass = session.pass();
     let context = session.context.clone();
     let allowed = || pass.holds();
-    let total = Arc::clone(shares.0.traffic().entry(share.id.clone()).or_default());
+    let passed = |bytes| in_use.passed(bytes);
     let sharing = crate::forward::share_with_device(
         &session.connection,
         &offer,
         &session.device.name,
         &allowed,
-        total,
+        &passed,
         &context,
     );
     let work = async {

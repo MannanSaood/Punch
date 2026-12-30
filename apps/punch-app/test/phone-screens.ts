@@ -47,10 +47,12 @@ const scenes: Scene[] = [
   { ...at('ports-open', { at: 'ports' }), make: over(`kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }`) },
   { ...at('terminals-strict', { at: 'terminal' }), make: `{ answers: { look: { permissions: [], ports: [] } } }` },
   { ...at('send-files', { at: 'send' }), make: `{ picked: ${PICKED} }` },
+  { ...at('send-folder', { at: 'send' }), make: `{ picked: [{ id: 'f', file: { ...file('Summer in the mountains', 2_400_000_000), folder: { files: 312, folders: 14, risky: [], left_out: 2 } } }] }` },
   { ...at('send-device', { at: 'send', to: 'pc' }), make: `{ picked: ${PICKED} }` },
   { ...at('devices-none', { at: 'devices' }), make: '{ answers: { devices: [] } }' },
   { ...at('history-none', { at: 'history' }), make: '{ answers: { history: [] } }' },
   at('device', { at: 'device', id: 'pc' }), { ...at('device-strict', { at: 'device', id: 'pc' }), make: `{ sessions: [session({ kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 } })], answers: { look: { permissions: [], ports: [{ port: 3000, protocol: 'tcp', name: 'Web server' }] } } }` }, at('device-away', { at: 'device', id: 'phone' }),
+  { ...at('settings-reach', { at: 'settings' }), make: '{ answers: { reach: { on: true, limited: true } } }' },
   at('edit-name', { at: 'edit', what: 'name' }), at('edit-server', { at: 'edit', what: 'server' }),
   s('preparing', `kind: 'send', peer: null, state: { is: 'preparing' }`),
   s('code-send', `kind: 'send', peer: null, connection: null, state: ${CODE}`),
@@ -68,9 +70,11 @@ const scenes: Scene[] = [
   s('declined', `kind: 'send', state: { is: 'declined' }`),
   s('declined-here', `state: { is: 'declined' }`),
   s('failed', `kind: 'send', state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`),
+  s('failed-relay', `kind: 'send', can_relay: true, state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`),
   s('stopped', `state: { is: 'stopped' }`),
-  s('port-shared', `kind: 'share_port', files: [], progress: null, port: { port: 8080, protocol: 'tcp', name: '', local_port: null }, streams: 2`),
-  s('port-used', `kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }, streams: 1`),
+  s('port-shared', `kind: 'share_port', files: [], progress: null, port: { port: 8080, protocol: 'tcp', name: '', local_port: null }, streams: 2, bytes: 48_200_000`),
+  s('port-used', `kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }, streams: 1, bytes: 1_400_000`),
+  s('port-udp', `kind: 'use_port', files: [], progress: null, port: { port: 27015, protocol: 'udp', name: '', local_port: 27015 }, streams: 0`),
   s('port-closed', `kind: 'use_port', files: [], state: { is: 'done' }, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }`),
   s('paired', `kind: 'pair', files: [], state: { is: 'done' }`),
   { name: 'chat', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'chat', files: [], progress: null })], answers: { messages: [{ mine: false, text: 'Is the file there?', time: '2026-06-15T10:00:00Z' }, { mine: true, text: 'Yes. https://example.org/a/very/long/address/that/does/not/fit/into/one/line', time: '2026-06-15T10:01:00Z' }] } }` },
@@ -78,6 +82,7 @@ const scenes: Scene[] = [
   { name: 'terminal', page: 'terminal.html' },
   { name: 'terminal-asking', page: 'terminal.html', make: `{ terminal: { state: { is: 'asking' } } }` },
   { name: 'terminal-over', page: 'terminal.html', make: `{ terminal: { state: { is: 'done' }, end: 'idle' } }` },
+  { name: 'terminal-relay', page: 'terminal.html', make: `{ terminal: { can_relay: true, state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } } } }` },
 ]
 const looks = [
   { name: 'small', width: 360, height: 640, text: 16 },
@@ -292,6 +297,45 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.title('Receive')
     assert.equal(await tab.run(`document.querySelector('input').value`), '', 'a used code came back')
   },
+  async 'a code is scanned, and goes the way of one that was typed'(tab) {
+    await tab.show({ name: 'scan' })
+    await tab.tap('Receive')
+    await tab.title('Receive')
+    await tab.tap('Scan')
+    await tab.title('Checking the code')
+    assert.deepEqual(await tab.calls('open_code'), [{ code: '7421-K7M-Q2X' }])
+    await tab.run(`fakeSession({ kind: 'open', peer: null, files: [], state: { is: 'failed', error: { code: 'nobody_waiting', message: 'x' } } })`)
+    await tab.until('the form', `document.querySelector('input')?.value === '7421-K7M-Q2X' && document.querySelector('[role=alert]')`)
+    // Closing the camera is no mistake, and typing still works after one.
+    await tab.show({ name: 'closed', screen: { at: 'receive' }, make: '{ answers: { scan_code: null } }' })
+    await tab.tap('Scan')
+    await sleep(100)
+    assert.equal(await tab.run(`document.querySelector('[role=alert]') === null`), true)
+    await tab.show({ name: 'broken', screen: { at: 'receive' }, make: `{ answers: { scan_code: { throw: { code: 'other', message: 'x' } } } }` })
+    await tab.tap('Scan')
+    await tab.says('Nothing was scanned')
+    await tab.type('input', '7421k7mq2x')
+    await tab.tap('Continue')
+    await tab.title('Checking the code')
+  },
+  async 'staying reachable shows what is true, also when it was changed elsewhere'(tab) {
+    const on = `document.querySelector('[role=switch][aria-label="Stay reachable"]')?.getAttribute('aria-checked')`
+    // The person said no to the question.
+    await tab.show({ name: 'reach-no', screen: { at: 'settings' }, make: '{ answers: { set_reach: false } }' })
+    await tab.until('the switch', `${on} === 'false'`)
+    await tab.tap('Stay reachable')
+    await tab.until('the answer', `fakeCalls.filter(([it]) => it === 'reach').length > 1`)
+    assert.equal(await tab.run(on), 'false')
+    await tab.show({ name: 'reach', screen: { at: 'settings' } })
+    await tab.until('the switch', `${on} === 'false'`)
+    await tab.tap('Stay reachable')
+    await tab.until('that it is on', `${on} === 'true'`)
+    await tab.tap('Android may hold this back')
+    assert.equal((await tab.calls('open_battery')).length, 1)
+    // The tile turned it off, and the person comes back to the app.
+    await tab.run(`window.__TAURI_INTERNALS__.invoke('set_reach', { on: false }).then(() => document.dispatchEvent(new Event('visibilitychange')))`)
+    await tab.until('that it is off', `${on} === 'false'`)
+  },
   async 'the code comes back only to continue a lost transfer'(tab) {
     await tab.show({ name: 'lost' })
     await tab.tap('Receive')
@@ -323,6 +367,16 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await sleep(100)
     assert.deepEqual(await tab.calls('send'), [{ files: ['1', '2'], to: { with: 'device', id: 'pc' }, copies: 1 }])
     assert.deepEqual(await tab.calls('unpick'), [])
+  },
+  async 'a whole folder is chosen and sent'(tab) {
+    await tab.show({ name: 'folder', screen: { at: 'send' } })
+    await tab.tap('A folder')
+    await tab.title('Send 1 folder')
+    await tab.says('312 files, 2.4 GB')
+    await tab.says('2 things in it cannot be sent')
+    await tab.tap('Someone else')
+    await sleep(100)
+    assert.deepEqual(await tab.calls('send'), [{ files: ['f'], to: { with: 'code' }, copies: 1 }])
   },
   async 'leaving the files forgets them'(tab) {
     await tab.show({ name: 'forget', make: `{ picked: ${PICKED} }` })
@@ -360,6 +414,20 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.show({ name: 'code', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'send', peer: null, ${failed} })] }` })
     assert.equal(await tab.run(`[...document.querySelectorAll('button')].some((it) => it.innerText.toLowerCase().includes('try again'))`), false)
   },
+  async 'a relay is only offered if it helps, and the question decides'(tab) {
+    const failed = `state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`
+    const screen = { at: 'session', id: 's' }
+    await tab.show({ name: 'theirs', screen, make: `{ sessions: [session({ kind: 'send', ${failed} })] }` })
+    assert.equal(await tab.run(`document.body.innerText.toLowerCase().includes('use a relay')`), false)
+    for (const answer of ['null', `'t'`]) {
+      await tab.show({ name: 'once', screen, make: `{ sessions: [session({ kind: 'use_port', can_relay: true, ${failed} }), session({ id: 't' })], answers: { relay_once: ${answer} } }` })
+      await tab.tap('Use a relay')
+      await sleep(100)
+      assert.deepEqual(await tab.calls('relay_once'), [{ id: 's' }])
+      const stays = await tab.run(`document.body.innerText.toLowerCase().includes('use a relay')`)
+      assert.equal(stays, answer === 'null')
+    }
+  },
   async 'everything starts at home'(tab) {
     await tab.show({ name: 'modes' })
     await tab.tap('Chat')
@@ -390,6 +458,12 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.tap('Share with a code')
     await sleep(100)
     assert.deepEqual(await tab.calls('share_port'), [{ share: { port: 3000, protocol: 'tcp', to: { with: 'code' } } }])
+    await tab.show({ name: 'game', screen: { at: 'ports' } })
+    await tab.run(`document.querySelector('input[value=udp]').click()`)
+    await tab.says('need UDP')
+    await tab.tap('Share with a code')
+    await sleep(100)
+    assert.equal((await tab.calls('share_port'))[0].share.protocol, 'udp')
   },
   async 'the shapes at home can be turned, and only a tap opens something'(tab) {
     await tab.show({ name: 'turn' })

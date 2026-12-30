@@ -85,8 +85,6 @@ pub struct ForwardHost {
     offer: ForwardOffer,
     uses: u32,
     context: OperationContext,
-    /// How many bytes went through in all sessions.
-    total: Arc<AtomicU64>,
 }
 
 impl ForwardHost {
@@ -108,7 +106,6 @@ impl ForwardHost {
             },
             uses,
             context,
-            total: Arc::default(),
         })
     }
 
@@ -133,8 +130,7 @@ impl ForwardHost {
                 .next(&self.offer, Patience::None, &self.context)
                 .await?;
             let host = self.hosting.id();
-            let total = Arc::clone(&self.total);
-            let session = host_session(&connection, &self.offer, &host, total, &self.context);
+            let session = host_session(&connection, &self.offer, &host, &self.context);
             let ending = self.hosting.while_hosting(session).await?;
             if self.context.cancellation_token().is_cancelled() {
                 return Ok(());
@@ -179,7 +175,6 @@ async fn host_session(
     connection: &Connection,
     offer: &ForwardOffer,
     host: &str,
-    total: Arc<AtomicU64>,
     context: &OperationContext,
 ) -> anyhow::Result<Ending> {
     // A guest that declines connects only to say so.
@@ -187,11 +182,9 @@ async fn host_session(
         return Ok(Ending::Declined);
     }
     let started_at = chrono::Utc::now();
-    let traffic = Arc::new(Traffic {
-        total,
-        ..Default::default()
-    });
-    let ending = share_visibly(connection, offer, host, &|| true, &traffic, context).await;
+    let traffic = Arc::new(Traffic::default());
+    let sharing = share_visibly(connection, offer, host, &|| true, &traffic, context);
+    let ending = measured(sharing, &traffic, context).await;
     if ending != Ending::Declined {
         write_forward_log(entry("exposer", offer, host, started_at, &traffic)).await?;
     }
@@ -204,18 +197,19 @@ pub(crate) async fn share_with_device(
     offer: &ForwardOffer,
     device: &str,
     allowed: &(dyn Fn() -> bool + Sync),
-    total: Arc<AtomicU64>,
+    passed: &(dyn Fn(u64) + Sync),
     context: &OperationContext,
 ) -> anyhow::Result<()> {
     let started_at = chrono::Utc::now();
-    let traffic = Arc::new(Traffic {
-        total,
-        ..Default::default()
-    });
+    let traffic = Arc::new(Traffic::default());
     // The other device could be removed at any moment, which drops this.
     let begun = entry("exposer", offer, device, started_at, &traffic).with(device);
     write_forward_log(begun).await?;
-    share_visibly(connection, offer, device, allowed, &traffic, context).await;
+    tokio::select! {
+        _ = share_visibly(connection, offer, device, allowed, &traffic, context) => {}
+        never = measure(&traffic, |_, bytes| passed(bytes)) => match never {},
+    }
+    passed(traffic.news().1);
     let ended = entry("exposer", offer, device, started_at, &traffic).with(device);
     write_forward_log(ended).await
 }
@@ -230,7 +224,12 @@ pub(crate) async fn use_device_port(
 ) -> anyhow::Result<()> {
     let started_at = chrono::Utc::now();
     let traffic = Arc::new(Traffic::default());
-    let ending = use_port(connection, ports, &traffic, context).await;
+    let ending = measured(
+        use_port(connection, ports, &traffic, context),
+        &traffic,
+        context,
+    )
+    .await;
     write_forward_log(entry("connector", offer, device, started_at, &traffic).with(device)).await?;
     match ending {
         Ending::Finished => Ok(()),
@@ -328,9 +327,39 @@ async fn share(
         }
         std::future::pending::<Infallible>().await
     };
-    let ending = until_over(connection, streams, packets, traffic, context).await;
+    let ending = until_over(connection, streams, packets, context).await;
     drain(tunnels).await;
-    traffic.tell(context);
+    ending
+}
+
+/// How often somebody hears how much went through.
+const MEASURING: Duration = Duration::from_secs(1);
+
+/// Tells what is new, as long as there is something new.
+async fn measure(traffic: &Traffic, tell: impl Fn(u32, u64)) -> Infallible {
+    let mut shown = 0;
+    loop {
+        tokio::time::sleep(MEASURING).await;
+        let (streams, bytes) = traffic.news();
+        if bytes > 0 || streams != shown {
+            tell(streams, bytes);
+            shown = streams;
+        }
+    }
+}
+
+/// `work`, while the events of this session tell how much goes through.
+async fn measured(
+    work: impl std::future::Future<Output = Ending>,
+    traffic: &Traffic,
+    context: &OperationContext,
+) -> Ending {
+    let tell = |streams, bytes| context.emit(SessionEvent::ForwardTraffic { streams, bytes });
+    let ending = tokio::select! {
+        ending = work => ending,
+        never = measure(traffic, tell) => match never {},
+    };
+    tell(0, traffic.news().1);
     ending
 }
 
@@ -345,7 +374,6 @@ async fn until_over(
     connection: &Connection,
     streams: impl std::future::Future<Output = Infallible>,
     packets: impl std::future::Future<Output = Infallible>,
-    traffic: &Traffic,
     context: &OperationContext,
 ) -> Ending {
     let cancellation = context.cancellation_token();
@@ -357,7 +385,6 @@ async fn until_over(
         }
         never = streams => match never {},
         never = packets => match never {},
-        never = traffic.keep_telling(context) => match never {},
     }
 }
 
@@ -483,7 +510,8 @@ impl BoundForward {
             remote_port: offer.port,
             protocol: offer.protocol,
         });
-        let ending = use_port(&connection, &ports, &traffic, context).await;
+        let using = use_port(&connection, &ports, &traffic, context);
+        let ending = measured(using, &traffic, context).await;
         let host = guest.joined.peer_id();
         write_forward_log(entry("connector", &offer, &host, started_at, &traffic)).await?;
         guest.joined.close().await;
@@ -599,9 +627,8 @@ async fn use_port(
         }
         std::future::pending::<Infallible>().await
     };
-    let ending = until_over(connection, streams, packets, traffic, context).await;
+    let ending = until_over(connection, streams, packets, context).await;
     drain(tunnels).await;
-    traffic.tell(context);
     ending
 }
 
@@ -640,36 +667,20 @@ struct Traffic {
     opened: AtomicU32,
     active: watch::Sender<u32>,
     bytes: AtomicU64,
-    /// The same for everybody who uses this shared port, now and before.
-    total: Arc<AtomicU64>,
+    /// How many of them somebody has heard about.
+    told: AtomicU64,
 }
 
 impl Traffic {
     fn add(&self, count: usize) {
         self.bytes.fetch_add(count as u64, Ordering::Relaxed);
-        self.total.fetch_add(count as u64, Ordering::Relaxed);
     }
 
-    fn tell(&self, context: &OperationContext) {
-        context.emit(SessionEvent::ForwardTraffic {
-            bytes: self.total.load(Ordering::Relaxed),
-        });
-    }
-
-    async fn keep_telling(&self, context: &OperationContext) -> Infallible {
-        let mut told = (0, 0);
-        loop {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            let now = (self.total.load(Ordering::Relaxed), *self.active.borrow());
-            if now.0 != told.0 {
-                self.tell(context);
-            }
-            // Opening one is told at once, but closing it is not.
-            if now.1 != told.1 {
-                context.emit(SessionEvent::ForwardStream { count: now.1 });
-            }
-            told = now;
-        }
+    /// Open connections, and the bytes since the last time.
+    fn news(&self) -> (u32, u64) {
+        let bytes = self.bytes.load(Ordering::Relaxed);
+        let told = self.told.swap(bytes, Ordering::Relaxed);
+        (*self.active.borrow(), bytes - told)
     }
 
     fn open(&self, context: &OperationContext) -> OpenTunnel<'_> {

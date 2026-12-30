@@ -4,16 +4,13 @@ import android.app.Activity
 import android.app.DownloadManager
 import android.content.ClipboardManager
 import android.content.Intent
-import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.os.Process
 import androidx.activity.result.ActivityResult
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.DefaultLifecycleObserver
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.tauri.annotation.ActivityCallback
@@ -28,15 +25,16 @@ import org.json.JSONObject
 import java.util.concurrent.Executors
 
 /**
- * What only the system can do, for `android.rs`. Pages cannot call any of this:
- * the plugin has no permission entry, so Tauri refuses every page.
+ * What only the system can do and needs a window, for `android.rs`. Pages cannot
+ * call any of this: the plugin has no permission entry, so Tauri refuses every
+ * page. There is one for the whole process, also if a window goes and another
+ * one comes.
  */
 @TauriPlugin
 class Bridge(first: Activity) : Plugin(first) {
   private val context = first.applicationContext
   private val work = Executors.newCachedThreadPool()
   private val files = Files(context)
-  private val vault = Vault(context)
   private val unlock = Unlock()
   private val questions = HashMap<String, Question>()
 
@@ -47,21 +45,21 @@ class Bridge(first: Activity) : Plugin(first) {
   private val shared = ArrayDeque<List<Uri>>()
   private var waiting: Invoke? = null
 
-  /** What happened to the app, until Rust asks for it. */
-  private val lived = ArrayDeque<String>()
-  private var listening: Invoke? = null
   private val notices = Notices(context)
 
   /** The activity may be another one than at the start. */
   private val activity = { PluginManager.activity ?: first }
 
   init {
+    now = this
     receive(first.intent)
     Handler(Looper.getMainLooper()).post {
-      Keeper.onStop = { happened("stop") }
       ProcessLifecycleOwner.get().lifecycle.addObserver(Visibility())
     }
   }
+
+  /** Another activity than the first one. */
+  fun opened(intent: Intent?) = receive(intent)
 
   /** Runs somewhere else than on the thread of the user interface. */
   private fun background(invoke: Invoke, block: () -> Any?) {
@@ -76,15 +74,12 @@ class Bridge(first: Activity) : Plugin(first) {
         else -> invoke.resolve(value(result))
       }
     } catch (error: Exception) {
-      invoke.reject(error.message ?: error.javaClass.simpleName)
+      invoke.reject((error.message ?: error.javaClass.simpleName).whole())
     }
   }
 
-  private fun value(it: Any?) = JSObject().apply { put("value", it ?: JSONObject.NULL) }
-
-  @Command
-  fun folders(invoke: Invoke) =
-    answer(invoke) { JSObject().apply { put("home", context.noBackupFilesDir.path) } }
+  private fun value(it: Any?) =
+    JSObject().apply { put("value", if (it is String) it.whole() else it ?: JSONObject.NULL) }
 
   // ─── Files ───
 
@@ -106,6 +101,17 @@ class Bridge(first: Activity) : Plugin(first) {
       else -> listOfNotNull(result.data?.data)
     }
     open(invoke, chosen)
+  }
+
+  /** Android does not let anybody choose all of Downloads, or of the storage. */
+  @Command
+  fun chooseFolder(invoke: Invoke) =
+    startActivityForResult(invoke, Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), "folderChosen")
+
+  @ActivityCallback
+  fun folderChosen(invoke: Invoke, result: ActivityResult) {
+    val tree = result.data?.data.takeIf { result.resultCode == Activity.RESULT_OK }
+    background(invoke) { JSObject().apply { put("folder", tree?.let(files::list) ?: JSONObject.NULL) } }
   }
 
   private fun open(invoke: Invoke, chosen: List<Uri>) = background(invoke) {
@@ -153,31 +159,10 @@ class Bridge(first: Activity) : Plugin(first) {
   }
 
   @Command
-  fun deliver(invoke: Invoke) {
-    val path = invoke.getArgs().getString("path")
-    background(invoke) { files.deliver(path) }
-  }
-
-  @Command
   fun showDownloads(invoke: Invoke) =
     answer(invoke) { activity().startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) }
 
-  // ─── Keys ───
-
-  @Command
-  fun loadSecret(invoke: Invoke) = background(invoke) { vault.load() }
-
-  @Command
-  fun saveSecret(invoke: Invoke) {
-    val secret = invoke.getArgs().getString("value")
-    background(invoke) { vault.save(secret) }
-  }
-
-  @Command
-  fun deleteSecret(invoke: Invoke) = background(invoke) { vault.delete() }
-
-  @Command
-  fun unlockKey(invoke: Invoke) = background(invoke) { unlock.publicKey(context) }
+  // ─── Unlocking ───
 
   @Command
   fun unlock(invoke: Invoke) {
@@ -206,7 +191,9 @@ class Bridge(first: Activity) : Plugin(first) {
     }
     questions[id] = question
     question.show()
-    if (questions[id] === question && !isVisible()) notices.ask(id, notice)
+    if (questions[id] !== question) return
+    // It may have been there before the window was.
+    if (Phone.isVisible()) notices.forget(id) else notices.ask(id, notice)
   }
 
   @Command
@@ -221,71 +208,25 @@ class Bridge(first: Activity) : Plugin(first) {
     invoke.resolve()
   }
 
-  @Command
-  fun unaskAll(invoke: Invoke) {
-    questions.values.toList().forEach { it.end() }
-    invoke.resolve()
-  }
-
   /**
-   * A question without its activity cannot be seen, so the answer is no. The page
-   * is gone too, also if it was the system that ended the activity.
+   * A question without its activity cannot be seen, so the answer is no, also if
+   * it was the system that ended the activity.
    */
   override fun onDestroy(activity: AppCompatActivity) {
     questions.values.filter { it.activity === activity }.forEach { it.decline() }
-    if (!activity.isChangingConfigurations) happened("gone")
+    scan?.takeIf { it.activity === activity }?.close(null)
   }
 
-  // ─── Without the window ───
-
-  private fun isVisible() =
-    ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+  // ─── While nobody sees the app ───
 
   private inner class Visibility : DefaultLifecycleObserver {
     override fun onStart(owner: LifecycleOwner) {
       questions.keys.forEach { notices.forget(it) }
-      happened("visible")
     }
 
     override fun onStop(owner: LifecycleOwner) {
       questions.forEach { (id, question) -> notices.ask(id, question.notice) }
-      happened("hidden")
     }
-  }
-
-  private fun happened(what: String) {
-    val invoke = listening
-    listening = null
-    if (invoke != null) invoke.resolve(value(what)) else lived.addLast(what)
-  }
-
-  /** Answers as soon as something happens to the app. */
-  @Command
-  fun life(invoke: Invoke) {
-    val what = lived.removeFirstOrNull()
-    if (what != null) invoke.resolve(value(what)) else listening = invoke
-  }
-
-  @Command
-  fun keep(invoke: Invoke) =
-    answer(invoke) {
-      if (isVisible()) notices.request(activity())
-      Keeper.keep(context, notices, invoke.getArgs())
-    }
-
-  @Command
-  fun rest(invoke: Invoke) = answer(invoke) { Keeper.rest() }
-
-  /**
-   * Nothing runs any more. Its window cannot come back in this process, so it
-   * ends, and starts again if somebody opened the app in the meantime.
-   */
-  @Command
-  fun leave(invoke: Invoke) {
-    invoke.resolve()
-    Keeper.rest()
-    if (isVisible()) context.startActivity(Notices.restart(context))
-    Process.killProcess(Process.myPid())
   }
 
   // ─── Other ───
@@ -314,6 +255,28 @@ class Bridge(first: Activity) : Plugin(first) {
       value(first?.text?.take(100)?.toString().orEmpty())
     }
 
+  private var scan: Scan? = null
+
+  /** What the QR code of another device says, or nothing if the person closed it. */
+  @Command
+  fun scan(invoke: Invoke) {
+    if (scan != null) return invoke.reject("the camera is open already")
+    // Nothing may get in front of a question.
+    if (questions.isNotEmpty()) return invoke.reject("answer the open question first")
+    val main = activity() as MainActivity
+    if (main.isFinishing || main.isDestroyed) return invoke.reject("there is no window")
+    val opened = Scan(main) { code ->
+      scan = null
+      invoke.resolve(value(code))
+    }
+    scan = opened
+    try {
+      opened.show()
+    } catch (_: RuntimeException) {
+      opened.close(null)
+    }
+  }
+
   /** Says what is at the top of the screen, and whether the page draws there too. */
   @Command
   fun edges(invoke: Invoke) {
@@ -322,9 +285,9 @@ class Bridge(first: Activity) : Plugin(first) {
     main.runOnUiThread { answer(invoke) { main.edges(all) } }
   }
 
-  @Command
-  fun isMetered(invoke: Invoke) =
-    answer(invoke) {
-      context.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
-    }
+  companion object {
+    /** There is none before the first window. */
+    var now: Bridge? = null
+      private set
+  }
 }

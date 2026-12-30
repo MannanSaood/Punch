@@ -43,7 +43,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 |---|---|
 | `listen({overview, event})` | Everything that is there now, then every change. Call it once |
 | `chooseFiles()`, `unpick(id)` | The file dialog of the system. The page gets a number, a name and a size, never a path |
-| `chooseWholeFolder()` | The same for a folder to send. In `file.folder` are the number of files, the riskiest paths and how many links stay here. In Rust, `App::pick_folder(Folder)` takes one: `Folder::scan(path)` for a real path, or `Folder::new(name, files, empty, left_out)` with a function to open each file. **Android still has to build the dialog and that list** (`choose_whole_folder` in `android.rs`), and `Options::deliver` now also gets the path of a whole folder |
+| `chooseWholeFolder()` | The same for a folder to send. In `file.folder` are the number of files, the riskiest paths and how many links stay here. In Rust, `App::pick_folder(Folder)` takes one: `Folder::scan(path)` for a real path, or `Folder::new(name, files, empty, left_out)` with a function to open each file. Android does the second |
 | `send(files, to, copies)` | Sends picked files. `to` is a code or a device. `copies` (1 to 100) is for a code |
 | `openCode(code)` | Any code: files, a port, a chat or pairing. The session tells what it became |
 | `sharePort({port, protocol, name, to, uses})` | Shares a port with a code, or offers it to a device |
@@ -51,13 +51,13 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `savePort(session, name)`, `openSaved(id)`, `forgetPort(id)` | Keeps the port that a `use_port` session with a paired device uses, under a name. The list is in `settings().saved_ports`. Opening one is the same as `usePort`: the other device decides again. If it is open already, the number of that session comes back |
 | `openPort(session)` | Opens that port in the browser |
 | `chat(to)`, `say(session, text)`, `messages(session)` | Chat. Kept in memory only |
-| `sendClipboard(device)` | Sends the text on the clipboard here to the clipboard there. Call it from a click: on computers it is refused while no window of Punch is in front. Rust reads the clipboard, so the page never gets the text. The session has the kind `send_clipboard`, and `receive_clipboard` on the other side, which is only reached if `Options.clipboard` can put text there. **Android has neither yet**: `clipboard` in `Options` and `send_clipboard` in `android.rs` are still to be built, with a call of the bridge that does not cut the text and marks it as sensitive. Until then `thisDevice().can_paste` is `false`: do not offer the permission |
+| `sendClipboard(device)` | Sends the text on the clipboard here to the clipboard there. Call it from a click: on computers it is refused while no window of Punch is in front. Rust reads the clipboard, so the page never gets the text. The session has the kind `send_clipboard`, and `receive_clipboard` on the other side, which is only reached if `Options.clipboard` can put text there. On Android it can, up to 512 KB, and the text is marked as sensitive. Where `thisDevice().can_paste` is `false`, do not offer the permission |
 | `setClipboardKey(device)` | Computers only: which device gets it with the shortcut. Choosing one opens a question, and `false` means that nothing was changed. `null` turns the shortcut off |
 | `pair()` | Makes a code to pair with. To type a code, use `openCode` |
 | `openTerminal(device)` | Opens the page of a terminal |
 | `stop(session)`, `stopAll()`, `stopTerminals()` | Always possible, without a question |
 | `retry(session)` | Sends the same files again to the same device |
-| `relayOnce(session)` | Only if `session.can_relay`: it failed because this device allows only direct connections. Opens a question, then starts the same thing again and lets only that use a relay. `null` if the answer was no |
+| `relayOnce(session)` | For a session with `can_relay`: a native question, and then the same starts again with a relay allowed for that session only. The setting stays. `null` means that the person said no. Terminals only have it on their own page: `terminal.relay()`, which tells the page that takes its place |
 | `dismiss(session)` | Takes something that is over off the list |
 | `desktop()`, `setAutostart(on)` | Computers only: whether there is a tray, starting with the system, and whether Ctrl+Alt+K works, is taken, or cannot work. The same for the clipboard: `clipboard_to` is the device, `clipboard_shortcut` whether Ctrl+Alt+Shift+V works |
 | `watched()` | What a controlled computer showed last. New text comes as the event `watched` |
@@ -73,6 +73,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `shareCode(session)` | Android only: the share menu with the code |
 | `pasteCode()` | Android only: the code that was copied. It throws if the clipboard holds anything else, which the page never sees |
 | `qrPath(code)` in `qr.ts`, `<Qr code={…} />` | Draws the QR code of a code, without the network. It holds `PUNCH:` and the code, nothing else. Always dark on light, with the edge that scanners need, so do not cut or colour it. What a camera reads goes to Rust, to `PairingCode::from_qr`, which refuses everything that is not exactly that. Then use the result like a typed code |
+| `scanCode()` | Android only: opens the camera outside the page and gives the code that it saw, or `null` if the person closed it. The page never sees a picture or any other text |
 | `edges()` | Android: how high the status bar is and where the camera in the screen is. The main page draws behind both from then on. All zero on the desktop |
 | `isMetered()` | Whether the network costs money now. Always `false` on the desktop |
 
@@ -123,7 +124,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | Enter a code, Wrong code, Nobody waiting, Checking the code | `openCode`, then the problems above and the state `calling` |
 | Accept (all kinds), Name already exists, Accept a port, Remove device, compare words, permissions | Native dialogs from `Question.kt`. Choosing between several files works. The buttons come after the text, so that the risk was on the screen before anybody accepts |
 | Trying a direct connection, Direct, Through a relay, Done | States and `progress`. Speed and time left: work them out from `progress` |
-| Direct only: refused | Problem `no_direct_path`. "Use the relay once" does not exist: turn the setting off (this opens a question), and send again |
+| Direct only: refused | Problem `no_direct_path`. If `can_relay` is set: "Use a relay this once" (`relayOnce`). It is not set if the other device is the one that wants only direct connections, or if no relay is used at all |
 | Connection lost | State `lost`. The other device enters the code again. "Discard" is `stop` |
 | Devices, No devices, One device | `Punch.devices`, `online()`, `look()` for what this phone may do there. "Words compared on" is `paired_at` |
 | Pair: enter code | `openCode`, or `pair()` for "Show a code instead" |
@@ -131,19 +132,20 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | Terminal: Choose a computer | `devices()` and `look()`: computers whose `permissions` contain `terminal` |
 | Unlock | The system asks, with the name of the computer. Comes by itself after `openTerminal` |
 | Waiting for approval, Terminal, Stopped by the computer | `terminal.html`. The extra keys are in `keys.ts`. Android uses its own page, `src/mobile/Terminal.svelte` |
-| Ports, Port open | `look()` for each reachable device, `usePort`, `openPort`. `session.traffic` is how many bytes went through, both ways, about once a second |
-| Share a port, Port shared | `sharePort`, `streams` is the number of connections, `traffic` how many bytes went through |
+| Ports, Port open | `look()` for each reachable device, `usePort`, `openPort`. `traffic` is how much went through. Saved ports are above those that are offered; the name is given on the page of the port, below "Open it often?" |
+| Pictures without asking | A switch below "Files" on the page of a device: `askUnaskedFiles`, `denyUnaskedFiles`. What came that way is told in a silent notification, on its page (`session.unasked`) and in the history |
+| Share a port, Port shared | `sharePort`, `streams` is the number of connections, and `traffic` how much went through both ways, about once a second. With a paired device it counts all of its connections since the port was shared |
 | Chat, Chat: other side left | `chat`, `say`, `Punch.messages`; over means the other side left |
 | History, No history | `history()`. Load it again when a session ends |
-| Settings | `settings`, `changeSettings`, `setName`. The folder is always Downloads/Punch, so "Save files in" is only a text |
+| Settings | `settings`, `changeSettings`, `setName`, and `reach`, `setReach`, `openBattery` for [staying reachable](#staying-reachable). The folder is always Downloads/Punch, so "Save files in" is only a text |
 | Network check | `checkNetwork()` |
 | Local network permission | **Not needed yet.** The app targets Android 16. From target 37 on, the permission `ACCESS_LOCAL_NETWORK` has to be asked for, or devices in the same Wi-Fi are not found |
 | Notification | `Keeper.kt` and `Notices.kt`. See [below](#when-the-app-is-not-visible) |
 
 **B2 built all of it**, in `src/mobile`. Different from the mockup:
 
-- "Use the relay once" does not exist. The screen says which setting to change.
 - Added: "Clear history", and "List chats in the history" in the settings.
+- Also added, because it came later: scanning a QR code, whole folders, the clipboard, staying reachable and its tile, saved ports, and pictures without asking. None of it is a new button on Home.
 - Going back from a terminal asks first, because it ends the terminal and a swipe is quickly made.
 - The grain in the background cannot follow the battery saver, because a page is not told about it. It follows "reduce motion" and high contrast.
 
@@ -180,7 +182,7 @@ While a mocked page is enough, `npm run screens` looks at every desktop screen i
 
 ## Android bridge
 
-`Bridge.kt` can be called by Rust only. It has no permission entry, so Tauri refuses every page.
+`Bridge.kt` can be called by Rust only. It has no permission entry, so Tauri refuses every page. It has what needs a window. Everything else is in `Phone.kt`, which Rust calls directly (`phone.rs`), because Tauri and its plugins do not exist while there is no window.
 
 - **Files to send** are opened from their content address and handed to Rust as an open file. Anything that is not a normal file is copied to the cache first and removed at once.
 - **Received files** arrive in the private folder of the app, then move to Downloads/Punch. While that happens they need twice the space. The system adds a number if the name exists; `session.saved` has the final name. If a file cannot be moved, for example because the phone is full, it stays in the private folder, the session says so, and the app tries again at its next start.
@@ -192,12 +194,24 @@ While a mocked page is enough, `npm run screens` looks at every desktop screen i
 
 - **What runs goes on**, as a foreground service of the type `connectedDevice`, with a notification that says what runs and can stop it. The words are in `core/punch-app/src/notice.rs`: never a code, and no names while the phone is locked.
 - **The phone does not sleep** while something moves or is open. While a code waits for somebody, it may.
-- **Paired devices reach the phone** while the app is visible or something runs, and for 10 seconds after that.
+- **Paired devices reach the phone** while the app is visible or something runs, and for 10 seconds after that. With [staying reachable](#staying-reachable), always.
 - **A question** that comes meanwhile is a notification of its own. A tap opens the app with the question. Nothing in a notification can answer it, and no answer means no.
-- **Throwing the app away** from the list of recent apps ends everything, and tells the other side.
+- **Throwing the app away** from the list of recent apps ends everything, and tells the other side. With staying reachable, only the app itself stays, so that paired devices can still ask.
 - **If Android removes the window** while the app is in the background ("Don't keep activities" in the developer settings does that), Punch ends as if it was thrown away. It opens empty the next time.
 - **Going back** from the first screen only leaves the app. What runs goes on.
-- **Without the permission for notifications**, all of it still works, but the phone does not show that something runs. Punch asks for it once, when the first thing starts.
+- **Without the permission for notifications**, what runs goes on, but the phone does not show it. Nobody sees a question that comes while the app is closed, so it ends as a no after 5 minutes. Punch asks for it once, when the first thing starts.
+
+### Staying reachable
+
+Off at first. Paired devices then reach the phone while Punch is closed, and after a restart of the phone or an update of the app.
+
+- **Turning it on** opens a native question (`Ask::StayReachable` in `sheet.rs`) that says what it costs: more battery, and the server learns when the phone is online. Turning it off works at once: in the settings, with the tile, or with the button in the notification.
+- **The notification** stays as long as it is on, and says whether the phone is connected. From Android 14 on, a person can swipe it away; staying reachable goes on, and the settings and the tile still show it. Its words are in `strings.xml`, because Android wants to see them before Rust runs.
+- **There is one process and one app in it**, with or without a window. The service starts Rust, and a window joins it later. That is why `android.rs` keeps everything that has to go on outside the window.
+- **A question** without a window is a notification. A tap opens the app with the question. Nobody answers in 5 minutes: no.
+- **The phone may sleep.** Punch does not keep it awake just to be reachable. How fast a call comes through while the phone lies still depends on Android and the phone. If Android limits the battery use of Punch, the settings say so and open the list where that can be changed.
+- **The tile** in the quick settings shows whether it is on. Turning it on needs an unlocked phone, and the first time the question in the app. If Android does not let the service start from there, the app opens.
+- **If Android refuses to start it** after a restart, a notification says that Punch is not reachable. After "Force stop" in the settings of Android, nothing starts until somebody opens the app, or maybe the quick settings with the tile.
 
 ## Limits that remain
 
@@ -243,5 +257,7 @@ Use a `punch` built from the same commit on the PC (`cargo build --release -p pu
 9. **Remove** the phone on the PC while the terminal is open. It has to end within about a second.
 10. **Throw the app away** from the list of recent apps in the middle of a transfer. The PC has to say that the other side left. That list must never show a code.
 11. **Restart the phone.** Punch must not start by itself. Open it: the paired PC has to be there.
-12. **TalkBack:** receive a file with it, without looking.
-13. Do 1 and 2 again with the phone on **mobile data**. Punch has to ask first. Write down whether it says "Direct".
+12. **Stay reachable:** turn it on in the settings, throw the app away, lock the phone and leave it for an hour. On the PC, `punch send photo.jpg --to PHONE`. Write down how long the notification takes. Then restart the phone, unlock it once, and send again without opening Punch. Look at the battery use of Punch after a day.
+13. **The tile:** add "Stay reachable" to the quick settings. Turn it off on the locked phone, and on again. That has to ask for the unlock.
+14. **TalkBack:** receive a file with it, without looking.
+15. Do 1 and 2 again with the phone on **mobile data**. Punch has to ask first. Write down whether it says "Direct".

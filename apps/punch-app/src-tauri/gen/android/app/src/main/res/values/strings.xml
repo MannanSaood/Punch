@@ -4,6 +4,30 @@
     <string name="main_activity_title">Punch</string>
     <!-- In a question, opens what only some people need -->
     <string name="details">Details</string>
+    <!-- Reading a code with the camera -->
+    <string name="scan">Scan a code</string>
+    <string name="scan_how">Hold the phone over the QR code on the other device.</string>
+    <string name="scan_other">This is not a code of Punch. Nothing was opened.</string>
+    <string name="scan_type">Type it instead</string>
+    <string name="scan_why">Punch needs the camera</string>
+    <string name="scan_why_note">It reads the code, and nothing else, while this screen is open. The pictures stay on this phone, and none is kept.</string>
+    <string name="scan_allow">Continue</string>
+    <string name="scan_denied">Punch may not use the camera</string>
+    <string name="scan_denied_note">You can allow it in the settings of Android, or type the code.</string>
+    <string name="scan_settings">Open settings</string>
+    <string name="scan_broken">The camera cannot be used</string>
+    <string name="scan_broken_note">Another app may be using it. You can type the code.</string>
+    <!-- Staying reachable: the tile and its notifications -->
+    <string name="reach">Stay reachable</string>
+    <string name="reach_on">On</string>
+    <string name="reach_off">Off</string>
+    <string name="reach_open">Open Punch</string>
+    <string name="reach_title">Punch stays reachable</string>
+    <string name="reach_online">Paired devices can reach this phone.</string>
+    <string name="reach_offline">Not connected right now.</string>
+    <string name="reach_stop">Turn off</string>
+    <string name="reach_lost">Punch is not reachable</string>
+    <string name="reach_lost_note">Android ended it. Open Punch to go on.</string>
     <!-- The names of notifications in the settings of Android -->
     <string name="channel_running">What runs now</string>
     <string name="channel_questions">Questions</string>

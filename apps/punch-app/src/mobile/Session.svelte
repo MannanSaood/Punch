@@ -3,6 +3,7 @@
   // they are dialogs of the system, which no script can answer.
   import * as api from '../shared/api.ts'
   import Drops from '../shared/alive/Drops.svelte'
+  import Qr from '../shared/Qr.svelte'
   import Tick from '../shared/alive/Tick.svelte'
   import Wall from '../shared/alive/Wall.svelte'
   import Wave from '../shared/alive/Wave.svelte'
@@ -58,7 +59,7 @@
   const waiting = $derived.by((): [string, string] | undefined => {
     switch (phase.is) {
       case 'preparing':
-        return session.kind === 'send' ? [say.wait.files, say.wait.filesNote] : [say.wait.starting, say.wait.startingNote]
+        return session.kind === 'send' ? [session.files.some((it) => it.folder) ? say.wait.folder : say.wait.files, say.wait.filesNote] : [say.wait.starting, say.wait.startingNote]
       case 'calling':
         return session.kind === 'open'
           ? [say.receive.checking, say.receive.checkingNote]
@@ -101,6 +102,17 @@
   const again = $derived(session.kind === 'send' && phase.is === 'failed' && session.peer !== null)
   const lost = $derived(phase.is === 'failed' && phase.error.code === 'lost' && !session.peer && ui.code !== '')
 
+  // The question for it is a dialog of the system.
+  const relay = () =>
+    run(() =>
+      mind(session.kind === 'send' ? total : 0, () =>
+        void run(async () => {
+          const id = await api.relayOnce(session.id)
+          if (id) nav.replace({ at: 'session', id })
+        }),
+      ),
+    )
+
   const copy = () =>
     run(async () => {
       await api.copy(code)
@@ -110,7 +122,7 @@
 
 {#snippet fingerprints()}
   {#if session.files.some((it) => it.fingerprint)}
-    <p class="b">{say.code.fingerprint}</p>
+    <p class="b">{session.files.length === 1 && session.files[0]?.folder ? say.code.folderFingerprint : say.code.fingerprint}</p>
     {#each session.files as it}
       <div>
         {#if session.files.length > 1}<p class="name">{visible(it.name)}</p>{/if}
@@ -122,6 +134,7 @@
 {/snippet}
 {#snippet theCode()}
   <div class="ticket">
+    <div class="scan"><Qr {code} /></div>
     <p class="code"><span class="sr">{spelled}</span><span aria-hidden="true">{#each code as letter, index}<i style:--n={index}>{letter}</i>{/each}</span></p>
   </div>
 {/snippet}
@@ -233,13 +246,14 @@
         <div class="panel">
           <p class="name large">{subject(session)}</p>
           <p class="n t2">{say.ports.connections(session.streams)}</p>
+          {#if session.bytes}<p class="n t2">{say.ports.passed(size(session.bytes))}</p>{/if}
         </div>
       </div>
     </div>
     {#snippet foot()}<button class="btn" onclick={() => stopAndLeave(session.id)}>{say.stop}</button>{/snippet}
   </Step>
 {:else if phase.is === 'running' && session.kind === 'use_port'}
-  <Step title={say.ports.open} two>
+  <Step title={say.ports.open} two={session.port?.protocol !== 'udp'}>
     <div class="scroll">
       <div class="stack">
         <Connection {session} />
@@ -247,13 +261,16 @@
           <p class="name">{subject(session)}</p>
           {#if session.port?.local_port}<p class="machine chosen">localhost:{session.port.local_port}</p>{/if}
           <p class="n t2">{say.ports.connections(session.streams)}</p>
+          {#if session.bytes}<p class="n t2">{say.ports.passed(size(session.bytes))}</p>{/if}
         </div>
         <More title={say.ports.who}><p>{say.ports.openNote}</p></More>
       </div>
     </div>
     {#snippet foot()}
       <button class="btn" onclick={() => stopAndLeave(session.id)}>{say.stop}</button>
-      <button class="btn p" onclick={() => run(() => api.openPort(session.id))}>{say.ports.browser}</button>
+      {#if session.port?.protocol !== 'udp'}
+        <button class="btn p" onclick={() => run(() => api.openPort(session.id))}>{say.ports.browser}</button>
+      {/if}
     {/snippet}
   </Step>
 {:else if phase.is === 'running'}
@@ -282,6 +299,10 @@
         <Wall {...drawing(session)} />
         {#if over}<Problem title={over.what[0]} text={over.what[1]} />{:else}<p>{session.kind === 'chat' ? say.chat.ended : say.ports.closedNote}</p>{/if}
         {#if files || session.port}<p class="name">{subject(session)}</p>{/if}
+        {#if session.can_relay && session.kind !== 'terminal'}
+          <button class="btn s" onclick={relay}>{say.relay.once}</button>
+          <p class="n t2">{say.relay.note}</p>
+        {/if}
       </div>
     </div>
     {#snippet foot()}
@@ -294,6 +315,8 @@
 
 <style>
   .ticket { margin-inline: -4px; padding: 18px 4px; border-radius: 28px; background: var(--card); text-align: center; overflow: hidden; }
+  /* Large enough for the camera of another phone. */
+  .scan { width: min(62cqw, 32dvh, 280px); min-width: 150px; margin: 0 auto 14px; }
   .ticket i { font-style: normal; display: inline-block; animation: drop .55s calc(var(--n) * 28ms) var(--spring) backwards; }
   @keyframes drop { from { transform: translateY(-.7em) scale(.7); opacity: 0; } }
   .way { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100%; gap: 28px; }
@@ -307,6 +330,9 @@
   /* Large text needs the room more. */
   :global(.big) .way { --wide: min(56cqw, 22dvh); gap: 20px; }
   @media (max-height: 480px) and (orientation: landscape) {
+    .ticket { display: flex; align-items: center; justify-content: center; gap: 20px; }
+    .scan { margin: 0; }
+    .ticket .code { font-size: calc(min(100cqw - 280px, 400px) / 7.25 / var(--z)); }
     .way { flex-direction: row; gap: 32px; --wide: 46dvh; }
     .way .about { width: auto; flex: 1; justify-items: start; text-align: left; }
   }

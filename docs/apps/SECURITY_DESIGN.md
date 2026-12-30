@@ -260,7 +260,7 @@ v1 does not confine the shell and does not claim to.
 - It grows in a work folder next to its place, whose name depends on the content, and for a paired device also on the sender. Only what Punch itself left there is cleaned up. A link in the place of that folder, or of one inside it, is refused. Only a complete folder gets its name, and it never replaces or joins a file or folder that exists.
 - **Sending never follows links**, which could lead out of the folder. They are left out, counted, and the person sees the number before sending. A folder that the person chose may itself be a link.
 - **Nothing is sent that was written after the offer.** Before every request and after every block that is read, Punch looks whether the file is still the same one, with the same size and time of change. If not, it reads all of it again, and the transfer ends unless its hash is still the offered one. This also holds for single files.
-- On Android, offers with a folder are declined until the app can put whole folders where a person finds them.
+- **On Android**, a folder is copied from the private folder of the app to `Downloads/Punch` under another name first, and gets its own only when it is complete. For a folder to send, the list comes from the app that keeps it, so its paths are checked like those from another device. Files that are no real ones stay out and are counted, and a folder that is still loading is refused. The app keeps the permission to read the folder until it starts the next time, so that sending goes on without a window. Android itself does not let anybody choose all of Downloads or of the storage.
 - Permissions and times are not sent, so nothing arrives as executable.
 
 ### Files without a question
@@ -269,7 +269,7 @@ v1 does not confine the shell and does not claim to.
 - **A list of what may come, not of what may not:** pictures, sound, video and plain text, by their ending. A type that nobody thought of still asks, and so do documents, web pages, archives, playlists and files without an ending. So does a hidden file, and a name with characters that nobody can see.
 - One other file in an offer is enough for a question about all of it. **In a folder every file counts**, and every name of a folder. The offer names the files that need a question first. The whole list is checked before anything is created, so an offer that lies about it saves nothing.
 - At most 1 GB and 1,000 files a day for each device. After that Punch asks again. The amount is counted from the offer and kept in memory, so it starts again with the app.
-- On a phone, Punch asks while the network costs money.
+- On a phone, Punch asks while the network costs money. A silent notification says what came and from whom, and a locked phone shows no names. Android ends apps more often than a computer does, so the limit for a day also starts again more often there.
 - They go into the usual folder, never replace anything and are never opened by Punch. Home and the history say that nobody was asked, and the log of transfers has them like all others.
 - `punch listen` still asks about every file.
 
@@ -277,10 +277,11 @@ v1 does not confine the shell and does not claim to.
 
 - **Only a person sends it**: with a button, or with a shortcut that is off at first and goes to the one device that was chosen for it, in a question that Rust opens. Removing that device turns it off. If it was removed with the command, the next press does. Nothing watches the clipboard, and nothing is sent when it changes. The button only works while a window of Punch is in front, and Rust reads the clipboard itself, so the main page never sees the text.
 - A device can never ask for the clipboard of another one. There is no message for that.
-- **Only text, up to 1 MB.** Pictures, files and formatted text are not sent. Control characters are removed before sending, and text that contains some is refused on arrival, because a terminal could take them as commands.
+- **Only text, up to 512 KB.** Android does not take much more at once. Pictures, files and formatted text are not sent. Control characters are removed before sending, and text that contains some is refused on arrival, because a terminal could take them as commands.
 - **The receiver is asked each time.** The question says how many bytes and lines it is, before the text is sent, and warns that a terminal can run each line. If the text has characters that nobody can see, it says so. It does not show the text, because that could be a password and others may see the screen. What arrives has to be exactly what was announced. Nothing gets onto the clipboard after somebody stopped it.
 - **Never kept or logged.** The history says that text was sent, to whom and when. Punch wipes its own copies afterwards. Those of the libraries for the network and the clipboard are not wiped, and on Linux Punch holds the text for as long as it is on the clipboard.
 - What arrives is marked so that the clipboard history of Windows, its shared clipboard, and programs on macOS and Linux that respect such a mark do not keep it.
+- **On Android**, the system only lets the app in front read the clipboard, and says on the screen that Punch did (Android 12 and later). Only text is taken: Punch never opens an address that another app copied. What arrives is marked as sensitive, so Android does not show it on the screen, and keyboards should not keep it.
 - `punch listen` has no clipboard. It shows the text after a yes, where it stays until the window is cleared.
 - One at a time for each device, so a key that is held down sends once.
 
@@ -298,7 +299,10 @@ v1 does not confine the shell and does not claim to.
 - **The warning comes first**, right after who asks, and risky files are listed before the others. A long list cannot push them off the screen.
 - On Android 12 and later, other apps cannot cover a question. Before that, no tap counts while another app covers any part of it.
 - **A QR code only saves typing.** It holds `PUNCH:` and the code: no server, relay, link or name. Whatever a camera finds goes to Rust, which refuses everything else, so a page never sees other text. After that, every question and the comparison of the words are the same as for a typed code.
-- **Less protection needs a question as well:** another server or relay, allowing relays again, also for one session only, and longer limits for terminals.
+- **The camera is outside the page (Android).** Pictures are read in memory on the phone, one at a time, and none is kept or sent. The app asks for the camera when somebody taps "Scan", after saying why. Once the app may use it, the web view could pass that on to a script, so every request of a page for the camera, the microphone or the location is refused, and so is every field of a page for a file, a photo or a video. Scanning never opens in front of a question. Punch registers no link of its own, so no other app or web page can hand it a code.
+- **Staying reachable is a decision of its own (Android).** It is off until a person agrees to a native question that names the cost. It changes only when the phone can be called, never who may call or what they may do: the list of devices, their permissions and every question stay. Without a window, a question is a notification that can only open the app, and no answer means no. Neither the notification nor the tile can answer anything. Everybody can turn it off, also on a locked phone. Turning it on needs an unlocked phone. The receiver for the restart is closed to other apps, and only Android itself can bind the tile.
+- **Rust calls Android without Tauri for this.** A page cannot reach that way, because it is no command and no plugin.
+- **Less protection needs a question as well:** another server or relay, allowing relays again, and longer limits for terminals. **A relay for one session** has a question of its own. The yes counts once, and only for the same thing again: the same files to the same device, the same code, port, chat or terminal. A page cannot use it for anything else, and "Direct only" stays on.
 - **A saved port is only a name.** It holds the device, the number and the name, and gives no access. Opening it asks the other device like the first time, so a permission that was taken away stays away. Only a port that a session with a paired device uses can be saved, so a page cannot make one up.
 - Files that another app shares with Punch are only taken by their content address, never by a path, which could point into Punch's own folder.
 - **The local HTTP API gets none of this.** It cannot pair, approve, change permissions, or open or host a terminal. A program with its token is not a person.
@@ -332,6 +336,7 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Other programs of the same user can read Punch's key and list | No separation between them on desktop systems |
 | Without a desktop keyring, the key is a plain file | Nothing better exists on every server |
 | The host trusts what the phone said about its unlock key | Checking it (key attestation) depends on Google's certificates and does not work on every phone |
+| Once the app may use the camera, a script that got into the page could open the screen for scanning without a tap | It is visible, never in front of a question, and gives the page nothing but a code of Punch, which it could also make up |
 | The other device learns this device's IP address | Direct connections cannot avoid it |
 | A stolen unlocked phone can send files, use shared ports and chat until it is removed | Asking for an unlock each time was judged too annoying. The receiving side is still asked about files and chats |
 | Detached programs survive the end of a terminal | Same as SSH |
@@ -342,6 +347,9 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Script in the main page can share a port with a code, send files that are already picked, and write in open chats | These have no second question. The page loads nothing from outside and runs no added script, which is what has to stop it |
 | On Android, the key of the device passes through the app's Java memory as text when it is loaded and saved, where it cannot be wiped | The bridge between Rust and Kotlin only carries text |
 | The server can follow a device by its names, and a network can see that Punch is used | See [Finding a paired device](#finding-a-paired-device). Your own server avoids the first |
+| A phone that stays reachable can be called at any time, also at night and when nobody looks at it. The server sees when it is online, day and night | It is what the setting is for. It is off at first, the question says so, and limits against flooding stay the same |
+| While the app is closed, code of the app that reads from the network runs for much longer | Only paired devices get past the first message. The code is the same as while the app is open |
+| Whoever holds an unlocked phone can turn staying reachable on with the tile, without the question, once somebody agreed to it before | It gives nobody any access, and a notification, the settings and the tile show it |
 | Somebody shows a QR code of their own and talks a person into scanning it | It leads to the same questions as a code that was typed. Whoever scans it still has to say yes, and to compare the words when pairing |
 | The question for a folder names its three riskiest files, not all | Nobody reads 10,000 names. The number of files, the size and the highest risk are checked against the full list |
 | A risky file with a harmless ending is not noticed, also inside a folder | Punch goes by names and never looks inside files |
@@ -350,6 +358,7 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Whoever has a device that may send pictures without a question can put some here at any time, and one can attack the program that shows it, also when only a preview is made | The question says so. It is off at first, and only a few kinds of files get through. Keep the system up to date |
 | Text that was accepted for the clipboard can be a harmful command | The question says how many lines it is, and warns. Punch cannot know what somebody pastes where |
 | Other programs of the same user can read the clipboard, and some keep what was on it | That is how clipboards work. Punch only asks them not to |
+| On Android, the text also passes through memory that Punch cannot wipe, until the system reuses it | Texts of Java cannot be overwritten. Other apps cannot read that memory |
 | Script in the main page can send the clipboard to a paired device that allows it, while a window of Punch is in front | It never sees the text, and cannot make another device allow it. The page loads nothing from outside and runs no added script |
 | Power that fails right after a folder arrived can damage small files in it | Waiting for the disk after each of thousands of files would take too long. A single file is written safely |
 | People tap "They match" without comparing | Making one side pick the right words from three would help. It changes the approved mockups, so it is a suggestion for the owner |

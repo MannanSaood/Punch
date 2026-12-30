@@ -11,6 +11,7 @@
   ],
   "permissions": [
     "allow-terminal-close",
+    "allow-terminal-relay",
     "allow-terminal-resize",
     "allow-terminal-shown",
     "allow-terminal-start",

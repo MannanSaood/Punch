@@ -690,6 +690,13 @@ mod tests {
     }
 
     #[test]
+    fn a_relay_for_once_says_what_it_learns_and_what_stays() {
+        let sheet = question(Ask::RelayOnce).sheet();
+        let all = sheet.lines.join(" ");
+        assert!(sheet.careful && all.contains("learns how much") && all.contains("stays as it is"));
+    }
+
+    #[test]
     fn sizes_are_short() {
         assert_eq!(size(999), "999 bytes");
         assert_eq!(size(1000), "1.0 KB");

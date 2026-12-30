@@ -310,7 +310,12 @@ impl TransferMeta {
 /// The ending of files that Punch would continue or delete.
 pub(crate) fn is_punchs_own(filename: &str) -> bool {
     let lower = filename.to_ascii_lowercase();
-    let own = [".punch_partial", ".punch_state", ".punch_tmp"];
+    let own = [
+        ".punch_partial",
+        ".punch_state",
+        ".punch_tmp",
+        ".punch_done",
+    ];
     own.iter().any(|ending| lower.ends_with(ending))
 }
 
@@ -2574,7 +2579,7 @@ mod metadata_tests {
         assert_ne!(place, work_file(&folder, &meta, &[1; 32]));
         let name = work_file(&folder, &meta, &[]);
         assert!(name.file_name().unwrap().len() + 50 < 255);
-        for ending in ["punch_partial", "PUNCH_STATE", "punch_tmp"] {
+        for ending in ["punch_partial", "PUNCH_STATE", "punch_tmp", "punch_done"] {
             meta.filename = format!("a.txt.{ending}");
             assert!(meta.validate().is_err());
         }

@@ -208,6 +208,13 @@ export type Sign = { controls: { name: string; since: string }[]; shortcut: Shor
 
 export type FromTerminal = { is: 'output'; text: string } | { is: 'session'; session: Session }
 
+/** Whether paired devices reach this phone while Punch is closed. */
+export type Reach = {
+  on: boolean
+  /** Android may still pause Punch to save battery. */
+  limited: boolean
+}
+
 /** What the system has at the top of the screen, in pixels of the page. */
 export type Edges = {
   /** Where the status bar ends. */
