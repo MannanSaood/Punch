@@ -113,9 +113,9 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | Shared from another app | `Punch.picked` is filled by itself, also when the app was closed before |
 | Checking the file | State `preparing` |
 | Code, Code for a port, Code for a chat | State `code`, `copy`, `shareCode`, `stop`. Fingerprints are in `session.files` |
-| Mobile data warning | `isMetered()` and `settings().warn_mobile_data`, before `send`. For receiving, the size is only known in the question: say it there with a change to `sheet.rs` |
+| Mobile data warning | `isMetered()` and `settings().warn_mobile_data`, before `send`. For receiving, the size is only known in the question: `sheet_on_mobile_data()` in `sheet.rs` says it there |
 | Enter a code, Wrong code, Nobody waiting, Checking the code | `openCode`, then the problems above and the state `calling` |
-| Accept (all kinds), Name already exists, Accept a port, Remove device, compare words, permissions | Native dialogs from `Question.kt`. **B2 designs them.** Choosing between several files works |
+| Accept (all kinds), Name already exists, Accept a port, Remove device, compare words, permissions | Native dialogs from `Question.kt`. Choosing between several files works. The buttons come after the text, so that the risk was on the screen before anybody accepts |
 | Trying a direct connection, Direct, Through a relay, Done | States and `progress`. Speed and time left: work them out from `progress` |
 | Direct only: refused | Problem `no_direct_path`. "Use the relay once" does not exist: turn the setting off (this opens a question), and send again |
 | Connection lost | State `lost`. The other device enters the code again. "Discard" is `stop` |
@@ -124,7 +124,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | Needs approval | State `asking` while pairing. Nothing is stored before both sides said yes, so there is no half-paired device in the list |
 | Terminal: Choose a computer | `devices()` and `look()`: computers whose `permissions` contain `terminal` |
 | Unlock | The system asks, with the name of the computer. Comes by itself after `openTerminal` |
-| Waiting for approval, Terminal, Stopped by the computer | `terminal.html`. **B2 adds the row of extra keys**: send them with `terminal.type` |
+| Waiting for approval, Terminal, Stopped by the computer | `terminal.html`. The extra keys are in `keys.ts`. Android uses its own page, `src/mobile/Terminal.svelte` |
 | Ports, Port open | `look()` for each reachable device, `usePort`, `openPort`. The amount of data is not measured |
 | Share a port, Port shared | `sharePort`, `streams` is the number of connections |
 | Chat, Chat: other side left | `chat`, `say`, `Punch.messages`; over means the other side left |
@@ -132,9 +132,14 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | Settings | `settings`, `changeSettings`, `setName`. The folder is always Downloads/Punch, so "Save files in" is only a text |
 | Network check | `checkNetwork()` |
 | Local network permission | **Not needed yet.** The app targets Android 16. From target 37 on, the permission `ACCESS_LOCAL_NETWORK` has to be asked for, or devices in the same Wi-Fi are not found |
-| Notification | **Missing, B2.** See below |
+| Notification | `Keeper.kt` and `Notices.kt`. See [below](#when-the-app-is-not-visible) |
 
-**B2 still has to build:** the screens, a foreground service with a notification (without it, Android stops transfers soon after the app is left), a notification for questions that come while the app is not visible, and the design of the native dialogs.
+**B2 built all of it**, in `src/mobile`. Different from the mockup:
+
+- "Use the relay once" does not exist. The screen says which setting to change.
+- Added: "Clear history", and "List chats in the history" in the settings.
+- Going back from a terminal asks first, because it ends the terminal and a swipe is quickly made.
+- The grain in the background cannot follow the battery saver, because a page is not told about it. It follows "reduce motion" and high contrast.
 
 ## Desktop mockup D1
 
@@ -173,10 +178,20 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 - **Unlocking** uses a second key that signs once for each finger, face or screen lock. A phone without a screen lock can pair, and the computer then says that nobody proved to be there.
 - **No other app can cover a question** from Android 12 on. Before that, taps through another window are ignored.
 
+## When the app is not visible
+
+- **What runs goes on**, as a foreground service of the type `connectedDevice`, with a notification that says what runs and can stop it. The words are in `core/punch-app/src/notice.rs`: never a code, and no names while the phone is locked.
+- **The phone does not sleep** while something moves or is open. While a code waits for somebody, it may.
+- **Paired devices reach the phone** while the app is visible or something runs, and for 10 seconds after that.
+- **A question** that comes meanwhile is a notification of its own. A tap opens the app with the question. Nothing in a notification can answer it, and no answer means no.
+- **Throwing the app away** from the list of recent apps ends everything, and tells the other side.
+- **Without the permission for notifications**, all of it still works, but the phone does not show that something runs. Punch asks for it once, when the first thing starts.
+
 ## Limits that remain
 
 - A script that got into the main page could send files that are already picked, share a port with a code, read and write open chats, and turn off the list of what the app did. None of that has a question of its own. Terminals that this computer gave are always listed. The content security policy is what has to stop such a script.
-- On Android, questions need the app to be visible until B2 adds the notification.
+- On Android 11 and 12, the only way to keep a code out of the list of recent apps also forbids screenshots of Punch.
+- Some phones end apps in the background although Android allows them to go on. Punch cannot prevent that. Then the connection is lost, and the same code continues the transfer.
 - iOS is not prepared at all.
 
 ## Tests
@@ -185,12 +200,13 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 |---|---|
 | `cargo test -p punch-app` in `core` | The app without windows, between two "devices" |
 | `cargo test` in `apps/punch-app/src-tauri` | Every command is declared, checked and given to one page |
-| `npm test`, `npm run check` in `apps/punch-app` | Names, sizes and types |
-| `node test/drive.ts …` | The real app: what pages may do, receiving, declining, and on Android sending a shared file. CI runs it on Windows and in an Android emulator |
+| `npm test`, `npm run check` in `apps/punch-app` | Names, sizes, terminal keys and types |
+| `node test/screens.ts` in `apps/punch-app`, after `TAURI_ENV_PLATFORM=android npm run build` | Every Android screen in a browser, with `fake.js` instead of Rust: in four sizes and with 200% text, nothing is cut off, too small to tap or without a name. Then typing codes, going back, mobile data and terminal keys |
+| `node test/drive.ts …` | The real app: what pages may do, receiving, declining, and on Android sending a shared file and everything in `test/phone.ts`: screens, background, notifications, pairing and a terminal. CI runs it on Windows and in an Android emulator |
 
 ## Test on a real phone
 
-**Not done yet: no phone was connected.** On the PC, with USB debugging on:
+**Not done yet: no phone was connected.** Take the app from the newest run of the workflow "Apps" on `main`: open the run, and download `android-debug-apk` at the bottom. Or build it, with USB debugging on:
 
 ```powershell
 cd apps/punch-app; npm ci; npm run tauri android build -- --debug --apk --target aarch64
@@ -200,12 +216,20 @@ cd apps/punch-app; npm ci; npm run tauri android build -- --debug --apk --target
 adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 ```
 
-Use a `punch` built from the same commit on the PC (`cargo build --release -p punch-cli` in `core`).
+It is a debug build, signed with a test key. Remove it before you install a real release.
 
-1. **Receive:** on the PC, `punch send photo.jpg`. In the app, type the code, tap "Open code", then "Accept". The photo has to be in Downloads/Punch and open.
-2. **Send:** in the Gallery, share a photo with Punch. Tap "Send". On the PC, `punch receive CODE`.
+Use a `punch` built from the same commit on the PC (`cargo build --release -p punch-cli` in `core`), or the desktop app.
+
+1. **Receive:** on the PC, `punch send photo.jpg`. In the app, tap Receive, type the code, tap Continue, then Accept. The photo has to be in Downloads/Punch and open.
+2. **Send:** in the Gallery, share a photo with Punch, then tap "Get a code". On the PC, `punch receive CODE`.
 3. **Large file:** send 2 GB both ways with the screen on. Compare with `Get-FileHash`.
-4. **Pair:** on the PC, `punch pair`. Type the code in the app and compare the words. The phone needs a screen lock.
-5. **Terminal:** on the PC, allow it with `punch devices` and wait with `punch listen`. In the app, tap "Terminal". The phone has to ask for the finger and name the PC, and the PC has to say that the phone was unlocked.
-6. **Remove** the phone on the PC while the terminal is open. It has to end within about a second.
-7. Do 1 and 2 again with the phone on **mobile data**. Write down whether the app says "Direct".
+4. **Background:** start the 2 GB again, press the home button and lock the phone for 10 minutes. The notification has to show the progress, without the name of the file on the locked screen. The file has to arrive.
+5. **Change the network:** in the middle of a transfer, turn Wi-Fi off, so that the phone uses mobile data. It has to go on, or say that the connection was lost and continue with the same code.
+6. **Pair:** on the PC, `punch pair`. In the app: Devices, "Pair a device". Compare the words. The phone needs a screen lock.
+7. **Question in the background:** on the PC, allow files, and wait with `punch listen`. On the phone, open a chat with a code and leave the app. On the PC, `punch send photo.jpg --to PHONE`. A notification has to come. Tap it, and answer.
+8. **Terminal:** on the PC, allow it with `punch devices allow PHONE terminal` and `punch devices terminals on`, and wait with `punch listen`. In the app, tap Terminal. The phone has to ask for the finger and name the PC, and the PC has to say that the phone was unlocked. Type with your usual keyboard, also with its suggestions, and try Ctrl and C, Tab and the arrows.
+9. **Remove** the phone on the PC while the terminal is open. It has to end within about a second.
+10. **Throw the app away** from the list of recent apps in the middle of a transfer. The PC has to say that the other side left. That list must never show a code.
+11. **Restart the phone.** Punch must not start by itself. Open it: the paired PC has to be there.
+12. **TalkBack:** receive a file with it, without looking.
+13. Do 1 and 2 again with the phone on **mobile data**. Punch has to ask first. Write down whether it says "Direct".

@@ -126,7 +126,7 @@ main .tabs [aria-current] { color: var(--text); }
   main .field.typed { font-size: calc(min(100cqw - 56px, 480px) / 7.6 / var(--z)); }
 }
 @media (min-width: 700px) {
-  .scroll > *, .foot > * { max-width: 640px; }
+  .scroll > *, .foot:not(.two) > * { max-width: 640px; }
   main .code { font-size: calc(4.5rem / var(--s)); }
   main .field.typed { font-size: calc(3rem / var(--s)); }
 }
