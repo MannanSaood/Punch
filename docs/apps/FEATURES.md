@@ -14,7 +14,7 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 
 | ID | Feature | When | In the core |
 |---|---|---|---|
-| S0 | **Direct connection first**, with the relay only as a last resort | v1, before everything else | Partly: Iroh tries, but Punch does not wait, explain or test it. See [CONNECTIVITY.md](CONNECTIVITY.md) |
+| S0 | **Direct connection first**, with the relay only as a last resort | v1, before everything else | Built: it waits, keeps looking, guesses ports and explains. **Not measured between real networks yet.** See [CONNECTIVITY.md](CONNECTIVITY.md) |
 | S1 | Send one file with a code | v1 | Exists |
 | S2 | See name, size, risk and file fingerprint before accepting | v1 | Exists in the library; the sidecar asks before it knows them |
 | S3 | Progress and cancel | v1 | Exists |
