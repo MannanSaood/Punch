@@ -208,6 +208,10 @@ pub async fn retry(webview: Webview, app: App<'_>, id: String) -> Result<String>
 #[tauri::command]
 pub async fn relay_once(webview: Webview, app: App<'_>, id: String) -> Result<Option<String>> {
     only(Page::Main, &webview)?;
+    // The page of a terminal asks for that, because only it can start another.
+    if app.session(&id)?.kind == Kind::Terminal {
+        return Err(pages::other("open the terminal again instead"));
+    }
     app.relay_once(&id).await
 }
 
@@ -614,7 +618,9 @@ pub async fn terminal_relay(
     if app.relay_once(&session).await?.is_none() {
         return Ok(None);
     }
-    Ok(Some(terminals.expect(webview.label(), device)))
+    // The question may have been open for a while.
+    let page = terminals.expect_again(webview.label(), &ticket, device);
+    page.map(Some)
 }
 
 /// Ends the terminal, closes its page, and goes back to the main one.

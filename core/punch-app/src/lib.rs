@@ -125,8 +125,8 @@ struct Entry {
     uses: u32,
     /// How to start the same again with a relay, if there is no direct way.
     again: Option<Again>,
-    /// For a terminal: the next one to this device may use a relay.
-    relay_next: bool,
+    /// For a terminal: until when the next one to this device may use a relay.
+    relay_next: Option<Instant>,
     /// What is being sent, to try again.
     sources: Vec<(FileInfo, File)>,
     /// Files that are complete.
@@ -675,7 +675,7 @@ impl App {
             code: None,
             uses: 1,
             again,
-            relay_next: false,
+            relay_next: None,
             sources: vec![],
             arrived: vec![],
         };

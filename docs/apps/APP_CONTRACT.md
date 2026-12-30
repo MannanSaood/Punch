@@ -53,7 +53,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `openTerminal(device)` | Opens the page of a terminal |
 | `stop(session)`, `stopAll()`, `stopTerminals()` | Always possible, without a question |
 | `retry(session)` | Sends the same files again to the same device |
-| `relayOnce(session)` | For a session with `can_relay`: a native question, and then the same starts again with a relay allowed for that session only. The setting stays. `null` means that the person said no. For the page of a terminal: `terminal.relay()`, which tells the page that takes its place |
+| `relayOnce(session)` | For a session with `can_relay`: a native question, and then the same starts again with a relay allowed for that session only. The setting stays. `null` means that the person said no. Terminals only have it on their own page: `terminal.relay()`, which tells the page that takes its place |
 | `dismiss(session)` | Takes something that is over off the list |
 | `desktop()`, `setAutostart(on)` | Computers only: whether there is a tray, starting with the system, and whether Ctrl+Alt+K works, is taken, or cannot work |
 | `watched()` | What a controlled computer showed last. New text comes as the event `watched` |

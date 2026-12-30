@@ -253,7 +253,7 @@
     {#snippet foot()}<button class="btn" onclick={() => stopAndLeave(session.id)}>{say.stop}</button>{/snippet}
   </Step>
 {:else if phase.is === 'running' && session.kind === 'use_port'}
-  <Step title={say.ports.open} two>
+  <Step title={say.ports.open} two={session.port?.protocol !== 'udp'}>
     <div class="scroll">
       <div class="stack">
         <Connection {session} />
@@ -268,7 +268,9 @@
     </div>
     {#snippet foot()}
       <button class="btn" onclick={() => stopAndLeave(session.id)}>{say.stop}</button>
-      <button class="btn p" onclick={() => run(() => api.openPort(session.id))}>{say.ports.browser}</button>
+      {#if session.port?.protocol !== 'udp'}
+        <button class="btn p" onclick={() => run(() => api.openPort(session.id))}>{say.ports.browser}</button>
+      {/if}
     {/snippet}
   </Step>
 {:else if phase.is === 'running'}
@@ -297,7 +299,7 @@
         <Wall {...drawing(session)} />
         {#if over}<Problem title={over.what[0]} text={over.what[1]} />{:else}<p>{session.kind === 'chat' ? say.chat.ended : say.ports.closedNote}</p>{/if}
         {#if files || session.port}<p class="name">{subject(session)}</p>{/if}
-        {#if session.can_relay}
+        {#if session.can_relay && session.kind !== 'terminal'}
           <button class="btn s" onclick={relay}>{say.relay.once}</button>
           <p class="n t2">{say.relay.note}</p>
         {/if}
