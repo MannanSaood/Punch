@@ -185,6 +185,7 @@ async function main() {
   await desk.press('Pair a device')
   await desk.press('Show a code')
   const code = await until('the code', () => desk.main.run('document.querySelector(".big-code span")?.textContent'))
+  assert(await desk.main.run(`!!document.querySelector("svg.qr path")?.getAttribute("d")`))
   await laptop.go('Home')
   await laptop.type('code', code.toLowerCase())
   await laptop.press('Receive')

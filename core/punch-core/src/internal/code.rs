@@ -12,6 +12,10 @@ const ALPHABET: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const SLOT_LEN: usize = 4;
 const SECRET_LEN: usize = 6;
 
+/// What a QR code starts with. The code follows, and nothing else: no server, no
+/// link and no name.
+pub const QR_PREFIX: &str = "PUNCH:";
+
 /// Deliberately does not implement `Display`, so that showing the secret always
 /// takes an explicit call to [`PairingCode::reveal`].
 #[derive(Clone)]
@@ -64,6 +68,19 @@ impl PairingCode {
             slot: slot.to_string(),
             secret: Zeroizing::new(secret.to_string()),
         })
+    }
+
+    /// Read what a camera found in a QR code: [`QR_PREFIX`] and a code, exactly as
+    /// [`PairingCode::reveal`] writes it. Everything else is refused, because
+    /// anybody can put a QR code somewhere. A code from here is used like one that
+    /// was typed: it approves nothing.
+    pub fn from_qr(text: &str) -> anyhow::Result<Self> {
+        let code = text.strip_prefix(QR_PREFIX).filter(|it| it.len() == 12);
+        let code = code.and_then(|it| Some((it, Self::parse(it).ok()?)));
+        match code {
+            Some((written, code)) if *code.reveal() == written => Ok(code),
+            _ => Err(invalid("this is not a QR code of Punch").into()),
+        }
     }
 
     /// For devices that need no code, because they share a key already. Such a
@@ -133,6 +150,29 @@ mod tests {
             assert!(PairingCode::parse(bad).is_err(), "accepted {bad:?}");
         }
         assert!(PairingCode::generate("74a1").is_err());
+    }
+
+    #[test]
+    fn only_a_code_is_taken_from_a_qr_code() {
+        let code = PairingCode::from_qr("PUNCH:7421-K7M-Q2X").unwrap();
+        assert_eq!(*code.reveal(), "7421-K7M-Q2X");
+        for bad in [
+            "",
+            "PUNCH:",
+            "7421-K7M-Q2X",
+            "punch:7421-K7M-Q2X",
+            "PUNCH:7421K7MQ2X",
+            "PUNCH:7421-k7m-q2x",
+            "PUNCH: 7421-K7M-Q2X",
+            "PUNCH:7421-K7M-Q2X\n",
+            "PUNCH:7421-K7M-Q2X?server=wss://example.com",
+            "PUNCH:PUNCH:7421-K7M-Q2X",
+            "https://example.com/PUNCH:7421-K7M-Q2X",
+            "PUNCH:7421-K0M-Q2X",
+            "PUNCH:7421-K7M-é2",
+        ] {
+            assert!(PairingCode::from_qr(bad).is_err(), "accepted {bad:?}");
+        }
     }
 
     #[test]

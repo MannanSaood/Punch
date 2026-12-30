@@ -27,7 +27,7 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 | S10 | Revoke a device, which ends its live sessions at once | v1 | New (Track A) |
 | S11 | History of transfers, ports, chats and shell sessions, without contents | v1 | Partly: no shell log, and chats only if switched on |
 | S12 | Settings: device name, download folder, own server, own relay, direct only, logs | v1 | Partly: the relay is set by an environment variable |
-| S13 | Pair with a QR code | Later | New |
+| S13 | QR code next to every code | v1 | Exists. It only saves typing |
 | S14 | Several files at once | v1 | New (P1) |
 | S15 | Whole folders | Later | New |
 | S16 | Share the clipboard | Later | New |
@@ -64,7 +64,7 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 | AN7 | Open a shell on a desktop, with a key row (Ctrl, Tab, Esc, arrows) | v1 | After Track A. A phone never hosts a shell |
 | AN8 | Fingerprint lock before every shell | v1 | Checked by the desktop, not only by the phone |
 | AN9 | Warning before using mobile data | v1 | Shows the size; can be switched off |
-| AN10 | Scan a QR code | Later | Same as S13 |
+| AN10 | Scan a QR code | v1 | Same as S13 |
 | AN11 | Quick Settings tile | Later | Comes with staying reachable (P4) |
 
 ## Approved changes to the brief
@@ -86,6 +86,10 @@ All of these apply to the lists above and to every track.
 | P11 | Support **Android 11 and later** | Older versions cannot combine strong biometrics with the screen lock in one prompt. Track A4 confirms this with a real build |
 | P12 | Add **one warning colour** to the monochrome palette, for high-risk files, live shells and destructive actions | Someone controlling your computer must not look like any other label. See [DESIGN.md](DESIGN.md) |
 | P13 | Do the **direct connection work as its own track, before Track A changes any code** | It is the main reason to use Punch, both apps depend on it, and it changes the same files as Track A. Track A's design and the mockups can run at the same time |
+
+### Changed after that
+
+**30 December 2026.** The owner asked for everything marked "Later" to be built now. This replaces P2, P3, P4 and the part about folders in P1. "Not planned" stays as it is.
 
 ## Not planned
 
