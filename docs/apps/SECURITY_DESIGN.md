@@ -288,7 +288,8 @@ v1 does not confine the shell and does not claim to.
 - **The warning comes first**, right after who asks, and risky files are listed before the others. A long list cannot push them off the screen.
 - On Android 12 and later, other apps cannot cover a question. Before that, no tap counts while another app covers any part of it.
 - **A QR code only saves typing.** It holds `PUNCH:` and the code: no server, relay, link or name. Whatever a camera finds goes to Rust, which refuses everything else, so a page never sees other text. After that, every question and the comparison of the words are the same as for a typed code.
-- **Less protection needs a question as well:** another server or relay, allowing relays again, and longer limits for terminals.
+- **Less protection needs a question as well:** another server or relay, allowing relays again, also for one session only, and longer limits for terminals.
+- **A saved port is only a name.** It holds the device, the number and the name, and gives no access. Opening it asks the other device like the first time, so a permission that was taken away stays away. Only a port that a session with a paired device uses can be saved, so a page cannot make one up.
 - Files that another app shares with Punch are only taken by their content address, never by a path, which could point into Punch's own folder.
 - **The local HTTP API gets none of this.** It cannot pair, approve, change permissions, or open or host a terminal. A program with its token is not a person.
 

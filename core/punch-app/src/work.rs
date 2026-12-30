@@ -3,6 +3,7 @@
 
 use crate::history::Past;
 use crate::model::*;
+use crate::ports::Again;
 use crate::{lock, number, App, Chosen, Code, Error, Inner, Result};
 use punch_core::chat::ChatHost;
 use punch_core::devices::clipboard::{ClipboardRequest, Text};
@@ -80,7 +81,7 @@ impl App {
             return Err(Error::new(Code::Other, message));
         }
         let files = self.take_picked(picked)?;
-        self.send_these(files, peer, copies)
+        self.send_these(self.context(), files, peer, copies)
     }
 
     /// Send the same files to the same device again. Only for a session that
@@ -100,12 +101,12 @@ impl App {
                 std::mem::take(&mut entry.sources),
             )
         };
-        let id = self.send_these(files, peer, 1)?;
-        Ok(id)
+        self.send_these(self.context(), files, peer, 1)
     }
 
-    fn send_these(
+    pub(crate) fn send_these(
         &self,
+        context: OperationContext,
         files: Vec<(FileInfo, Chosen)>,
         peer: Option<Peer>,
         copies: u32,
@@ -114,7 +115,8 @@ impl App {
         let sources = sources.collect::<std::io::Result<Vec<_>>>();
         let sources = sources.map_err(anyhow::Error::from)?;
         let shown = files.iter().map(|(info, _)| info.clone()).collect();
-        let id = self.begin(Kind::Send, peer.clone(), move |run| async move {
+        let to = peer.clone();
+        let work = move |run: Run| async move {
             if let Some(peer) = peer {
                 let caller = run.caller().await?;
                 return caller.send_files(&peer.id, sources).await;
@@ -135,7 +137,8 @@ impl App {
             });
             run.show_code(sender.code().reveal().to_string(), copies);
             sender.send(copies).await
-        });
+        };
+        let id = self.begin_again(context, Kind::Send, to, Again::Send, work);
         self.update(&id, |it| it.files = shown);
         self.with_entry(&id, |entry| {
             // One that failed at once does not need them any more.
@@ -146,10 +149,15 @@ impl App {
 
     /// Whatever somebody else's code is for: files, a port, a chat or pairing.
     pub fn open_code(&self, code: &str) -> Result<String> {
+        self.open_code_in(self.context(), code)
+    }
+
+    pub(crate) fn open_code_in(&self, context: OperationContext, code: &str) -> Result<String> {
         let code = code.trim().to_string();
         // Before anything connects, so that a typo is noticed at once.
         punch_core::code::PairingCode::parse(&code)?;
-        Ok(self.begin(Kind::Open, None, move |run| async move {
+        let again = Again::Code(code.clone());
+        let work = move |run: Run| async move {
             run.state(State::Calling);
             let server = run.app.settings().server;
             match opened::open(&server, &code, run.context.clone()).await? {
@@ -173,7 +181,8 @@ impl App {
                     Err(Error::new(Code::Other, message).into())
                 }
             }
-        }))
+        };
+        Ok(self.begin_again(context, Kind::Open, None, again, work))
     }
 
     /// Let someone use a port of this device, until the session is stopped.
@@ -217,7 +226,11 @@ impl App {
             let cancelled = run.context.cancellation_token();
             loop {
                 let count = used.borrow_and_update().get(&share.id).copied();
-                run.update(|it| it.streams = count.unwrap_or_default());
+                run.update(|it| {
+                    it.streams = count.unwrap_or_default();
+                    // Nothing is counted any more once it is not shared.
+                    it.traffic = it.traffic.max(shares.traffic(&share.id));
+                });
                 if count.is_some() {
                     run.met();
                 }
@@ -227,10 +240,18 @@ impl App {
                 if !allowed || !shared {
                     return Ok(());
                 }
-                tokio::select! {
-                    () = cancelled.cancelled() => return Ok(()),
-                    _ = used.changed() => {}
-                    () = devices.changed() => {}
+                loop {
+                    tokio::select! {
+                        () = cancelled.cancelled() => {
+                            run.update(|it| it.traffic = shares.traffic(&share.id));
+                            return Ok(());
+                        }
+                        _ = used.changed() => break,
+                        () = devices.changed() => break,
+                        () = tokio::time::sleep(Duration::from_secs(1)), if count.is_some() => {
+                            run.update(|it| it.traffic = shares.traffic(&share.id));
+                        }
+                    }
                 }
             }
         });
@@ -245,6 +266,18 @@ impl App {
         port: SharedPort,
         local_port: Option<u16>,
     ) -> Result<String> {
+        self.use_port_in(self.context(), device, port, local_port)
+            .await
+    }
+
+    pub(crate) async fn use_port_in(
+        &self,
+        context: OperationContext,
+        device: &str,
+        port: SharedPort,
+        local_port: Option<u16>,
+    ) -> Result<String> {
+        let again = Again::Port(port.clone(), local_port);
         let device = self.device(device).await?;
         let peer = Peer::from(&device);
         let shown = Port {
@@ -254,17 +287,23 @@ impl App {
             local_port: None,
         };
         let number = port.port;
-        let id = self.begin(Kind::UsePort, Some(peer), move |run| async move {
+        let work = move |run: Run| async move {
             let caller = run.caller().await?;
             caller.use_port(&device.id, number, local_port).await
-        });
+        };
+        let id = self.begin_again(context, Kind::UsePort, Some(peer), again, work);
         self.update(&id, |it| it.port = Some(shown));
         Ok(id)
     }
 
     pub async fn chat(&self, with: &Target) -> Result<String> {
         let peer = self.target(with).await?;
-        Ok(self.begin(Kind::Chat, peer.clone(), move |run| async move {
+        Ok(self.chat_in(self.context(), peer))
+    }
+
+    pub(crate) fn chat_in(&self, context: OperationContext, peer: Option<Peer>) -> String {
+        let to = peer.clone();
+        let work = move |run: Run| async move {
             let (reader, log) = (run.keyboard(), run.app.settings().chat_log);
             let screen = tokio::io::sink();
             if let Some(peer) = peer {
@@ -275,7 +314,8 @@ impl App {
             let host = ChatHost::open(&server, run.context.clone()).await?;
             run.show_code(host.code().reveal().to_string(), 1);
             host.run(1, log, reader, screen).await.map(drop)
-        }))
+        };
+        self.begin_again(context, Kind::Chat, to, Again::Chat, work)
     }
 
     /// Say something in a chat that is running.
@@ -753,6 +793,7 @@ impl App {
                 it.state = State::Running;
             }),
             SessionEvent::ForwardStream { count } => self.update(id, |it| it.streams = count),
+            SessionEvent::ForwardTraffic { bytes } => self.update(id, |it| it.traffic = bytes),
             SessionEvent::PeerMessage { direction, text } => {
                 let message = Message {
                     mine: direction == "sent",
@@ -823,6 +864,12 @@ impl App {
                 entry.sources.clear();
             }
             last.streams = 0;
+            let refused = |it: &Error| it.code == Code::NoDirectPath;
+            let refused = matches!(&last.state, State::Failed { error } if refused(error));
+            last.can_relay = refused && entry.again.is_some();
+            if !last.can_relay {
+                entry.again = None;
+            }
             (last, entry.met)
         });
         let Some((last, met)) = last else { return };
@@ -830,7 +877,9 @@ impl App {
         if met {
             self.remember(Past::of(&last)).await;
         }
-        self.update(id, |it| (it.state, it.streams) = (last.state, 0));
+        self.update(id, |it| {
+            (it.state, it.streams, it.can_relay) = (last.state, 0, last.can_relay);
+        });
     }
 
     /// Take what has arrived to where the person finds it, even if the rest did

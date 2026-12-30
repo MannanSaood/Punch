@@ -461,6 +461,21 @@ impl Question {
                 sheet.no = "Keep as it is".into();
                 sheet.careful = true;
             }
+            Ask::RelayOnce => {
+                sheet.title = match &self.peer {
+                    Some(_) => format!("Use a relay with {who} this one time?"),
+                    None => "Use a relay this one time?".into(),
+                };
+                sheet.lines = vec![
+                    "You allow only direct connections, and there was no direct way.".into(),
+                    "A relay learns how much you send and when, but not what. The setting stays \
+                     as it is."
+                        .into(),
+                ];
+                sheet.yes = "Use it once".into();
+                sheet.no = "Do not use it".into();
+                sheet.careful = true;
+            }
             Ask::Limits {
                 idle_minutes,
                 max_minutes,

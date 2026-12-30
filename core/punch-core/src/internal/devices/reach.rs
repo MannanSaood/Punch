@@ -26,7 +26,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufRead, AsyncWrite};
 use tokio::sync::{mpsc, watch};
@@ -224,6 +225,14 @@ struct Sharing {
     all: watch::Sender<Vec<Share>>,
     /// How many calls use each of them.
     used: watch::Sender<HashMap<String, u32>>,
+    /// How many bytes went through each of them.
+    traffic: Mutex<HashMap<String, Arc<AtomicU64>>>,
+}
+
+impl Sharing {
+    fn traffic(&self) -> MutexGuard<'_, HashMap<String, Arc<AtomicU64>>> {
+        self.traffic.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl Shares {
@@ -267,6 +276,13 @@ impl Shares {
         self.0
             .all
             .send_modify(|all| all.retain(|share| share.id != id));
+        self.0.traffic().remove(id);
+    }
+
+    /// How many bytes went through a share so far, both ways.
+    pub fn traffic(&self, id: &str) -> u64 {
+        let bytes = self.0.traffic().get(id).map(|it| it.load(Ordering::Relaxed));
+        bytes.unwrap_or_default()
     }
 
     pub fn list(&self) -> Vec<Share> {
@@ -1196,11 +1212,13 @@ async fn serve_port(mut session: Session, share: Share, shares: &Shares) -> anyh
     let pass = session.pass();
     let context = session.context.clone();
     let allowed = || pass.holds();
+    let total = Arc::clone(shares.0.traffic().entry(share.id.clone()).or_default());
     let sharing = crate::forward::share_with_device(
         &session.connection,
         &offer,
         &session.device.name,
         &allowed,
+        total,
         &context,
     );
     let work = async {

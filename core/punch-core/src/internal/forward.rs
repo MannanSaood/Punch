@@ -85,6 +85,8 @@ pub struct ForwardHost {
     offer: ForwardOffer,
     uses: u32,
     context: OperationContext,
+    /// How many bytes went through in all sessions.
+    total: Arc<AtomicU64>,
 }
 
 impl ForwardHost {
@@ -106,6 +108,7 @@ impl ForwardHost {
             },
             uses,
             context,
+            total: Arc::default(),
         })
     }
 
@@ -130,7 +133,8 @@ impl ForwardHost {
                 .next(&self.offer, Patience::None, &self.context)
                 .await?;
             let host = self.hosting.id();
-            let session = host_session(&connection, &self.offer, &host, &self.context);
+            let total = Arc::clone(&self.total);
+            let session = host_session(&connection, &self.offer, &host, total, &self.context);
             let ending = self.hosting.while_hosting(session).await?;
             if self.context.cancellation_token().is_cancelled() {
                 return Ok(());
@@ -175,6 +179,7 @@ async fn host_session(
     connection: &Connection,
     offer: &ForwardOffer,
     host: &str,
+    total: Arc<AtomicU64>,
     context: &OperationContext,
 ) -> anyhow::Result<Ending> {
     // A guest that declines connects only to say so.
@@ -182,7 +187,10 @@ async fn host_session(
         return Ok(Ending::Declined);
     }
     let started_at = chrono::Utc::now();
-    let traffic = Arc::new(Traffic::default());
+    let traffic = Arc::new(Traffic {
+        total,
+        ..Default::default()
+    });
     let ending = share_visibly(connection, offer, host, &|| true, &traffic, context).await;
     if ending != Ending::Declined {
         write_forward_log(entry("exposer", offer, host, started_at, &traffic)).await?;
@@ -196,10 +204,14 @@ pub(crate) async fn share_with_device(
     offer: &ForwardOffer,
     device: &str,
     allowed: &(dyn Fn() -> bool + Sync),
+    total: Arc<AtomicU64>,
     context: &OperationContext,
 ) -> anyhow::Result<()> {
     let started_at = chrono::Utc::now();
-    let traffic = Arc::new(Traffic::default());
+    let traffic = Arc::new(Traffic {
+        total,
+        ..Default::default()
+    });
     // The other device could be removed at any moment, which drops this.
     let begun = entry("exposer", offer, device, started_at, &traffic).with(device);
     write_forward_log(begun).await?;
@@ -316,8 +328,9 @@ async fn share(
         }
         std::future::pending::<Infallible>().await
     };
-    let ending = until_over(connection, streams, packets, context).await;
+    let ending = until_over(connection, streams, packets, traffic, context).await;
     drain(tunnels).await;
+    traffic.tell(context);
     ending
 }
 
@@ -332,6 +345,7 @@ async fn until_over(
     connection: &Connection,
     streams: impl std::future::Future<Output = Infallible>,
     packets: impl std::future::Future<Output = Infallible>,
+    traffic: &Traffic,
     context: &OperationContext,
 ) -> Ending {
     let cancellation = context.cancellation_token();
@@ -343,6 +357,7 @@ async fn until_over(
         }
         never = streams => match never {},
         never = packets => match never {},
+        never = traffic.keep_telling(context) => match never {},
     }
 }
 
@@ -584,8 +599,9 @@ async fn use_port(
         }
         std::future::pending::<Infallible>().await
     };
-    let ending = until_over(connection, streams, packets, context).await;
+    let ending = until_over(connection, streams, packets, traffic, context).await;
     drain(tunnels).await;
+    traffic.tell(context);
     ending
 }
 
@@ -624,11 +640,36 @@ struct Traffic {
     opened: AtomicU32,
     active: watch::Sender<u32>,
     bytes: AtomicU64,
+    /// The same for everybody who uses this shared port, now and before.
+    total: Arc<AtomicU64>,
 }
 
 impl Traffic {
     fn add(&self, count: usize) {
         self.bytes.fetch_add(count as u64, Ordering::Relaxed);
+        self.total.fetch_add(count as u64, Ordering::Relaxed);
+    }
+
+    fn tell(&self, context: &OperationContext) {
+        context.emit(SessionEvent::ForwardTraffic {
+            bytes: self.total.load(Ordering::Relaxed),
+        });
+    }
+
+    async fn keep_telling(&self, context: &OperationContext) -> Infallible {
+        let mut told = (0, 0);
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let now = (self.total.load(Ordering::Relaxed), *self.active.borrow());
+            if now.0 != told.0 {
+                self.tell(context);
+            }
+            // Opening one is told at once, but closing it is not.
+            if now.1 != told.1 {
+                context.emit(SessionEvent::ForwardStream { count: now.1 });
+            }
+            told = now;
+        }
     }
 
     fn open(&self, context: &OperationContext) -> OpenTunnel<'_> {

@@ -31,7 +31,7 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 | S14 | Several files at once | v1 | New (P1) |
 | S15 | Whole folders | v1 | New |
 | S16 | Share the clipboard | v1 | Text only, with a click or a shortcut, never by itself |
-| S17 | Saved connections, such as "Jellyfin on the home server" | Later | New |
+| S17 | Saved connections, such as "Jellyfin on the home server" | v1 | In the app. A name for a port of a paired device, which still decides each time |
 | S18 | Accept low-risk files from chosen devices without asking | Later | New |
 
 ## Desktop only

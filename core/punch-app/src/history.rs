@@ -39,6 +39,9 @@ pub struct Past {
     pub files: Vec<PastFile>,
     #[serde(default)]
     pub port: Option<u16>,
+    /// How many bytes went through that port.
+    #[serde(default)]
+    pub traffic: u64,
     /// A terminal of this computer that nobody here was asked about.
     #[serde(default)]
     pub unattended: bool,
@@ -69,6 +72,7 @@ impl Past {
             connection: session.connection,
             files: files.collect(),
             port: session.port.as_ref().map(|it| it.port),
+            traffic: session.traffic,
             unattended: false,
         }
     }
@@ -123,6 +127,7 @@ async fn terminals() -> anyhow::Result<Vec<Past>> {
             connection: None,
             files: vec![],
             port: None,
+            traffic: 0,
             unattended: record.approved_by == ApprovedBy::Unattended,
         })
     });

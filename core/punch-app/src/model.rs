@@ -281,10 +281,15 @@ pub struct Session {
     pub port: Option<Port>,
     /// How many connections use the port.
     pub streams: u32,
+    /// How many bytes went through the port, both ways.
+    pub traffic: u64,
     /// Why a terminal is over.
     pub end: Option<End>,
     pub since: DateTime<Utc>,
     pub ended: Option<DateTime<Utc>>,
+    /// It failed because only direct connections are allowed here, and can be
+    /// tried once more over a relay. See [`crate::App::relay_once`].
+    pub can_relay: bool,
 }
 
 /// Something that gives access or cannot be undone. Only a question window or a
@@ -368,6 +373,8 @@ pub enum Ask {
         relay: Option<String>,
         allow_relay: bool,
     },
+    /// Let one session use a relay, although only direct connections are allowed?
+    RelayOnce,
     /// Let terminals of this computer stay open longer?
     Limits {
         idle_minutes: u32,

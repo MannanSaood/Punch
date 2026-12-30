@@ -14,6 +14,7 @@ mod error;
 mod history;
 mod model;
 mod notice;
+mod ports;
 mod services;
 mod settings;
 mod sheet;
@@ -23,7 +24,7 @@ pub use error::{Code, Error, Result};
 pub use history::{Outcome, Past, PastFile};
 pub use model::*;
 pub use notice::Notice;
-pub use settings::{Change, Settings, DEFAULT_SERVER};
+pub use settings::{Change, SavedPort, Settings, DEFAULT_SERVER};
 pub use sheet::{size, Choice, Reply, Sheet};
 pub use work::{Screen, SharePort};
 
@@ -156,6 +157,8 @@ struct Entry {
     uses: u32,
     /// What is being sent, to try again.
     sources: Vec<(FileInfo, Chosen)>,
+    /// What this side started, to start it again over a relay.
+    again: Option<ports::Again>,
     /// Files that are complete.
     arrived: Vec<PathBuf>,
 }
@@ -434,16 +437,6 @@ impl App {
         Ok(true)
     }
 
-    /// Settings that are about a device which is not paired any more.
-    async fn forget_device(&self, device: &str) -> Result<()> {
-        let _one = self.0.changing.lock().await;
-        let mut settings = self.settings();
-        match settings.clipboard_to.take_if(|it| it == device) {
-            Some(_) => self.save(settings).await,
-            None => Ok(()),
-        }
-    }
-
     // ─── Settings ───────────────────────────────────────────────────────────
 
     pub fn settings(&self) -> Settings {
@@ -706,9 +699,11 @@ impl App {
             saved: vec![],
             port: None,
             streams: 0,
+            traffic: 0,
             end: None,
             since: chrono::Utc::now(),
             ended: None,
+            can_relay: false,
         };
         let entry = Entry {
             session: session.clone(),
@@ -723,6 +718,7 @@ impl App {
             code: None,
             uses: 1,
             sources: vec![],
+            again: None,
             arrived: vec![],
         };
         let mut list = self.list();

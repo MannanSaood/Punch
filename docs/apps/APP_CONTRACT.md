@@ -48,6 +48,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `openCode(code)` | Any code: files, a port, a chat or pairing. The session tells what it became |
 | `sharePort({port, protocol, name, to, uses})` | Shares a port with a code, or offers it to a device |
 | `usePort(device, port, localPort)` | Opens a port that a paired device shares |
+| `savePort(session, name)`, `openSaved(id)`, `forgetPort(id)` | Keeps the port that a `use_port` session with a paired device uses, under a name. The list is in `settings().saved_ports`. Opening one is the same as `usePort`: the other device decides again. If it is open already, the number of that session comes back |
 | `openPort(session)` | Opens that port in the browser |
 | `chat(to)`, `say(session, text)`, `messages(session)` | Chat. Kept in memory only |
 | `sendClipboard(device)` | Sends the text on the clipboard here to the clipboard there. Call it from a click: on computers it is refused while no window of Punch is in front. Rust reads the clipboard, so the page never gets the text. The session has the kind `send_clipboard`, and `receive_clipboard` on the other side, which is only reached if `Options.clipboard` can put text there. **Android has neither yet**: `clipboard` in `Options` and `send_clipboard` in `android.rs` are still to be built, with a call of the bridge that does not cut the text and marks it as sensitive. Until then `thisDevice().can_paste` is `false`: do not offer the permission |
@@ -56,6 +57,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `openTerminal(device)` | Opens the page of a terminal |
 | `stop(session)`, `stopAll()`, `stopTerminals()` | Always possible, without a question |
 | `retry(session)` | Sends the same files again to the same device |
+| `relayOnce(session)` | Only if `session.can_relay`: it failed because this device allows only direct connections. Opens a question, then starts the same thing again and lets only that use a relay. `null` if the answer was no |
 | `dismiss(session)` | Takes something that is over off the list |
 | `desktop()`, `setAutostart(on)` | Computers only: whether there is a tray, starting with the system, and whether Ctrl+Alt+K works, is taken, or cannot work. The same for the clipboard: `clipboard_to` is the device, `clipboard_shortcut` whether Ctrl+Alt+Shift+V works |
 | `watched()` | What a controlled computer showed last. New text comes as the event `watched` |
@@ -129,8 +131,8 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | Terminal: Choose a computer | `devices()` and `look()`: computers whose `permissions` contain `terminal` |
 | Unlock | The system asks, with the name of the computer. Comes by itself after `openTerminal` |
 | Waiting for approval, Terminal, Stopped by the computer | `terminal.html`. The extra keys are in `keys.ts`. Android uses its own page, `src/mobile/Terminal.svelte` |
-| Ports, Port open | `look()` for each reachable device, `usePort`, `openPort`. The amount of data is not measured |
-| Share a port, Port shared | `sharePort`, `streams` is the number of connections |
+| Ports, Port open | `look()` for each reachable device, `usePort`, `openPort`. `session.traffic` is how many bytes went through, both ways, about once a second |
+| Share a port, Port shared | `sharePort`, `streams` is the number of connections, `traffic` how many bytes went through |
 | Chat, Chat: other side left | `chat`, `say`, `Punch.messages`; over means the other side left |
 | History, No history | `history()`. Load it again when a session ends |
 | Settings | `settings`, `changeSettings`, `setName`. The folder is always Downloads/Punch, so "Save files in" is only a text |

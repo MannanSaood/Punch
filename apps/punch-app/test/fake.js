@@ -10,18 +10,18 @@
   const session = (it) => ({
     id: 's', kind: 'receive', peer: { id: 'pc', name: 'Studio PC' }, state: { is: 'running' }, connection: 'direct',
     files: [file('Holiday photos from the summer in the mountains.zip', 48_200_000)], progress: { done: 20_100_000, total: 48_200_000 },
-    saved: [], port: null, streams: 0, end: null, since: day(0, '10:00'), ended: null, ...it,
+    saved: [], port: null, streams: 0, traffic: 0, can_relay: false, end: null, since: day(0, '10:00'), ended: null, ...it,
   })
   const devices = [
     { id: 'pc', name: 'Studio PC', platform: 'windows', paired_at: day(3, '10:00'), permissions: ['files', 'ports'], has_unlock: false, unattended_until: null },
     { id: 'phone', name: 'A tablet with a name that is far too long for one line \u202Egpj.exe', platform: 'android', paired_at: day(9, '10:00'), permissions: [], has_unlock: true, unattended_until: null },
   ]
-  const past = (it) => ({ kind: 'send', device: 'Studio PC', began: day(0, '09:58'), ended: day(0, '10:00'), outcome: 'done', connection: 'direct', files: [{ name: 'report.pdf', size: 1_400_000 }], port: null, unattended: false, ...it })
+  const past = (it) => ({ kind: 'send', device: 'Studio PC', began: day(0, '09:58'), ended: day(0, '10:00'), outcome: 'done', connection: 'direct', files: [{ name: 'report.pdf', size: 1_400_000 }], port: null, traffic: 0, unattended: false, ...it })
   const answers = {
     devices,
     online: ['pc'],
     look: { permissions: ['files', 'chat', 'terminal'], ports: [{ port: 3000, protocol: 'tcp', name: 'Web server' }, { port: 5432, protocol: 'tcp', name: '' }] },
-    settings: { server: 'wss://punch.example.org', relay: '', direct_only: false, chat_log: false, keep_history: true, warn_mobile_data: true, keep_running: false, folder: null, saved_in: 'Downloads/Punch' },
+    settings: { server: 'wss://punch.example.org', relay: '', direct_only: false, chat_log: false, keep_history: true, warn_mobile_data: true, keep_running: false, folder: null, clipboard_to: null, saved_ports: [], saved_in: 'Downloads/Punch' },
     this_device: { name: 'Pixel 6', hosting: false, can_host: false, can_paste: false, administrator: false, idle_minutes: 15, max_minutes: 120 },
     history: [past(), past({ kind: 'receive', device: '', connection: 'relay', files: [{ name: 'a.iso', size: 4e9 }, { name: 'b', size: 2 }] }), past({ kind: 'terminal', files: [], began: day(1, '08:00'), ended: day(1, '09:10') }), past({ kind: 'use_port', port: 3000, files: [], ended: day(5, '10:00'), outcome: 'failed' })],
     check_network: { outlook: 'mixed', advice: ['Turn on UPnP in the settings of your router.'], found: { online: true, ipv4: true, ipv6: false, nat: 'hard', port_mapping: 'unavailable', vpn: true } },

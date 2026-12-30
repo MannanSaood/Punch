@@ -169,6 +169,32 @@ pub async fn send(
     app.send(&files, &to, copies).await
 }
 
+/// Asks first. Then what found no direct way starts again, with a relay.
+#[tauri::command]
+pub async fn relay_once(webview: Webview, app: App<'_>, id: String) -> Result<Option<String>> {
+    only(Page::Main, &webview)?;
+    app.relay_once(&id).await
+}
+
+/// Keep the port that a session uses, with a name.
+#[tauri::command]
+pub async fn save_port(webview: Webview, app: App<'_>, id: String, name: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.save_port(&id, &name).await
+}
+
+#[tauri::command]
+pub async fn forget_port(webview: Webview, app: App<'_>, id: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.forget_port(&id).await
+}
+
+#[tauri::command]
+pub async fn open_saved(webview: Webview, app: App<'_>, id: String) -> Result<String> {
+    only(Page::Main, &webview)?;
+    app.open_saved(&id).await
+}
+
 #[tauri::command]
 pub async fn retry(webview: Webview, app: App<'_>, id: String) -> Result<String> {
     only(Page::Main, &webview)?;

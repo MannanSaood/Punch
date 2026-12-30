@@ -490,11 +490,42 @@ async fn paired_devices_send_chat_and_share_ports() {
         assert_eq!(&seen, b"served");
         serving.await.unwrap();
         computer.session(&sharing, |it| it.streams == 1).await;
+        let moved = |it: &Session| it.traffic == 6;
+        computer.session(&sharing, moved).await;
+        phone.session(&using, moved).await;
+
+        // One click opens it the next time, at the same address.
+        let app = phone.app.clone();
+        assert!(app.save_port(&using, "\u{202e}").await.is_err());
+        assert!(app.save_port(&chat, "Chat").await.is_err());
+        app.save_port(&using, "Old name").await.unwrap();
+        app.save_port(&using, "Jellyfin").await.unwrap();
+        let saved = app.settings().saved_ports;
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].name, "Jellyfin");
+        assert_eq!(app.open_saved(&saved[0].id).await.unwrap(), using);
+        app.stop(&using).await.unwrap();
+        phone.over(&using).await;
+        let using = app.open_saved(&saved[0].id).await.unwrap();
+        let port = phone.session(&using, is_open).await.port.unwrap();
+        assert_eq!(port.local_port, open.local_port);
         // Taking the permission away ends both sides.
         let ports = Permission::Ports;
         computer.app.deny(&known, ports).await.unwrap();
         assert!(computer.over(&sharing).await.state.is_over());
         assert!(phone.over(&using).await.state.is_over());
+        // A name gives no access.
+        let refused = app.open_saved(&saved[0].id).await.unwrap();
+        let refused = phone.over(&refused).await;
+        assert!(matches!(refused.state, State::Failed { .. }), "{refused:?}");
+        let removing = tokio::spawn({
+            let (app, there) = (app.clone(), there.clone());
+            async move { app.ask_remove(&there).await }
+        });
+        phone.yes().await;
+        assert!(removing.await.unwrap().unwrap());
+        assert!(app.settings().saved_ports.is_empty());
+        assert!(app.open_saved(&saved[0].id).await.is_err());
 
         let share = SharePort {
             port,

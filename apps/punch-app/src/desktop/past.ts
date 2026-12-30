@@ -1,5 +1,5 @@
 // The words for things that are over, for Home and History.
-import { visible } from '../shared/format.ts'
+import { size, visible } from '../shared/format.ts'
 import type { Kind, Past } from '../shared/types.ts'
 import { duration, files } from './words.ts'
 export { moment } from './words.ts'
@@ -26,9 +26,10 @@ export function pastWho(it: Past): string {
 
 export function outcome(it: Past): string {
   const word = { done: 'Done', stopped: 'Stopped', declined: 'Declined', failed: 'Failed' }[it.outcome]
+  const traffic = it.traffic ? `, ${size(it.traffic)}` : ''
   const short: Kind[] = ['send', 'receive', 'pair', 'open', 'send_clipboard', 'receive_clipboard']
   const lasted = short.includes(it.kind) ? '' : `, ${duration((Date.parse(it.ended) - Date.parse(it.began)) / 1000)}`
-  return `${word}${it.outcome === 'declined' ? '' : lasted}${it.unattended ? ', nobody was asked' : ''}`
+  return `${word}${it.outcome === 'declined' ? '' : lasted}${traffic}${it.unattended ? ', nobody was asked' : ''}`
 }
 
 export type Filter = 'all' | 'files' | 'ports' | 'chats' | 'terminals'
