@@ -412,6 +412,28 @@ async function devices() {
     }
     return true
   }
+  /** Windows keeps whole runs of ports for itself, and more of them on some
+   * computers. So ask for one that works for TCP and UDP. */
+  const free = async (): Promise<number> => {
+    for (;;) {
+      const tcp = createServer()
+      await new Promise<void>((done) => tcp.listen(0, '127.0.0.1', done))
+      const it = (tcp.address() as AddressInfo).port
+      const udp = createSocket('udp4')
+      const works = await new Promise<boolean>((done) => {
+        udp.once('error', () => done(false))
+        udp.bind(it, '127.0.0.1', () => done(true))
+      })
+      if (works) udp.close()
+      await new Promise((done) => tcp.close(done))
+      if (works) return it
+    }
+  }
+  /** Or say what the command and the app made of it. */
+  const opens = (local: number, using: Command, id: string) =>
+    until('the port', () => reaches(local)).catch(async (error) => {
+      throw new Error(`${error.message}. The command ended with ${using.ended} and said: ${using.said}. The app: ${JSON.stringify(await session(id))}`)
+    })
   const closed = (local: number) => until('the end of the port', () =>
     fetch(`http://127.0.0.1:${local}`, { signal: AbortSignal.timeout(1000) }).then(() => false, () => true))
 
@@ -521,11 +543,9 @@ async function devices() {
 
   await test('command uses a port of the app, TCP and UDP', async () => {
     const id = await invoke('share_port', { share: { port, protocol: 'both', name: 'test', to: { with: 'device', id: box } } })
-    const local = port > 40_000 ? port - 7000 : port + 7000
+    const local = await free()
     const using = command('forward', 'use', 'Desk', String(port), '--local', String(local))
-    await until('the port', () => reaches(local)).catch(async (error) => {
-      throw new Error(`${error.message}. The command ended with ${using.ended} and said: ${using.said}. The app: ${JSON.stringify(await session(id))}`)
-    })
+    await opens(local, using, id)
     await invoke('stop', { id })
     await closed(local)
     await using.kill()
@@ -533,10 +553,10 @@ async function devices() {
 
   await test('port with a code, from the app to the command', async () => {
     const id = await invoke('share_port', { share: { port, protocol: 'both', to: { with: 'code' }, uses: 1 } })
-    const local = port > 40_000 ? port - 8000 : port + 8000
+    const local = await free()
     const using = command('forward', 'connect', await codeOf(id), '--local', String(local))
     await using.answer('Connect?', 'yes')
-    await until('the port', () => reaches(local))
+    await opens(local, using, id)
     await invoke('stop', { id })
     await closed(local)
     await using.kill()
