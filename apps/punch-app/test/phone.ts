@@ -20,6 +20,7 @@ type Tools = {
   tap: (text: string) => Promise<void>
   answer: (yes: string) => Promise<void>
   command: (home: string, ...rest: string[]) => Command
+  clipboard: (home: string, ...rest: string[]) => Command
   open: (byIcon?: boolean) => Promise<void>
   attach: () => Promise<Page>
 }
@@ -46,7 +47,7 @@ export async function scan({ PACKAGE, adb, until, step, shot, open, attach }: To
 }
 
 export async function phone(tools: Tools, camera: boolean) {
-  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach } = tools
+  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, clipboard, open, attach } = tools
   let page = await attach()
   const shell = (...rest: string[]) => adb('shell', ...rest)
   const key = (name: string) => shell('input', 'keyevent', name)
@@ -473,6 +474,52 @@ export async function phone(tools: Tools, camera: boolean) {
       return it?.permissions.includes('files') && { ...it, phone: (await page.invoke('this_device')).name }
     })
     shot('phone-device')
+  })
+
+  await part('text comes to the clipboard after a yes, and goes back', async () => {
+    const { name, phone } = device!
+    // Two lines, and something that no log may have.
+    const secret = `hello-${randomBytes(6).toString('hex')}`
+    const text = `${secret}\nüñ 🙂`
+    const early = clipboard('pc', 'send', phone, text)
+    await until('the end of the command', () => early.ended !== undefined)
+    assert.notEqual(early.ended, 0, 'the phone never allowed it')
+    await home()
+    await press('Devices')
+    await press(name)
+    await title('Device')
+    await press('May send you text')
+    await tap('Save')
+    await until('the permission', async () => (await page.invoke('devices'))[0].permissions.includes('clipboard'))
+    const sending = clipboard('pc', 'send', phone, text)
+    await until('the question', () => screen().includes('text to paste'))
+    assert(!screen().includes(secret), 'the question shows the text')
+    assert.match(screen(), /2 lines/)
+    shot('phone-text-question')
+    await answer('Put on clipboard')
+    await until('the end of the command', () => sending.ended !== undefined)
+    assert.equal(sending.ended, 0, sending.said)
+    await title('Ready to paste')
+    shot('phone-text')
+
+    const allowing = command('pc', 'devices', 'allow', phone, 'clipboard')
+    await until('an answer', () => allowing.ended !== undefined || allowing.said.includes('(yes/no):'))
+    if (allowing.ended === undefined) await type(allowing, 'yes')
+    await until('the end of the command', () => allowing.ended === 0)
+    const taking = clipboard('pc', 'take')
+    await says(taking, 'ready')
+    await home()
+    await press('Devices')
+    await press(name)
+    await title('Device')
+    await press('Send what you copied')
+    await until('the end of the command', () => taking.ended !== undefined, 90_000)
+    assert.equal(taking.ended, 0, taking.said)
+    assert(taking.said.includes(`took ${JSON.stringify(text)}`), taking.said)
+    await title('Sent')
+    assert(!adb('logcat', '-d').includes(secret), 'the text is in the log')
+    assert(!JSON.stringify(await page.invoke('history')).includes(secret), 'the text is in the history')
+    await home()
   })
 
   await part('a question that comes in the background is only a notification', async () => {

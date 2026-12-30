@@ -76,6 +76,9 @@ const scenes: Scene[] = [
   s('port-used', `kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }, streams: 1, bytes: 1_400_000`),
   s('port-udp', `kind: 'use_port', files: [], progress: null, port: { port: 27015, protocol: 'udp', name: '', local_port: 27015 }, streams: 0`),
   s('port-closed', `kind: 'use_port', files: [], state: { is: 'done' }, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }`),
+  s('text-sent', `kind: 'send_clipboard', files: [], progress: null, state: { is: 'done' }`),
+  s('text-taken', `kind: 'receive_clipboard', files: [], progress: null, state: { is: 'done' }`),
+  s('text-declined', `kind: 'receive_clipboard', files: [], progress: null, state: { is: 'declined' }`),
   s('paired', `kind: 'pair', files: [], state: { is: 'done' }`),
   { name: 'chat', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'chat', files: [], progress: null })], answers: { messages: [{ mine: false, text: 'Is the file there?', time: '2026-06-15T10:00:00Z' }, { mine: true, text: 'Yes. https://example.org/a/very/long/address/that/does/not/fit/into/one/line', time: '2026-06-15T10:01:00Z' }] } }` },
   { name: 'chat-over', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'chat', files: [], state: { is: 'done' } })], answers: { messages: [{ mine: false, text: 'Bye', time: '2026-06-15T10:00:00Z' }] } }` },
@@ -367,6 +370,17 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await sleep(100)
     assert.deepEqual(await tab.calls('send'), [{ files: ['1', '2'], to: { with: 'device', id: 'pc' }, copies: 1 }])
     assert.deepEqual(await tab.calls('unpick'), [])
+  },
+  async 'the clipboard goes to a device, and the page never has the text'(tab) {
+    await tab.show({ name: 'text', screen: { at: 'device', id: 'pc' } })
+    await tab.tap('Send what you copied')
+    await sleep(100)
+    assert.deepEqual(await tab.calls('send_clipboard'), [{ device: 'pc' }])
+    await tab.run(`fakeSession({ kind: 'send_clipboard', files: [], progress: null, state: { is: 'asking' } })`)
+    await tab.title('Waiting for approval')
+    await tab.run(`fakeSession({ kind: 'send_clipboard', files: [], progress: null, state: { is: 'done' } })`)
+    await tab.title('Sent')
+    await tab.says('on the clipboard of Studio PC')
   },
   async 'a whole folder is chosen and sent'(tab) {
     await tab.show({ name: 'folder', screen: { at: 'send' } })

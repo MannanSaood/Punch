@@ -271,6 +271,7 @@ v1 does not confine the shell and does not claim to.
 - **The receiver is asked each time.** The question says how many bytes and lines it is, before the text is sent, and warns that a terminal can run each line. It does not show the text, because that could be a password and others may see the screen. What arrives has to have exactly the announced size and number of lines.
 - **Never kept or logged.** The history says that text was sent, to whom and when. The copies in Punch's memory are wiped afterwards.
 - What arrives is marked so that the clipboard history of Windows, its shared clipboard, and programs on macOS and Linux that respect such a mark do not keep it.
+- **On Android**, the system only lets the app in front read the clipboard, and says on the screen that Punch did (Android 12 and later). Only text is taken: Punch never opens an address that another app copied. What arrives is marked as sensitive, so Android does not show it on the screen, and keyboards should not keep it.
 - One at a time for each device, so a key that is held down sends once.
 
 ## The apps
@@ -344,6 +345,7 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Empty folders do not count for the risk | Nothing in them can start |
 | Text that was accepted for the clipboard can be a harmful command | The question says how many lines it is, and warns. Punch cannot know what somebody pastes where |
 | Other programs of the same user can read the clipboard, and some keep what was on it | That is how clipboards work. Punch only asks them not to |
+| On Android, the text also passes through memory that Punch cannot wipe, until the system reuses it | Texts of Java cannot be overwritten. Other apps cannot read that memory |
 | Script in the main page can send the clipboard to a paired device that allows it, while a window of Punch is in front, and choose which device the shortcut goes to | It never sees the text, and cannot make another device allow it. The page loads nothing from outside and runs no added script |
 | Power that fails right after a folder arrived can damage small files in it | Waiting for the disk after each of thousands of files would take too long. A single file is written safely |
 | People tap "They match" without comparing | Making one side pick the right words from three would help. It changes the approved mockups, so it is a suggestion for the owner |
