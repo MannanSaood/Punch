@@ -93,7 +93,9 @@ class Notices(private val context: Context) {
 
   /** Files that nobody was asked about, all since the last one was dismissed. */
   fun arrived(notice: JSONObject) =
-    manager.notify(process, ARRIVED, builder(RUNS, notice).setAutoCancel(true).build())
+    // A group of its own. Otherwise Android puts it together with "Punch stays
+    // reachable", and a tap on both opens the app and leaves this one there.
+    manager.notify(process, ARRIVED, builder(RUNS, notice).setGroup("arrived").setAutoCancel(true).build())
 
   fun isArrivedShown() =
     manager.activeNotifications.any { it.id == ARRIVED && it.tag == process }
