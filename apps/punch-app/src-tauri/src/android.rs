@@ -312,7 +312,9 @@ async fn leave(app: &App, bridge: &Bridge) {
     // its notification end together with the process.
     let left: Result<()> = bridge.call("leave", ()).await;
     if left.is_err() {
-        std::process::exit(0);
+        // `std::process::exit` cleans up what other threads still use, and then
+        // Android reports a crash.
+        unsafe { libc::_exit(0) }
     }
 }
 

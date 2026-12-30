@@ -4445,6 +4445,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "dirs 7.0.0",
+ "libc",
  "objc2-app-kit",
  "punch-app",
  "punch-core",
