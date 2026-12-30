@@ -1127,6 +1127,7 @@ async fn apply_core_event(state: &AppState, name: &str, event: SessionEvent) {
         | SessionEvent::TerminalOpened { .. }
         | SessionEvent::TerminalClosed { .. }
         | SessionEvent::Warning { .. }
+        | SessionEvent::ForwardTraffic { .. }
         | SessionEvent::PeerMessage { .. } => {}
     }
 }

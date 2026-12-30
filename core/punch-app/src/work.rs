@@ -695,7 +695,7 @@ impl App {
         self.begin_with(self.context(), kind, peer, work)
     }
 
-    fn begin_with<F, R>(
+    pub(crate) fn begin_with<F, R>(
         &self,
         context: OperationContext,
         kind: Kind,

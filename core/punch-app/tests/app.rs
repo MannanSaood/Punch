@@ -507,8 +507,8 @@ async fn paired_devices_send_chat_and_share_ports() {
         app.stop(&using).await.unwrap();
         phone.over(&using).await;
         let using = app.open_saved(&saved[0].id).await.unwrap();
-        let port = phone.session(&using, is_open).await.port.unwrap();
-        assert_eq!(port.local_port, open.local_port);
+        let at = phone.session(&using, is_open).await.port.unwrap();
+        assert_eq!(at.local_port, open.local_port);
         // Taking the permission away ends both sides.
         let ports = Permission::Ports;
         computer.app.deny(&known, ports).await.unwrap();

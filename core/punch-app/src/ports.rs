@@ -77,7 +77,12 @@ impl App {
                 && it.peer.as_ref().is_some_and(|it| it.id == saved.device)
                 && it.port.as_ref().is_some_and(|it| it.port == saved.port)
         };
-        let open = self.list().sessions.values().find(|it| same(it)).map(|it| it.session.id.clone());
+        let open = self
+            .list()
+            .sessions
+            .values()
+            .find(|it| same(it))
+            .map(|it| it.session.id.clone());
         if let Some(open) = open {
             return Ok(open);
         }
@@ -172,7 +177,6 @@ fn is_free(protocol: ForwardProtocol, port: u16) -> bool {
 mod tests {
     use super::*;
     use crate::{Change, Options};
-    use punch_core::{Failure, FailureKind};
     use std::time::Duration;
 
     async fn answer(app: &App, yes: bool) -> Ask {
@@ -211,7 +215,7 @@ mod tests {
             let again = Again::Code("7421-K7M-Q2X".into());
             let id = app.begin_again(context, Kind::Open, None, again, |_| async {
                 tokio::time::sleep(Duration::from_millis(50)).await;
-                Err(Failure::new(FailureKind::NoDirectPath, "no direct way").into())
+                Err(Error::new(Code::NoDirectPath, "no direct way").into())
             });
             let app = app.clone();
             async move {

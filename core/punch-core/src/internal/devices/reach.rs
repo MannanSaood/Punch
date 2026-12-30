@@ -281,7 +281,11 @@ impl Shares {
 
     /// How many bytes went through a share so far, both ways.
     pub fn traffic(&self, id: &str) -> u64 {
-        let bytes = self.0.traffic().get(id).map(|it| it.load(Ordering::Relaxed));
+        let bytes = self
+            .0
+            .traffic()
+            .get(id)
+            .map(|it| it.load(Ordering::Relaxed));
         bytes.unwrap_or_default()
     }
 
