@@ -151,7 +151,7 @@ What is there besides the screens: native question dialogs, extra keys for termi
 - **Leaving the app:** going back keeps it running, also after opening it with "Share". Throwing it away ends everything, and nothing of it stays.
 - **Accessibility:** names for TalkBack on the first screen, large text with the keyboard open, and the buttons of a question in large text. Nobody listened to TalkBack.
 
-**Tested in a browser with a pretended Rust.** `npm run phone-screens` opens 47 screens in four sizes, also with 200% text: nothing cut off, nothing too small to tap, a name for everything a screen reader needs. Then 15 tasks, such as typing a wrong code, going back, and the question about mobile data.
+**Tested in a browser with a pretended Rust.** `npm run phone-screens` opens 68 screens in four sizes, also with 200% text: nothing cut off, nothing too small to tap, a name for everything a screen reader needs. Then 29 tasks, such as typing a wrong code, going back, and the question about mobile data.
 
 **Only read, not tried:** the question about mobile data in a native dialog; unlocking with a finger; what happens when Android itself removes the window; Android 11 to 14 and 16.
 
