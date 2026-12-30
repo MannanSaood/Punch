@@ -52,7 +52,7 @@
     const scale = Math.min(Math.max(size, 100), 200) / 100
     document.documentElement.style.fontSize = `${scale * 100}%`
     const screen = new Terminal({
-      fontFamily: "'Courier Prime', 'Courier New', monospace",
+      fontFamily: "'Punch Code', Consolas, Menlo, 'Courier New', monospace",
       fontSize: 14 * scale,
       scrollback: 5000,
       theme: { background: '#080808', foreground: '#f0ece4' },
@@ -74,7 +74,7 @@
     screen.loadAddon(fit)
     let shown: ResizeObserver | undefined
     // Characters are measured once, so the font has to be there first.
-    void document.fonts.load("14px 'Courier Prime'").then(async () => {
+    void document.fonts.load("14px 'Punch Code'").then(async () => {
       screen.open(place)
       fit.fit()
       screen.onData((keys) => void terminal.type(keys).catch(() => {}))

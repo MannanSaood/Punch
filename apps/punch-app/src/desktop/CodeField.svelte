@@ -43,7 +43,7 @@
   .enter { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6em; justify-items: center; width: 100%; }
   .line { display: flex; gap: 0.25em; width: 14.5em; max-width: 100%; padding: 0.3em; border-radius: 2em; background: var(--bg); transition: scale 0.5s var(--spring); }
   .line:focus-within { scale: 1.04; }
-  .code { flex: 1; min-width: 0; width: 0; min-height: 2.75em; padding: 0.1em 0 0 0.9em; border-color: transparent; border-radius: 1.5em; background: none; font: 700 1.2em/1.2 var(--mono); letter-spacing: 0.02em; text-transform: uppercase; }
+  .code { flex: 1; min-width: 0; width: 0; min-height: 2.75em; padding: 0.1em 0 0 0.9em; border-color: transparent; border-radius: 1.5em; background: none; font: 700 1.2em/1.2 var(--mono); text-transform: uppercase; }
   .code::placeholder { color: var(--text-3); opacity: 1; }
   .code:focus-visible { outline-offset: -3px; }
   button { flex: none; width: 3.3em; min-height: 3.3em; padding: 0; border-radius: 50%; font-size: 1em; }

@@ -83,7 +83,7 @@ All of these apply to the lists above and to every track.
 | P7 | Extend the **risk list** and stop calling anything "generally safe" | `.py`, `.lnk`, `.hta`, `.html`, `.iso`, `.docm`, `.desktop`, `.appimage` and files without an extension count as low risk today. On Android an `.apk` should be high risk. This has to come before S18 |
 | P8 | When a file with that name exists, offer **"Keep both"** | Today the transfer fails after the receiver has accepted |
 | P9 | **Recognise sessions by device name** in history once devices are paired | History shows temporary keys now, which mean nothing to a person |
-| P10 | English only in v1, with **all text kept in one place** | Translation can follow without touching the screens. Cinzel and Courier Prime cover Latin letters only |
+| P10 | English only in v1, with **all text kept in one place** | Translation can follow without touching the screens. The fonts of the apps cover Latin letters only |
 | P11 | Support **Android 11 and later** | Older versions cannot combine strong biometrics with the screen lock in one prompt. Track A4 confirms this with a real build |
 | P12 | Add **one warning colour** to the monochrome palette, for high-risk files, live shells and destructive actions | Someone controlling your computer must not look like any other label. See [DESIGN.md](DESIGN.md) |
 | P13 | Do the **direct connection work as its own track, before Track A changes any code** | It is the main reason to use Punch, both apps depend on it, and it changes the same files as Track A. Track A's design and the mockups can run at the same time |

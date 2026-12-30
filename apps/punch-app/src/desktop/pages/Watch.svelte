@@ -21,12 +21,12 @@
     let gone = false
     // Loaded only here, because few people ever need it.
     void Promise.all([
-      import('@xterm/xterm'), import('@xterm/addon-fit'), document.fonts.load("14px 'Courier Prime'"),
+      import('@xterm/xterm'), import('@xterm/addon-fit'), document.fonts.load("14px 'Punch Code'"),
     ]).then(async ([{ Terminal }, { FitAddon }]) => {
       if (gone) return
       screen = new Terminal({
         disableStdin: true, cursorInactiveStyle: 'none', screenReaderMode: true, scrollback: 5000, fontSize: 14,
-        fontFamily: "'Courier Prime', 'Courier New', monospace",
+        fontFamily: "'Punch Code', Consolas, Menlo, 'Courier New', monospace",
         theme: { background: '#080808', foreground: '#f0ece4' },
       })
       const fit = new FitAddon()

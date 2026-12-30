@@ -103,7 +103,7 @@
   .light:disabled { background: var(--card); color: var(--text-3); }
   .light:disabled path { fill: var(--card); }
   .one > :global(.icon) { width: 3em; height: 3em; }
-  .one :global(.word) { color: inherit; font: 800 var(--word, 3em)/1.1 var(--display); letter-spacing: 0.02em; }
+  .one :global(.word) { color: inherit; font: 800 var(--word, 3em)/1.1 var(--display); letter-spacing: -0.01em; }
   /* No room for round things: large text in a small window. */
   .plain, .plain > .two { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; place-content: stretch; }
   .plain .one { position: static; width: auto; height: auto; padding: 1.25rem 1rem; border-radius: 2rem; font-size: 1rem; scale: 1 !important; }
