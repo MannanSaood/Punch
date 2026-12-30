@@ -1,14 +1,18 @@
 //! Windows, macOS and Linux: windows, system dialogs, tray and the shortcut
 //! that ends every terminal.
 
-use crate::pages::{self, Terminals, MAIN};
+mod autostart;
+mod sign;
+mod tray;
+
+use crate::pages::{self, Desktop, Shortcut, Sign, Terminals, MAIN};
 use punch_app::*;
-use std::path::PathBuf;
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 use tauri::{
-    AppHandle, DragDropEvent, Manager, Webview, WebviewUrl, WebviewWindowBuilder, Window,
-    WindowEvent, Wry,
+    AppHandle, DragDropEvent, Manager, UserAttentionType, Webview, WebviewUrl,
+    WebviewWindowBuilder, Window, WindowEvent, Wry,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -16,23 +20,26 @@ use tauri_plugin_opener::OpenerExt;
 
 /// Ends every terminal of this computer, while there is one.
 const KILL: &str = "Ctrl+Alt+K";
+/// The files after it are for sending. The menu of the file manager uses it.
+const SEND: &str = "--send";
+
+/// Whether [`KILL`] works, as far as anybody could find out.
+struct Keys(Mutex<Shortcut>);
 
 pub fn plugins(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
     let shortcut = tauri_plugin_global_shortcut::Builder::new().with_handler(|handle, _, event| {
         if event.state() == ShortcutState::Pressed {
-            let app = app(handle);
-            tauri::async_runtime::spawn(async move {
-                if let Err(error) = app.stop_terminals().await {
-                    tracing::error!("the terminals could not be stopped: {error}");
-                }
-            });
+            stop_terminals(handle);
         }
     });
+    // Has to be the first one.
+    let builder = match may_run_twice() {
+        true => builder,
+        false => builder.plugin(tauri_plugin_single_instance::init(
+            |handle, args, folder| started(handle, &args, Path::new(&folder)),
+        )),
+    };
     builder
-        // Has to be the first one.
-        .plugin(tauri_plugin_single_instance::init(|handle, _, _| {
-            show(handle);
-        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(shortcut.build())
@@ -48,48 +55,56 @@ pub fn options(_: &tauri::App) -> anyhow::Result<Options> {
 }
 
 pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
-    window(handle, MAIN, "index.html")
+    handle.manage(Keys(Mutex::new(Shortcut::Works)));
+    // Some Linux desktops have no place for it.
+    if let Err(error) = tray::build(handle) {
+        tracing::warn!("no tray icon: {error}");
+    }
+    let args: Vec<_> = std::env::args().collect();
+    let hidden = is_hidden(&args);
+    let main = window(handle, MAIN, "index.html")
         .title("Punch")
         .inner_size(1120.0, 740.0)
         .min_inner_size(480.0, 400.0)
+        .visible(!hidden)
         .build()?;
-
-    let open = MenuItem::with_id(handle, "open", "Open Punch", true, None::<&str>)?;
-    let end = MenuItem::with_id(handle, "end", "Stop all terminals", true, None::<&str>)?;
-    let quit = MenuItem::with_id(handle, "quit", "Quit", true, None::<&str>)?;
-    let mut tray = TrayIconBuilder::with_id("punch")
-        .menu(&Menu::with_items(handle, &[&open, &end, &quit])?)
-        .show_menu_on_left_click(false)
-        .tooltip("Punch")
-        .on_menu_event(|handle, event| match event.id.as_ref() {
-            "open" => show(handle),
-            "end" => {
-                let app = app(handle);
-                tauri::async_runtime::spawn(async move { app.stop_terminals().await });
-            }
-            "quit" => quit_app(handle),
-            _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                ..
-            } = event
-            {
-                show(tray.app_handle());
-            }
-        });
-    if let Some(icon) = handle.default_window_icon() {
-        tray = tray.icon(icon.clone());
+    if hidden && !tray::is_sure(handle) {
+        main.minimize()?;
     }
-    // Some Linux desktops have no place for it.
-    if let Err(error) = tray.build(handle) {
-        tracing::warn!("no tray icon: {error}");
-    }
+    offer(handle, &args, &std::env::current_dir().unwrap_or_default());
 
     let (handle, app) = (handle.clone(), app(handle));
     tauri::async_runtime::spawn(watch(handle, app));
     Ok(())
+}
+
+/// Only when the system started it. Not if there are files to send.
+fn is_hidden(args: &[String]) -> bool {
+    args.get(1).is_some_and(|it| it == autostart::HIDDEN)
+}
+
+/// Punch was started again, while this one runs.
+fn started(handle: &AppHandle, args: &[String], folder: &Path) {
+    if !is_hidden(args) {
+        show(handle);
+    }
+    offer(handle, args, folder);
+}
+
+/// Everything after [`SEND`], as a file of the folder where it was typed.
+fn files(args: &[String], folder: &Path) -> Vec<PathBuf> {
+    match args.get(1) {
+        Some(first) if first == SEND => args[2..].iter().map(|it| folder.join(it)).collect(),
+        _ => vec![],
+    }
+}
+
+/// The person still chooses who gets them, and nothing is sent before that.
+fn offer(handle: &AppHandle, args: &[String], folder: &Path) {
+    let (app, files) = (app(handle), files(args, folder));
+    if !files.is_empty() {
+        tauri::async_runtime::spawn(async move { app.offer(pick(&app, files).await) });
+    }
 }
 
 /// A window that shows nothing but pages of this app.
@@ -103,6 +118,11 @@ fn window<'a>(
     #[cfg(all(windows, debug_assertions))]
     let window = for_tests(window);
     window
+}
+
+/// Two of them talk to each other in `test/pair.ts`. Never in a release.
+fn may_run_twice() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("PUNCH_TEST_TWICE").is_some()
 }
 
 /// Lets `test/drive.ts` in. Never part of a release. The variables of WebView2
@@ -124,7 +144,29 @@ fn app(handle: &AppHandle) -> App {
     handle.state::<App>().inner().clone()
 }
 
-fn show(handle: &AppHandle) {
+fn controls_this_computer(session: &Session) -> bool {
+    session.kind == Kind::HostedTerminal && session.state == State::Running
+}
+
+fn stop_terminals(handle: &AppHandle) {
+    let app = app(handle);
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = app.stop_terminals().await {
+            tracing::error!("the terminals could not be stopped: {error}");
+        }
+    });
+}
+
+/// Shows the main window, and a part of it that the menu of the tray names.
+fn lead(handle: &AppHandle, place: &'static str) {
+    show(handle);
+    if let Some(window) = handle.get_webview_window(MAIN) {
+        let event = format!("new CustomEvent('punch-go', {{ detail: '{place}' }})");
+        let _ = window.eval(format!("window.dispatchEvent({event})"));
+    }
+}
+
+pub fn show(handle: &AppHandle) {
     if let Some(window) = handle.get_webview_window(MAIN) {
         let _ = window.show();
         let _ = window.unminimize();
@@ -167,13 +209,13 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
     match event {
         WindowEvent::CloseRequested { api, .. } if label == MAIN => {
             api.prevent_close();
-            let tray = handle.tray_by_id("punch").is_some();
             match app.settings().keep_running {
-                true if tray => drop(window.hide()),
+                true if tray::is_sure(handle) => drop(window.hide()),
                 true => drop(window.minimize()),
                 false => quit_app(handle),
             }
         }
+        WindowEvent::CloseRequested { api, .. } if sign::is(label) => api.prevent_close(),
         WindowEvent::Destroyed => {
             if let Some(id) = label.strip_prefix("question-") {
                 // Closing it means no. It is gone already if it was answered.
@@ -204,45 +246,107 @@ async fn pick(app: &App, paths: Vec<PathBuf>) -> Vec<Result<Picked>> {
     picked
 }
 
-/// Open a window for every question, and have the shortcut only while somebody
-/// controls this computer.
+/// Opens a window for every question. While somebody controls this computer, it
+/// also has the shortcut and shows the sign.
 async fn watch(handle: AppHandle, app: App) {
     use tokio::sync::broadcast::error::RecvError;
     let mut events = app.subscribe();
-    let mut armed = false;
+    let mut looks = tray::Looks::default();
+    // Whether the main window is in front changes without an event of the app.
+    let mut tick = tokio::time::interval(Duration::from_millis(500));
+    // Once at the start, so that the settings can say that it is taken.
+    arm(&handle, true);
+    let mut armed = true;
     loop {
-        match events.recv().await {
+        let sessions = app.overview().sessions;
+        let controlled = sessions.iter().any(controls_this_computer);
+        // Also again and again: the other program may have ended.
+        if controlled != armed || (controlled && shortcut(&handle) == Shortcut::Taken) {
+            arm(&handle, controlled);
+            armed = controlled;
+        }
+        sign::update(&handle, controlled);
+        let now = tray::Looks::of(&sessions);
+        if now != looks {
+            if let Err(error) = tray::update(&handle, &now) {
+                tracing::warn!("the tray icon could not be changed: {error}");
+            }
+            looks = now;
+        }
+        let event = tokio::select! {
+            event = events.recv() => event,
+            _ = tick.tick(), if controlled => continue,
+        };
+        match event {
             Ok(Event::Question { question }) => ask(&handle, &app, &question.id),
             Ok(Event::QuestionClosed { id }) => {
                 if let Some(window) = handle.get_webview_window(&format!("question-{id}")) {
                     let _ = window.destroy();
                 }
             }
-            Ok(Event::Session { .. }) => {}
             Err(RecvError::Lagged(_)) => {
                 for question in app.overview().questions {
                     ask(&handle, &app, &question.id);
                 }
             }
             Err(RecvError::Closed) => return,
-            Ok(_) => continue,
-        }
-        let sessions = app.overview().sessions;
-        let hosting = sessions
-            .iter()
-            .any(|it| it.kind == Kind::HostedTerminal && it.state == State::Running);
-        if hosting != armed {
-            armed = hosting;
-            let shortcuts = handle.global_shortcut();
-            let done = match hosting {
-                true => shortcuts.register(KILL),
-                false => shortcuts.unregister(KILL),
-            };
-            if let Err(error) = done {
-                tracing::warn!("{KILL} is not available: {error}");
-            }
+            Ok(_) => {}
         }
     }
+}
+
+/// Wayland has no shortcuts for programs in the background. Asking for one
+/// seems to work there, but only windows of X11 programs would notice it.
+fn has_shortcuts() -> bool {
+    let is_set = |name| std::env::var_os(name).is_some_and(|it| !it.is_empty());
+    !cfg!(target_os = "linux") || !is_set("WAYLAND_DISPLAY")
+}
+
+/// Takes the shortcut, or gives it back.
+fn arm(handle: &AppHandle, on: bool) {
+    let shortcuts = handle.global_shortcut();
+    if !on {
+        if shortcuts.is_registered(KILL) {
+            let _ = shortcuts.unregister(KILL);
+        }
+        return;
+    }
+    let now = match has_shortcuts() {
+        false => Shortcut::Unsupported,
+        true => match shortcuts.register(KILL) {
+            Ok(()) => Shortcut::Works,
+            Err(_) => Shortcut::Taken,
+        },
+    };
+    let keys = handle.state::<Keys>();
+    *keys.0.lock().unwrap_or_else(PoisonError::into_inner) = now;
+}
+
+fn shortcut(handle: &AppHandle) -> Shortcut {
+    let keys = handle.state::<Keys>();
+    let now = keys.0.lock().unwrap_or_else(PoisonError::into_inner);
+    *now
+}
+
+pub fn desktop(handle: &AppHandle) -> Result<Desktop> {
+    Ok(Desktop {
+        tray: tray::is_sure(handle),
+        autostart: autostart::is_on(),
+        shortcut: shortcut(handle),
+    })
+}
+
+pub fn set_autostart(on: bool) -> Result<()> {
+    autostart::set(on).map_err(pages::other)
+}
+
+pub fn sign_read(handle: &AppHandle, height: f64) -> Result<Sign> {
+    Ok(sign::read(handle, height))
+}
+
+pub fn sign_open(handle: &AppHandle) -> Result<()> {
+    lead(handle, "watch");
+    Ok(())
 }
 
 fn ask(handle: &AppHandle, app: &App, id: &str) {
@@ -255,12 +359,19 @@ fn ask(handle: &AppHandle, app: &App, id: &str) {
         .inner_size(560.0, 640.0)
         .min_inner_size(400.0, 360.0)
         .always_on_top(true)
+        .visible_on_all_workspaces(true)
         .maximizable(false)
+        // Nothing would say that it still waits.
+        .minimizable(false)
         .center()
         .build();
-    if let Err(error) = opened {
-        tracing::error!("the question could not be shown: {error}");
-        let _ = app.answer(id, Answer::default());
+    match opened {
+        // Windows does not let a program in the background take the focus.
+        Ok(window) => drop(window.request_user_attention(Some(UserAttentionType::Critical))),
+        Err(error) => {
+            tracing::error!("the question could not be shown: {error}");
+            let _ = app.answer(id, Answer::default());
+        }
     }
 }
 
@@ -348,4 +459,27 @@ pub async fn share_code(_: &AppHandle, _: &str) -> Result<()> {
 /// Whether using the network now may cost the person money.
 pub async fn is_metered(_: &AppHandle) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_what_follows_the_word_is_sent() {
+        let folder = Path::new("folder");
+        let read = |args: &[&str]| {
+            let args: Vec<_> = args.iter().map(|it| it.to_string()).collect();
+            (files(&args, folder), is_hidden(&args))
+        };
+        assert_eq!(read(&["punch"]), (vec![], false));
+        assert_eq!(read(&["punch", "--hidden"]), (vec![], true));
+        assert_eq!(read(&["punch", "a.txt"]), (vec![], false));
+        assert_eq!(read(&["punch", "--send"]), (vec![], false));
+        let sent = vec![folder.join("a b.txt"), folder.join("--hidden")];
+        assert_eq!(
+            read(&["punch", "--send", "a b.txt", "--hidden"]),
+            (sent, false)
+        );
+    }
 }
