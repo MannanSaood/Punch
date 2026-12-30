@@ -14,8 +14,9 @@
   type Props = { title: string; text: string; note: string; children?: Snippet }
   let { title, text, note, children }: Props = $props()
 
-  // Only what was typed here: a code that worked is used up.
-  let typed = $state(ui.code)
+  // Empty, except to continue a lost transfer: a code that worked is used up.
+  let typed = $state(ui.again)
+  ui.again = ''
   ui.code = ''
   let session = $state('')
   let wrong = $state<[string, string]>()

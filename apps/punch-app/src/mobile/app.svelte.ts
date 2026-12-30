@@ -13,7 +13,9 @@ export const ui = $state<{
   data: { size: number; go: () => void } | null
   /** The code that was typed last, in case the connection is lost. */
   code: string
-}>({ problem: '', data: null, code: '' })
+  /** The code that the next form starts with. */
+  again: string
+}>({ problem: '', data: null, code: '', again: '' })
 
 /** Does something after a tap, and shows what goes wrong. */
 export async function run(work: () => Promise<unknown>) {

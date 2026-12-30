@@ -261,7 +261,9 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.title('Punch')
   },
   async 'a code is typed, wrong, and typed again'(tab) {
-    await tab.show({ name: 'receive', screen: { at: 'receive' } })
+    await tab.show({ name: 'home' })
+    await tab.tap('Receive')
+    await tab.title('Receive')
     await tab.type('input', '7421k7mq2x')
     assert.equal(await tab.run(`document.querySelector('input').value`), '7421-K7M-Q2X')
     await tab.tap('Continue')
@@ -279,8 +281,28 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     // Going on to the transfer is not leaving.
     assert.deepEqual(await tab.calls('stop'), [])
     await tab.run('history.back()')
-    await sleep(200)
-    assert.notEqual(await tab.run(`document.querySelector('input')?.value ?? ''`), '7421-K7M-Q2X')
+    await tab.title('Punch')
+    await tab.tap('Receive')
+    await tab.title('Receive')
+    assert.equal(await tab.run(`document.querySelector('input').value`), '', 'a used code came back')
+  },
+  async 'the code comes back only to continue a lost transfer'(tab) {
+    await tab.show({ name: 'lost' })
+    await tab.tap('Receive')
+    await tab.title('Receive')
+    await tab.type('input', '7421k7mq2x')
+    await tab.tap('Continue')
+    await tab.title('Checking the code')
+    await tab.run(`fakeSession({ peer: null, state: { is: 'failed', error: { code: 'lost', message: 'x' } } })`)
+    await tab.title('Not received')
+    await tab.tap('Try again')
+    await tab.title('Receive')
+    assert.equal(await tab.run(`document.querySelector('input').value`), '7421-K7M-Q2X')
+    await tab.run('history.back()')
+    await tab.title('Punch')
+    await tab.tap('Receive')
+    await tab.title('Receive')
+    assert.equal(await tab.run(`document.querySelector('input').value`), '')
   },
   async 'mobile data is asked about before sending'(tab) {
     await tab.show({ name: 'data', screen: { at: 'send' }, make: `{ picked: ${PICKED}, answers: { is_metered: true } }` })

@@ -1,6 +1,5 @@
 package io.github.mannansaood.punch
 
-import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
@@ -20,7 +19,7 @@ class MainActivity : TauriActivity() {
     val dark = SystemBarStyle.dark(Color.TRANSPARENT)
     enableEdgeToEdge(dark, dark)
     hideFromRecents()
-    if (backEnds()) stayOnBack()
+    stayOnBack()
     super.onCreate(savedInstanceState)
     // The page stays clear of the bars, the camera and the keyboard. Older web
     // views do not tell a page where those are.
@@ -41,14 +40,10 @@ class MainActivity : TauriActivity() {
   }
 
   /**
-   * Whether going back from the first screen would end the app and what runs in
-   * it. Since Android 12 that is only so if something else than its icon opened
-   * it, such as "Share" in another app.
+   * Going back from the first screen would end the app and what runs in it, also
+   * on Android 15. Going back inside the app comes first, because Tauri adds that
+   * later.
    */
-  private fun backEnds() =
-    Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)
-
-  /** Going back inside the app comes first, because Tauri adds that later. */
   private fun stayOnBack() {
     onBackPressedDispatcher.addCallback(object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {

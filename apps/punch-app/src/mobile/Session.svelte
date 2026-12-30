@@ -254,7 +254,7 @@
     </div>
     {#snippet foot()}
       {#if again}<button class="btn" onclick={() => run(() => mind(total, () => start(() => api.retry(session.id))))}>{say.tryAgain}</button>{/if}
-      {#if lost}<button class="btn" onclick={() => nav.replace({ at: 'receive' })}>{say.tryAgain}</button>{/if}
+      {#if lost}<button class="btn" onclick={() => { ui.again = ui.code; nav.replace({ at: 'receive' }) }}>{say.tryAgain}</button>{/if}
       <button class="btn p" onclick={() => finish(session.id)}>{say.finished}</button>
     {/snippet}
   </Step>
