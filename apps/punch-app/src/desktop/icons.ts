@@ -20,6 +20,7 @@ export const icons = {
   close: 'M4 4l12 12M16 4L4 16',
   plus: 'M10 3v14M3 10h14',
   back: 'M12 4l-6 6 6 6',
+  clipboard: 'M7 4H4v14h12V4h-3M7 2h6v4H7z',
   copy: 'M7 7V3h10v10h-4M3 7h10v10H3z',
   done: 'M4 10.5l4 4L16 6',
   play: 'M7 4l9 6-9 6z',

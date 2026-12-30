@@ -127,8 +127,9 @@ class Side {
     await look?.(page)
     await this.shot(page, `question-${answer}`)
     await page.run('dispatchEvent(new Event("focus"))')
+    // The window closes at once, so the click has to come after this was told.
     await until(answer, () =>
-      page.run(`(() => { const it = [...document.querySelectorAll('button')].find((one) => one.textContent === ${JSON.stringify(answer)}); if (!it || it.ariaDisabled === 'true') return false; it.click(); return true })()`))
+      page.run(`(() => { const it = [...document.querySelectorAll('button')].find((one) => one.textContent === ${JSON.stringify(answer)}); if (!it || it.ariaDisabled === 'true') return false; setTimeout(() => it.click(), 50); return true })()`))
     page.close()
     await until('the end of the question', async () => !(await this.has('/question.html')))
   }
@@ -259,6 +260,46 @@ async function main() {
   await desk.press('Leave the chat')
   await laptop.see('This chat is over')
 
+  if (!process.env.CI) step('  skipped: text for the clipboard, because this computer has one that somebody uses')
+  else {
+    step('text goes to the clipboard, but only after a yes')
+    const copy = (text: string) => execFileSync('powershell', ['-NoProfile', '-Command', `Set-Clipboard -Value '${text}'`])
+    const copied = () => execFileSync('powershell', ['-NoProfile', '-Command', 'Get-Clipboard -Raw'], { encoding: 'utf8' }).trim()
+    copy('a secret from Desk')
+    await desk.go('Devices')
+    await desk.press('Laptop')
+    await desk.press('Send clipboard')
+    await until('the question', () => laptop.has('/question.html'))
+    copy('something else')
+    await laptop.asked(/^Desk sends you text to paste/, 'Put on clipboard', async (page) => {
+      assert(!(await page.run('document.body.innerText')).includes('secret'))
+    })
+    await desk.see('on the clipboard of Laptop')
+    assert.equal(copied(), 'a secret from Desk')
+
+    step('the shortcut for it belongs to one program at a time')
+    await desk.go('Devices')
+    await desk.press('Laptop')
+    await desk.press('More about this device')
+    await desk.press('Send my clipboard here')
+    await desk.asked(/^Send your clipboard to Laptop with a shortcut/, 'Turn on')
+    await desk.see('Works from any program')
+    await until('that it is on', () => desk.main.run('[...document.querySelectorAll(".switch")].at(-1).ariaChecked === "true"'))
+    await laptop.go('Devices')
+    await laptop.press('Desk')
+    await laptop.press('More about this device')
+    await laptop.press('Send my clipboard here')
+    await laptop.asked(/^Send your clipboard to Desk with a shortcut/, 'Turn on')
+    await laptop.see('Another program uses')
+    await laptop.press('Send my clipboard here')
+    copy('with the shortcut')
+    windows(0, 'press-clipboard')
+    await until('the question', () => laptop.has('/question.html'))
+    copy('something else')
+    await laptop.asked(/^Desk sends you text to paste/, 'Put on clipboard')
+    await until('the text', () => copied() === 'with the shortcut')
+  }
+
   step('a shared port works, and stops when it is stopped')
   const web = createServer((_, response) => void response.end('from the other computer'))
   await new Promise<void>((done) => web.listen(0, '127.0.0.1', done))
@@ -350,7 +391,7 @@ async function main() {
   await desk.go('Devices')
   await desk.press('Laptop')
   await desk.press('Open a terminal here')
-  await until('it is off', () => desk.main.run('[...document.querySelectorAll(".switch")].at(3).ariaChecked === "false"'))
+  await until('it is off', () => desk.main.run('[...document.querySelectorAll(".switch")].at(4).ariaChecked === "false"'))
   await laptop.main.run('dispatchEvent(new Event("focus"))')
   await laptop.see('Does not allow this')
 

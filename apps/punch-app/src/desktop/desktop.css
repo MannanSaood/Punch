@@ -163,6 +163,7 @@ label.tile:has(input:checked) > .shape { transform: none; }
 label.tile:hover > .shape { transform: scale(0.94); }
 label.tile input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: default; }
 label.tile:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: -2px; }
+.row:has(> .switch) .grow { overflow-wrap: anywhere; }
 .switch { flex: none; display: inline-flex; align-items: center; gap: 0.625rem; padding: 0; min-height: 2rem; background: none !important; font: 600 0.8125rem var(--sans); }
 .switch:active { transform: none; }
 .switch i { width: 3rem; height: 1.75rem; border: 2px solid var(--control); border-radius: 0.875rem; position: relative; transition: background 0.2s, border-color 0.2s; }

@@ -1,10 +1,10 @@
 <script lang="ts">
   import {
-    askPermissions, askRemove, askUnattended, chat, deny, denyUnattended, openTerminal,
+    askPermissions, askRemove, askUnattended, chat, deny, denyUnattended, openTerminal, sendClipboard, setClipboardKey,
   } from '../../shared/api.ts'
   import type { Device, Permission } from '../../shared/types.ts'
   import Back from '../Back.svelte'
-  import { useDesk } from '../desk.svelte.ts'
+  import { PASTE, useDesk } from '../desk.svelte.ts'
   import DeviceShape from '../DeviceShape.svelte'
   import More from '../More.svelte'
   import Name from '../Name.svelte'
@@ -20,19 +20,23 @@
   )
   let hours = $state(1)
 
+  // The device is a new object after every change to any of them.
+  const id = $derived(device.id)
+  const near = $derived(!!desk.reachable?.includes(id))
   $effect(() => {
-    if (desk.reachable?.includes(device.id)) void desk.look(device.id)
+    if (near) void desk.look(id)
   })
 
   const alone = $derived(!!device.unattended_until && new Date(device.unattended_until) > new Date())
   const permissions: [Permission, string, string][] = $derived([
     ['files', 'Send files to this computer', 'Asks you every time'],
+    ['clipboard', 'Send you text to paste', 'Asks you every time. It never reads your clipboard'],
     ['ports', 'Open ports that you share', 'Only those that you choose'],
     ['chat', 'Start a chat', 'Asks you every time'],
     ['terminal', 'Open a terminal here', alone ? 'Does not ask now' : 'Asks you every time'],
   ])
   const there: Record<Permission, string> = {
-    files: 'send it files', ports: 'use ports that it shares', chat: 'start a chat', terminal: 'open a terminal',
+    files: 'send it files', clipboard: 'send it text to paste', ports: 'use ports that it shares', chat: 'start a chat', terminal: 'open a terminal',
   }
   const times = $derived(
     ([[1, '1 hour'], [8, '8 hours'], [24, '24 hours'], [24 * 7, '7 days'], [24 * 30, '30 days']] as [number, string][])
@@ -44,6 +48,13 @@
   async function change(permission: Permission, on: boolean) {
     await desk.run<unknown>(() => (on ? askPermissions(device.id, [permission]) : deny(device.id, permission)))
     await desk.run(() => desk.punch.loadDevices())
+  }
+
+  $effect(() => void desk.loadDesktop())
+  const pastes = $derived(desk.desktop?.clipboard_to === device.id)
+  async function shortcut(on: boolean) {
+    await desk.run(() => setClipboardKey(on ? device.id : null))
+    await desk.loadDesktop()
   }
 
   async function remove() {
@@ -67,6 +78,7 @@
 <div class="buttons">
   <button class="main large" onclick={() => desk.pick(device.id)}>Send files</button>
   <button class="large" onclick={() => desk.begin(() => chat({ with: 'device', id: device.id }))}>Chat</button>
+  <button class="large" onclick={() => desk.begin(() => sendClipboard(device.id))}>Send clipboard</button>
   {#if !isPhone(device.platform)}
     <button class="large" onclick={() => desk.run(() => openTerminal(device.id))}>Terminal</button>
   {/if}
@@ -112,6 +124,13 @@
     {:else if desk.reachable?.includes(device.id)}Asking the device
     {:else}What you may do there is not known while it is not reachable.{/if}
   </p>
+  {#if desk.desktop}
+    <div class="rows"><Switch label="Send my clipboard here with {PASTE}" on={pastes} change={shortcut}>
+      {#if pastes && desk.desktop.clipboard_shortcut === 'taken'}<b class="warn">This does not work now.</b> Another program uses {PASTE}.
+      {:else if pastes && desk.desktop.clipboard_shortcut === 'unsupported'}<b class="warn">This does not work.</b> This desktop does not let Punch have a shortcut.
+      {:else}Works from any program, for one device. Only when you press it.{/if}
+    </Switch></div>
+  {/if}
   <div><button class="warn" onclick={remove}>Remove device</button></div>
 </More>
 </div>

@@ -12,6 +12,8 @@
     "allow-ask-unattended",
     "allow-change-settings",
     "allow-chat",
+    "allow-send-clipboard",
+    "allow-set-clipboard-key",
     "allow-check-network",
     "allow-choose-files",
     "allow-choose-folder",

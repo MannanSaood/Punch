@@ -44,6 +44,9 @@ pub struct Desktop {
     pub tray: bool,
     pub autostart: bool,
     pub shortcut: Shortcut,
+    /// The device that gets the clipboard with a shortcut, if that is on.
+    pub clipboard_to: Option<String>,
+    pub clipboard_shortcut: Shortcut,
 }
 
 /// What the system has at the top of the screen, in pixels of the page.
@@ -88,6 +91,10 @@ mod no_desktop {
     }
 
     pub fn desktop(_: &AppHandle) -> Result<Desktop> {
+        not_here()
+    }
+
+    pub async fn set_clipboard_key(_: &AppHandle, _: Option<String>) -> Result<bool> {
         not_here()
     }
 

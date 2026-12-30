@@ -44,6 +44,7 @@ export function title(session: Session): string {
   if (kind === 'use_port') return `Port ${port ? portName(port) : ''}`.trim()
   return {
     open: 'A code', chat: 'Chat', terminal: 'Terminal', hosted_terminal: 'Terminal on this computer', pair: 'Pairing',
+    send_clipboard: 'Sending the clipboard', receive_clipboard: 'Text to paste',
   }[kind]
 }
 
@@ -78,6 +79,8 @@ export function ended(session: Session): string {
   if (state.is === 'failed') return `${title(session)}: ${sentence(state.error.message)}`
   if (state.is === 'done' && kind === 'send') return `${what} ${session.files.length === 1 ? 'was' : 'were'} sent.`
   if (state.is === 'done' && kind === 'receive') return `${what} ${session.files.length === 1 ? 'was' : 'were'} saved.`
+  if (state.is === 'done' && kind === 'send_clipboard') return `Your text is on the clipboard of ${who(session)}.`
+  if (state.is === 'done' && kind === 'receive_clipboard') return 'The text is on your clipboard.'
   if (state.is === 'declined') return `${title(session)}: declined.`
   return `${title(session)}: ended.`
 }
