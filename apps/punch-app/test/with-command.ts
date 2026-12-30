@@ -195,7 +195,10 @@ const questions = async () => (await Browser.pages(PORT)).some((it) => new URL(i
 
 /** Answers the question that is open, in its own window. */
 async function asked(title: RegExp, button: string, all = false) {
-  const page = await attach('/question.html')
+  const page = await attach('/question.html').catch(async (error) => {
+    const { sessions } = await invoke('overview')
+    throw new Error(`${error.message}. The last sessions: ${JSON.stringify(sessions.slice(-2).map((it: any) => [it.kind, it.state]))}`)
+  })
   await until('its title', () => page.run('!!document.querySelector("h1")'))
   const [shown, words] = await page.run('[document.querySelector("h1").textContent, [...document.querySelectorAll(".words li")].map((it) => it.textContent.trim())]')
   assert.match(shown, title)
@@ -675,7 +678,7 @@ try {
   }
 }
 console.log()
-for (const it of results) console.log(`${it.result.padEnd(10)}  ${it.name}${it.why ? `  (${it.why.slice(0, 300)})` : ''}`)
+for (const it of results) console.log(`${it.result.padEnd(10)}  ${it.name}${it.why ? `  (${it.why.slice(0, 500)})` : ''}`)
 const failed = results.filter((it) => it.result === 'FAILED').length
 say(failed ? `${failed} of ${results.length} failed.` : 'All of it works.')
 process.exit(failed ? 1 : 0)

@@ -96,11 +96,13 @@ jobs:
           (cd core && cargo build --locked -p punch-cli --target-dir ../apps/punch-app/src-tauri/target)
           (cd server && go build -o ../punch-server.exe ./cmd)
           PUNCH_PORT=18470 ./punch-server.exe &
+          # One for each test: a server refuses an address that connects too often.
+          PUNCH_PORT=18471 ./punch-server.exe &
           cd apps/punch-app
           bin=src-tauri/target/debug
           node test/drive.ts --app "$bin/punch-app.exe" --punch "$bin/punch.exe" --server ws://127.0.0.1:18470
           pwsh ../../.github/scripts/as-normal-user.ps1 node test/pair.ts --app "$bin/punch-app.exe" --server ws://127.0.0.1:18470 --shots "$RUNNER_TEMP/shots"
-          pwsh ../../.github/scripts/as-normal-user.ps1 node test/with-command.ts --app "$bin/punch-app.exe" --punch "$bin/punch.exe" --server ws://127.0.0.1:18470 --large 50 --shots "$RUNNER_TEMP/shots"
+          pwsh ../../.github/scripts/as-normal-user.ps1 node test/with-command.ts --app "$bin/punch-app.exe" --punch "$bin/punch.exe" --server ws://127.0.0.1:18471 --large 50 --shots "$RUNNER_TEMP/shots"
 
       - name: Keep the pictures
         if: runner.os == 'Windows' && !cancelled()
