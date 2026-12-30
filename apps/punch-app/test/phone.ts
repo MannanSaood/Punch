@@ -22,6 +22,8 @@ type Tools = {
   command: (home: string, ...rest: string[]) => Command
   open: (byIcon?: boolean) => Promise<void>
   attach: () => Promise<Page>
+  /** How many pages there are. */
+  pages: () => Promise<number>
 }
 const sleep = (time: number) => new Promise((done) => setTimeout(done, time))
 const CODE = /\b[0-9]{4}-[0-9A-Z]{3}-[0-9A-Z]{3}\b/
@@ -32,6 +34,9 @@ export async function scan({ PACKAGE, adb, until, step, shot, open, attach }: To
   adb('shell', 'am', 'force-stop', PACKAGE)
   adb('shell', 'pm', 'grant', PACKAGE, 'android.permission.CAMERA')
   await open()
+  // Right after its start, Android applies the colours of the wallpaper, and
+  // replaces every window for that.
+  await sleep(15_000)
   const page = await attach()
   for (const name of ['Receive', 'Scan'])
     await until(`the button ${name}`, () => page.run(`(() => {
@@ -46,7 +51,7 @@ export async function scan({ PACKAGE, adb, until, step, shot, open, attach }: To
 }
 
 export async function phone(tools: Tools, camera: boolean) {
-  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach } = tools
+  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach, pages } = tools
   let page = await attach()
   const shell = (...rest: string[]) => adb('shell', ...rest)
   const key = (name: string) => shell('input', 'keyevent', name)
@@ -202,6 +207,20 @@ export async function phone(tools: Tools, camera: boolean) {
     await home()
     shot('phone-large-home')
     assert.equal(await page.run('window.marker'), 1, 'the page was loaded again')
+  })
+
+  await part('new colours of the system replace the window, and no page stays behind', async () => {
+    await page.run('window.before = true')
+    const colours = (value: string) =>
+      shell(`settings put secure theme_customization_overlay_packages '{"android.theme.customization.color_source":"preset","android.theme.customization.system_palette":"${value}","android.theme.customization.accent_color":"${value}"}'`)
+    colours('B52A2A')
+    await sleep(15_000)
+    page.close()
+    page = await attach()
+    if (await page.run('window.before === true')) console.log('  this Android kept the window')
+    assert.equal(await pages(), 1)
+    await home()
+    assert((await page.invoke('settings')).server, 'the new page gets no answers')
   })
 
   await part('a page never gets the camera', async () => {

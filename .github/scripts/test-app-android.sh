@@ -68,4 +68,7 @@ adb shell sync
 adb emu kill
 wait "$emulator" || true
 begin 'PUNCH:7421-K7M-Q2X'
-drive --scan 7421-K7M-Q2X
+drive --scan 7421-K7M-Q2X || {
+    adb logcat -d > "$shots/logcat-scan.txt" || true
+    exit 1
+}
