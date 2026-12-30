@@ -53,6 +53,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `openTerminal(device)` | Opens the page of a terminal |
 | `stop(session)`, `stopAll()`, `stopTerminals()` | Always possible, without a question |
 | `retry(session)` | Sends the same files again to the same device |
+| `relayOnce(session)` | For a session with `can_relay`: a native question, and then the same starts again with a relay allowed for that session only. The setting stays. `null` means that the person said no. For the page of a terminal: `terminal.relay()`, which tells the page that takes its place |
 | `dismiss(session)` | Takes something that is over off the list |
 | `desktop()`, `setAutostart(on)` | Computers only: whether there is a tray, starting with the system, and whether Ctrl+Alt+K works, is taken, or cannot work |
 | `watched()` | What a controlled computer showed last. New text comes as the event `watched` |
@@ -119,7 +120,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | Enter a code, Wrong code, Nobody waiting, Checking the code | `openCode`, then the problems above and the state `calling` |
 | Accept (all kinds), Name already exists, Accept a port, Remove device, compare words, permissions | Native dialogs from `Question.kt`. Choosing between several files works. The buttons come after the text, so that the risk was on the screen before anybody accepts |
 | Trying a direct connection, Direct, Through a relay, Done | States and `progress`. Speed and time left: work them out from `progress` |
-| Direct only: refused | Problem `no_direct_path`. "Use the relay once" does not exist: turn the setting off (this opens a question), and send again |
+| Direct only: refused | Problem `no_direct_path`. If `can_relay` is set: "Use a relay this once" (`relayOnce`). It is not set if the other device is the one that wants only direct connections, or if no relay is used at all |
 | Connection lost | State `lost`. The other device enters the code again. "Discard" is `stop` |
 | Devices, No devices, One device | `Punch.devices`, `online()`, `look()` for what this phone may do there. "Words compared on" is `paired_at` |
 | Pair: enter code | `openCode`, or `pair()` for "Show a code instead" |
@@ -127,8 +128,8 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | Terminal: Choose a computer | `devices()` and `look()`: computers whose `permissions` contain `terminal` |
 | Unlock | The system asks, with the name of the computer. Comes by itself after `openTerminal` |
 | Waiting for approval, Terminal, Stopped by the computer | `terminal.html`. The extra keys are in `keys.ts`. Android uses its own page, `src/mobile/Terminal.svelte` |
-| Ports, Port open | `look()` for each reachable device, `usePort`, `openPort`. The amount of data is not measured |
-| Share a port, Port shared | `sharePort`, `streams` is the number of connections |
+| Ports, Port open | `look()` for each reachable device, `usePort`, `openPort`. `bytes` is how much went through |
+| Share a port, Port shared | `sharePort`, `streams` is the number of connections, and `bytes` how much went through both ways, about once a second. With a paired device it counts all of its connections since the port was shared |
 | Chat, Chat: other side left | `chat`, `say`, `Punch.messages`; over means the other side left |
 | History, No history | `history()`. Load it again when a session ends |
 | Settings | `settings`, `changeSettings`, `setName`, and `reach`, `setReach`, `openBattery` for [staying reachable](#staying-reachable). The folder is always Downloads/Punch, so "Save files in" is only a text |

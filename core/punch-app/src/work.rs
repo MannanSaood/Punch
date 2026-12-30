@@ -1407,6 +1407,7 @@ mod tests {
     async fn a_relay_for_once_is_asked_for_and_changes_no_setting() {
         let folder = std::env::temp_dir().join(format!("punch-once-{}", uuid::Uuid::new_v4()));
         let home = folder.join("home");
+        std::fs::create_dir(&folder).unwrap();
         punch_core::private_fs::ensure_directory(&home).unwrap();
         // Nobody listens there.
         let settings = r#"{"server":"ws://127.0.0.1:9","direct_only":true}"#;
