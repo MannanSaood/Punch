@@ -130,8 +130,8 @@ impl Question {
         if let Ask::Files { files, .. } = &self.ask {
             let total = files.iter().map(|it| it.size).sum();
             let text = format!(
-                "You are not on Wi-Fi. This uses up to {} of mobile data, and your provider may \
-                 charge for it.",
+                "This phone is on mobile data, or on Wi-Fi with a limit. This uses up to {}, and \
+                 your provider may charge for it.",
                 size(total)
             );
             sheet.lines.insert(0, text);
@@ -496,7 +496,7 @@ mod tests {
             folder: "Downloads".into(),
             existing: vec![],
         });
-        assert!(files.sheet_on_mobile_data().lines[0].contains("42.0 MB of mobile data"));
+        assert!(files.sheet_on_mobile_data().lines[0].contains("up to 42.0 MB"));
         assert!(!files.sheet().lines[0].contains("mobile data"));
         let chat = question(Ask::Chat);
         assert_eq!(chat.sheet_on_mobile_data(), chat.sheet());
