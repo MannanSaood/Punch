@@ -868,7 +868,7 @@ static REFUSALS: Mutex<Option<HashMap<Refused, (u32, Instant)>>> = Mutex::new(No
 /// A device and what it wanted.
 type Refused = (String, Permission);
 
-fn refusals<T>(work: impl FnOnce(&mut HashMap<Refused, (u32, Instant)>) -> T) -> T {
+pub(super) fn refusals<T>(work: impl FnOnce(&mut HashMap<Refused, (u32, Instant)>) -> T) -> T {
     let mut refusals = REFUSALS.lock().unwrap_or_else(PoisonError::into_inner);
     work(refusals.get_or_insert_default())
 }

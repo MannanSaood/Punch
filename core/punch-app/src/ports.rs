@@ -17,6 +17,11 @@ impl App {
         else {
             return Err(Error::unknown());
         };
+        // Only then the other device has said yes at least once.
+        if port.local_port.is_none() {
+            let message = "this port is not open yet";
+            return Err(Error::new(Code::Other, message));
+        }
         let name = punch_core::devices::checked_name(name).map_err(|_| {
             let message = "a name needs 1 to 64 characters that people can see";
             Error::new(Code::Other, message)

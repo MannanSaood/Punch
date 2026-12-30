@@ -124,14 +124,16 @@ impl Session {
     /// Files that are here now although nobody was asked, so somebody has to be
     /// told.
     pub fn arrived(&self) -> Option<Notice> {
-        if !self.unasked || self.state != State::Done {
+        // Also if only some of them came.
+        if !self.unasked || !self.state.is_over() || self.saved.is_empty() {
             return None;
         }
         let peer = self.peer.as_ref()?;
         Some(Notice {
-            title: match self.files.as_slice() {
-                [one] => format!("{} arrived", visible(&one.name)),
-                all => format!("{} files arrived", all.len()),
+            title: match (self.files.as_slice(), self.saved.len()) {
+                ([one], _) => format!("{} arrived", visible(&one.name)),
+                (_, 1) => "1 file arrived".into(),
+                (_, all) => format!("{all} files arrived"),
             },
             text: format!("From {}. You allowed that.", visible(&peer.name)),
             locked_title: "Files arrived".into(),
@@ -255,10 +257,15 @@ mod tests {
         assert_eq!(asked.arrived(), None);
         let mut unasked = asked.clone();
         unasked.unasked = true;
+        assert_eq!(unasked.arrived(), None, "nothing came");
+        unasked.saved = vec!["a.png".into()];
         let notice = unasked.arrived().unwrap();
         assert!(notice.title.ends_with(" arrived") && !notice.title.contains('\u{202e}'));
         assert!(notice.text.contains("Studio PC") && notice.stop.is_empty());
         assert!(!format!("{}{}", notice.locked_title, notice.locked_text).contains("Studio"));
+        // The other device left before the rest came.
+        unasked.state = State::Stopped;
+        assert!(unasked.arrived().is_some());
         unasked.state = State::Running;
         assert_eq!(unasked.arrived(), None);
     }

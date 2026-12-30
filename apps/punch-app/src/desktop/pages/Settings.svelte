@@ -165,7 +165,7 @@
     <h2>History</h2>
     <div class="rows">
       <Switch label="Keep a history" on={now.keep_history} change={(on) => change({ keep_history: on })}>
-        Names, sizes and times. Never what is inside. Only on this computer.
+        Names, sizes and times. Never what is inside. Only on this computer. Files that came without a question are always in it.
       </Switch>
       <Switch label="Record that a chat took place" on={now.chat_log} change={(on) => change({ chat_log: on })}>
         Never the messages.

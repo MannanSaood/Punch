@@ -246,7 +246,7 @@
         <div class="panel">
           <p class="name large">{subject(session)}</p>
           <p class="n t2">{say.ports.connections(session.streams)}</p>
-          {#if session.bytes}<p class="n t2">{say.ports.passed(size(session.bytes))}</p>{/if}
+          {#if session.traffic}<p class="n t2">{say.ports.passed(size(session.traffic))}</p>{/if}
         </div>
       </div>
     </div>
@@ -261,7 +261,7 @@
           <p class="name">{subject(session)}</p>
           {#if session.port?.local_port}<p class="machine chosen">localhost:{session.port.local_port}</p>{/if}
           <p class="n t2">{say.ports.connections(session.streams)}</p>
-          {#if session.bytes}<p class="n t2">{say.ports.passed(size(session.bytes))}</p>{/if}
+          {#if session.traffic}<p class="n t2">{say.ports.passed(size(session.traffic))}</p>{/if}
         </div>
         <More title={say.ports.who}><p>{say.ports.openNote}</p></More>
       </div>
