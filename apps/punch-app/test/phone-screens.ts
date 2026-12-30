@@ -636,6 +636,18 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await sleep(100)
     assert.equal((await tab.calls('terminal_type')).map((it: { keys: string }) => it.keys).join(''), 'lz\x7fs x\r')
   },
+  // Each question is a connection, and the server refuses too many of them.
+  async 'a device is never asked twice at the same time'(tab) {
+    await tab.show({ name: 'once', screen: { at: 'devices' }, make: `{ answers: { look: { never: true } } }` })
+    for (let left = 3; left > 0; left -= 1) {
+      await tab.tap('Studio PC')
+      await tab.until('the device', `document.querySelector('main h1').innerText.toLowerCase() === 'device'`)
+      await sleep(100)
+      await tab.run('history.back()')
+      await tab.until('the list', `document.querySelector('main h1').innerText.toLowerCase() === 'devices'`)
+    }
+    assert.deepEqual(await tab.calls('look'), [{ device: 'pc' }])
+  },
   // Android puts the focus on the first button by itself, if nothing has it.
   async 'typing never presses the button that ends a terminal'(tab) {
     await tab.show({ name: 'stop', page: 'terminal.html' })
