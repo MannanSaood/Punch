@@ -82,11 +82,11 @@ impl Purpose {
     fn alpn(self) -> &'static [u8] {
         match self {
             Self::Chat => b"punch/chat/3",
-            Self::File => b"punch/file/4",
+            Self::File => b"punch/file/5",
             Self::Forward => b"punch/forward/3",
             Self::Pipe => b"punch/pipe/3",
             Self::Pair => b"punch/pair/1",
-            Self::Paired => b"punch/paired/1",
+            Self::Paired => b"punch/paired/2",
         }
     }
 
@@ -107,7 +107,7 @@ const KNOCK_ALPN: &[u8] = b"punch/knock";
 
 /// Goes up with every change of what two devices say to each other. Nothing
 /// older is understood, because each fallback would be one more thing to attack.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// The version of a message, which every version of Punch can read. Before this
 /// existed, there was none.

@@ -62,9 +62,9 @@ enum Commands {
         action: PipeAction,
     },
 
-    /// Send files to a peer
+    /// Send files or whole folders to a peer
     Send {
-        /// The files to send, together
+        /// The files and folders to send, together
         #[arg(required = true)]
         files: Vec<std::path::PathBuf>,
         /// Send to this paired device, without a code
@@ -82,7 +82,7 @@ enum Commands {
         /// Destination directory (default: current directory)
         #[arg(long, short, default_value = ".")]
         dest: String,
-        /// If there is a file of the same name already, keep both
+        /// If there is a file or folder of the same name already, keep both
         #[arg(long)]
         keep_both: bool,
     },

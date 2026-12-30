@@ -1,7 +1,7 @@
 // What the desktop pages call things. Only words, so that it can be tested
 // without a window.
 import { connection, isOver, visible } from '../shared/format.ts'
-import type { Port, Problem, Protocol, Session, SharedPort } from '../shared/types.ts'
+import type { FolderInfo, Port, Problem, Protocol, Session, SharedPort } from '../shared/types.ts'
 
 /** Messages of Rust are sometimes parts of a sentence. */
 export function sentence(text: string): string {
@@ -19,8 +19,18 @@ export const protocols: Record<Protocol, string> = { tcp: 'TCP', udp: 'UDP', bot
 export const portName = (it: Port | SharedPort) => `${it.port}${it.name ? `, ${visible(it.name)}` : ''}`
 
 const count = (number: number, one: string) => `${number} ${one}${number === 1 ? '' : 's'}`
-export const files = (all: { name: string }[]) =>
-  all.length === 1 ? visible(all[0]!.name) : count(all.length, 'file')
+/** `folder` is what the lists have there for one. */
+type Named = { name: string; folder?: unknown }
+export function files(all: Named[]): string {
+  if (all.length === 1) return visible(all[0]!.name)
+  const folders = all.filter((it) => it.folder).length
+  return count(all.length, !folders ? 'file' : folders === all.length ? 'folder' : 'item')
+}
+/** What a folder to send has, and what of it stays here. */
+export const inside = (folder: FolderInfo) =>
+  count(folder.files, 'file') + (folder.left_out ? `, ${count(folder.left_out, 'link')} not sent` : '')
+export const checking = (all: Named[]) =>
+  all.length !== 1 ? 'Checking the files' : all[0]!.folder ? 'Checking the folder' : 'Checking the file'
 
 export const who = (session: Session, other = 'the other device') =>
   session.peer ? visible(session.peer.name) : other
@@ -41,7 +51,7 @@ export function title(session: Session): string {
 export function status(session: Session): string {
   const { state } = session
   switch (state.is) {
-    case 'preparing': return session.kind === 'send' ? 'Checking the file' : 'Starting'
+    case 'preparing': return session.kind === 'send' ? checking(session.files) : 'Starting'
     case 'code': return 'Waiting for the other device'
     case 'calling': return `Looking for ${who(session)}`
     case 'asking': return 'Waiting for approval'

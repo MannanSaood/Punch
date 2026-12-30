@@ -65,6 +65,10 @@
 
   $effect(() => desk.follow())
 
+  let network = $state(navigator.onLine)
+  // Without a paired device nobody asks the server, so that says nothing then.
+  const offline = $derived(!network || (!punch.online && punch.devices.length > 0))
+
   /** What runs somewhere else. The open page shows its own. */
   const elsewhere = $derived.by(() => {
     const { page, id } = desk.place
@@ -167,7 +171,7 @@
   }
 </script>
 
-<svelte:window onkeydown={key} />
+<svelte:window onkeydown={key} ononline={() => (network = true)} onoffline={() => (network = false)} />
 
 <p class="sr" aria-live="polite">{desk.said}</p>
 <div class="app">
@@ -183,7 +187,7 @@
       {:else if desk.desktop?.shortcut === 'taken'}<span>{KILL} is used by another program. Stop it here.</span>{/if}
     </section>
   {/if}
-  {#if desk.ready && !punch.online}
+  {#if desk.ready && offline}
     <div class="notice" role="status">
       <Icon name="offline" />
       <p><b>You are offline.</b> New codes and pairing need a connection. History and settings still work.</p>

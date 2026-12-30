@@ -7,7 +7,11 @@
 //!
 //! Every stream starts with the number of its file. The receiver's first stream
 //! has [`CONTROL`] there and says how much it wants, and later that it has it.
+//!
+//! An item of the list can also be a whole folder. Then the number of a file in
+//! it follows, or [`LIST`] for the list of all of them. See [`super::folder`].
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -17,6 +21,7 @@ use std::time::Duration;
 use anyhow::Context;
 
 use data_encoding::HEXLOWER;
+use futures_util::{StreamExt, TryStreamExt};
 use iroh::endpoint::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -25,9 +30,11 @@ use tokio::io::AsyncSeekExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
+use super::folder::{self, Folder, FolderEntry, FolderFile, FolderList, FolderMeta, MAX_FOLDERS};
 use super::peer::{
     check_uses, Hosting, Joined, Patience, Purpose, CLOSE_DECLINED, CLOSE_DONE, CLOSE_FAILED,
 };
+use super::safety::{self, RiskLevel};
 use crate::code::PairingCode;
 use crate::{Failure, FailureKind, OperationContext, SessionEvent, TransferProgress};
 
@@ -136,6 +143,13 @@ pub const MAX_FILES: usize = 100;
 const CONTROL: u32 = u32::MAX;
 /// Sent on that stream once every file is complete and verified.
 const TRANSFER_COMPLETE: u64 = u64::MAX;
+/// In place of the number of a file in a folder.
+const LIST: u32 = u32::MAX;
+/// Files of a folder up to this size are fetched whole, many at a time.
+const SMALL_FILE: u64 = 1024 * 1024;
+const PARALLEL_FILES: usize = 32;
+/// Files of a folder that are read at the same time to describe it.
+const PARALLEL_READS: usize = 4;
 const MAX_SERVED_STREAMS: usize = 2 * MAX_TRANSFER_STREAMS as usize;
 const GOODBYE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Smaller ones are through a relay before a direct path would be found.
@@ -168,6 +182,10 @@ pub struct TransferMeta {
     pub chunk_size: u64,
     pub file_checksum: String,
     pub parallel_streams: u64,
+    /// This is a whole folder: `total_size` is that of all its files, and
+    /// `file_checksum` is that of their list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<FolderMeta>,
 }
 
 /// What travels in an invitation. The rest follows from it.
@@ -177,6 +195,8 @@ pub(crate) struct FileOffer {
     name: String,
     size: u64,
     sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder: Option<FolderMeta>,
 }
 
 pub(crate) fn offer(files: &[TransferMeta]) -> Vec<FileOffer> {
@@ -184,6 +204,7 @@ pub(crate) fn offer(files: &[TransferMeta]) -> Vec<FileOffer> {
         name: meta.filename.clone(),
         size: meta.total_size,
         sha256: meta.file_checksum.clone(),
+        folder: meta.folder.clone(),
     };
     files.iter().map(offer).collect()
 }
@@ -194,8 +215,14 @@ pub(crate) fn check_offer(offers: Vec<FileOffer>) -> anyhow::Result<Vec<Transfer
         (1..=MAX_FILES).contains(&offers.len()),
         "the other device offered an invalid number of files"
     );
+    let folders = offers.iter().filter(|offer| offer.folder.is_some());
+    anyhow::ensure!(
+        folders.count() <= MAX_FOLDERS,
+        "the other device offered too many folders"
+    );
     let metas = offers.into_iter().map(|offer| {
-        let meta = TransferMeta::new(offer.name, offer.size, offer.sha256);
+        let mut meta = TransferMeta::new(offer.name, offer.size, offer.sha256);
+        meta.folder = offer.folder;
         meta.validate().map(|()| meta)
     });
     metas.collect()
@@ -212,7 +239,7 @@ pub enum OnConflict {
 }
 
 impl TransferMeta {
-    fn new(filename: String, total_size: u64, file_checksum: String) -> Self {
+    pub(crate) fn new(filename: String, total_size: u64, file_checksum: String) -> Self {
         let chunk_size = chunk_size_for(total_size);
         Self {
             filename,
@@ -221,12 +248,27 @@ impl TransferMeta {
             chunk_size,
             file_checksum,
             parallel_streams: PARALLEL_STREAMS,
+            folder: None,
         }
+    }
+
+    /// Of a folder, that of its riskiest file.
+    pub fn risk(&self) -> RiskLevel {
+        let Some(folder) = &self.folder else {
+            return safety::classify(&self.filename);
+        };
+        safety::classify_folder(&self.filename).max(folder.risk())
     }
 
     /// Validate all peer-controlled transfer metadata before consent or allocation.
     pub fn validate(&self) -> anyhow::Result<()> {
-        validate_portable_filename(&self.filename)?;
+        match &self.folder {
+            None => validate_portable_filename(&self.filename)?,
+            Some(about) => {
+                folder::check_folder_name(&self.filename)?;
+                about.validate()?;
+            }
+        }
         anyhow::ensure!(
             self.total_size <= MAX_TRANSFER_SIZE,
             "transfer exceeds the 1 TiB safety limit"
@@ -257,11 +299,20 @@ impl TransferMeta {
     }
 }
 
-fn validate_portable_filename(filename: &str) -> anyhow::Result<()> {
+/// The ending of files that Punch would continue or delete.
+pub(crate) fn is_punchs_own(filename: &str) -> bool {
+    let lower = filename.to_ascii_lowercase();
+    let own = [".punch_partial", ".punch_state", ".punch_tmp"];
+    own.iter().any(|ending| lower.ends_with(ending))
+}
+
+pub(crate) fn validate_portable_filename(filename: &str) -> anyhow::Result<()> {
     let stem = filename
         .split('.')
         .next()
         .unwrap_or("")
+        // Older versions of Windows also mean the device with `NUL .txt`.
+        .trim_end_matches(' ')
         .to_ascii_uppercase();
     let reserved = matches!(
         stem.as_str(),
@@ -278,13 +329,7 @@ fn validate_portable_filename(filename: &str) -> anyhow::Result<()> {
         !reserved && !filename.ends_with(['.', ' ']),
         "filename is a reserved platform alias"
     );
-    // Punch's own, which it would continue or delete.
-    let lower = filename.to_ascii_lowercase();
-    let own = [".punch_partial", ".punch_state", ".punch_tmp"];
-    anyhow::ensure!(
-        !own.iter().any(|ending| lower.ends_with(ending)),
-        "filename is used by Punch itself"
-    );
+    anyhow::ensure!(!is_punchs_own(filename), "filename is used by Punch itself");
     let invalid_char = filename.chars().any(|ch| {
         ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
     });
@@ -325,41 +370,137 @@ struct ResumeManifest {
 
 // ─── SENDER ──────────────────────────────────────────────────────────────────
 
-/// A file to send, already open. A phone's apps get files without a path.
+/// A file to send, already open, or a folder. A phone's apps get files without
+/// a path.
 #[derive(Debug)]
-pub struct Source {
-    name: String,
-    file: tokio::fs::File,
+pub struct Source(Kind);
+
+#[derive(Debug)]
+enum Kind {
+    File(String, tokio::fs::File),
+    Folder(Folder),
 }
 
 impl Source {
     pub async fn open(path: &Path) -> anyhow::Result<Self> {
+        if tokio::fs::metadata(path).await.is_ok_and(|it| it.is_dir()) {
+            return Ok(Self::folder(Folder::scan(path.to_path_buf()).await?));
+        }
         let name = path.file_name().context("Invalid filename")?;
-        Ok(Self {
-            name: name.to_string_lossy().to_string(),
-            file: open_regular_no_follow(path, true, false, false)
-                .await
-                .with_context(|| format!("Could not open: {}", path.display()))?,
-        })
+        let file = open_regular_no_follow(path, true, false, false)
+            .await
+            .with_context(|| format!("Could not open: {}", path.display()))?;
+        Ok(Self(Kind::File(name.to_string_lossy().to_string(), file)))
     }
 
     /// `file` must be a real file, which can be read at any position.
     pub fn new(name: impl Into<String>, file: std::fs::File) -> Self {
-        Self {
-            name: name.into(),
-            file: tokio::fs::File::from_std(file),
+        Self(Kind::File(name.into(), tokio::fs::File::from_std(file)))
+    }
+
+    pub fn folder(folder: Folder) -> Self {
+        Self(Kind::Folder(folder))
+    }
+
+    /// Links and other things in a folder that are not sent.
+    pub fn left_out(&self) -> u32 {
+        match &self.0 {
+            Kind::File(..) => 0,
+            Kind::Folder(folder) => folder.left_out(),
         }
     }
 }
 
-/// A file that was offered. It is checked again when it is first asked for.
+/// Something that was offered.
 struct Offered {
     meta: TransferMeta,
-    file: Arc<std::fs::File>,
+    content: Content,
+}
+
+/// Every file is checked again when it is first asked for.
+#[derive(Clone)]
+enum Content {
+    File(Arc<std::fs::File>),
+    Folder(Arc<OfferedFolder>),
+}
+
+struct OfferedFolder {
+    source: Folder,
+    list: FolderList,
+    /// The list as it is sent, so that it always has the same hash.
+    bytes: Vec<u8>,
 }
 
 /// The files of one offer, each of them read once to describe it.
 pub(crate) struct Outgoing(Vec<Offered>);
+
+/// Read all files of a folder once.
+async fn describe_folder(
+    source: Folder,
+    context: &OperationContext,
+) -> anyhow::Result<(TransferMeta, OfferedFolder)> {
+    let read = |file: FolderFile| {
+        let cancelled = context.cancellation_token();
+        tokio::task::spawn_blocking(move || {
+            let failed = || format!("Could not read: {}", file.path);
+            let opened = (file.open)().with_context(failed)?;
+            let (size, sha256) =
+                checksum_blocking(opened, || cancelled.check()).with_context(failed)?;
+            anyhow::Ok(FolderEntry {
+                path: file.path,
+                size,
+                sha256,
+            })
+        })
+    };
+    let reading = futures_util::stream::iter(source.files().to_vec())
+        .map(read)
+        .buffered(PARALLEL_READS)
+        .map(|read| read.context("Task panicked")?);
+    let files: Vec<_> = context.cancellable(reading.try_collect()).await?;
+    let list = FolderList {
+        files,
+        empty: source.empty().to_vec(),
+    };
+    let bytes = serde_json::to_vec(&list)?;
+    let size = list
+        .files
+        .iter()
+        .try_fold(0u64, |sum, it| sum.checked_add(it.size));
+    let hash = HEXLOWER.encode(&Sha256::digest(&bytes));
+    let size = size.context("the folder is too large")?;
+    let mut meta = TransferMeta::new(source.name().into(), size, hash);
+    meta.folder = Some(list.describe());
+    // What every receiver would refuse is better said here.
+    meta.validate()
+        .and_then(|()| FolderList::read(&bytes, &meta).map(drop))
+        .with_context(|| format!("cannot send {:?}", meta.filename))?;
+    let offered = OfferedFolder {
+        source,
+        list,
+        bytes,
+    };
+    Ok((meta, offered))
+}
+
+fn checksum_blocking(
+    mut file: std::fs::File,
+    check: impl Fn() -> anyhow::Result<()>,
+) -> anyhow::Result<(u64, String)> {
+    use std::io::Read;
+    let (mut size, mut hasher) = (0, Sha256::new());
+    let mut buffer = vec![0; IO_COPY_BUFFER];
+    loop {
+        check()?;
+        match file.read(&mut buffer)? {
+            0 => return Ok((size, HEXLOWER.encode(&hasher.finalize()))),
+            count => {
+                hasher.update(&buffer[..count]);
+                size += count as u64;
+            }
+        }
+    }
+}
 
 impl Outgoing {
     pub async fn describe(
@@ -370,18 +511,30 @@ impl Outgoing {
             (1..=MAX_FILES).contains(&sources.len()),
             "1 to {MAX_FILES} files can be sent at once"
         );
+        let folders = sources.iter().filter(|it| matches!(it.0, Kind::Folder(_)));
+        anyhow::ensure!(
+            folders.count() <= MAX_FOLDERS,
+            "at most {MAX_FOLDERS} folders can be sent at once"
+        );
         let mut files = Vec::new();
         for source in sources {
-            let size = source.file.metadata().await?.len();
-            let mut meta = TransferMeta::new(source.name, size, "0".repeat(64));
+            let (name, file) = match source.0 {
+                Kind::File(name, file) => (name, file),
+                Kind::Folder(folder) => {
+                    let (meta, folder) = describe_folder(folder, context).await?;
+                    let content = Content::Folder(Arc::new(folder));
+                    files.push(Offered { meta, content });
+                    continue;
+                }
+            };
+            let size = file.metadata().await?.len();
+            let mut meta = TransferMeta::new(name, size, "0".repeat(64));
             // Every receiver would refuse a bad name, so say so before hashing.
             meta.validate()
                 .with_context(|| format!("cannot send {:?}", meta.filename))?;
-            meta.file_checksum = context.cancellable(checksum_handle(&source.file)).await?;
-            files.push(Offered {
-                meta,
-                file: Arc::new(source.file.into_std().await),
-            });
+            meta.file_checksum = context.cancellable(checksum_handle(&file)).await?;
+            let content = Content::File(Arc::new(file.into_std().await));
+            files.push(Offered { meta, content });
         }
         Ok(Self(files))
     }
@@ -521,9 +674,103 @@ pub(crate) async fn serve_files(
     result
 }
 
+struct ServedItem {
+    offered: Offered,
+    /// How each file looked when it was last found to be what was offered.
+    intact: Vec<Mutex<Option<Stamp>>>,
+}
+
+/// Changes when somebody replaces a file or writes to it: its volume and number,
+/// its size and when it was changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    place: (u64, u64),
+    size: u64,
+    changed: std::time::SystemTime,
+    /// Of anything about it. Programs cannot set this one.
+    #[cfg(unix)]
+    touched: (i64, i64),
+}
+
+impl Stamp {
+    fn of(file: &std::fs::File) -> std::io::Result<Self> {
+        let about = file.metadata()?;
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Ok(Self {
+            place: place_of(file)?,
+            size: about.len(),
+            changed: about.modified()?,
+            #[cfg(unix)]
+            touched: (about.ctime(), about.ctime_nsec()),
+        })
+    }
+}
+
+/// The volume and the number of a file, which no other file has.
+fn place_of(file: &std::fs::File) -> std::io::Result<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let about = file.metadata()?;
+        Ok((about.dev(), about.ino()))
+    }
+    #[cfg(windows)]
+    {
+        let about = information(file)?;
+        let high = u64::from(about.nFileIndexHigh) << 32;
+        let volume = about.dwVolumeSerialNumber.into();
+        Ok((volume, high | u64::from(about.nFileIndexLow)))
+    }
+}
+
+/// An open file to send, and what was offered.
+struct Served<'a> {
+    file: Arc<std::fs::File>,
+    name: &'a str,
+    size: u64,
+    checksum: &'a str,
+    seen: &'a Mutex<Option<Stamp>>,
+}
+
+impl Served<'_> {
+    /// Whether this is still what was offered. It is read again if it looks
+    /// different from the last time.
+    async fn is_intact(&self) -> anyhow::Result<bool> {
+        let mut seen = self.seen.lock().await;
+        let now = Stamp::of(&self.file)?;
+        if *seen == Some(now) {
+            return Ok(true);
+        }
+        let intact = now.size == self.size
+            && checksum_range_handle(&self.file, 0, self.size).await? == self.checksum
+            && Stamp::of(&self.file)? == now;
+        *seen = intact.then_some(now);
+        Ok(intact)
+    }
+}
+
+impl ServedItem {
+    fn new(offered: &Offered) -> Self {
+        let count = match &offered.content {
+            Content::File(_) => 1,
+            Content::Folder(folder) => folder.list.files.len(),
+        };
+        Self {
+            offered: Offered {
+                meta: offered.meta.clone(),
+                content: offered.content.clone(),
+            },
+            intact: std::iter::repeat_with(Default::default)
+                .take(count)
+                .collect(),
+        }
+    }
+}
+
 /// What the streams of one transfer share.
 struct Serving {
-    files: Vec<(Offered, tokio::sync::OnceCell<bool>)>,
+    files: Vec<ServedItem>,
     progress: ProgressGroup,
     total_bar: ProgressTracker,
     bytes_sent: AtomicU64,
@@ -537,15 +784,8 @@ async fn serve_requests(
     let progress = ProgressGroup::with_context(context.clone());
     let total_bar = progress.add(ProgressTracker::new(files.total_size()));
     total_bar.set_prefix("Total");
-    let shared = files.0.iter().map(|file| {
-        let file = Offered {
-            meta: file.meta.clone(),
-            file: Arc::clone(&file.file),
-        };
-        (file, tokio::sync::OnceCell::new())
-    });
     let serving = Arc::new(Serving {
-        files: shared.collect(),
+        files: files.0.iter().map(ServedItem::new).collect(),
         progress,
         total_bar,
         bytes_sent: AtomicU64::new(0),
@@ -590,7 +830,7 @@ async fn serve_requests(
 
 /// Find out what a stream is for, and do that.
 async fn serve_stream(
-    send: iroh::endpoint::SendStream,
+    mut send: iroh::endpoint::SendStream,
     mut recv: iroh::endpoint::RecvStream,
     serving: Arc<Serving>,
 ) -> anyhow::Result<StreamEnd> {
@@ -604,25 +844,54 @@ async fn serve_stream(
             _ => StreamEnd::Ended,
         });
     }
-    let (offered, checked) = serving
-        .files
-        .get(index as usize)
-        .context("no such file was offered")?;
-    let intact = checked.get_or_try_init(|| async {
-        let size = offered.file.metadata()?.len();
-        anyhow::Ok(
-            size == offered.meta.total_size
-                && checksum_range_handle(&offered.file, 0, size).await?
-                    == offered.meta.file_checksum,
-        )
-    });
-    if !matches!(intact.await, Ok(true)) {
-        return Ok(StreamEnd::Changed(offered.meta.filename.clone()));
-    }
+    const UNKNOWN: &str = "no such file was offered";
+    let item = serving.files.get(index as usize).context(UNKNOWN)?;
+    let meta = &item.offered.meta;
+    let (number, name, size, checksum, file) = match &item.offered.content {
+        Content::File(file) => (
+            0,
+            &meta.filename,
+            meta.total_size,
+            &meta.file_checksum,
+            Some(Arc::clone(file)),
+        ),
+        Content::Folder(folder) => {
+            let number = recv.read_u32().await?;
+            if number == LIST {
+                send.write_u32(folder.bytes.len() as u32).await?;
+                send.write_all(&folder.bytes).await?;
+                send.finish()?;
+                return Ok(StreamEnd::Ended);
+            }
+            let number = number as usize;
+            let entry = folder.list.files.get(number).context(UNKNOWN)?;
+            let source = folder.source.files().get(number).context(UNKNOWN)?;
+            let open = Arc::clone(&source.open);
+            // Only now: there can be more files than a program may have open.
+            let file = tokio::task::spawn_blocking(move || open()).await?.ok();
+            (
+                number,
+                &entry.path,
+                entry.size,
+                &entry.sha256,
+                file.map(Arc::new),
+            )
+        }
+    };
+    let Some(file) = file else {
+        return Ok(StreamEnd::Changed(name.clone()));
+    };
+    let source = Served {
+        file,
+        name,
+        size,
+        checksum,
+        seen: &item.intact[number],
+    };
     serve_chunk_stream(
         send,
         recv,
-        Arc::clone(&offered.file),
+        source,
         serving.progress.add(ProgressTracker::new(0)),
         &serving.total_bar,
         &serving.bytes_sent,
@@ -633,12 +902,16 @@ async fn serve_stream(
 async fn serve_chunk_stream(
     mut send: iroh::endpoint::SendStream,
     mut recv: iroh::endpoint::RecvStream,
-    source: Arc<std::fs::File>,
+    served: Served<'_>,
     pb: ProgressTracker,
     total_bar: &ProgressTracker,
     bytes_sent: &AtomicU64,
 ) -> anyhow::Result<StreamEnd> {
-    let file_size = source.metadata()?.len();
+    let (source, file_size) = (Arc::clone(&served.file), served.size);
+    let changed = || Ok(StreamEnd::Changed(served.name.to_string()));
+    if !matches!(served.is_intact().await, Ok(true)) {
+        return changed();
+    }
     let chunk_size = chunk_size_for(file_size);
 
     loop {
@@ -655,6 +928,10 @@ async fn serve_chunk_stream(
         }
         let resume_offset = pb.cancellable(async { Ok(recv.read_u64().await?) }).await?;
 
+        // The other device decides how long it waits before it asks.
+        if !matches!(served.is_intact().await, Ok(true)) {
+            return changed();
+        }
         let chunk_count = file_size.div_ceil(chunk_size).max(1);
         anyhow::ensure!(chunk_index < chunk_count, "invalid chunk index");
         let chunk_start = chunk_index
@@ -698,6 +975,10 @@ async fn serve_chunk_stream(
             buf[..n].copy_from_slice(&data);
             if n == 0 {
                 break;
+            }
+            // Somebody may write into it while it is sent.
+            if !matches!(served.is_intact().await, Ok(true)) {
+                return changed();
             }
             hasher.update(&buf[..n]);
             pb.cancellable(async {
@@ -849,7 +1130,7 @@ fn work_file(folder: &Path, meta: &TransferMeta, sender: &[u8]) -> PathBuf {
     hash.update(sender);
     hash.update(meta.file_checksum.to_ascii_lowercase());
     hash.update(&meta.filename);
-    let hash = data_encoding::HEXLOWER.encode(&hash.finalize()[..8]);
+    let hash = data_encoding::HEXLOWER.encode(&hash.finalize()[..16]);
     // The longest names would leave no room for the rest.
     let mut end = meta.filename.len().min(150);
     while !meta.filename.is_char_boundary(end) {
@@ -891,16 +1172,26 @@ async fn fetch_each(
     // A file that arrived before the connection broke is not fetched again, and
     // a name that is taken is reported before anything is fetched.
     let mut present = Vec::new();
-    for (_, meta) in &wanted.files {
+    let mut lists = Vec::new();
+    for (index, meta) in &wanted.files {
+        let list = match meta.folder {
+            Some(_) => Some(context.cancellable(fetch_list(*index, meta, conn)).await?),
+            None => None,
+        };
         let place = wanted.folder.join(&meta.filename);
         let taken = tokio::fs::symlink_metadata(&place).await.is_ok();
-        let same = taken && context.cancellable(is_same(&place, meta)).await?;
+        let same = taken
+            && match &list {
+                Some(list) => context.cancellable(is_same_folder(&place, list)).await?,
+                None => context.cancellable(is_same(&place, meta)).await?,
+            };
         anyhow::ensure!(
             same || !taken || wanted.conflict == OnConflict::KeepBoth,
             "destination file already exists: {}",
             meta.filename
         );
         present.push(same);
+        lists.push(list);
     }
 
     let (mut control, _) = context
@@ -913,11 +1204,21 @@ async fn fetch_each(
     let mut total_bar = progress.add(ProgressTracker::new(wanted.total_size()));
     total_bar.set_prefix("Total");
     let mut paths = Vec::new();
-    for ((index, meta), present) in wanted.files.iter().zip(present) {
-        let path = if present {
-            wanted.folder.join(&meta.filename)
-        } else {
-            fetch_chunks(*index, meta, wanted, conn, total_bar.clone(), context).await?
+    for (((index, meta), present), list) in wanted.files.iter().zip(present).zip(lists) {
+        let bar = total_bar.clone();
+        let path = match list {
+            _ if present => wanted.folder.join(&meta.filename),
+            Some(list) => fetch_folder(*index, meta, &list, wanted, conn, bar, context).await?,
+            None => {
+                let place = Place {
+                    index: *index,
+                    inside: None,
+                    folder: &wanted.folder,
+                    sender: &wanted.sender,
+                    conflict: wanted.conflict,
+                };
+                fetch_chunks(place, meta, conn, bar, context).await?
+            }
         };
         total_bar.set_position(meta.total_size);
         total_bar.before += meta.total_size;
@@ -939,18 +1240,354 @@ async fn is_same(path: &Path, meta: &TransferMeta) -> anyhow::Result<bool> {
         && checksum_handle(&file).await? == meta.file_checksum)
 }
 
-async fn fetch_chunks(
+/// Whether this very folder is there already, with nothing else in it.
+async fn is_same_folder(path: &Path, list: &FolderList) -> anyhow::Result<bool> {
+    let is_folder = tokio::fs::symlink_metadata(path)
+        .await
+        .is_ok_and(|it| folder::is_real_folder(&it));
+    if !is_folder {
+        return Ok(false);
+    }
+    let Ok(there) = Folder::scan(path.to_path_buf()).await else {
+        return Ok(false);
+    };
+    let files = there.files().iter().map(|it| (it.path.as_str(), it.size));
+    let (files, empty): (HashSet<_>, HashSet<_>) =
+        (files.collect(), there.empty().iter().collect());
+    let wanted = list.files.iter().map(|it| (it.path.as_str(), it.size));
+    if there.left_out() > 0 || files != wanted.collect() || empty != list.empty.iter().collect() {
+        return Ok(false);
+    }
+    for file in &list.files {
+        if !is_same(&file.place(path), &file.meta()).await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Ask what is in a folder, and check all of it.
+async fn fetch_list(
     index: u32,
     meta: &TransferMeta,
+    conn: &Connection,
+) -> anyhow::Result<FolderList> {
+    let fetching = async {
+        let (mut send, mut recv) = conn.open_bi().await?;
+        send.write_u32(index).await?;
+        send.write_u32(LIST).await?;
+        send.finish()?;
+        let length = recv.read_u32().await? as usize;
+        anyhow::ensure!(
+            length <= folder::MAX_LIST,
+            "the other device sent an invalid list of a folder"
+        );
+        let mut bytes = vec![0; length];
+        recv.read_exact(&mut bytes).await?;
+        anyhow::Ok(bytes)
+    };
+    let bytes = fetching.await.map_err(|error| lost(conn, error))?;
+    anyhow::ensure!(
+        HEXLOWER.encode(&Sha256::digest(&bytes)) == meta.file_checksum,
+        "the folder is not what the other device announced"
+    );
+    let meta = meta.clone();
+    tokio::task::spawn_blocking(move || FolderList::read(&bytes, &meta)).await?
+}
+
+/// What to say about a stream that broke.
+fn lost(conn: &Connection, error: anyhow::Error) -> anyhow::Error {
+    match conn.close_reason() {
+        None => error,
+        Some(_) => error.context(Failure::new(FailureKind::Lost, LOST)),
+    }
+}
+
+const LOST: &str = "the connection was lost; run the same command again to continue";
+
+/// Fetch a folder into a work folder, and give it its name once it is complete.
+/// Nothing is ever put into a folder that was there before.
+async fn fetch_folder(
+    index: u32,
+    meta: &TransferMeta,
+    list: &FolderList,
     wanted: &Wanted,
+    conn: &Connection,
+    mut total_bar: ProgressTracker,
+    context: &OperationContext,
+) -> anyhow::Result<PathBuf> {
+    let work = work_file(&wanted.folder, meta, &wanted.sender);
+    // Beside the folder, because Windows does not rename one with an open file.
+    let lock_path = work.with_extension("lock.punch_partial");
+    ensure_regular_or_absent(&lock_path).await?;
+    let lock = open_work_file(&lock_path).await?;
+
+    let preparing = prepare_folder(&work, list, &wanted.sender, context);
+    let rest = context.cancellable(preparing).await?;
+    let missing: u64 = rest.iter().map(|it| list.files[*it].size).sum();
+    let done = AtomicU64::new(meta.total_size - missing);
+    total_bar.set_position(done.load(Ordering::Relaxed));
+
+    let (small, large): (Vec<_>, Vec<_>) = rest
+        .into_iter()
+        .partition(|it| list.files[*it].size <= SMALL_FILE);
+    let fetching = futures_util::stream::iter(small)
+        .map(Ok)
+        .try_for_each_concurrent(PARALLEL_FILES, |number| {
+            let (work, done, total_bar) = (&work, &done, &total_bar);
+            async move {
+                let entry = &list.files[number];
+                fetch_small(index, number, entry, work, conn, context).await?;
+                let now = done.fetch_add(entry.size, Ordering::Relaxed) + entry.size;
+                total_bar.set_position(now);
+                anyhow::Ok(())
+            }
+        });
+    context.cancellable(fetching).await?;
+
+    let before = total_bar.before;
+    for number in large {
+        let entry = &list.files[number];
+        let place = entry.place(&work);
+        let place = Place {
+            index,
+            inside: Some(u32::try_from(number)?),
+            folder: place.parent().context("invalid place")?,
+            sender: &wanted.sender,
+            conflict: OnConflict::Refuse,
+        };
+        total_bar.before = before + done.load(Ordering::Relaxed);
+        fetch_chunks(place, &entry.meta(), conn, total_bar.clone(), context).await?;
+        done.fetch_add(entry.size, Ordering::Relaxed);
+    }
+
+    let (counted, expected) = (work.clone(), list.clone());
+    let counting = move || folder::is_complete(&counted, &expected);
+    anyhow::ensure!(
+        tokio::task::spawn_blocking(counting).await??,
+        "this system cannot keep all files of the folder apart"
+    );
+    let place = finalize_folder(&work, &wanted.folder, &meta.filename, wanted.conflict).await?;
+    // First the name, or somebody could lock a file that is about to go.
+    let _ = tokio::fs::remove_file(&lock_path).await;
+    drop(lock.into_std().await);
+    Ok(place)
+}
+
+/// Make all folders, and find out which files are still missing.
+async fn prepare_folder(
+    work: &Path,
+    list: &FolderList,
+    sender: &[u8],
+    context: &OperationContext,
+) -> anyhow::Result<Vec<usize>> {
+    let (root, wanted) = (work.to_path_buf(), list.clone());
+    let cancelled = context.cancellation_token();
+    tokio::task::spawn_blocking(move || {
+        folder::make_folder(&root)?;
+        let mut made = HashSet::new();
+        let paths = wanted.files.iter().map(|it| it.path.as_str());
+        let paths = paths.flat_map(folder::parents);
+        let empty = wanted.empty.iter();
+        let empty = empty.flat_map(|it| folder::parents(it).chain([it.as_str()]));
+        for path in paths.chain(empty) {
+            if made.insert(path) {
+                cancelled.check()?;
+                folder::make_folder(&folder::below(&root, path))?;
+            }
+        }
+        anyhow::Ok(())
+    })
+    .await??;
+    let mut missing = Vec::new();
+    for (number, entry) in list.files.iter().enumerate() {
+        let place = entry.place(work);
+        match tokio::fs::symlink_metadata(&place).await {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => missing.push(number),
+            Err(error) => return Err(error.into()),
+            Ok(_) if is_same(&place, &entry.meta()).await? => {}
+            // Interrupted while it was written. A folder is not deleted, and
+            // then this fails.
+            Ok(_) => {
+                tokio::fs::remove_file(&place).await?;
+                missing.push(number);
+            }
+        }
+    }
+    // A program that was killed could not clean up after itself.
+    let keep = missing.iter().flat_map(|number| {
+        let entry = &list.files[*number];
+        let place = entry.place(work);
+        let partial = work_file(place.parent().unwrap_or(work), &entry.meta(), sender);
+        [partial.with_extension("punch_state"), partial]
+    });
+    let (keep, root) = (keep.collect(), work.to_path_buf());
+    tokio::task::spawn_blocking(move || folder::remove_leftovers(&root, &keep)).await??;
+    Ok(missing)
+}
+
+/// Fetch one file of a folder in one piece.
+async fn fetch_small(
+    index: u32,
+    number: usize,
+    entry: &FolderEntry,
+    work: &Path,
+    conn: &Connection,
+    context: &OperationContext,
+) -> anyhow::Result<()> {
+    let number = u32::try_from(number)?;
+    let mut attempt = 1;
+    let content = loop {
+        let fetching = async {
+            let (mut send, mut recv) = conn.open_bi().await?;
+            send.write_u32(index).await?;
+            send.write_u32(number).await?;
+            // The first chunk, from its start.
+            send.write_u64(0).await?;
+            send.write_u64(0).await?;
+            // At most SMALL_FILE, and checked against what was announced.
+            let mut content = vec![0; usize::try_from(entry.size)?];
+            recv.read_exact(&mut content).await?;
+            let mut rest = [0; 4 + 64];
+            recv.read_exact(&mut rest).await?;
+            send.write_u8(1).await?;
+            send.finish()?;
+            anyhow::Ok(content)
+        };
+        match fetching.await {
+            Ok(content) => break content,
+            Err(error) if conn.close_reason().is_some() || attempt == RETRY_ATTEMPTS => {
+                return Err(lost(conn, error));
+            }
+            Err(error) => tracing::debug!(%error, "a file of a folder is fetched again"),
+        }
+        attempt += 1;
+        context.emit(SessionEvent::Retrying {
+            operation: "file_transfer".to_string(),
+            attempt,
+        });
+        tokio::time::sleep(RETRY_DELAY).await;
+    };
+    let (place, expected) = (entry.place(work), entry.sha256.clone());
+    tokio::task::spawn_blocking(move || {
+        anyhow::ensure!(
+            HEXLOWER
+                .encode(&Sha256::digest(&content))
+                .eq_ignore_ascii_case(&expected),
+            "a file of the folder arrived damaged"
+        );
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&place)
+            .context("a file of the folder cannot be created")?;
+        std::io::Write::write_all(&mut file, &content)
+            .context("Disk write failed; check the available space")
+    })
+    .await?
+}
+
+/// Give a complete folder its name, without ever touching one that is there.
+async fn finalize_folder(
+    work: &Path,
+    folder: &Path,
+    name: &str,
+    conflict: OnConflict,
+) -> anyhow::Result<PathBuf> {
+    let (work, folder, name) = (work.to_path_buf(), folder.to_path_buf(), name.to_string());
+    tokio::task::spawn_blocking(move || {
+        let mut place = folder.join(&name);
+        for number in 2..10_000 {
+            match claim_folder(&work, &place) {
+                Ok(()) => return Ok(place),
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::AlreadyExists
+                        && conflict == OnConflict::KeepBoth =>
+                {
+                    place = folder.join(with_number(&name, number, ""));
+                }
+                Err(error) => {
+                    return Err(error)
+                        .context("destination folder already exists or cannot be created safely")
+                }
+            }
+        }
+        anyhow::bail!("too many folders have this name")
+    })
+    .await?
+}
+
+/// Fails if `place` is taken.
+#[cfg(not(windows))]
+fn claim_folder(work: &Path, place: &Path) -> std::io::Result<()> {
+    // Reserves the name. Renaming a folder only ever replaces an empty folder.
+    std::fs::create_dir(place)?;
+    let renamed = std::fs::rename(work, place);
+    if renamed.is_err() {
+        let _ = std::fs::remove_dir(place);
+    }
+    renamed
+}
+
+/// Fails if `place` is taken. Not with [`std::fs::rename`], which would replace
+/// a file of that name with the folder.
+#[cfg(windows)]
+fn claim_folder(work: &Path, place: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    const BACKSLASH: u16 = b'\\' as u16;
+    // Without `\\?\` in front, 260 characters are the most.
+    let wide = |path: &Path| -> std::io::Result<Vec<u16>> {
+        let path: Vec<u16> = std::path::absolute(path)?
+            .as_os_str()
+            .encode_wide()
+            .collect();
+        let (start, rest) = match path.as_slice() {
+            [BACKSLASH, BACKSLASH, 0x2e | 0x3f, ..] => ("", path.as_slice()),
+            [BACKSLASH, BACKSLASH, rest @ ..] => (r"\\?\UNC\", rest),
+            all => (r"\\?\", all),
+        };
+        let long = start.encode_utf16().chain(rest.iter().copied());
+        Ok(long.chain([0]).collect())
+    };
+    let (from, to) = (wide(work)?, wide(place)?);
+    let mut attempts = 0;
+    loop {
+        // SAFETY: both are strings that end with a zero.
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } != 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        // A virus scanner looks at the new files.
+        if error.kind() != std::io::ErrorKind::PermissionDenied || attempts == 100 {
+            return Err(error);
+        }
+        attempts += 1;
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Which file this is, and where it goes.
+struct Place<'a> {
+    index: u32,
+    /// Its number in the folder that `index` is.
+    inside: Option<u32>,
+    folder: &'a Path,
+    sender: &'a [u8],
+    conflict: OnConflict,
+}
+
+async fn fetch_chunks(
+    place: Place<'_>,
+    meta: &TransferMeta,
     conn: &Connection,
     total_bar: ProgressTracker,
     operation_context: &OperationContext,
 ) -> anyhow::Result<PathBuf> {
     meta.validate()?;
-    let dest_dir = &wanted.folder;
+    let dest_dir = place.folder;
     let dest = dest_dir.join(&meta.filename);
-    let partial = work_file(dest_dir, meta, &wanted.sender);
+    let partial = work_file(dest_dir, meta, place.sender);
     ensure_regular_or_absent(&partial).await?;
     ensure_regular_or_absent(&partial.with_extension("punch_state")).await?;
 
@@ -996,11 +1633,12 @@ async fn fetch_chunks(
         let pb = mp.add(ProgressTracker::new(0));
         pb.set_prefix(format!("Stream {}", stream_id));
         let meta = meta.clone();
+        let file = (place.index, place.inside);
 
         handles.spawn(async move {
             receive_chunk_stream(
                 conn,
-                index,
+                file,
                 start_chunk,
                 end_chunk,
                 partial,
@@ -1059,8 +1697,7 @@ async fn fetch_chunks(
     }
     tracing::debug!(" Verified.");
 
-    let dest =
-        finalize_received_file(&partial, &dest, &meta.file_checksum, wanted.conflict).await?;
+    let dest = finalize_received_file(&partial, &dest, &meta.file_checksum, place.conflict).await?;
     let _ = tokio::fs::remove_file(partial.with_extension("punch_state")).await;
     total_bar.finish_with_message("Complete");
     tracing::debug!("Saved to: {}", dest.display());
@@ -1071,7 +1708,7 @@ async fn fetch_chunks(
 #[allow(clippy::too_many_arguments)]
 async fn receive_chunk_stream(
     conn: Connection,
-    file_index: u32,
+    (index, inside): (u32, Option<u32>),
     start_chunk: u64,
     end_chunk: u64,
     partial: PathBuf,
@@ -1093,10 +1730,7 @@ async fn receive_chunk_stream(
             // Progress is saved. A new connection needs the code again.
             anyhow::ensure!(
                 conn.close_reason().is_none(),
-                Failure::new(
-                    FailureKind::Lost,
-                    "the connection was lost; run the same command again to continue"
-                )
+                Failure::new(FailureKind::Lost, LOST)
             );
             pb.retrying(attempt);
             tracing::debug!(
@@ -1110,7 +1744,10 @@ async fn receive_chunk_stream(
         let (mut send, mut recv) = match pb
             .cancellable(async {
                 let (mut send, recv) = conn.open_bi().await?;
-                send.write_u32(file_index).await?;
+                send.write_u32(index).await?;
+                if let Some(number) = inside {
+                    send.write_u32(number).await?;
+                }
                 Ok((send, recv))
             })
             .await
@@ -1654,10 +2291,20 @@ fn numbered(path: &Path, number: u32) -> PathBuf {
             .unwrap_or_default()
     };
     let name = match part(path.extension()) {
-        extension if extension.is_empty() => format!("{} ({number})", part(path.file_name())),
-        extension => format!("{} ({number}).{extension}", part(path.file_stem())),
+        extension if extension.is_empty() => with_number(&part(path.file_name()), number, ""),
+        extension => with_number(&part(path.file_stem()), number, &format!(".{extension}")),
     };
     path.with_file_name(name)
+}
+
+/// The longest names lose their end, or no system would take the result.
+fn with_number(name: &str, number: u32, ending: &str) -> String {
+    let ending = format!(" ({number}){ending}");
+    let mut end = name.len().min(255usize.saturating_sub(ending.len()));
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{ending}", &name[..end])
 }
 
 async fn ensure_regular_or_absent(path: &Path) -> anyhow::Result<()> {
@@ -1676,7 +2323,7 @@ async fn ensure_regular_or_absent(path: &Path) -> anyhow::Result<()> {
 /// or another one, until it is closed.
 async fn open_work_file(path: &Path) -> anyhow::Result<tokio::fs::File> {
     const BUSY: &str = "this file is being received already";
-    for _ in 0..2 {
+    for _ in 0..3 {
         let file = open_regular_no_follow(path, true, true, true).await;
         // Windows keeps others out by itself, see the options there.
         #[cfg(windows)]
@@ -1693,8 +2340,17 @@ async fn open_work_file(path: &Path) -> anyhow::Result<tokio::fs::File> {
             // Some file systems have no locks. The name is still its own.
             Ok(()) | Err(std::fs::TryLockError::Error(_)) => {}
         }
-        if names_of(&file)? < 2 {
-            return Ok(tokio::fs::File::from_std(file));
+        // Somebody who had it may have finished just now. Then it is gone, or
+        // the name belongs to a new file.
+        let named = open_regular_no_follow(path, true, false, false).await;
+        let Ok(named) = named else { continue };
+        if place_of(&named.into_std().await)? != place_of(&file)? {
+            continue;
+        }
+        match names_of(&file)? {
+            // Some systems do not count.
+            0 | 1 => return Ok(tokio::fs::File::from_std(file)),
+            _ => {}
         }
         // An interrupted end left it as a second name of a finished file.
         drop(file);
@@ -1711,6 +2367,13 @@ fn names_of(file: &std::fs::File) -> std::io::Result<u64> {
 
 #[cfg(windows)]
 fn names_of(file: &std::fs::File) -> std::io::Result<u64> {
+    Ok(information(file)?.nNumberOfLinks.into())
+}
+
+#[cfg(windows)]
+fn information(
+    file: &std::fs::File,
+) -> std::io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
@@ -1719,7 +2382,7 @@ fn names_of(file: &std::fs::File) -> std::io::Result<u64> {
     // SAFETY: the handle is open, and the structure is written on success.
     match unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut about) } {
         0 => Err(std::io::Error::last_os_error()),
-        _ => Ok(about.nNumberOfLinks.into()),
+        _ => Ok(about),
     }
 }
 
@@ -1734,59 +2397,66 @@ async fn open_regular_no_follow(
     create_if_missing: bool,
 ) -> anyhow::Result<tokio::fs::File> {
     let path = path.to_path_buf();
-    let file = tokio::task::spawn_blocking(move || -> std::io::Result<std::fs::File> {
-        fn options(read: bool, write: bool) -> std::fs::OpenOptions {
-            let mut options = std::fs::OpenOptions::new();
-            options.read(read).write(write);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.custom_flags(libc::O_NOFOLLOW);
-            }
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::OpenOptionsExt;
-                const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-                options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-                if write {
-                    // Others may read, rename and delete it, but not write.
-                    const FILE_SHARE_READ_AND_DELETE: u32 = 1 | 4;
-                    options.share_mode(FILE_SHARE_READ_AND_DELETE);
-                }
-            }
-            options
-        }
-
-        let file = if create_if_missing {
-            match options(read, write).create_new(true).open(&path) {
-                Ok(file) => file,
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    options(read, write).open(&path)?
-                }
-                Err(error) => return Err(error),
-            }
-        } else {
-            options(read, write).open(&path)?
-        };
-        let metadata = file.metadata()?;
-        let unsafe_file_type = !metadata.is_file() || metadata.file_type().is_symlink();
-        #[cfg(windows)]
-        let unsafe_file_type = {
-            use std::os::windows::fs::MetadataExt;
-            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
-            unsafe_file_type || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-        };
-        if unsafe_file_type {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "path is not a regular non-link file",
-            ));
-        }
-        Ok(file)
-    })
-    .await
-    .context("secure file open task failed")??;
+    let opening = move || open_no_follow(&path, read, write, create_if_missing);
+    let file = tokio::task::spawn_blocking(opening).await;
+    let file = file.context("secure file open task failed")??;
     Ok(tokio::fs::File::from_std(file))
+}
+
+pub(crate) fn open_no_follow(
+    path: &Path,
+    read: bool,
+    write: bool,
+    create_if_missing: bool,
+) -> std::io::Result<std::fs::File> {
+    fn options(read: bool, write: bool) -> std::fs::OpenOptions {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(read).write(write);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+            if write {
+                // Others may read, rename and delete it, but not write.
+                const FILE_SHARE_READ_AND_DELETE: u32 = 1 | 4;
+                options.share_mode(FILE_SHARE_READ_AND_DELETE);
+            }
+        }
+        options
+    }
+
+    let file = if create_if_missing {
+        match options(read, write).create_new(true).open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                options(read, write).open(path)?
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        options(read, write).open(path)?
+    };
+    let metadata = file.metadata()?;
+    let unsafe_file_type = !metadata.is_file() || metadata.file_type().is_symlink();
+    #[cfg(windows)]
+    let unsafe_file_type = {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        unsafe_file_type || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    };
+    if unsafe_file_type {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "path is not a regular non-link file",
+        ));
+    }
+    Ok(file)
 }
 
 async fn checksum_handle(file: &tokio::fs::File) -> anyhow::Result<String> {
@@ -2224,6 +2894,280 @@ mod metadata_tests {
         tokio::fs::remove_dir_all(root).await.unwrap();
     }
 
+    /// A folder with small, large and empty things in it.
+    fn some_folder(root: &Path) -> PathBuf {
+        let folder = root.join("trip v1.2");
+        std::fs::create_dir_all(folder.join("photos/empty")).unwrap();
+        for number in 0..40u8 {
+            let place = folder.join(format!("photos/{number}.jpg"));
+            std::fs::write(place, vec![number; 1000 * usize::from(number)]).unwrap();
+        }
+        std::fs::write(folder.join("photos/film.mp4"), payload(3_500_000)).unwrap();
+        std::fs::write(folder.join("notes.txt"), b"notes").unwrap();
+        folder
+    }
+
+    fn content(folder: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+        let mut found = std::collections::BTreeMap::new();
+        let mut rest = vec![folder.to_path_buf()];
+        while let Some(next) = rest.pop() {
+            for entry in std::fs::read_dir(next).unwrap() {
+                let path = entry.unwrap().path();
+                let inside = path.strip_prefix(folder).unwrap().to_path_buf();
+                match path.is_dir() {
+                    true => {
+                        rest.push(path);
+                        found.insert(inside, None);
+                    }
+                    false => {
+                        found.insert(inside, Some(std::fs::read(path).unwrap()));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    async fn deliver_folder(
+        source: &Path,
+        to: &Path,
+        conflict: OnConflict,
+        context: &OperationContext,
+    ) -> (anyhow::Result<Delivery>, anyhow::Result<Vec<PathBuf>>) {
+        let offered = outgoing(source).await.unwrap();
+        let metas = check_offer(offer(&offered.metas())).unwrap();
+        let (_host, sending, _guest, receiving) = connected(Purpose::File).await;
+        let wanted = Wanted::new(&metas, &[0], to, conflict).unwrap();
+        let sender = OperationContext::default();
+        tokio::time::timeout(Duration::from_secs(60), async {
+            tokio::join!(
+                serve_files(&offered, &sending, &sender),
+                fetch_files(&wanted, &receiving, context)
+            )
+        })
+        .await
+        .expect("transfer stalled")
+    }
+
+    #[tokio::test]
+    async fn a_folder_arrives_whole_and_never_changes_one_that_is_there() {
+        let root = std::env::temp_dir().join(format!("punch-folder-{}", uuid::Uuid::new_v4()));
+        let to = root.join("destination");
+        std::fs::create_dir_all(&to).unwrap();
+        let source = some_folder(&root);
+        let context = OperationContext::default();
+        let mut events = context.subscribe();
+
+        let (delivery, saved) = deliver_folder(&source, &to, OnConflict::Refuse, &context).await;
+        assert_eq!(saved.unwrap(), [to.join("trip v1.2")]);
+        assert_eq!(delivery.unwrap(), Delivery::Delivered);
+        assert_eq!(content(&to.join("trip v1.2")), content(&source));
+        assert_eq!(std::fs::read_dir(&to).unwrap().count(), 1);
+        let (mut last, mut saves) = (None, 0);
+        // The oldest ones are gone if there were many.
+        loop {
+            match events.try_recv() {
+                Ok(SessionEvent::TransferProgress(it)) => {
+                    last = Some((it.transferred, it.total));
+                }
+                Ok(SessionEvent::FileSaved { .. }) => saves += 1,
+                Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+                Err(_) => break,
+            }
+        }
+        assert_eq!((last, saves), (Some((4_280_005, 4_280_005)), 1));
+
+        // The very same folder counts as received already.
+        let again = deliver_folder(&source, &to, OnConflict::Refuse, &context).await;
+        assert_eq!(again.1.unwrap(), [to.join("trip v1.2")]);
+        assert_eq!(std::fs::read_dir(&to).unwrap().count(), 1);
+
+        // One that differs is neither replaced nor added to.
+        std::fs::write(to.join("trip v1.2/notes.txt"), b"mine!").unwrap();
+        std::fs::remove_file(to.join("trip v1.2/photos/3.jpg")).unwrap();
+        let mine = content(&to.join("trip v1.2"));
+        let refused = deliver_folder(&source, &to, OnConflict::Refuse, &context).await;
+        assert!(refused.1.unwrap_err().to_string().contains("exists"));
+        let both = deliver_folder(&source, &to, OnConflict::KeepBoth, &context).await;
+        assert_eq!(both.1.unwrap(), [to.join("trip v1.2 (2)")]);
+        assert_eq!(content(&to.join("trip v1.2")), mine);
+        assert_eq!(content(&to.join("trip v1.2 (2)")), content(&source));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_folder_continues() {
+        let root = std::env::temp_dir().join(format!("punch-again-{}", uuid::Uuid::new_v4()));
+        let to = root.join("destination");
+        std::fs::create_dir_all(&to).unwrap();
+        let source = some_folder(&root);
+        let context = OperationContext::default();
+        let meta = outgoing(&source).await.unwrap().metas().remove(0);
+        // What an earlier run left: a complete file, and half of another one.
+        let work = work_file(&to, &meta, &[]);
+        std::fs::create_dir_all(work.join("photos")).unwrap();
+        std::fs::write(work.join("photos/39.jpg"), vec![39; 39_000]).unwrap();
+        std::fs::write(work.join("photos/38.jpg"), vec![38; 100]).unwrap();
+        // It was killed while it saved its progress, and after it was done with
+        // a file.
+        for left in ["photos/film.1.punch_tmp", "photos/39.jpg.1.punch_state"] {
+            std::fs::write(work.join(left), b"{").unwrap();
+        }
+        let mut events = context.subscribe();
+        let first = async {
+            loop {
+                if let Ok(SessionEvent::TransferProgress(it)) = events.recv().await {
+                    break it.transferred;
+                }
+            }
+        };
+        let delivering = deliver_folder(&source, &to, OnConflict::Refuse, &context);
+        let ((_, saved), first) = tokio::join!(delivering, first);
+        assert_eq!(first, 39_000);
+        assert_eq!(content(&saved.unwrap()[0]), content(&source));
+        assert_eq!(std::fs::read_dir(&to).unwrap().count(), 1);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_link_in_the_place_of_the_work_folder_is_refused() {
+        let root = std::env::temp_dir().join(format!("punch-link-{}", uuid::Uuid::new_v4()));
+        let (to, elsewhere) = (root.join("destination"), root.join("elsewhere"));
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let source = some_folder(&root);
+        let meta = outgoing(&source).await.unwrap().metas().remove(0);
+        let work = work_file(&to, &meta, &[]);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&elsewhere, &work).unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&work, &elsewhere])
+            .output()
+            .unwrap()
+            .status
+            .success());
+        let context = OperationContext::default();
+        let (_, saved) = deliver_folder(&source, &to, OnConflict::Refuse, &context).await;
+        assert!(saved.is_err());
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+        let _ = std::fs::remove_dir(&work);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_changed_after_it_was_offered_does_not_arrive() {
+        let root = std::env::temp_dir().join(format!("punch-swap-{}", uuid::Uuid::new_v4()));
+        let to = root.join("destination");
+        std::fs::create_dir_all(&to).unwrap();
+        let source = some_folder(&root);
+        let offered = outgoing(&source).await.unwrap();
+        std::fs::write(source.join("notes.txt"), b"other").unwrap();
+        let (_host, sending, _guest, receiving) = connected(Purpose::File).await;
+        let wanted = Wanted::new(&offered.metas(), &[0], &to, OnConflict::Refuse).unwrap();
+        let context = OperationContext::default();
+        let (delivery, saved) = tokio::join!(
+            serve_files(&offered, &sending, &context),
+            fetch_files(&wanted, &receiving, &context)
+        );
+        assert!(delivery.unwrap_err().to_string().contains("notes.txt"));
+        assert!(saved.is_err() && !to.join("trip v1.2").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_file_in_a_folder_is_checked_again_when_it_changed() {
+        let root = std::env::temp_dir().join(format!("punch-later-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let source = some_folder(&root);
+        let offered = outgoing(&source).await.unwrap();
+        let Content::Folder(folder) = &offered.0[0].content else {
+            panic!("not a folder");
+        };
+        let number = folder
+            .list
+            .files
+            .iter()
+            .position(|it| it.path == "notes.txt");
+        let number = number.unwrap() as u32;
+        let (_host, sending, _guest, receiving) = connected(Purpose::File).await;
+        let context = OperationContext::default();
+        let ask = || async {
+            let (mut send, mut recv) = receiving.open_bi().await?;
+            send.write_u32(0).await?;
+            send.write_u32(number).await?;
+            send.write_u64(0).await?;
+            send.write_u64(0).await?;
+            let mut content = vec![0; 5];
+            recv.read_exact(&mut content).await?;
+            anyhow::Ok(content)
+        };
+        let asking = async {
+            assert_eq!(ask().await.unwrap(), b"notes");
+            // As long as before, and the connection is still the same.
+            std::fs::remove_file(source.join("notes.txt")).unwrap();
+            std::fs::write(source.join("notes.txt"), b"diary").unwrap();
+            assert!(ask().await.is_err());
+        };
+        let (served, ()) = tokio::join!(serve_files(&offered, &sending, &context), asking);
+        assert!(served.unwrap_err().to_string().contains("notes.txt"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn nothing_written_later_is_sent_on_a_stream_that_stays_open() {
+        let root = std::env::temp_dir().join(format!("punch-open-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let place = root.join("notes.txt");
+        std::fs::write(&place, b"notes").unwrap();
+        let offered = outgoing(&place).await.unwrap();
+        let (_host, sending, _guest, receiving) = connected(Purpose::File).await;
+        let context = OperationContext::default();
+        let asking = async {
+            let (mut send, mut recv) = receiving.open_bi().await.unwrap();
+            send.write_u32(0).await.unwrap();
+            for expected in [Some(b"notes"), None] {
+                send.write_u64(0).await.unwrap();
+                send.write_u64(0).await.unwrap();
+                let mut content = [0; 5 + 4 + 64];
+                let read = recv.read_exact(&mut content).await;
+                match expected {
+                    Some(notes) => assert_eq!(&content[..5], notes),
+                    None => assert!(read.is_err() && !content.starts_with(b"diary")),
+                }
+                let _ = send.write_u8(1).await;
+                // In place, and as long as before.
+                let mut file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&place)
+                    .unwrap();
+                std::io::Write::write_all(&mut file, b"diary").unwrap();
+            }
+        };
+        let (served, ()) = tokio::join!(serve_files(&offered, &sending, &context), asking);
+        assert!(served.unwrap_err().to_string().contains("notes.txt"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_never_takes_the_place_of_a_file() {
+        let root = std::env::temp_dir().join(format!("punch-claim-{}", uuid::Uuid::new_v4()));
+        let work = root.join("work");
+        std::fs::create_dir_all(work.join("inside")).unwrap();
+        std::fs::write(root.join("report.docx"), b"mine").unwrap();
+        std::fs::create_dir(root.join("empty")).unwrap();
+        for taken in ["report.docx", "empty"] {
+            let error = claim_folder(&work, &root.join(taken)).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists, "{taken}");
+        }
+        assert_eq!(std::fs::read(root.join("report.docx")).unwrap(), b"mine");
+        let long = root.join("x".repeat(240));
+        claim_folder(&work, &long).unwrap();
+        assert!(long.join("inside").is_dir() && !work.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn offers_with_no_too_many_or_misleading_files_are_refused() {
         let file = offer(&[valid_meta()]).remove(0);
@@ -2242,6 +3186,9 @@ mod metadata_tests {
         for (name, second) in [("a.pdf", "a (2).pdf"), ("a", "a (2)"), (".env", ".env (2)")] {
             assert_eq!(numbered(Path::new(name), 2), Path::new(second));
         }
+        let long = numbered(Path::new(&format!("{}.pdf", "é".repeat(125))), 10);
+        let long = long.to_str().unwrap();
+        assert!(long.len() <= 255 && long.ends_with("é (10).pdf"));
     }
 
     fn valid_meta() -> TransferMeta {
@@ -2252,6 +3199,7 @@ mod metadata_tests {
             chunk_size: chunk_size_for(5),
             file_checksum: "a".repeat(64),
             parallel_streams: PARALLEL_STREAMS,
+            folder: None,
         }
     }
 

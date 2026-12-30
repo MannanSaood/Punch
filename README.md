@@ -56,8 +56,8 @@ There are other good tools, and some fit better, depending on what you need:
 
 | Tool | Made for | Account | Choose it instead of Punch when |
 |------|----------|---------|---------------------------------|
-| [croc](https://github.com/schollz/croc#readme) | Files and folders | No | you send whole folders, or the other side has only a browser |
-| [magic-wormhole](https://magic-wormhole.readthedocs.io/en/latest/welcome.html) | Files, folders and text | No | you send folders, or want a package your Linux distribution already has |
+| [croc](https://github.com/schollz/croc#readme) | Files and folders | No | the other side has only a browser |
+| [magic-wormhole](https://magic-wormhole.readthedocs.io/en/latest/welcome.html) | Files, folders and text | No | you want a package your Linux distribution already has |
 | [ngrok](https://ngrok.com/docs/start) | Putting a service online | [Yes](https://ngrok.com/docs/errors/err_ngrok_4018) | you need a public address, for webhooks or for visitors with only a browser |
 | [Tailscale](https://tailscale.com/docs/how-to/quickstart) | A private network of your devices | [Yes](https://tailscale.com/docs/how-to/quickstart) | you want permanent access, many devices, or access rules |
 | Router port forwarding | A permanent public port | No | you control the router and want no extra program |
@@ -71,7 +71,7 @@ addresses, encryption [ends at ngrok's cloud service](https://ngrok.com/docs/gat
 encrypts the traffic again on its way to you. Its TLS addresses can be encrypted end to end.
 
 **Limits of Punch:** it has not been audited by an outside party. It falls back to an encrypted relay when a
-direct connection is impossible. Both sides have to install it, and it sends files, not folders.
+direct connection is impossible. Both sides have to install it.
 
 The [full comparison](https://punchnet.vercel.app/compare) lists the sources. They were checked in December 2026.
 
@@ -257,6 +257,7 @@ Files travel over the encrypted connection between the two devices. The signalli
 punch send video.mp4
 punch send setup.exe              # receiver sees HIGH RISK warning
 punch send a.jpg b.jpg c.pdf      # several files, one question
+punch send holiday/               # a whole folder
 
 punch send video.mp4 --uses 3     # three receivers can use the code
 
@@ -405,7 +406,7 @@ Codes are never stored.
 ## All Commands
 
 ```bash
-punch send <file>... [--uses N]
+punch send <file or folder>... [--uses N]
 punch receive <code> [--dest <folder>]
 
 punch forward expose <port> [--udp] [--uses N]

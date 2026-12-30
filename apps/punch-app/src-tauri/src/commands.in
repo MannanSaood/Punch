@@ -10,6 +10,7 @@
     "check_network",
     "choose_files",
     "choose_folder",
+    "choose_whole_folder",
     "deny",
     "deny_unattended",
     "desktop",

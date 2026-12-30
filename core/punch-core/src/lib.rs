@@ -57,8 +57,8 @@ pub use api::{
 pub use internal::logger::{append_log, clear_history, read_log, HISTORY};
 pub(crate) use internal::{active_state, logger};
 pub use internal::{
-    chat, code, dashboard_server, devices, doctor, forward, opened, pairing, path, peer, pipe,
-    private_fs, rendezvous, safety, transfer,
+    chat, code, dashboard_server, devices, doctor, folder, forward, opened, pairing, path, peer,
+    pipe, private_fs, rendezvous, safety, transfer,
 };
 
 pub use forward::{ForwardOffer, ForwardProtocol};
@@ -159,12 +159,7 @@ impl PunchClient {
         let files = receiver.files().to_vec();
         self.context().resolve_consent(decision);
         for meta in &files {
-            let consent = safety::TransferConsent::build(
-                &meta.filename,
-                meta.total_size,
-                &meta.file_checksum,
-                &receiver.sender_id(),
-            );
+            let consent = safety::TransferConsent::of(meta, &receiver.sender_id());
             let accepted = decision.is_accepted();
             let place = dest.to_str().unwrap_or(".");
             safety::log_acceptance(&consent, meta.total_size, accepted, place).await?;

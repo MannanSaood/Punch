@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { send, unpick } from '../../shared/api.ts'
+  import { chooseWholeFolder, send, unpick } from '../../shared/api.ts'
   import { size } from '../../shared/format.ts'
   import Back from '../Back.svelte'
   import Cog from '../Cog.svelte'
@@ -46,6 +46,7 @@
         <Icon name="plus" />
       </Cog>
     </button>
+    <button class="quiet" onclick={() => desk.pick(undefined, chooseWholeFolder)}><Icon name="folder" />A whole folder</button>
     {#if punch.picked.length}
       <ul class="rows" aria-label="Files to send">
         {#each punch.picked as it (it.id)}<FileRow file={it.file} remove={() => remove(it.id)} />{/each}
@@ -66,5 +67,7 @@
   .load:hover { background: none; }
   .load :global(.disc) { gap: 0.75rem; }
   .load :global(.icon) { width: 2rem; height: 2rem; }
+  .quiet { justify-self: center; background: none; color: var(--text-2); }
+  .quiet:hover { color: var(--text); }
   .total { font: 800 min(3rem, 9vw)/1.1 var(--display); }
 </style>
