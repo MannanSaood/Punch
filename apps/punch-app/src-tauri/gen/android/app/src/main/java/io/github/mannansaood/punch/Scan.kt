@@ -51,7 +51,7 @@ import java.util.concurrent.Executors
  * looked at in memory and forgotten. What is not a code of Punch is neither
  * passed on nor opened.
  */
-class Scan(private val activity: MainActivity, private val done: (String?) -> Unit) {
+class Scan(val activity: MainActivity, private val done: (String?) -> Unit) {
   private val dialog = Dialog(activity, R.style.Scan)
   private val work = Executors.newSingleThreadExecutor()
   private val view = PreviewView(activity)
@@ -72,16 +72,17 @@ class Scan(private val activity: MainActivity, private val done: (String?) -> Un
       it.setTitle(activity.getString(R.string.scan))
       it.setLayout(MATCH_PARENT, MATCH_PARENT)
       WindowCompat.setDecorFitsSystemWindows(it, false)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) it.setHideOverlayWindows(true)
       // The camera may see something private, and Android keeps pictures of apps.
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
         it.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
       }
     }
     dialog.show()
-    if (isAllowed()) start() else explain()
+    if (!start()) explain()
     // Somebody may come back from the settings.
     view.viewTreeObserver.addOnWindowFocusChangeListener { front ->
-      if (front && open && isAllowed()) start()
+      if (front && open) start()
     }
   }
 
@@ -103,10 +104,12 @@ class Scan(private val activity: MainActivity, private val done: (String?) -> Un
   private fun explain() {
     say(R.string.scan_why, R.string.scan_why_note)
     act(R.string.scan_allow) {
-      activity.requestPermissions(arrayOf(CAMERA)) { allowed ->
+      // Android answers a second request at once, and with nothing.
+      main.isEnabled = false
+      activity.requestPermissions(arrayOf(CAMERA)) {
+        main.isEnabled = true
         when {
-          !open -> {}
-          allowed == true -> start()
+          !open || start() -> {}
           // Android asks once more. After that, only its settings help.
           activity.shouldShowRequestPermissionRationale(CAMERA) -> explain()
           else -> denied()
@@ -125,8 +128,10 @@ class Scan(private val activity: MainActivity, private val done: (String?) -> Un
 
   // ─── The camera ───
 
-  private fun start() {
-    if (started) return
+  /** Whether the camera may be used, which is then what this shows. */
+  private fun start(): Boolean {
+    if (!isAllowed()) return false
+    if (started) return true
     started = true
     say(R.string.scan, R.string.scan_how)
     main.visibility = View.GONE
@@ -141,6 +146,7 @@ class Scan(private val activity: MainActivity, private val done: (String?) -> Un
         }
       }
     }, activity.mainExecutor)
+    return true
   }
 
   private fun look(cameras: ProcessCameraProvider) {
@@ -259,6 +265,7 @@ class Scan(private val activity: MainActivity, private val done: (String?) -> Un
     // Large text may need more than is there.
     val lower = ScrollView(activity)
     lower.isFillViewport = true
+    lower.isScrollbarFadingEnabled = false
     lower.addView(words)
     val all = Halves(activity, view, lower)
     all.setBackgroundColor(activity.getColor(R.color.background))

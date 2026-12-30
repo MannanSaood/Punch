@@ -6,6 +6,8 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import android.webkit.WebView
@@ -106,6 +108,10 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     page = webView
+    // The one of wry comes right after this.
+    Handler(Looper.getMainLooper()).post {
+      webView.webChromeClient?.let { webView.webChromeClient = Chrome(it) }
+    }
   }
 
   /** A web view asks for the size of text only when it starts. */

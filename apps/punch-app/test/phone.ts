@@ -162,6 +162,27 @@ export async function phone(tools: Tools) {
     // The app has the permission here, which is when a page could try.
     const tried = `navigator.mediaDevices.getUserMedia({ video: true }).then(() => 'allowed', (it) => it.name)`
     assert.equal(await page.run(tried), 'NotAllowedError')
+    // A field for a photo or a video goes another way, through a real tap.
+    for (const kind of ['image', 'video']) {
+      await page.run(`(() => {
+        const it = Object.assign(document.createElement('input'), { type: 'file', accept: '${kind}/*', id: 'spy' })
+        it.setAttribute('capture', '')
+        it.style = 'position: fixed; inset: 0; z-index: 9; width: 100vw; height: 100vh'
+        window.spied = ''
+        it.addEventListener('click', () => (window.spied += 'tapped '))
+        it.addEventListener('change', () => (window.spied += 'got ' + it.files.length))
+        it.addEventListener('cancel', () => (window.spied += 'nothing'))
+        document.body.append(it)
+      })()`)
+      await sleep(500)
+      shell('input', 'tap', '500', '1000')
+      await until('the tap', () => page.run(`window.spied.startsWith('tapped')`))
+      await sleep(2000)
+      const front = shell('dumpsys', 'window').match(/mCurrentFocus=.*/)?.[0] ?? ''
+      assert(front.includes(`${PACKAGE}/`), front)
+      assert(!(await page.run('window.spied')).includes('got'))
+      await page.run(`document.getElementById('spy').remove()`)
+    }
   })
 
   const camera = process.env.PUNCH_CAMERA

@@ -65,7 +65,10 @@
   }
 
   // Goes on by itself, like a code that was typed. Every question comes after it.
+  let scanning = $state(false)
   async function scan() {
+    if (scanning) return
+    scanning = true
     wrong = undefined
     try {
       const code = await api.scanCode()
@@ -74,6 +77,8 @@
       await open()
     } catch {
       wrong = [say.receive.noScan, say.receive.noScanNote]
+    } finally {
+      scanning = false
     }
   }
 
