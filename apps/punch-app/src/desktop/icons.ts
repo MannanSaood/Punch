@@ -12,6 +12,8 @@ export const icons = {
   send: 'M10 14V3M5.5 7.5L10 3l4.5 4.5M3 17h14',
   receive: 'M10 3v11M5.5 9.5L10 14l4.5-4.5M3 17h14',
   code: 'M7 3L5 17M15 3l-2 14M3 7h14M3 13h14',
+  up: 'M10 17V3.5M4 9l6-6 6 6',
+  down: 'M10 3v13.5M4 11l6 6 6-6',
   file: 'M4 2h8l4 4v12H4zM12 2v4h4',
   offline: 'M3 3l14 14M4 9a9 9 0 0 1 3-2M10 6a9 9 0 0 1 6 3M7 12.5a4 4 0 0 1 5 0M10 16v.5',
   close: 'M4 4l12 12M16 4L4 16',

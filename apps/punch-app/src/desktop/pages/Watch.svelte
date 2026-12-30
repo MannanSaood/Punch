@@ -5,11 +5,11 @@
   import '@xterm/xterm/css/xterm.css'
   import { onMount } from 'svelte'
   import { askRemove, stopTerminals, watched } from '../../shared/api.ts'
+  import { connection } from '../../shared/format.ts'
   import type { Session } from '../../shared/types.ts'
   import { useDesk } from '../desk.svelte.ts'
   import Icon from '../Icon.svelte'
   import Name from '../Name.svelte'
-  import Path from '../Path.svelte'
   import { duration, who } from '../words.ts'
 
   let { session, now }: { session: Session; now: number } = $props()
@@ -63,12 +63,13 @@
 </script>
 
 <h1 id="title" tabindex="-1">{#if session.peer}<Name text={session.peer.name} />{:else}Somebody{/if} is using this computer</h1>
-<div class="watch">
+<div class="watch fill">
   <p class="note">You are watching. Typing here does nothing. Lines may break elsewhere than on the other device.</p>
   <div class="screen" bind:this={place} role="region" aria-label="What {who(session)} sees and types"></div>
 </div>
-<Path {session} />
+<div class="below">
 <dl>
+  <dt>Connection</dt><dd>{connection(session)}</dd>
   <dt>Connected for</dt><dd>{duration((now - Date.parse(session.since)) / 1000)}</dd>
   {#if desk.here}<dt>Ends by itself</dt><dd>After {desk.here.idle_minutes} minutes without use, or {desk.here.max_minutes} minutes in total</dd>{/if}
 </dl>
@@ -76,10 +77,12 @@
   <button class="warn" onclick={() => desk.run(stopTerminals)}><Icon name="stop" />Stop now</button>
   {#if session.peer?.id}<button class="warn" onclick={remove}>Stop and remove device</button>{/if}
 </div>
+</div>
 
 <style>
-  .watch { background: var(--bg); border: 2px solid var(--warn); border-radius: 1.25rem; overflow: clip; }
+  .below { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem 2rem; }
+  .watch { background: var(--bg); border: 2px solid var(--warn); border-radius: 1.25rem; overflow: clip; display: flex; flex-direction: column; }
   .watch p { padding: 0.5rem 1rem; }
-  .screen { height: 20rem; padding: 0.25rem 0.75rem 0.5rem; }
+  .screen { flex: 1 0 18rem; height: 18rem; padding: 0.25rem 0.75rem 0.5rem; }
   .screen:focus-within { outline: 2px solid var(--text); outline-offset: -2px; }
 </style>

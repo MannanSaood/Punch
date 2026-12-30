@@ -7,7 +7,6 @@
   import type { Session } from '../shared/types.ts'
   import { drawing } from './draw.ts'
   import { useDesk } from './desk.svelte.ts'
-  import Name from './Name.svelte'
 
   let { session }: { session: Session } = $props()
   const desk = useDesk()
@@ -26,15 +25,12 @@
 
 <div class="scene" role="group" aria-label="Connection">
   {#if files}<Drops value={now === 'done' ? 100 : percent} label="Progress" way={session.kind === 'send' ? 'out' : 'in'} over={now === 'done'} from={now === 'done' && justNow ? 0 : undefined} />
-  {:else if now === 'done'}<Tick size={5.5} />
+  {:else if now === 'done' && session.kind === 'pair'}<Tick size={15} />
   {:else}
     <Wall {...drawing(session, desk.here)} />
-    <div class="ends"><Name text={desk.here?.name ?? 'This computer'} />{#if session.peer}<Name text={session.peer.name} />{:else}<span>Other device</span>{/if}</div>
   {/if}
   {#if how}
-    <span class="tag"><i class={{ on: how === 'direct' }}></i>{connection(session)}</span>
-    <span class="note">{why[how]}
-      {#if how === 'relay'}<button class="link note" onclick={() => desk.go('network')}>Check this network</button>{/if}
-    </span>
+    <span class="tag" title={why[how]}><i class={{ on: how === 'direct' }}></i>{connection(session)}</span>
+    {#if how === 'relay'}<span class="note">{why.relay}</span><button class="link note" onclick={() => desk.go('network')}>Check this network</button>{/if}
   {/if}
 </div>

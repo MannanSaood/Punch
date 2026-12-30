@@ -8,7 +8,6 @@
 </script>
 
 <li class="row">
-  <Icon name="file" />
   <div class="grow">
     <Name text={file.name} file />
     <span class="note">{size(file.size)}{#if file.risk === 'high' || file.disguised}, <b class="warn">high risk</b>{/if}</span>

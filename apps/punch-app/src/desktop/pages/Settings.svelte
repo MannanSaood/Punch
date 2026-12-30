@@ -8,6 +8,7 @@
   import { version } from '../../../package.json'
   import { keys, KILL, useDesk } from '../desk.svelte.ts'
   import { setTextSize, sizes, textSize } from '../scale.ts'
+  import More from '../More.svelte'
   import Switch from '../Switch.svelte'
 
   const desk = useDesk()
@@ -49,7 +50,7 @@
   const shortcuts: [string, string][] = [
     [keys('O'), 'Send files'],
     [keys('E'), 'Receive with a code'],
-    [`${keys('1')} to ${keys('7')}`, 'Open a page of the sidebar'],
+    [`${keys('1')} to ${keys('7')}`, 'Open a page'],
     [keys(','), 'Settings'],
     [`${keys('+')}, ${keys('-')}`, 'Larger or smaller text'],
     ['F6', 'Next part of the window'],
@@ -60,6 +61,8 @@
 
 <h1 id="title" tabindex="-1">Settings</h1>
 {#if now && here}
+<div class="spread">
+<div class="stack">
   <section class="settings">
     <h2>This computer</h2>
     <form class="field" onsubmit={submit(() => save(() => setName(name), 'Name saved.'))}>
@@ -97,9 +100,11 @@
     <h2>Connections</h2>
     <div class="rows">
       <Switch label="Direct only" on={now.direct_only} change={(on) => change({ direct_only: on })}>
-        Never sends your data through a relay. Some networks will then not work.
+        Never through a relay, so some networks will not work. Either way, a direct connection shows each device the other's IP address.
       </Switch>
     </div>
+    <div><button onclick={() => desk.go('network')}>Check this network</button></div>
+    <More title="Own servers">
     <form class="field" onsubmit={submit(() => change({ server }, 'Server changed.'))}>
       <label for="server">Punch server</label>
       <div class="line">
@@ -116,9 +121,11 @@
       </div>
       <p class="note" id="relay-note">Used only when nothing direct works. Leave it empty to use the public relays. Counts from the next start.</p>
     </form>
-    <div><button onclick={() => desk.go('network')}>Check this network</button></div>
+    </More>
   </section>
 
+</div>
+<div class="stack">
   <section class="settings">
     <h2>Terminal</h2>
     <div class="rows">
@@ -132,6 +139,7 @@
         {/if}
       </Switch>
     </div>
+    <More title="Time limits">
     <form class="stack tight" onsubmit={submit(() => save(() => setTerminalLimits(idle, max), 'Limits saved.'))}>
       <div class="buttons">
         <label for="idle">Ends when not used for</label>
@@ -143,6 +151,7 @@
         {#if idle !== here.idle_minutes || max !== here.max_minutes}<button>Save</button>{/if}
       </div>
     </form>
+    </More>
     {#if desk.desktop?.shortcut === 'taken'}
       <p class="box warned"><b class="warn">{KILL} does not work.</b> Another program uses it. Close that program, or stop sessions with the Stop buttons.</p>
     {:else if desk.desktop?.shortcut === 'unsupported'}
@@ -165,20 +174,21 @@
   </section>
 
   <section class="settings">
-    <h2>Keyboard</h2>
-    <dl>{#each shortcuts as [key, does] (key)}<dt><kbd>{key}</kbd></dt><dd>{does}</dd>{/each}</dl>
-  </section>
-
-  <section class="settings">
     <h2>About</h2>
     <p>Punch {version}. It does not look for updates by itself.</p>
     <div><button onclick={() => desk.go('guide')}>How it works</button></div>
+    <More title="Keyboard"><dl>{#each shortcuts as [key, does] (key)}<dt><kbd>{key}</kbd></dt><dd>{does}</dd>{/each}</dl></More>
   </section>
+</div>
+</div>
 {:else}
   <p>Reading the settings</p>
 {/if}
 
 <style>
+  .spread { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stack { gap: 2.5rem; }
+  @container app (max-width: 52rem) { .spread { grid-template-columns: minmax(0, 1fr); } }
   .line { display: flex; gap: 0.75rem; }
   dl { gap: 0.625rem 1rem; align-items: baseline; }
 </style>

@@ -14,7 +14,8 @@ export type Page =
 export type Place = { page: Page; id?: string }
 
 const PARENT: Partial<Record<Page, Page>> = {
-  send: 'home', guide: 'home', device: 'devices', pair: 'devices', watch: 'terminal', network: 'settings',
+  send: 'home', guide: 'home', chat: 'home', terminal: 'home', ports: 'home', device: 'devices', pair: 'devices',
+  watch: 'terminal', network: 'settings',
 }
 const OF_KIND: Record<Kind, Page> = {
   open: 'home', send: 'home', receive: 'home', share_port: 'ports', use_port: 'ports', chat: 'chat',
@@ -48,12 +49,13 @@ export class Desk {
   device = (id = this.place.id) => this.punch.devices.find((it) => it.id === id)
   hosted = $derived(this.punch.sessions.find((it) => it.kind === 'hosted_terminal' && it.state.is === 'running'))
   active = $derived(this.punch.sessions.filter((it) => !isOver(it)))
-  /** Which entry of the sidebar belongs to this page. */
-  section = $derived.by((): Page => {
+  /** The page above this one, or this one if there is none. */
+  above = $derived.by((): Page => {
     const { page } = this.place
-    if (page === 'session') return OF_KIND[this.session()?.kind ?? 'open']
-    return PARENT[page] ?? page
+    return page === 'session' ? OF_KIND[this.session()?.kind ?? 'open'] : (PARENT[page] ?? page)
   })
+  /** Which entry at the side belongs to this page. */
+  section = $derived(PARENT[this.above] ?? this.above)
 
   /** `focus` moves the focus to the title, for shortcuts and for whatever the
    * person clicked on that is not there any more. */

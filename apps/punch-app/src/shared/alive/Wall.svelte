@@ -265,7 +265,7 @@
 </svg>
 
 <style>
-  svg { display: block; width: 100%; max-width: 24rem; margin-inline: auto; overflow: visible; touch-action: manipulation; }
+  svg { display: block; width: 100%; max-width: var(--wall, 24rem); margin-inline: auto; overflow: visible; touch-action: manipulation; }
   svg.tall { height: 100%; max-width: none; }
   .wall { fill: none; stroke: var(--stone); stroke-linecap: round; }
   .link, .arc { fill: none; stroke: var(--text); stroke-width: 3.5; stroke-linecap: round; }

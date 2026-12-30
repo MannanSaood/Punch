@@ -16,7 +16,7 @@
   const name = $derived(device.name)
   const view = $derived(desk.views[device.id])
   const reach = $derived(
-    desk.reachable ? (desk.reachable.includes(device.id) ? 'Reachable now.' : 'Not reachable now.') : '',
+    desk.reachable ? (desk.reachable.includes(device.id) ? '' : 'Not reachable now') : '',
   )
   let hours = $state(1)
 
@@ -59,18 +59,20 @@
   }
 </script>
 
-<Back to="devices">All devices</Back>
+<Back to="devices" label="Devices" />
+<div class="spread fill">
 <div class="who touch">
-  <DeviceShape {device} size={4.5} />
-  <div><h1 id="title" tabindex="-1"><Name text={name} /></h1><p class="lead">{system(device.platform)}. {reach}</p></div>
-</div>
+  <DeviceShape {device} size={19} />
+  <h1 id="title" tabindex="-1"><Name text={name} /></h1><p class="lead">{reach}</p>
 <div class="buttons">
-  <button class="main" onclick={() => desk.pick(device.id)}>Send files</button>
-  <button onclick={() => desk.begin(() => chat({ with: 'device', id: device.id }))}>Chat</button>
+  <button class="main large" onclick={() => desk.pick(device.id)}>Send files</button>
+  <button class="large" onclick={() => desk.begin(() => chat({ with: 'device', id: device.id }))}>Chat</button>
   {#if !isPhone(device.platform)}
-    <button onclick={() => desk.run(() => openTerminal(device.id))}>Ask for a terminal</button>
+    <button class="large" onclick={() => desk.run(() => openTerminal(device.id))}>Terminal</button>
   {/if}
 </div>
+</div>
+<div class="stack">
 
 <section class="stack tight">
   <h2>What <Name text={name} /> may do here</h2>
@@ -102,19 +104,22 @@
   {/if}
 </section>
 
-<section class="stack tight">
-  <h2>What you may do there</h2>
-  <p class="lead">
+<More title="More about this device">
+  <p>{system(device.platform)}. You compared the words on {date(device.paired_at)}.</p>
+  <p>
     {#if view && 'permissions' in view}{sentence(view.permissions)}
     {:else if view}{trouble(view)}.
     {:else if desk.reachable?.includes(device.id)}Asking the device
-    {:else}Not known while it is not reachable.{/if}
+    {:else}What you may do there is not known while it is not reachable.{/if}
   </p>
-</section>
-<More title="About this device"><p>You compared the words on {date(device.paired_at)}.</p></More>
-<div><button class="warn" onclick={remove}>Remove device</button></div>
+  <div><button class="warn" onclick={remove}>Remove device</button></div>
+</More>
+</div>
+</div>
 
 <style>
-  .who { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
-  .who > div { flex: 1 1 10rem; min-width: 0; }
+  .who { display: grid; justify-items: center; gap: 0.75rem; text-align: center; min-width: 0; }
+  .who > * { max-width: 100%; }
+  .who > :global(.shape) { max-width: none; margin-bottom: 0.75rem; }
+  .who .buttons { justify-content: center; margin-top: 0.75rem; }
 </style>

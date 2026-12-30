@@ -4,7 +4,7 @@
   // them turns both.
   import { onMount } from 'svelte'
   import { waves } from '../shared/alive/body.ts'
-  import { animate, awake, onwake, Spring, still } from '../shared/alive/motion.ts'
+  import { Gears, meshed } from '../shared/alive/gears.ts'
   import Icon, { type IconName } from './Icon.svelte'
   import { nav } from './nav.svelte.ts'
   import { say } from './text.ts'
@@ -26,104 +26,29 @@
   const [width, height] = $derived([x + GET, Math.max(y + GET, SEND * 2)])
   const scale = $derived(Math.max(0.5, Math.min(wide / width, high / height, 1.2)))
 
-  // ─── What moves ───
-
-  const lines: SVGElement[] = []
-  const places: HTMLElement[] = []
-  const sizes = [0, 1, 2, 3, 4].map(() => new Spring(still() ? 1 : 0.7, 260, 13))
-  let turn = 0.2
-  let speed = still() ? 0 : 2.4
-  let held: { index: number; at: number; far: number } | undefined
-
-  function draw() {
-    // Where they meet, a wave of one lies between two waves of the other.
-    const meet = COUNT * (lean - turn)
-    const other = lean + Math.PI - (Math.PI - meet) / COUNT
-    const turns = [turn, other, turn, -turn, turn]
-    lines.forEach((it, index) => it?.setAttribute('transform', `rotate(${((turns[index]! * 180) / Math.PI).toFixed(2)})`))
-    places.forEach((it, index) => it && (it.style.scale = sizes[index]!.now.toFixed(4)))
-  }
-  function frame(step: number) {
-    const rest = !awake() ? 0 : busy ? 0.5 : 0.07
-    if (!held?.far) {
-      speed += (rest - speed) * Math.min(step * 2.2, 1)
-      turn += speed * step
-    }
-    const swings = sizes.map((it) => it.step(step)).some(Boolean)
-    draw()
-    return swings || !!held || Math.abs(speed) > 0.004
-  }
-  const wake = () => (still() ? draw() : animate(frame))
+  const gears = new Gears([1, -1, 1, -1, 1], (turn) => [turn, meshed(COUNT, lean, turn), turn, -turn, turn])
   $effect(() => {
-    void [lean, busy]
-    draw()
-    wake()
+    gears.rest = busy ? 0.5 : 0.07
+    void lean
+    gears.wake()
   })
-  onMount(() => {
-    for (const it of sizes) it.to = 1
-    const stop = onwake(wake)
-    const gone = () => letGo()
-    addEventListener('pointerup', gone)
-    addEventListener('pointercancel', gone)
-    return () => {
-      stop()
-      removeEventListener('pointerup', gone)
-      removeEventListener('pointercancel', gone)
-    }
-  })
-  // The clock forgets it with this screen.
-  $effect(() => animate(() => false))
-
-  /** Where the finger is, as an angle around the middle of what it holds. */
-  function around(event: PointerEvent, index: number) {
-    const box = places[index]!.getBoundingClientRect()
-    return Math.atan2(event.clientY - box.y - box.height / 2, event.clientX - box.x - box.width / 2)
-  }
-  function hold(event: PointerEvent, index: number) {
-    if (off || still()) return
-    held = { index, at: around(event, index), far: 0 }
-    sizes[index]!.to = 0.92
-    speed += index === 1 || index === 3 ? -1.6 : 1.6
-    wake()
-  }
-  function drag(event: PointerEvent) {
-    if (!held) return
-    const at = around(event, held.index)
-    let by = at - held.at
-    if (by > Math.PI) by -= Math.PI * 2
-    if (by < -Math.PI) by += Math.PI * 2
-    held.at = at
-    held.far += Math.abs(by)
-    if (held.index === 1 || held.index === 3) by = -by
-    turn += by
-    speed = speed * 0.7 + by * 60 * 0.3
-  }
-  let dragged = false
-  function letGo() {
-    if (!held) return
-    dragged = held.far > 0.35
-    sizes[held.index]!.to = 1
-    held = undefined
-    speed = Math.max(-9, Math.min(9, speed))
-    setTimeout(() => (dragged = false))
-  }
+  onMount(() => gears.start())
+  const hold = (event: PointerEvent, index: number) => off || gears.hold(event, index)
   // Who turned it did not want to open anything.
-  const open = (at: 'send' | 'receive' | 'chat' | 'terminal' | 'ports') => () => dragged || nav.go({ at })
+  const open = (at: 'send' | 'receive' | 'chat' | 'terminal' | 'ports') => () => gears.dragged || nav.go({ at })
 </script>
 
-<svelte:window onpointermove={drag} />
-
 {#snippet shape(index: number, size: number, waveHigh: number)}
-  <svg viewBox="-{size} -{size} {size * 2} {size * 2}" aria-hidden="true"><path bind:this={lines[index]} d={waves(COUNT, size, waveHigh)} /></svg>
+  <svg viewBox="-{size} -{size} {size * 2} {size * 2}" aria-hidden="true"><path bind:this={gears.lines[index]} d={waves(COUNT, size, waveHigh)} /></svg>
 {/snippet}
 
 <div class={['start', { lying }]} style:--k={scale}>
   <div class="room" bind:clientWidth={wide} bind:clientHeight={high}>
     <div class="pair" style:width="{width * scale}px" style:height="{height * scale}px">
-      <button class="one send" disabled={off} bind:this={places[0]} onpointerdown={(it) => hold(it, 0)} onclick={open('send')} style:--r={SEND} style:--x={SEND} style:--y={SEND}>
+      <button class="one send" disabled={off} bind:this={gears.places[0]} onpointerdown={(it) => hold(it, 0)} onclick={open('send')} style:--r={SEND} style:--x={SEND} style:--y={SEND}>
         {@render shape(0, SEND, 9)}<Icon name="up" size={58 * scale} weight={1.7} /><span>{say.home.send}</span>
       </button>
-      <button class="one get" disabled={off} bind:this={places[1]} onpointerdown={(it) => hold(it, 1)} onclick={open('receive')} style:--r={GET} style:--x={x} style:--y={y}>
+      <button class="one get" disabled={off} bind:this={gears.places[1]} onpointerdown={(it) => hold(it, 1)} onclick={open('receive')} style:--r={GET} style:--x={x} style:--y={y}>
         {@render shape(1, GET, 9)}<Icon name="down" size={46 * scale} weight={1.7} /><span>{say.home.receive}</span>
       </button>
     </div>
@@ -131,7 +56,7 @@
   <div class="more">
     {#each small as [at, icon], index (at)}
       <button disabled={off} onpointerdown={(it) => hold(it, index + 2)} onclick={open(at)}>
-        <span class="little" bind:this={places[index + 2]}>{@render shape(index + 2, 38, 3)}<Icon name={icon} size={26} weight={1.7} /></span>
+        <span class="little" bind:this={gears.places[index + 2]}>{@render shape(index + 2, 38, 3)}<Icon name={icon} size={26} weight={1.7} /></span>
         {say.home[at]}
       </button>
     {/each}

@@ -204,7 +204,7 @@ async function walk(browser: Browser): Promise<string[]> {
       const it = document.activeElement
       if (it === document.body || it.closest('.xterm')) return ''
       left.delete(it.type === 'radio' ? it.name : it)
-      const near = it.closest('label.row, .choice') ?? it
+      const near = it.closest('label.row, label.tile, .choice') ?? it
       const box = near.getBoundingClientRect()
       const seen = box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth
       const style = getComputedStyle(near)
@@ -259,6 +259,32 @@ const tasks: Task[] = [
     await browser.key('Enter')
     await browser.until('calls.some(([it]) => it === "open_code")')
     assert.deepEqual((await calls(browser))[0], ['open_code', { code: '7421-K7M-Q2X' }])
+  }],
+  ['the shapes at home can be turned, and only a click opens something', (all) => { all.answers.choose_files = [] }, async (browser) => {
+    const mouse = (type: string, x: number, y: number) =>
+      browser.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
+    const box = await browser.run('(() => { const it = document.querySelector(".one").getBoundingClientRect(); return { x: it.x + it.width / 2, y: it.y + it.height / 2, far: it.width * 0.4 } })()')
+    const turn = () => browser.run('document.querySelector(".one path").getAttribute("transform")')
+    await mouse('mousePressed', box.x + box.far, box.y)
+    const before = await turn()
+    for (let step = 1; step <= 10; step += 1) await mouse('mouseMoved', box.x + Math.cos(step * 0.15) * box.far, box.y + Math.sin(step * 0.15) * box.far)
+    await mouse('mouseReleased', box.x + Math.cos(1.5) * box.far, box.y + Math.sin(1.5) * box.far)
+    assert.notEqual(await turn(), before)
+    assert(!(await calls(browser)).some(([it]) => it === 'choose_files'))
+    await browser.run('new Promise((done) => setTimeout(done, 60))')
+    await mouse('mousePressed', box.x, box.y)
+    await mouse('mouseReleased', box.x, box.y)
+    await browser.until('calls.some(([it]) => it === "choose_files")')
+  }],
+  ['files leave in drops', (all) => { all.answers.open_code = 's1'; one({ files: [invoice], peer: pixel, connection: 'direct', progress: { done: 0, total: 2_400_000 } })(all) }, async (browser) => {
+    await browser.run('press("Receive")')
+    const at = '+document.querySelector("[role=progressbar]").ariaValueNow'
+    for (const part of [0.2, 0.45, 0.6]) {
+      await browser.run(`emit({ type: 'session', session: { ...world.overview.sessions[0], progress: { done: ${part * 2_400_000}, total: 2400000 } } })`)
+      await browser.until(`${at} === ${Math.floor(part * 100)}`)
+    }
+    // More than the shape itself: a drop is on its way.
+    await browser.until('(document.querySelector(".sheet-of-drops path").getAttribute("d").match(/M/g) ?? []).length > 1')
   }],
   ['a wrong code keeps the focus in the field', (all) => { all.answers.open_code = { code: 'invalid_code', message: 'a code looks like 1234-ABC-DEF' } }, async (browser) => {
     await browser.key('Ctrl+e')
@@ -396,6 +422,7 @@ async function perform(browser: Browser, [name, set, work, page]: Task) {
     await browser.still(false)
     await enter(browser, { name, set, page })
     await work(browser)
+    if (args.shots) writeFileSync(join(args.shots, `task-${name.replaceAll(' ', '-')}.png`), await browser.picture())
     assert.deepEqual(browser.problems, [])
     checks += 1
   } catch (error) {

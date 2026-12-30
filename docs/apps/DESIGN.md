@@ -10,9 +10,11 @@ The look comes from `dashboard/src/app.css`: near-black, warm white and Roman ca
 2. **Say what the other side will be able to do**, before asking for approval.
 3. **Show what is running**, and keep the stop button next to it.
 4. **Never rely on colour, sound or motion alone.** Use a word as well.
-5. **Everything starts at home.** On the phone, Send, Receive, Chat, Terminal and Ports are one block on the first screen. Other pages only add comfort.
+5. **Everything starts at home.** Two large shapes, Send and Receive, fit into each other like the two sides of a connection. Whoever turns one turns both. Chat, Terminal and Ports are three small shapes below. Both apps have the same home, and other pages only add comfort.
 6. **Show less, hide nothing.** What only some people need (fingerprints, the punch command, dates) is behind "Details". What somebody has to know before saying yes never is.
 7. **Do not claim more than is true.** "Encrypted, through a relay" is a fact. "100% secure" is not.
+
+8. **Few things, and large.** Empty space belongs around the shapes, not next to a narrow column. No frames, no lists where shapes do, and no sentence that only repeats what can be seen.
 
 ## Colour
 
@@ -25,7 +27,7 @@ Contrast was calculated against `#080808`. WCAG asks for 4.5:1 for normal text, 
 | `text-2` | `#f0ece4` at 68% | 8.0 | Secondary text |
 | `text-3` | `#f0ece4` at 54% | 5.4 | The faintest text allowed |
 | `control` | `#f0ece4` at 40% | 3.3 | Outline of switches and boxes to tick |
-| `card` | `#141413` | | Groups, lists, the sidebar |
+| `card` | `#141413` | | Groups and lists on the phone, what is folded away |
 | `raised`, `raised-2` | `#201f1d`, `#2d2b28` | | Buttons and fields, and what is touched |
 | `stone` | `#6f6b64` | | The wall in drawings |
 
@@ -57,6 +59,7 @@ The apps are dark only in v1. They must still work with the system's high-contra
 `src/shared/alive/` holds all of it, without a library.
 
 - **The wall.** Two soft shapes with a wall between them show where a connection stands: alone, looking, knocking at the same time, through a gap, or over the top with a relay. The words next to it say the same.
+- **Files leave in drops.** The large shape is what is still here. Drops go out through the camera of a phone, or through the upper edge of the screen, and arrive on the other side the same way. A drop is a part that really arrived, so nothing drips when nothing moves. The percentage is always there as text.
 - **Every name has a shape**, which is the same on all devices. It helps to find one in a list. It proves nothing, and no question shows it.
 - Things move on springs: what is touched changes its corners and takes room from its neighbours. Pages arrive from where the person went.
 - A shape turns or breathes only while something is going on, or for a short time after the last input. After 30 seconds without input everything rests, so that it costs no battery.
@@ -67,6 +70,8 @@ The apps are dark only in v1. They must still work with the system's high-contra
 
 ## Space and controls
 
+- On the desktop, every page has two halves: what it is about, as large as the window allows, and what can be done. Devices are large shapes side by side. A code goes over the whole width. The pair on the first page leans over until it fills the window.
+- The way around is four symbols at the side, and a mark that rolls from one to the next. Their names are in the tooltip and for screen readers.
 - Steps of 4 px. Things that belong together lie close to each other, 3 or 4 px, with almost square corners inside and round ones outside.
 - Android controls are at least 48 × 48 dp. Desktop controls are at least 32 px high.
 - Keyboard focus is a 2 px `text` outline and is always visible.

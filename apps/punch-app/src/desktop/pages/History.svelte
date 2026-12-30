@@ -25,29 +25,35 @@
   }
 </script>
 
-<h1 id="title" tabindex="-1">History</h1>
+<div class="head">
+  <h1 id="title" tabindex="-1">History</h1>
+  {#if desk.past?.length}
+    <div class="tabs" role="group" aria-label="Show">
+      {#each filters as [value, text] (value)}
+        <button aria-pressed={filter === value} onclick={() => { filter = value; shown = 100 }}>{text}</button>
+      {/each}
+    </div>
+  {/if}
+</div>
 {#if !desk.past}
   <p>Reading the history</p>
 {:else if !desk.past.length}
-  <div class="scene"><Shape is="flower" look="soft" size={6} alive><Icon name="history" /></Shape><p class="lead">Nothing here yet. Transfers, ports, chats and terminals appear here, without their contents.</p></div>
-  <div><button class="main" onclick={() => desk.pick('')}>Send a file</button></div>
-{:else}
-  <div class="tabs" role="group" aria-label="Show">
-    {#each filters as [value, text] (value)}
-      <button aria-pressed={filter === value} onclick={() => { filter = value; shown = 100 }}>{text}</button>
-    {/each}
+  <div class="scene fill none">
+    <Shape is="flower" look="soft" size={18} alive><Icon name="history" /></Shape>
+    <p class="lead">Nothing here yet.</p>
+    <button class="main large" onclick={() => desk.pick('')}>Send a file</button>
   </div>
+{:else}
   {#if found.length}
     <table>
-      <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">Who</th><th scope="col">Connection</th><th scope="col">Result</th></tr></thead>
+      <thead><tr><th scope="col">When</th><th scope="col">What</th><th scope="col">Who</th><th scope="col">Result</th></tr></thead>
       <tbody>
         {#each found.slice(0, shown) as it, index (index)}
           <tr>
             <td class="note">{moment(it.ended)}</td>
             <td><b class="name" dir="ltr">{pastTitle(it)}</b></td>
             <td class="name">{pastWho(it)}</td>
-            <td>{it.connection === 'direct' ? 'Direct' : it.connection === 'relay' ? 'Through a relay' : ''}</td>
-            <td>{outcome(it)}</td>
+            <td>{outcome(it)}{it.connection === 'relay' ? ', through a relay' : ''}</td>
           </tr>
         {/each}
       </tbody>
@@ -56,18 +62,22 @@
   {:else}
     <p class="lead">Nothing of this kind yet.</p>
   {/if}
-  <p class="note">Shared with the punch command. Kept only on this computer.</p>
-  <div><button class="warn" onclick={clear}>Clear history</button></div>
+  <div class="head foot">
+    <p class="note">Kept only on this computer.</p>
+    <button class="warn" onclick={clear}>Clear history</button>
+  </div>
 {/if}
 
 <style>
-  table { width: 100%; border-collapse: collapse; text-align: left; background: var(--card); border-radius: 1.25rem; }
+  .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; }
+  .none { align-content: center; gap: 1.25rem; }
+  table { width: 100%; border-collapse: collapse; text-align: left; }
   tr:last-child > td { border: 0; }
   th { font-weight: 400; color: var(--text-2); font-size: 0.8125rem; }
-  th, td { padding: 0.625rem 1rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th, td { padding: 0.875rem 1.5rem 0.875rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
   @container app (max-width: 44rem) {
     thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-    tr { display: grid; padding: 0.625rem 1rem; border-bottom: 1px solid var(--line); }
+    tr { display: grid; padding: 0.75rem 0; border-bottom: 1px solid var(--line); }
     td { border: 0; padding: 0; }
   }
 </style>
