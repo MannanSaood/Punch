@@ -74,11 +74,15 @@ The apps for macOS and Linux are built, installed, started and removed in CI. No
 | Receive a whole folder, beside one of the same name | Passed |
 | Choose a whole folder in the dialog of the system, and send it | Passed, with a folder on the phone. Folders of other storage apps: **not tested** |
 | Use a port of the computer, until the computer takes the permission away | Passed |
+| Give that port a name, and open it again under the name, at the same local address | Passed |
 | The phone takes a permission away, and nothing is asked any more | Passed |
 | Remove a device, and it cannot come back | Passed |
 | Scan a QR code | Passed with a picture in place of the camera. Another QR code is refused and not opened. A real camera: **not tested** |
 | Stay reachable: off at first, asks, a file comes without a window, the notification turns it off, after a restart of the phone | Passed. Battery, and a phone that lies still for hours: **not tested** |
 | The tile switches it on and off, and asks before the first time | Passed |
+| Text for the clipboard, both ways: refused without the permission, asks with it, also 512 KB, and nothing of it in the log or the history | Passed. The other side was a small program with the same core, not the desktop app |
+| Pictures without a question: off at first, asks, two arrive while the app is closed, one notification for both that a tap removes, a PDF still asks, and off again | Passed. On mobile data, or when the phone leaves the Wi-Fi meanwhile: **not tested** on a phone, only the shared part |
+| Use a relay for one session | **Not tested** with a real relay. Only the pages, with a pretended Rust |
 | Android replaces the window because its colours change | Passed |
 | A computer cannot open a terminal on the phone | Not tried from outside. The code that starts a terminal is left out of the build for phones, and pairing on a phone does not offer it |
 
