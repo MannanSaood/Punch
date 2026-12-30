@@ -236,7 +236,7 @@ Also fixed: a burst of work after hours without a terminal; questions that staye
 | "Use the relay once" in the terminal window, and a warning before a terminal is allowed. Both were missing compared with D1 | [50](https://github.com/MannanSaood/Punch/pull/50) |
 | Updates, off until there is a key | [51](https://github.com/MannanSaood/Punch/pull/51) |
 
-Every screen of D1 was compared with the app again. After these two, nothing that is planned is missing.
+Every screen of D1 was compared with the app again. Apart from the two parts in pull request 50, nothing that is planned was missing.
 
 **Reviews.** Agents who did not write the code looked at whole folders, the clipboard, saved ports with files without asking, and the updater. No problem of high weight was open at the end, and everything of medium weight is fixed. The last fixes of the updater were not looked at again.
 
