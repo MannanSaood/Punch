@@ -15,6 +15,13 @@ $program = (Get-Command $args[0] -CommandType Application)[0].Source
 $rest = ($args | Select-Object -Skip 1 | ForEach-Object { "`"$_`"" }) -join ' '
 Set-Content "$folder\run.cmd" @"
 @echo off
+rem It starts with the variables of the user of the runner.
+set "USERNAME=tester"
+set "USERPROFILE=C:\Users\tester"
+set "APPDATA=C:\Users\tester\AppData\Roaming"
+set "LOCALAPPDATA=C:\Users\tester\AppData\Local"
+set "TEMP=$folder"
+set "TMP=$folder"
 cd /d "$PWD"
 "$program" $rest >"$folder\said" 2>&1
 echo %errorlevel% >"$folder\code"
