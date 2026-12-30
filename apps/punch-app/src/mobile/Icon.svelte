@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  // Square ends, one weight.
+  // Round ends, one weight.
   const PATHS = {
     up: 'M12 20V4M5 11l7-7 7 7',
     down: 'M12 4v16M5 13l7 7 7-7',
@@ -23,13 +23,14 @@
     warn: 'M12 3l10 18H2zM12 10v5M12 17.5v1',
     plus: 'M12 4v16M4 12h16',
     lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+    play: 'M8 5l11 7-11 7z',
     net: 'M12 19v.1M8 15a6 6 0 0 1 8 0M5 11.5a10 10 0 0 1 14 0',
   }
   export type IconName = keyof typeof PATHS
 </script>
 
 <script lang="ts">
-  let { name, size = 24, weight = 1.6 }: { name: IconName; size?: number; weight?: number } = $props()
+  let { name, size = 24, weight = 1.8 }: { name: IconName; size?: number; weight?: number } = $props()
 </script>
 
-<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={weight} stroke-linecap="square" aria-hidden="true"><path d={PATHS[name]} /></svg>
+<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={weight} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={PATHS[name]} /></svg>

@@ -5,30 +5,29 @@
   import { onMount } from 'svelte'
   import * as api from '../shared/api.ts'
   import { isOver, size, visible } from '../shared/format.ts'
-  import { find, punch, run, ui } from './app.svelte.ts'
-  import Chats from './Chats.svelte'
+  import { find, loadHere, punch, run, ui } from './app.svelte.ts'
   import Device from './Device.svelte'
   import Devices from './Devices.svelte'
   import Edit from './Edit.svelte'
+  import Guide from './Guide.svelte'
   import History from './History.svelte'
   import Home from './Home.svelte'
-  import { nav } from './nav.svelte.ts'
+  import Icon, { type IconName } from './Icon.svelte'
+  import { nav, type Tab } from './nav.svelte.ts'
   import Network from './Network.svelte'
   import Pair from './Pair.svelte'
-  import Ports from './Ports.svelte'
   import Problem from './Problem.svelte'
   import Receive from './Receive.svelte'
   import Send from './Send.svelte'
   import Session from './Session.svelte'
   import Settings from './Settings.svelte'
-  import SharePort from './SharePort.svelte'
   import { watchTextSize } from './size.ts'
-  import Terminals from './Terminals.svelte'
   import { say } from './text.ts'
 
   onMount(() => {
     const stops = [nav.start(), watchTextSize()]
     void run(() => punch.start())
+    void loadHere()
     return () => stops.forEach((stop) => stop())
   })
 
@@ -70,22 +69,20 @@
   }
 
   const it = $derived(nav.now)
+  const tabs: [Tab, IconName][] = [['home', 'home'], ['devices', 'devices'], ['history', 'history'], ['settings', 'settings']]
   const known = (id: string) => punch.devices.some((it) => it.id === id)
 </script>
 
 <svelte:window onkeydown={escape} />
 
-<main>
+<main class={nav.way}>
   {#if nav.isTab}<div class="fx"></div>{/if}
   {#if punch.started}
     {#key nav.step}
-      {#if it.at === 'send'}<Send to={it.to} />
+      {#if it.at === 'send'}<Send to={it.to} mode={it.mode} />
       {:else if it.at === 'receive'}<Receive />
       {:else if it.at === 'pair'}<Pair />
-      {:else if it.at === 'terminals'}<Terminals />
-      {:else if it.at === 'ports'}<Ports />
-      {:else if it.at === 'share-port'}<SharePort />
-      {:else if it.at === 'chats'}<Chats />
+      {:else if it.at === 'guide'}<Guide />
       {:else if it.at === 'network'}<Network />
       {:else if it.at === 'edit'}<Edit what={it.what} />
       {:else if it.at === 'devices'}<Devices />
@@ -95,6 +92,17 @@
       {:else if it.at === 'session' && find(it.id)}<Session session={find(it.id)!} />
       {:else}<Home />{/if}
     {/key}
+    {#if nav.isTab}
+      <!-- It stays while the screens change, so that its mark can move. -->
+      <nav class="tabs" aria-label={say.tabsLabel} style:--at={tabs.findIndex(([at]) => at === it.at)}>
+        <span class="here"></span>
+        {#each tabs as [at, icon] (at)}
+          <button aria-current={it.at === at ? 'page' : undefined} onclick={() => nav.tab(at)}>
+            <Icon name={icon} size={22} /><span>{say.tabs[at]}</span>
+          </button>
+        {/each}
+      </nav>
+    {/if}
   {/if}
   {#if ui.problem}
     <div class="trouble">
@@ -107,7 +115,7 @@
       <div class="in">
         <div class="scroll stack">
           <!-- svelte-ignore a11y_autofocus -->
-          <h1 class="h" id="data" tabindex="-1" autofocus>{say.data.title}</h1>
+          <h2 class="h" id="data" tabindex="-1" autofocus>{say.data.title}</h2>
           <p>{say.data.text(size(ui.data.size))}</p>
           <p class="t2">{say.data.note}</p>
         </div>
@@ -121,5 +129,5 @@
 </main>
 
 <style>
-  .trouble { position: absolute; inset: auto 0 0; z-index: 4; display: grid; gap: 10px; padding: 12px 20px; background: var(--bg); border-top: 1px solid var(--text); }
+  .trouble { position: absolute; inset: auto 0 0; z-index: 4; display: grid; gap: 10px; padding: 16px; background: var(--raised); border-radius: 28px 28px 0 0; animation: up .5s var(--glide); }
 </style>

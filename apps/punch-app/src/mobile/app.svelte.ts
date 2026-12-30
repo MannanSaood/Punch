@@ -2,6 +2,8 @@ import * as api from '../shared/api.ts'
 import { isOver, visible } from '../shared/format.ts'
 import { Punch } from '../shared/state.svelte.ts'
 import type { Problem, Session, SessionState, Target } from '../shared/types.ts'
+import { formOf, type Form } from '../shared/alive/body.ts'
+import type { How } from '../shared/alive/Wall.svelte'
 import { nav } from './nav.svelte.ts'
 import { say } from './text.ts'
 
@@ -32,6 +34,32 @@ export function words(problem: Problem): [string, string] {
   return say.problems[problem.code] ?? [visible(problem.message), '']
 }
 
+/** The shape of this phone. */
+export const here = $state<{ name: string; form: Form }>({ name: '', form: 'circle' })
+export const loadHere = () =>
+  run(async () => {
+    here.name = visible((await api.thisDevice()).name)
+    here.form = formOf(here.name)
+  })
+
+/** What the drawing of a connection has to show. */
+export function drawing(session: Session): { how: How; mine: Form; theirs: Form; flow?: 'in' | 'out' | 'both' } {
+  const forms = { mine: here.form, theirs: session.peer?.id ? formOf(session.peer.id) : ('circle' as Form) }
+  switch (session.state.is) {
+    case 'calling': return { how: 'look', ...forms }
+    case 'asking': return { how: 'ask', ...forms }
+    case 'question': return { how: 'offer', ...forms }
+    case 'trying': return { how: 'knock', ...forms }
+    case 'running': {
+      const flow = session.kind === 'send' ? 'out' : session.kind === 'receive' ? 'in' : session.streams ? 'both' : undefined
+      return { how: session.connection === 'relay' ? 'relay' : 'direct', flow, ...forms }
+    }
+    case 'code':
+    case 'preparing': return { how: 'alone', ...forms }
+    default: return { how: 'over', ...forms }
+  }
+}
+
 export const deviceName = (id: string) => {
   const device = punch.devices.find((it) => it.id === id)
   return device ? visible(device.name) : say.otherSide
@@ -55,15 +83,15 @@ export function subject(session: Session): string {
     }
     case 'share_port':
     case 'use_port': {
-      if (!session.port) return say.home.ports
+      if (!session.port) return say.ports.title
       const number = say.ports.port(session.port.port)
       return session.port.name ? `${number}, ${visible(session.port.name)}` : number
     }
     case 'chat':
-      return say.home.chat
+      return say.chat.title
     case 'terminal':
     case 'hosted_terminal':
-      return say.home.terminal
+      return say.terminal
     case 'pair':
       return say.pair.title
     case 'open':

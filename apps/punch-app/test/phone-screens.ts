@@ -40,13 +40,14 @@ const PICKED = `[{ id: '1', file: file('Holiday photos from the summer in the mo
 const scenes: Scene[] = [
   { name: 'first', make: '{ answers: { devices: [], history: [] } }' },
   { name: 'home', make: over('') },
-  at('receive'), at('pair'), at('terminals'), at('ports'), at('share-port'), at('chats'), at('network'), at('devices'), at('history'), at('settings'),
-  at('send'),
+  at('receive'), at('pair'), at('guide'), at('network'), at('devices'), at('history'), at('settings'),
+  at('send'), at('send-chat', { at: 'send', mode: 'chat' }), at('send-port', { at: 'send', mode: 'port' }),
+  { ...at('send-first', { at: 'send', mode: 'chat' }), make: '{ answers: { devices: [] } }' },
   { ...at('send-files', { at: 'send' }), make: `{ picked: ${PICKED} }` },
   { ...at('send-device', { at: 'send', to: 'pc' }), make: `{ picked: ${PICKED} }` },
   { ...at('devices-none', { at: 'devices' }), make: '{ answers: { devices: [] } }' },
   { ...at('history-none', { at: 'history' }), make: '{ answers: { history: [] } }' },
-  at('device', { at: 'device', id: 'pc' }), at('device-away', { at: 'device', id: 'phone' }),
+  at('device', { at: 'device', id: 'pc' }), { ...at('device-strict', { at: 'device', id: 'pc' }), make: `{ sessions: [session({ kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 } })], answers: { look: { permissions: [], ports: [{ port: 3000, protocol: 'tcp', name: 'Web server' }] } } }` }, at('device-away', { at: 'device', id: 'phone' }),
   at('edit-name', { at: 'edit', what: 'name' }), at('edit-server', { at: 'edit', what: 'server' }),
   s('preparing', `kind: 'send', peer: null, state: { is: 'preparing' }`),
   s('code-send', `kind: 'send', peer: null, connection: null, state: ${CODE}`),
@@ -133,6 +134,8 @@ const sleep = (time: number) => new Promise((done) => setTimeout(done, time))
 
 class Tab {
   id = ''
+  /** The person asked for less movement. */
+  still = true
   static async open() {
     const tab = new Tab()
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
@@ -159,7 +162,7 @@ class Tab {
   async show(scene: Scene, look = looks[1]!) {
     await this.do('Emulation.setDeviceMetricsOverride', { width: look.width, height: look.height, deviceScaleFactor: 1, mobile: true })
     await this.do('Page.setFontSizes', { fontSizes: { standard: look.text, fixed: look.text } })
-    await this.do('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+    await this.do('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: this.still ? 'reduce' : 'no-preference' }] })
     if (this.#script) await this.do('Page.removeScriptToEvaluateOnNewDocument', { identifier: this.#script })
     const source = `if (location.protocol === 'http:') { window.fakeScene = ${JSON.stringify(scene)};
       window.fakeErrors = []; addEventListener('error', (it) => fakeErrors.push(it.message));
@@ -250,12 +253,12 @@ async function examineAll() {
 const flows: Record<string, (tab: Tab) => Promise<void>> = {
   async 'back goes through the screens'(tab) {
     await tab.show({ name: 'back' })
-    await tab.tap('Terminal')
-    await tab.title('Terminal')
-    await tab.tap('Pair a computer')
+    await tab.tap('Devices')
+    await tab.title('Devices')
+    await tab.tap('Pair a device')
     await tab.title('Pair a device')
     await tab.run('history.back()')
-    await tab.title('Terminal')
+    await tab.title('Devices')
     assert.equal(await tab.run('document.activeElement.tagName'), 'H1')
     await tab.run('history.back()')
     await tab.title('Punch')
@@ -354,6 +357,50 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.show({ name: 'code', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'send', peer: null, ${failed} })] }` })
     assert.equal(await tab.run(`[...document.querySelectorAll('button')].some((it) => it.innerText.toLowerCase().includes('try again'))`), false)
   },
+  async 'send gives files, a chat or a port'(tab) {
+    await tab.show({ name: 'modes' })
+    await tab.tap('Send')
+    await tab.title('Send')
+    await tab.tap('Chat')
+    await tab.tap('Studio PC')
+    await sleep(100)
+    assert.deepEqual(await tab.calls('chat'), [{ with: { with: 'device', id: 'pc' } }])
+    await tab.show({ name: 'port', screen: { at: 'send', mode: 'port' } })
+    await tab.type('input', '70000')
+    await tab.says('A port is a number')
+    // The tablet may not use ports of this phone, so it is not offered.
+    assert(!(await tab.run('document.body.innerText')).includes('tablet'))
+    await tab.type('input', '3000')
+    await tab.tap('Someone else')
+    await sleep(100)
+    assert.deepEqual(await tab.calls('share_port'), [{ share: { port: 3000, protocol: 'tcp', to: { with: 'code' } } }])
+  },
+  async 'a device shows what works with it'(tab) {
+    await tab.show({ name: 'device', screen: { at: 'device', id: 'pc' } })
+    await tab.says('Web server')
+    await tab.tap('Terminal')
+    await sleep(100)
+    assert.deepEqual(await tab.calls('open_terminal'), [{ device: 'pc' }])
+    await tab.tap('Web server')
+    await sleep(100)
+    assert.equal((await tab.calls('use_port')).length, 1)
+    // A computer that does not allow it says so, and the button does nothing.
+    await tab.show({ name: 'strict', screen: { at: 'device', id: 'pc' }, make: `{ answers: { look: { permissions: [], ports: [] } } }` })
+    await tab.says('does not let this phone open a terminal')
+    assert.equal(await tab.run(`[...document.querySelectorAll('button')].find((it) => it.innerText.trim() === 'Terminal').disabled`), true)
+  },
+  async 'the guide can be done, and is offered once'(tab) {
+    await tab.run('localStorage.clear()').catch(() => {})
+    await tab.show({ name: 'guide', make: '{ answers: { devices: [], history: [] } }' })
+    await tab.tap('See how it works')
+    for (const act of ['Push the wall', 'Type the code', 'Knock together', 'Let it in', 'Bring them together']) {
+      await tab.tap(act)
+      await tab.tap(act === 'Bring them together' ? 'Finished' : 'Continue')
+    }
+    await tab.title('Punch')
+    assert(!(await tab.run('document.body.innerText')).includes('See how it works'))
+    assert.deepEqual(await tab.calls('send'), [])
+  },
   async 'files from another app open the send screen'(tab) {
     await tab.show({ name: 'shared' })
     await tab.run(`fakeEvent({ type: 'picked', files: ${PICKED.replaceAll('file(', '((name, size) => ({ name, size }))(')}, problems: [] })`)
@@ -434,6 +481,8 @@ try {
   await Promise.all([examineAll(), examineAll(), examineAll()])
   console.log(`${scenes.length} screens in ${looks.length} sizes, ${problems.length} problems`)
   const tab = await Tab.open()
+  // With everything that moves, which is what most people see.
+  tab.still = false
   for (const [name, flow] of Object.entries(flows)) {
     try {
       await flow(tab)

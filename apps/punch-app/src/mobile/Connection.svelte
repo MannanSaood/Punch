@@ -1,17 +1,27 @@
 <script lang="ts">
+  import Wall from '../shared/alive/Wall.svelte'
   import type { Session } from '../shared/types.ts'
+  import { drawing, here, who } from './app.svelte.ts'
   import { nav } from './nav.svelte.ts'
   import { say } from './text.ts'
 
   let { session }: { session: Session } = $props()
 </script>
 
-{#if session.connection === 'direct'}
-  <p class="row" role="status"><span class="dot on"></span><span><b>{say.connection.direct}</b><span class="t2">{say.connection.encrypted}</span></span></p>
-{:else if session.connection === 'relay'}
-  <div class="note" role="status">
-    <p class="b" style="color:var(--text)">{say.connection.relay}</p>
-    <p>{say.connection.relayNote}</p>
+<div>
+  <Wall {...drawing(session)} />
+  <p class="ends"><span>{here.name || say.thisPhone}</span><span>{who(session)}</span></p>
+</div>
+{#if session.connection}
+  <div class="link">
+    <p class="tag" role="status"><span class={['dot', { on: session.connection === 'direct' }]}></span>{session.connection === 'direct' ? say.connection.direct : say.connection.relay}</p>
+    {#if session.connection === 'relay'}
+      <p class="n t2">{say.connection.relayNote}</p>
+      <button class="btn s" onclick={() => nav.go({ at: 'network' })}>{say.connection.check}</button>
+    {/if}
   </div>
-  <button class="btn s" onclick={() => nav.go({ at: 'network' })}>{say.connection.check}</button>
 {/if}
+
+<style>
+  .link { display: grid; justify-items: center; gap: 10px; text-align: center; }
+</style>
