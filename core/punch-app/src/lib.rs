@@ -71,6 +71,8 @@ pub struct Options {
     /// tells its name there. For systems where Punch cannot write to that
     /// place itself. May block.
     pub deliver: Option<Deliver>,
+    /// `deliver` cannot take a whole folder, so offers with one are declined.
+    pub only_files: bool,
     /// What to call that place, for example "Downloads/Punch".
     pub delivered_to: Option<String>,
 }

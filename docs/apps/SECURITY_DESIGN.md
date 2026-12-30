@@ -251,13 +251,15 @@ v1 does not confine the shell and does not claim to.
 
 ### Whole folders
 
-- An offer says the name, the size, the number of files, the three riskiest files, and the hash of the full list. The list itself comes after the person said yes, because it can be 8 MB. It has to have that hash.
-- **The whole list is checked before anything is created.** One bad path refuses all of it. Each part of a path follows the rules for file names, on every system: no `..`, no drive, no `/` or `\` inside, no reserved Windows names, no `:`, no characters that change direction, none of Punch's own endings. Folders with a Windows class in their name (`x.{…}`) are refused.
-- At most 10 folders in an offer, 10,000 files in a folder, 32 levels, and 512 bytes for a path.
-- Two paths that differ only in upper and lower case, or a file and a folder of the same name, refuse the folder. File systems have more rules of their own about what is the same. So files are only ever created, never replaced, and are counted at the end.
-- **The risk is that of the riskiest part.** The receiver works it out itself. If the list has something riskier than the offer said, or another number of files or size, nothing is saved. `.app` and similar folders, which a Mac starts like a program, and folders such as `.git` or `.vscode`, whose settings start programs, count as high risk.
-- It grows in a work folder next to its place, whose name depends on the sender and the content. A link in the place of that folder, or of one inside it, is refused. Only a complete folder gets its name, and it is never merged into one that exists.
+- An offer says the name, the size, the number of files and folders, the three riskiest files, and the hash of the full list. The list itself comes after the person said yes, because it can be 8 MB. It has to have that hash.
+- **The whole list is checked before anything is created.** One bad path refuses all of it. Each part of a path follows the rules for file names, on every system: no `..`, no drive, no `/` or `\` inside, no reserved Windows names (also not `NUL .txt`), no `:`, no characters that change direction, none of Punch's own endings. Folders with a Windows class in their name (`x.{…}`) are refused.
+- At most 10 folders in an offer, 10,000 files and 10,000 folders in a folder, 32 levels, and 512 bytes for a path.
+- Two paths that differ only in upper and lower case, or a file and a folder of the same name, refuse the folder. File systems have more rules of their own about what is the same. So files are only ever created, never replaced, and files and folders are counted at the end. If two became one, the folder does not arrive.
+- **The risk is that of the riskiest part.** The receiver works it out itself. It also works out the three riskiest files from the list, and they have to be the ones that the person was told. So an offer cannot name one program and hide 500 others. With another number of files or folders, or another size, nothing is saved either. `.app` and similar folders, which a Mac starts like a program, and folders such as `.git` or `.vscode`, whose settings start programs, count as high risk, also a file with such a name, and also with invisible or old letters that a Mac reads as the usual ones.
+- It grows in a work folder next to its place, whose name depends on the content, and for a paired device also on the sender. Only what Punch itself left there is cleaned up. A link in the place of that folder, or of one inside it, is refused. Only a complete folder gets its name, and it never replaces or joins a file or folder that exists.
 - **Sending never follows links**, which could lead out of the folder. They are left out, counted, and the person sees the number before sending. A folder that the person chose may itself be a link.
+- **Files are opened again when the receiver asks for them.** If a file is another one by then, or was changed, it is read again, and the transfer ends unless its hash is still the offered one. So a receiver that stays connected does not get what was written later.
+- On Android, offers with a folder are declined until the app can put whole folders where a person finds them.
 - Permissions and times are not sent, so nothing arrives as executable.
 
 ## The apps
@@ -320,6 +322,8 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Somebody shows a QR code of their own and talks a person into scanning it | It leads to the same questions as a code that was typed. Whoever scans it still has to say yes, and to compare the words when pairing |
 | The question for a folder names its three riskiest files, not all | Nobody reads 10,000 names. The number of files, the size and the highest risk are checked against the full list |
 | A risky file with a harmless ending is not noticed, also inside a folder | Punch goes by names and never looks inside files |
+| Whoever writes into a file at the very moment it is sent may send a part of the new content | It is checked before each request, not after each block. The receiver notices, and does not keep the file |
+| Empty folders do not count for the risk | Nothing in them can start |
 | Power that fails right after a folder arrived can damage small files in it | Waiting for the disk after each of thousands of files would take too long. A single file is written safely |
 | People tap "They match" without comparing | Making one side pick the right words from three would help. It changes the approved mockups, so it is a suggestion for the owner |
 | Nobody independent has audited this. The review was done by an AI reviewer | An audit costs money and time. Worth it before promising security to others |

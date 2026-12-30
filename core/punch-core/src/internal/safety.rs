@@ -312,13 +312,23 @@ const SETTINGS_FOLDERS: &[&str] = &[
     ".direnv",
 ];
 
+/// Some file systems ignore characters that nobody sees, and take the old long
+/// form of s for the usual one.
+fn is_settings_folder(name: &str) -> bool {
+    let seen = name.chars().filter(|it| !is_hidden(*it));
+    let name = seen
+        .collect::<String>()
+        .to_lowercase()
+        .replace('\u{17f}', "s");
+    SETTINGS_FOLDERS.contains(&name.as_str())
+}
+
 /// The same for the name of a folder.
 pub fn classify_folder(name: &str) -> RiskLevel {
+    let is_settings = is_settings_folder(name);
     let name = name.to_lowercase();
     let extension = Path::new(&name).extension().and_then(|it| it.to_str());
-    if SETTINGS_FOLDERS.contains(&name.as_str())
-        || extension.is_some_and(|it| PROGRAM_FOLDERS.contains(&it))
-    {
+    if is_settings || extension.is_some_and(|it| PROGRAM_FOLDERS.contains(&it)) {
         RiskLevel::High
     } else if name.starts_with('.') {
         RiskLevel::Medium
@@ -331,7 +341,12 @@ pub fn classify_folder(name: &str) -> RiskLevel {
 pub fn classify_path(path: &str) -> RiskLevel {
     let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
     let folders = folders.split('/').map(classify_folder);
-    folders.max().unwrap_or(RiskLevel::Low).max(classify(name))
+    // A file with the name `.git` says where such a folder is.
+    let own = match is_settings_folder(name) {
+        true => RiskLevel::High,
+        false => classify(name),
+    };
+    folders.max().unwrap_or(RiskLevel::Low).max(own)
 }
 
 /// Generate a short session fingerprint for verbal verification.

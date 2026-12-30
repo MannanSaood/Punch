@@ -43,7 +43,7 @@ const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
 type Scene = { name: string; page?: string; set?: (all: World) => void; open?: string[] }
 const invoice = file('invoice.pdf')
-const trip = file('trip', 2_400_000_000, { folder: { files: 312, risky: ['tools/a.exe'], left_out: 2 }, risk: 'high' })
+const trip = file('trip', 2_400_000_000, { folder: { files: 312, folders: 14, risky: ['tools/a.exe'], left_out: 2 }, risk: 'high' })
 const [trick, long] = [file('photo\u202egpj.exe', 900, { risk: 'high', disguised: true }), file(`${'a very long name of a file '.repeat(8)}.tar.gz`, 5e9)]
 const one = (change: Partial<T.Session>) => (all: World) => all.overview.sessions.push(session(change))
 const over = (code: T.ProblemCode, message: string, change: Partial<T.Session> = {}) =>

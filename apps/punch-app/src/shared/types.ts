@@ -17,6 +17,8 @@ export type FileInfo = {
 }
 export type FolderInfo = {
   files: number
+  /** Inside of it, on every level. */
+  folders: number
   /** Paths of its riskiest files, if any has a risk. Only through `visible()`. */
   risky: string[]
   /** Links and special files in a folder to send. They stay here. */

@@ -57,6 +57,8 @@ pub struct FileInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FolderInfo {
     pub files: u32,
+    /// Inside of it, on every level.
+    pub folders: u32,
     /// Paths of the riskiest files in it, if any has a risk. Never shown as they
     /// are, like the name.
     pub risky: Vec<String>,
@@ -116,6 +118,7 @@ impl From<&TransferMeta> for FileInfo {
             .any(|it| it.chars().any(safety::is_hidden));
         info.folder = Some(FolderInfo {
             files: folder.files,
+            folders: folder.folders,
             risky: risky.cloned().collect(),
             left_out: 0,
         });

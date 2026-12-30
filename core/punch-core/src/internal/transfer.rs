@@ -311,6 +311,8 @@ pub(crate) fn validate_portable_filename(filename: &str) -> anyhow::Result<()> {
         .split('.')
         .next()
         .unwrap_or("")
+        // Older versions of Windows also mean the device with `NUL .txt`.
+        .trim_end_matches(' ')
         .to_ascii_uppercase();
     let reserved = matches!(
         stem.as_str(),
@@ -674,8 +676,52 @@ pub(crate) async fn serve_files(
 
 struct ServedItem {
     offered: Offered,
-    /// Whether each file is still what was offered, once somebody asked for it.
-    intact: Vec<tokio::sync::OnceCell<bool>>,
+    /// How each file looked when it was last found to be what was offered.
+    intact: Vec<Mutex<Option<Stamp>>>,
+}
+
+/// Changes when somebody replaces a file or writes to it: its volume and number,
+/// its size and when it was changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp(u64, u64, u64, std::time::SystemTime);
+
+impl Stamp {
+    fn of(file: &std::fs::File) -> std::io::Result<Self> {
+        let about = file.metadata()?;
+        #[cfg(unix)]
+        let (volume, number) = {
+            use std::os::unix::fs::MetadataExt;
+            (about.dev(), about.ino())
+        };
+        #[cfg(windows)]
+        let (volume, number) = {
+            let about = information(file)?;
+            let high = u64::from(about.nFileIndexHigh) << 32;
+            let volume = about.dwVolumeSerialNumber.into();
+            (volume, high | u64::from(about.nFileIndexLow))
+        };
+        Ok(Self(volume, number, about.len(), about.modified()?))
+    }
+}
+
+/// Whether this is still what was offered. Files in a folder are opened again
+/// for every request, so they are also read again if they look different.
+async fn is_intact(
+    seen: &Mutex<Option<Stamp>>,
+    file: &std::fs::File,
+    size: u64,
+    checksum: &str,
+) -> anyhow::Result<bool> {
+    let mut seen = seen.lock().await;
+    let now = Stamp::of(file)?;
+    if *seen == Some(now) {
+        return Ok(true);
+    }
+    let intact = file.metadata()?.len() == size
+        && checksum_range_handle(file, 0, size).await? == checksum
+        && Stamp::of(file)? == now;
+    *seen = intact.then_some(now);
+    Ok(intact)
 }
 
 impl ServedItem {
@@ -809,19 +855,14 @@ async fn serve_stream(
     let Some(file) = file else {
         return Ok(StreamEnd::Changed(name.clone()));
     };
-    let intact = item.intact[number].get_or_try_init(|| async {
-        anyhow::Ok(
-            file.metadata()?.len() == size
-                && checksum_range_handle(&file, 0, size).await? == *checksum,
-        )
-    });
+    let intact = is_intact(&item.intact[number], &file, size, checksum);
     if !matches!(intact.await, Ok(true)) {
         return Ok(StreamEnd::Changed(name.clone()));
     }
     serve_chunk_stream(
         send,
         recv,
-        file,
+        (file, size),
         serving.progress.add(ProgressTracker::new(0)),
         &serving.total_bar,
         &serving.bytes_sent,
@@ -832,12 +873,11 @@ async fn serve_stream(
 async fn serve_chunk_stream(
     mut send: iroh::endpoint::SendStream,
     mut recv: iroh::endpoint::RecvStream,
-    source: Arc<std::fs::File>,
+    (source, file_size): (Arc<std::fs::File>, u64),
     pb: ProgressTracker,
     total_bar: &ProgressTracker,
     bytes_sent: &AtomicU64,
 ) -> anyhow::Result<StreamEnd> {
-    let file_size = source.metadata()?.len();
     let chunk_size = chunk_size_for(file_size);
 
     loop {
@@ -1240,7 +1280,8 @@ async fn fetch_folder(
     ensure_regular_or_absent(&lock_path).await?;
     let lock = open_work_file(&lock_path).await?;
 
-    let rest = context.cancellable(prepare_folder(&work, list)).await?;
+    let preparing = prepare_folder(&work, list, &wanted.sender, context);
+    let rest = context.cancellable(preparing).await?;
     let missing: u64 = rest.iter().map(|it| list.files[*it].size).sum();
     let done = AtomicU64::new(meta.total_size - missing);
     total_bar.set_position(done.load(Ordering::Relaxed));
@@ -1278,22 +1319,28 @@ async fn fetch_folder(
         done.fetch_add(entry.size, Ordering::Relaxed);
     }
 
-    // Two names that are the same to this file system, for example.
-    let counted = work.clone();
-    let count = tokio::task::spawn_blocking(move || folder::count_files(&counted)).await??;
+    let (counted, expected) = (work.clone(), list.clone());
+    let counting = move || folder::is_complete(&counted, &expected);
     anyhow::ensure!(
-        count == list.files.len(),
+        tokio::task::spawn_blocking(counting).await??,
         "this system cannot keep all files of the folder apart"
     );
     let place = finalize_folder(&work, &wanted.folder, &meta.filename, wanted.conflict).await?;
-    drop(lock.into_std().await);
+    // First the name, or somebody could lock a file that is about to go.
     let _ = tokio::fs::remove_file(&lock_path).await;
+    drop(lock.into_std().await);
     Ok(place)
 }
 
 /// Make all folders, and find out which files are still missing.
-async fn prepare_folder(work: &Path, list: &FolderList) -> anyhow::Result<Vec<usize>> {
+async fn prepare_folder(
+    work: &Path,
+    list: &FolderList,
+    sender: &[u8],
+    context: &OperationContext,
+) -> anyhow::Result<Vec<usize>> {
     let (root, wanted) = (work.to_path_buf(), list.clone());
+    let cancelled = context.cancellation_token();
     tokio::task::spawn_blocking(move || {
         folder::make_folder(&root)?;
         let mut made = HashSet::new();
@@ -1303,6 +1350,7 @@ async fn prepare_folder(work: &Path, list: &FolderList) -> anyhow::Result<Vec<us
         let empty = empty.flat_map(|it| folder::parents(it).chain([it.as_str()]));
         for path in paths.chain(empty) {
             if made.insert(path) {
+                cancelled.check()?;
                 folder::make_folder(&folder::below(&root, path))?;
             }
         }
@@ -1324,6 +1372,15 @@ async fn prepare_folder(work: &Path, list: &FolderList) -> anyhow::Result<Vec<us
             }
         }
     }
+    // A program that was killed could not clean up after itself.
+    let keep = missing.iter().flat_map(|number| {
+        let entry = &list.files[*number];
+        let place = entry.place(work);
+        let partial = work_file(place.parent().unwrap_or(work), &entry.meta(), sender);
+        [partial.with_extension("punch_state"), partial]
+    });
+    let (keep, root) = (keep.collect(), work.to_path_buf());
+    tokio::task::spawn_blocking(move || folder::remove_leftovers(&root, &keep)).await??;
     Ok(missing)
 }
 
@@ -1405,7 +1462,7 @@ async fn finalize_folder(
                     if error.kind() == std::io::ErrorKind::AlreadyExists
                         && conflict == OnConflict::KeepBoth =>
                 {
-                    place = folder.join(format!("{name} ({number})"));
+                    place = folder.join(with_number(&name, number, ""));
                 }
                 Err(error) => {
                     return Err(error)
@@ -1419,32 +1476,53 @@ async fn finalize_folder(
 }
 
 /// Fails if `place` is taken.
+#[cfg(not(windows))]
 fn claim_folder(work: &Path, place: &Path) -> std::io::Result<()> {
-    // Reserves the name. Only an empty folder can be replaced by renaming.
+    // Reserves the name. Renaming a folder only ever replaces an empty folder.
     std::fs::create_dir(place)?;
-    // Windows never replaces a folder.
-    #[cfg(windows)]
-    std::fs::remove_dir(place)?;
-    let mut attempts = 0;
-    let renamed = loop {
-        match std::fs::rename(work, place) {
-            // A virus scanner looks at the new files.
-            Err(error)
-                if cfg!(windows)
-                    && error.kind() == std::io::ErrorKind::PermissionDenied
-                    && attempts < 100 =>
-            {
-                attempts += 1;
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            result => break result,
-        }
-    };
-    #[cfg(not(windows))]
+    let renamed = std::fs::rename(work, place);
     if renamed.is_err() {
         let _ = std::fs::remove_dir(place);
     }
     renamed
+}
+
+/// Fails if `place` is taken. Not with [`std::fs::rename`], which would replace
+/// a file of that name with the folder.
+#[cfg(windows)]
+fn claim_folder(work: &Path, place: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    const BACKSLASH: u16 = b'\\' as u16;
+    // Without `\\?\` in front, 260 characters are the most.
+    let wide = |path: &Path| -> std::io::Result<Vec<u16>> {
+        let path: Vec<u16> = std::path::absolute(path)?
+            .as_os_str()
+            .encode_wide()
+            .collect();
+        let (start, rest) = match path.as_slice() {
+            [BACKSLASH, BACKSLASH, 0x2e | 0x3f, ..] => ("", path.as_slice()),
+            [BACKSLASH, BACKSLASH, rest @ ..] => (r"\\?\UNC\", rest),
+            all => (r"\\?\", all),
+        };
+        let long = start.encode_utf16().chain(rest.iter().copied());
+        Ok(long.chain([0]).collect())
+    };
+    let (from, to) = (wide(work)?, wide(place)?);
+    let mut attempts = 0;
+    loop {
+        // SAFETY: both are strings that end with a zero.
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } != 0 {
+            return Ok(());
+        }
+        let error = std::io::Error::last_os_error();
+        // A virus scanner looks at the new files.
+        if error.kind() != std::io::ErrorKind::PermissionDenied || attempts == 100 {
+            return Err(error);
+        }
+        attempts += 1;
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Which file this is, and where it goes.
@@ -2171,10 +2249,20 @@ fn numbered(path: &Path, number: u32) -> PathBuf {
             .unwrap_or_default()
     };
     let name = match part(path.extension()) {
-        extension if extension.is_empty() => format!("{} ({number})", part(path.file_name())),
-        extension => format!("{} ({number}).{extension}", part(path.file_stem())),
+        extension if extension.is_empty() => with_number(&part(path.file_name()), number, ""),
+        extension => with_number(&part(path.file_stem()), number, &format!(".{extension}")),
     };
     path.with_file_name(name)
+}
+
+/// The longest names lose their end, or no system would take the result.
+fn with_number(name: &str, number: u32, ending: &str) -> String {
+    let ending = format!(" ({number}){ending}");
+    let mut end = name.len().min(255usize.saturating_sub(ending.len()));
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{ending}", &name[..end])
 }
 
 async fn ensure_regular_or_absent(path: &Path) -> anyhow::Result<()> {
@@ -2193,7 +2281,7 @@ async fn ensure_regular_or_absent(path: &Path) -> anyhow::Result<()> {
 /// or another one, until it is closed.
 async fn open_work_file(path: &Path) -> anyhow::Result<tokio::fs::File> {
     const BUSY: &str = "this file is being received already";
-    for _ in 0..2 {
+    for _ in 0..3 {
         let file = open_regular_no_follow(path, true, true, true).await;
         // Windows keeps others out by itself, see the options there.
         #[cfg(windows)]
@@ -2210,8 +2298,11 @@ async fn open_work_file(path: &Path) -> anyhow::Result<tokio::fs::File> {
             // Some file systems have no locks. The name is still its own.
             Ok(()) | Err(std::fs::TryLockError::Error(_)) => {}
         }
-        if names_of(&file)? < 2 {
-            return Ok(tokio::fs::File::from_std(file));
+        match names_of(&file)? {
+            // Somebody finished with it just now. Some systems always say 0.
+            0 if tokio::fs::symlink_metadata(path).await.is_err() => continue,
+            0 | 1 => return Ok(tokio::fs::File::from_std(file)),
+            _ => {}
         }
         // An interrupted end left it as a second name of a finished file.
         drop(file);
@@ -2228,6 +2319,13 @@ fn names_of(file: &std::fs::File) -> std::io::Result<u64> {
 
 #[cfg(windows)]
 fn names_of(file: &std::fs::File) -> std::io::Result<u64> {
+    Ok(information(file)?.nNumberOfLinks.into())
+}
+
+#[cfg(windows)]
+fn information(
+    file: &std::fs::File,
+) -> std::io::Result<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
@@ -2236,7 +2334,7 @@ fn names_of(file: &std::fs::File) -> std::io::Result<u64> {
     // SAFETY: the handle is open, and the structure is written on success.
     match unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut about) } {
         0 => Err(std::io::Error::last_os_error()),
-        _ => Ok(about.nNumberOfLinks.into()),
+        _ => Ok(about),
     }
 }
 
@@ -2862,6 +2960,11 @@ mod metadata_tests {
         std::fs::create_dir_all(work.join("photos")).unwrap();
         std::fs::write(work.join("photos/39.jpg"), vec![39; 39_000]).unwrap();
         std::fs::write(work.join("photos/38.jpg"), vec![38; 100]).unwrap();
+        // It was killed while it saved its progress, and after it was done with
+        // a file.
+        for left in ["photos/film.1.punch_tmp", "photos/39.jpg.1.punch_state"] {
+            std::fs::write(work.join(left), b"{").unwrap();
+        }
         let mut events = context.subscribe();
         let first = async {
             loop {
@@ -2925,6 +3028,63 @@ mod metadata_tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    #[tokio::test]
+    async fn a_file_in_a_folder_is_checked_again_when_it_changed() {
+        let root = std::env::temp_dir().join(format!("punch-later-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let source = some_folder(&root);
+        let offered = outgoing(&source).await.unwrap();
+        let Content::Folder(folder) = &offered.0[0].content else {
+            panic!("not a folder");
+        };
+        let number = folder
+            .list
+            .files
+            .iter()
+            .position(|it| it.path == "notes.txt");
+        let number = number.unwrap() as u32;
+        let (_host, sending, _guest, receiving) = connected(Purpose::File).await;
+        let context = OperationContext::default();
+        let ask = || async {
+            let (mut send, mut recv) = receiving.open_bi().await?;
+            send.write_u32(0).await?;
+            send.write_u32(number).await?;
+            send.write_u64(0).await?;
+            send.write_u64(0).await?;
+            let mut content = vec![0; 5];
+            recv.read_exact(&mut content).await?;
+            anyhow::Ok(content)
+        };
+        let asking = async {
+            assert_eq!(ask().await.unwrap(), b"notes");
+            // As long as before, and the connection is still the same.
+            std::fs::remove_file(source.join("notes.txt")).unwrap();
+            std::fs::write(source.join("notes.txt"), b"diary").unwrap();
+            assert!(ask().await.is_err());
+        };
+        let (served, ()) = tokio::join!(serve_files(&offered, &sending, &context), asking);
+        assert!(served.unwrap_err().to_string().contains("notes.txt"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_never_takes_the_place_of_a_file() {
+        let root = std::env::temp_dir().join(format!("punch-claim-{}", uuid::Uuid::new_v4()));
+        let work = root.join("work");
+        std::fs::create_dir_all(work.join("inside")).unwrap();
+        std::fs::write(root.join("report.docx"), b"mine").unwrap();
+        std::fs::create_dir(root.join("empty")).unwrap();
+        for taken in ["report.docx", "empty"] {
+            let error = claim_folder(&work, &root.join(taken)).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists, "{taken}");
+        }
+        assert_eq!(std::fs::read(root.join("report.docx")).unwrap(), b"mine");
+        let long = root.join("x".repeat(240));
+        claim_folder(&work, &long).unwrap();
+        assert!(long.join("inside").is_dir() && !work.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn offers_with_no_too_many_or_misleading_files_are_refused() {
         let file = offer(&[valid_meta()]).remove(0);
@@ -2943,6 +3103,9 @@ mod metadata_tests {
         for (name, second) in [("a.pdf", "a (2).pdf"), ("a", "a (2)"), (".env", ".env (2)")] {
             assert_eq!(numbered(Path::new(name), 2), Path::new(second));
         }
+        let long = numbered(Path::new(&format!("{}.pdf", "é".repeat(125))), 10);
+        let long = long.to_str().unwrap();
+        assert!(long.len() <= 255 && long.ends_with("é (10).pdf"));
     }
 
     fn valid_meta() -> TransferMeta {

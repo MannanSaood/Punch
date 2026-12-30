@@ -177,7 +177,11 @@ pub fn show_files(files: &[TransferMeta]) {
         match &meta.folder {
             None => println!("  {}  ({size})", meta.filename),
             Some(folder) => {
-                println!("  {}/  ({} files, {size})", meta.filename, folder.files);
+                let (files, folders) = (folder.files, folder.folders);
+                println!(
+                    "  {}/  ({files} files, {folders} folders, {size})",
+                    meta.filename
+                );
                 for path in &folder.riskiest {
                     let risk = safety::classify_path(path);
                     if risk != RiskLevel::Low {

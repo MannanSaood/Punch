@@ -20,7 +20,7 @@ test('names of others cannot hide anything in a list', () => {
 })
 
 test('folders are told apart from files', () => {
-  const folder = { ...file('trip'), folder: { files: 312, risky: [], left_out: 2 } }
+  const folder = { ...file('trip'), folder: { files: 312, folders: 14, risky: [], left_out: 2 } }
   assert.equal(title(session({ files: [folder] })), 'Sending trip')
   assert.equal(status(session({ files: [folder], state: { is: 'preparing' } })), 'Checking the folder')
   assert.equal(files([folder, folder]), '2 folders')

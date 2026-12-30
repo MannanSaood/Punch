@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub const MAX_FOLDER_FILES: usize = 10_000;
+/// Folders in a folder. Without this, 10,000 paths could need 300,000 of them.
+const MAX_INNER_FOLDERS: usize = 10_000;
 /// In one offer. More would not fit in an invitation.
 pub const MAX_FOLDERS: usize = 10;
 const MAX_DEPTH: usize = 32;
@@ -31,16 +33,24 @@ pub(crate) const MAX_LIST: usize = 8 * 1024 * 1024;
 #[serde(deny_unknown_fields)]
 pub struct FolderMeta {
     pub files: u32,
+    /// Inside of it, on every level.
+    pub folders: u32,
     /// Paths of the riskiest files, with the worst one first.
     pub riskiest: Vec<String>,
 }
 
 impl FolderMeta {
-    fn of<'a>(paths: impl Iterator<Item = &'a str>) -> Self {
+    fn of<'a>(files: impl Iterator<Item = &'a str>, empty: impl Iterator<Item = &'a str>) -> Self {
+        let mut folders = HashSet::new();
+        for path in empty {
+            folders.extend(parents(path).chain([path]));
+        }
+        let paths = files.inspect(|path| folders.extend(parents(path)));
         let mut all: Vec<_> = paths.map(|it| (safety::classify_path(it), it)).collect();
         all.sort_by_key(|(risk, path)| (std::cmp::Reverse(*risk), *path));
         Self {
             files: u32::try_from(all.len()).unwrap_or(u32::MAX),
+            folders: u32::try_from(folders.len()).unwrap_or(u32::MAX),
             riskiest: all[..all.len().min(EXAMPLES)]
                 .iter()
                 .map(|(_, path)| path.to_string())
@@ -51,6 +61,7 @@ impl FolderMeta {
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.files as usize <= MAX_FOLDER_FILES
+                && self.folders as usize <= MAX_INNER_FOLDERS
                 && self.riskiest.len() == EXAMPLES.min(self.files as usize),
             "invalid description of a folder"
         );
@@ -106,21 +117,35 @@ impl FolderList {
             .files
             .iter()
             .try_fold(0u64, |sum, it| sum.checked_add(it.size));
+        // The person was told the names of the riskiest files, so there must be
+        // none that is riskier than those. Another version may know more risks,
+        // and put files that are equal here in another order.
         let paths: HashSet<_> = list.files.iter().map(|it| it.path.as_str()).collect();
-        let risk = list.files.iter().map(|it| safety::classify_path(&it.path));
-        let risk = risk.max().unwrap_or(RiskLevel::Low);
+        let own = list.describe();
+        let risks = |it: &FolderMeta| {
+            let mut all: Vec<_> = it
+                .riskiest
+                .iter()
+                .map(|it| safety::classify_path(it))
+                .collect();
+            all.sort();
+            all
+        };
         anyhow::ensure!(
-            list.files.len() == folder.files as usize
-                && size == Some(announced.total_size)
+            size == Some(announced.total_size)
+                && (own.files, own.folders) == (folder.files, folder.folders)
                 && folder.riskiest.iter().all(|it| paths.contains(it.as_str()))
-                && risk <= folder.risk(),
+                && risks(&own) == risks(folder),
             "the folder is not what the other device announced"
         );
         Ok(list)
     }
 
     pub fn describe(&self) -> FolderMeta {
-        FolderMeta::of(self.files.iter().map(|it| it.path.as_str()))
+        FolderMeta::of(
+            self.files.iter().map(|it| it.path.as_str()),
+            self.empty.iter().map(String::as_str),
+        )
     }
 }
 
@@ -200,6 +225,10 @@ fn check_paths<'a>(
         shape(path)?;
         parents(path).chain([path]).try_for_each(&mut enter)?;
     }
+    anyhow::ensure!(
+        folders.len() <= MAX_INNER_FOLDERS,
+        "it has more than {MAX_INNER_FOLDERS} folders inside"
+    );
     anyhow::ensure!(
         !names.iter().any(|it| folders.contains_key(it)),
         "a file and a folder have the same name"
@@ -298,7 +327,10 @@ impl Folder {
             .iter()
             .fold(0u64, |sum, it| sum.saturating_add(it.size));
         let mut meta = TransferMeta::new(self.name.clone(), size, String::new());
-        meta.folder = Some(FolderMeta::of(self.files.iter().map(|it| it.path.as_str())));
+        meta.folder = Some(FolderMeta::of(
+            self.files.iter().map(|it| it.path.as_str()),
+            self.empty.iter().map(String::as_str),
+        ));
         meta
     }
 }
@@ -373,11 +405,36 @@ fn walk(path: &Path, name: &str) -> anyhow::Result<(Vec<FolderFile>, Vec<String>
     Ok((files, empty, left_out))
 }
 
-/// How many files are below `path`. May block.
-pub(crate) fn count_files(path: &Path) -> anyhow::Result<usize> {
-    let (files, _, left_out) = walk(path, "the folder")?;
-    anyhow::ensure!(left_out == 0, "something else is in the folder");
-    Ok(files.len())
+/// Whether as many files and folders are below `path` as there should be. Two
+/// names can be the same to a file system in more ways than Punch knows. Names
+/// are not compared, because some Macs store them in another form. May block.
+pub(crate) fn is_complete(path: &Path, list: &FolderList) -> anyhow::Result<bool> {
+    let (files, empty, left_out) = walk(path, "the folder")?;
+    let there = FolderMeta::of(
+        files.iter().map(|it| it.path.as_str()),
+        empty.iter().map(String::as_str),
+    );
+    let wanted = list.describe();
+    Ok(left_out == 0 && (there.files, there.folders) == (wanted.files, wanted.folders))
+}
+
+/// Delete what an interrupted transfer left in its work folder, except `keep`.
+/// May block.
+pub(crate) fn remove_leftovers(work: &Path, keep: &HashSet<PathBuf>) -> anyhow::Result<()> {
+    let mut rest = vec![work.to_path_buf()];
+    while let Some(folder) = rest.pop() {
+        for entry in std::fs::read_dir(&folder)? {
+            let place = entry?.path();
+            let about = std::fs::symlink_metadata(&place)?;
+            let name = place.file_name().unwrap_or_default().to_string_lossy();
+            if is_real_folder(&about) {
+                rest.push(place);
+            } else if is_punchs_own(&name) && !keep.contains(&place) {
+                std::fs::remove_file(&place)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn is_real_folder(about: &std::fs::Metadata) -> bool {
@@ -519,6 +576,16 @@ mod tests {
     }
 
     #[test]
+    fn a_short_list_cannot_make_countless_folders() {
+        let inside = "/x".repeat(MAX_DEPTH - 2);
+        let mut hollow = list(&[]);
+        hollow.empty = (0..400).map(|it| format!("{it}{inside}")).collect();
+        assert!(read(&hollow, &announced(&hollow)).is_err());
+        hollow.empty.truncate(300);
+        assert!(read(&hollow, &announced(&hollow)).is_ok());
+    }
+
+    #[test]
     fn a_folder_has_to_be_what_was_announced() {
         let harmless = list(&["a.txt", "b.txt"]);
         let more = list(&["a.txt", "b.txt", "c.txt"]);
@@ -531,6 +598,17 @@ mod tests {
         let mut lies = announced(&harmless);
         lies.folder.as_mut().unwrap().riskiest = vec!["x.exe".into(), "y.exe".into()];
         assert!(read(&harmless, &lies).is_err());
+        // One program is named, and the others are not.
+        let programs = list(&["a.txt", "b.txt", "c.exe", "d.exe", "e.exe"]);
+        let mut fewer = announced(&programs);
+        fewer.folder.as_mut().unwrap().riskiest =
+            vec!["c.exe".into(), "a.txt".into(), "b.txt".into()];
+        fewer.validate().unwrap();
+        assert!(read(&programs, &fewer).is_err());
+        let mut hollow = harmless.clone();
+        hollow.empty = vec!["x/y/z".into()];
+        assert_eq!(hollow.describe().folders, 3);
+        assert!(read(&hollow, &announced(&harmless)).is_err());
         larger.files[0].size = u64::MAX;
         assert!(read(&larger, &announced(&harmless)).is_err());
     }
@@ -544,6 +622,16 @@ mod tests {
         // A program that looks like a folder, and settings that start programs.
         assert_eq!(risk(&["Photos.app/a.txt"]), RiskLevel::High);
         assert_eq!(risk(&[".git/a.txt"]), RiskLevel::High);
+        // A file can point to such a folder, and a Mac ignores or replaces
+        // some letters.
+        for sly in [
+            ".git",
+            "a/.GIT",
+            ".g\u{200b}it/a.txt",
+            ".v\u{17f}code/a.txt",
+        ] {
+            assert_eq!(risk(&[sly]), RiskLevel::High, "{sly:?}");
+        }
         assert_eq!(risk(&[".other/a.txt"]), RiskLevel::Medium);
         let many = list(&["a.txt", "z.exe", "b.zip", "c.txt", "d.txt"]).describe();
         assert_eq!(many.riskiest, ["z.exe", "b.zip", "a.txt"]);

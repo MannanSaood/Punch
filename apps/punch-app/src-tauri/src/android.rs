@@ -77,6 +77,7 @@ pub fn options(app: &tauri::App) -> anyhow::Result<Options> {
             let saved: Value<String> = deliver.wait("deliver", json!({ "path": path }))?;
             Ok(saved.value)
         })),
+        only_files: true,
         delivered_to: Some("Downloads/Punch".into()),
     })
 }

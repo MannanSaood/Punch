@@ -167,9 +167,15 @@ async function main() {
     return join(work, 'out', name)
   })
 
+  const trip = join(work, 'out', 'trip')
+  mkdirSync(join(trip, 'photos', 'nothing'), { recursive: true })
+  const inside = { 'plan.txt': randomBytes(900), 'photos/sea.jpg': randomBytes(2_500_000) }
+  for (const [name, data] of Object.entries(inside)) writeFileSync(join(trip, name), data)
+
   step('two apps start, one of them with files from the menu of the file manager')
-  await Promise.all([desk.start('--send', ...paths), laptop.start('--send', paths[0]!)])
+  await Promise.all([desk.start('--send', ...paths, trip), laptop.start('--send', paths[0]!)])
   await desk.see('notes for you.txt')
+  await desk.see('3 items')
   await laptop.see('invoice.pdf')
 
   step('each gets a name')
@@ -197,16 +203,19 @@ async function main() {
   await Promise.all([desk.see('Laptop is paired'), laptop.see('Desk is paired')])
   assert(!(await desk.text()).includes(code) && !(await laptop.text()).includes(code), 'the code is gone')
 
-  step('sends two files to the paired device')
+  step('sends two files and a folder to the paired device')
   await desk.go('Home')
   await desk.press('Choose who gets this')
   await until('the device', () => desk.main.run('press("Laptop"); document.querySelector("input:checked").value !== ""'))
   await desk.press('Send')
-  await laptop.asked(/^Desk sends you 2 files/, 'Accept')
+  await laptop.asked(/^Desk sends you 3 files and folders/, 'Accept')
   await desk.see('unchanged')
   await laptop.go('Home')
   await laptop.see('Just arrived')
   for (const [name, data] of Object.entries(sent)) assert(readFileSync(join(laptop.saved, name)).equals(data), name)
+  for (const [name, data] of Object.entries(inside)) assert(readFileSync(join(laptop.saved, 'trip', name)).equals(data), name)
+  assert.deepEqual(readdirSync(join(laptop.saved, 'trip', 'photos')).sort(), ['nothing', 'sea.jpg'])
+  assert.equal(readdirSync(laptop.saved).length, 3)
 
   step('sends with a code, and the other side declines')
   await laptop.press('Choose who gets this')
@@ -360,7 +369,7 @@ async function main() {
 
   step('the history has it, and can be cleared')
   await desk.go('History')
-  for (const text of ['2 files', 'Sent to Laptop', 'Terminal on this computer', 'Used by Laptop']) await desk.see(text)
+  for (const text of ['3 items', 'Sent to Laptop', 'Terminal on this computer', 'Used by Laptop']) await desk.see(text)
   await desk.shot(desk.main, 'history')
   await desk.press('Clear history')
   await desk.asked(/^Clear the history/, 'Clear history')

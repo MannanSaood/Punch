@@ -186,10 +186,15 @@ impl Question {
                     let mut detail = match &file.folder {
                         None => vec![size, risk],
                         Some(folder) => {
-                            let count = match folder.files {
+                            let mut count = match folder.files {
                                 1 => "1 file".to_string(),
                                 count => format!("{count} files"),
                             };
+                            match folder.folders {
+                                0 => {}
+                                1 => count.push_str(" and 1 folder"),
+                                more => count.push_str(&format!(" and {more} folders")),
+                            }
                             let mut detail = vec![format!("Folder with {count}, {size}"), risk];
                             if !folder.risky.is_empty() {
                                 let risky = folder.risky.iter().map(|it| visible(it));
@@ -528,6 +533,7 @@ mod tests {
     fn a_folder_says_what_is_the_riskiest_in_it() {
         let folder = FolderInfo {
             files: 312,
+            folders: 14,
             risky: vec!["tools/a\u{202e}b.exe".into(), "b.zip".into()],
             left_out: 0,
         };
@@ -542,7 +548,7 @@ mod tests {
         assert!(sheet.careful && sheet.warning.is_some());
         assert!(sheet.title.ends_with("sends you a folder"));
         let detail = &sheet.choices[0].detail;
-        assert!(detail.starts_with("Folder with 312 files, 2.4 GB\nHigh risk."));
+        assert!(detail.starts_with("Folder with 312 files and 14 folders, 2.4 GB\nHigh risk."));
         assert!(detail.contains("The riskiest:\ntools/a\u{fffd}b.exe\nb.zip"));
         assert!(detail.ends_with("A folder with this name exists. Both are kept."));
     }

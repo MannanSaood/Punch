@@ -914,6 +914,10 @@ impl Run {
         let shown = files.iter().map(FileInfo::from).collect();
         self.update(|it| (it.kind, it.files) = (Kind::Receive, shown));
         self.met();
+        if !self.can_keep(&files) {
+            let _ = receiver.decline().await;
+            return Err(no_folders());
+        }
         let folder = self.app.folder();
         let ask = self.files_question(&files, &folder);
         let answered = self
@@ -939,8 +943,17 @@ impl Run {
         Ok(())
     }
 
+    /// Better said before anything arrives.
+    fn can_keep(&self, files: &[TransferMeta]) -> bool {
+        !self.app.0.options.only_files || files.iter().all(|it| it.folder.is_none())
+    }
+
     /// Files offered by a paired device.
     async fn fetch(self, request: FilesRequest) -> anyhow::Result<()> {
+        if !self.can_keep(request.files()) {
+            request.decline().await?;
+            return Err(no_folders());
+        }
         let folder = self.app.folder();
         let ask = self.files_question(request.files(), &folder);
         let answered = self.ask(ask, THEIR_QUESTION, request.gone()).await;
@@ -1070,6 +1083,11 @@ fn chosen(answer: Answer, count: usize) -> Vec<usize> {
 
 fn declined() -> anyhow::Error {
     Error::new(Code::Declined, "It was declined on this device.").into()
+}
+
+fn no_folders() -> anyhow::Error {
+    let message = "Whole folders cannot be received on this device yet.";
+    Error::new(Code::Other, message).into()
 }
 
 fn left() -> anyhow::Error {
