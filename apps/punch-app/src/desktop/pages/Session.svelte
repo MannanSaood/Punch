@@ -253,6 +253,7 @@
           {#if now.is === 'failed'}
             <p class="lead">{sentence(now.error.message)}</p>
             {#if session.saved.length}<p>These files arrived and are kept: <span class="name">{session.saved.map(visible).join(', ')}</span></p>{/if}
+            {#if session.unasked}<p>Nobody was asked, because you allowed that.</p>{/if}
           {:else if now.is === 'declined' && kind === 'pair'}
             <p class="lead">
               Nothing was paired. If the words were different, someone may be between the two devices: try again with a new

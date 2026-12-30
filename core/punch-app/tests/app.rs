@@ -402,6 +402,27 @@ async fn pictures_come_without_a_question_only_after_a_yes() {
         let got = computer.over(&question.session.unwrap()).await;
         assert!(!got.unasked, "{got:?}");
 
+        // Enough for a day. Then a person decides, and turning it off meanwhile
+        // does not end what that person approved.
+        let folder = phone.folder.join("many");
+        for number in 0..500 {
+            std::fs::create_dir_all(folder.join(number.to_string())).unwrap();
+        }
+        std::fs::write(folder.join("a.txt"), b"a").unwrap();
+        let picked = [phone.app.pick_path(folder).await.unwrap().id];
+        let sending = phone.app.send(&picked, &to, 1).await.unwrap();
+        let question = computer.question().await;
+        computer.app.deny_unasked_files(&known).await.unwrap();
+        computer.yes().await;
+        assert_eq!(phone.over(&sending).await.state, State::Done);
+        let got = computer.over(&question.session.unwrap()).await;
+        assert!(!got.unasked && got.state == State::Done, "{got:?}");
+        assert!(computer.app.overview().questions.is_empty());
+        let app = (computer.app.clone(), known.clone());
+        let asking = tokio::spawn(async move { app.0.ask_unasked_files(&app.1).await });
+        computer.yes().await;
+        assert!(asking.await.unwrap().unwrap());
+
         // Taking the permission away takes this away too.
         computer.app.deny(&known, Permission::Files).await.unwrap();
         allow_files(&mut computer, &known).await;

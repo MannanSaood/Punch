@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 pub(crate) const BYTES_A_DAY: u64 = 1_000_000_000;
-/// So that nobody finds a hundred thousand tiny files.
-const FILES_A_DAY: u64 = 1_000;
+/// So that nobody finds a hundred thousand tiny files, and so that one device
+/// cannot push everything else out of the history. Folders count as well.
+const FILES_A_DAY: u64 = 500;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Kept in memory only, so it starts again with the program.
