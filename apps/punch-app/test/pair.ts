@@ -264,6 +264,7 @@ async function main() {
   step('a terminal needs hosting to be on, and a person')
   await desk.go('Settings')
   const hosting = 'Paired devices may ask for a terminal here'
+  assert(!(await desk.text()).includes('Not possible while Punch runs as Administrator'), 'run this as a normal user')
   await desk.press(hosting)
   await desk.asked(/^Let paired devices ask/, 'Turn on')
   await until('hosting', () => desk.main.run(`document.querySelectorAll('.settings')[2].querySelector('.switch').ariaChecked === 'true'`))

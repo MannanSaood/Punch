@@ -3,10 +3,10 @@ name: Apps
 on:
   push:
     branches: [main]
-    paths: ['apps/**', 'core/**', 'server/**', '.github/workflows/apps.yml', '.github/scripts/test-app-*.sh']
+    paths: ['apps/**', 'core/**', 'server/**', '.github/workflows/apps.yml', '.github/scripts/*.sh']
   pull_request:
     branches: [main]
-    paths: ['apps/**', 'core/**', 'server/**', '.github/workflows/apps.yml', '.github/scripts/test-app-*.sh']
+    paths: ['apps/**', 'core/**', 'server/**', '.github/workflows/apps.yml', '.github/scripts/*.sh']
 
 permissions:
   contents: read
@@ -99,7 +99,7 @@ jobs:
           cd apps/punch-app
           bin=src-tauri/target/debug
           node test/drive.ts --app "$bin/punch-app.exe" --punch "$bin/punch.exe" --server ws://127.0.0.1:18470
-          node test/pair.ts --app "$bin/punch-app.exe" --server ws://127.0.0.1:18470 --shots "$RUNNER_TEMP/shots"
+          ../../.github/scripts/as-normal-user.sh node test/pair.ts --app "$bin/punch-app.exe" --server ws://127.0.0.1:18470 --shots "$RUNNER_TEMP/shots"
 
       - name: Keep the pictures
         if: runner.os == 'Windows' && !cancelled()
