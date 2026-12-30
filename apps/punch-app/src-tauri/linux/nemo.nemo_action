@@ -1,0 +1,8 @@
+[Nemo Action]
+Name=Send with Punch
+Comment=Choose a device or make a code
+Exec=punch-app --send %F
+Icon-Name=punch-app
+Selection=notnone
+Extensions=any;
+Dependencies=punch-app;
