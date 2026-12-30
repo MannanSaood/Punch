@@ -446,7 +446,6 @@ async function main() {
   desk.child.kill()
   await sleep(1500)
   await desk.start('--send', picture)
-  await desk.press('Choose who gets this')
   await until('the device', () => desk.main.run('press("Laptop"); document.querySelector("input:checked").value !== ""'))
   await desk.press('Send')
   await desk.see('unchanged')
