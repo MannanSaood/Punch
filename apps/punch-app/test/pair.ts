@@ -175,7 +175,9 @@ async function main() {
   step('two apps start, one of them with files from the menu of the file manager')
   await Promise.all([desk.start('--send', ...paths, trip), laptop.start('--send', paths[0]!)])
   await desk.see('notes for you.txt')
-  await desk.see('3 items')
+  await desk.see('2 files, 2.5 MB')
+  // Nobody is paired yet, so nobody asked the server.
+  assert(!(await desk.text()).includes('You are offline'))
   await laptop.see('invoice.pdf')
 
   step('each gets a name')

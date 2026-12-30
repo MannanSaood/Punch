@@ -265,6 +265,13 @@ const tasks: Task[] = [
     await browser.until('calls.some(([it]) => it === "send")')
     assert.deepEqual((await calls(browser)).find(([it]) => it === 'send')![1], { files: ['f1', 'f2'], to: { with: 'code' }, copies: 1 })
   }],
+  ['a computer without paired devices is not called offline', (all) => { all.overview.online = false; all.devices = [] }, async (browser) => {
+    const said = 'document.body.innerText.includes("You are offline")'
+    await browser.until('document.querySelector(".one")')
+    assert.equal(await browser.run(said), false)
+    await browser.run('dispatchEvent(new Event("offline"))')
+    await browser.until(said)
+  }],
   ['receive with a code', (all) => { all.answers.open_code = 's1' }, async (browser) => {
     await browser.key('Ctrl+3')
     await browser.until(title('Share a port'))
