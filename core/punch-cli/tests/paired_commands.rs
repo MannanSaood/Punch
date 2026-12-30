@@ -193,6 +193,24 @@ fn two_devices_pair_and_one_controls_the_other() {
         b"a photo"
     );
 
+    let trip = phone.join("trip");
+    std::fs::create_dir_all(trip.join("day 1")).unwrap();
+    std::fs::write(trip.join("day 1/a.txt"), b"a note").unwrap();
+    std::fs::write(trip.join("tool.exe"), b"a program").unwrap();
+    let trip = trip.to_str().unwrap();
+    let mut sending = on(&phone, &["send", trip, "--to", "computer"]);
+    listening.see("2 files");
+    listening.see("tool.exe");
+    listening.see("WARNING");
+    listening.answer("yes");
+    sending.see("Sent.");
+    assert!(sending.ends());
+    listening.see("Saved and verified");
+    assert_eq!(
+        std::fs::read(folder.0.join("trip/day 1/a.txt")).unwrap(),
+        b"a note"
+    );
+
     let mut shell = on(&phone, &["shell", "computer"]);
     if special {
         shell.see("does not allow that");

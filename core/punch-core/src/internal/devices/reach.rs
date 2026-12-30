@@ -1047,6 +1047,14 @@ impl FilesRequest {
         result
     }
 
+    /// This device cannot take them. No person refused, so the other device may
+    /// ask again at once.
+    pub async fn turn_away(self) -> anyhow::Result<()> {
+        let recorded = self.record(&[], "").await;
+        self.asked.session.answer(Reply::Declined).await;
+        recorded
+    }
+
     pub async fn decline(self) -> anyhow::Result<()> {
         let recorded = match self.asked.is_over() {
             true => Ok(()),
@@ -1059,12 +1067,8 @@ impl FilesRequest {
     async fn record(&self, chosen: &[usize], folder: &str) -> anyhow::Result<()> {
         let device = &self.asked.session.device;
         for (index, meta) in self.files.iter().enumerate() {
-            let consent = safety::TransferConsent::build(
-                &meta.filename,
-                meta.total_size,
-                &meta.file_checksum,
-                &data_encoding::HEXLOWER.encode(&device.key),
-            );
+            let sender = data_encoding::HEXLOWER.encode(&device.key);
+            let consent = safety::TransferConsent::of(meta, &sender);
             let accepted = chosen.contains(&index);
             let folder = if accepted { folder } else { "" };
             let size = meta.total_size;
@@ -1512,6 +1516,7 @@ pub fn fuzz_messages(data: &[u8]) {
     {
         let _ = check_offer(files);
     }
+    crate::folder::fuzz_list(data);
     let _ = wire::parse::<Opening>(data);
     let _ = wire::parse::<Reply>(data);
     let _ = wire::parse::<Unlocked>(data);

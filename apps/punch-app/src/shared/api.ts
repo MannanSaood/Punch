@@ -30,6 +30,8 @@ export function listen(on: { overview: (all: T.Overview) => void; event: (it: T.
 export const overview = () => invoke<T.Overview>('overview')
 
 export const chooseFiles = () => invoke<T.Picked[]>('choose_files')
+/** The same for a whole folder. Nothing if none was chosen. */
+export const chooseWholeFolder = () => invoke<T.Picked[]>('choose_whole_folder')
 export const unpick = (id: string) => invoke<void>('unpick', { id })
 export const chooseFolder = () => invoke<boolean>('choose_folder')
 export const showSaved = (session: string, index: number) =>

@@ -51,6 +51,7 @@ fn public_data_structures_have_stable_json_shapes() {
         chunk_count: 1,
         chunk_size: MB,
         file_checksum: "abc123".to_string(),
+        folder: None,
         parallel_streams: 8,
     };
     let transfer_json = serde_json::to_value(&transfer).unwrap();

@@ -139,6 +139,7 @@ fn options() -> anyhow::Result<Options> {
         deliver: Some(Arc::new(|path: &Path| {
             phone::call("deliver", json!({ "path": path }))
         })),
+        only_files: true,
         delivered_to: Some("Downloads/Punch".into()),
     })
 }
@@ -601,6 +602,11 @@ pub async fn choose_files(handle: &AppHandle) -> Result<Vec<Picked>> {
     let (app, bridge) = parts(handle);
     let files: Files = bridge.call("chooseFiles", ()).await?;
     files.pick(&app).into_iter().collect()
+}
+
+pub async fn choose_whole_folder(_: &AppHandle) -> Result<Vec<Picked>> {
+    let message = "whole folders cannot be chosen on this device yet";
+    Err(Error::new(Code::Other, message))
 }
 
 /// Received files always go to Downloads/Punch, where other apps find them.

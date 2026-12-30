@@ -20,6 +20,9 @@ pub enum Outcome {
 pub struct PastFile {
     pub name: String,
     pub size: u64,
+    /// How many files were in it, if it was a folder.
+    #[serde(default)]
+    pub folder: Option<u32>,
 }
 
 /// One session that is over.
@@ -46,6 +49,7 @@ impl Past {
         let files = session.files.iter().map(|file| PastFile {
             name: file.name.clone(),
             size: file.size,
+            folder: file.folder.as_ref().map(|it| it.files),
         });
         Self {
             kind: session.kind,

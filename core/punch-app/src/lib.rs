@@ -31,10 +31,13 @@ use punch_core::devices::reach::{Reachable, Shares};
 use punch_core::devices::terminal::TerminalInput;
 use punch_core::devices::unlock::UnlockKey;
 use punch_core::devices::{DeviceInfo, Devices, Permission, SecretStore};
+use punch_core::folder::Folder;
+use punch_core::transfer::Source;
 use punch_core::OperationContext;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::future::Future;
+use std::io::Seek;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -68,6 +71,8 @@ pub struct Options {
     /// tells its name there. For systems where Punch cannot write to that
     /// place itself. May block.
     pub deliver: Option<Deliver>,
+    /// `deliver` cannot take a whole folder, so offers with one are declined.
+    pub only_files: bool,
     /// What to call that place, for example "Downloads/Punch".
     pub delivered_to: Option<String>,
 }
@@ -102,8 +107,28 @@ struct Inner {
 struct List {
     sessions: BTreeMap<u64, Entry>,
     questions: BTreeMap<u64, Open>,
-    picked: HashMap<String, (FileInfo, File)>,
+    picked: HashMap<String, (FileInfo, Chosen)>,
     online: bool,
+}
+
+/// What a person chose to send.
+enum Chosen {
+    File(File),
+    Folder(Folder),
+}
+
+impl Chosen {
+    /// To send it. It can be sent again afterwards.
+    fn source(&self, name: &str) -> std::io::Result<Source> {
+        Ok(match self {
+            Self::File(file) => {
+                let mut again = file.try_clone()?;
+                again.rewind()?;
+                Source::new(name, again)
+            }
+            Self::Folder(folder) => Source::folder(folder.clone()),
+        })
+    }
 }
 
 struct Entry {
@@ -128,7 +153,7 @@ struct Entry {
     /// For a terminal: until when the next one to this device may use a relay.
     relay_next: Option<Instant>,
     /// What is being sent, to try again.
-    sources: Vec<(FileInfo, File)>,
+    sources: Vec<(FileInfo, Chosen)>,
     /// Files that are complete.
     arrived: Vec<PathBuf>,
 }
@@ -303,12 +328,21 @@ impl App {
     pub fn pick(&self, name: &str, file: File) -> Result<Picked> {
         let meta = file.metadata().map_err(anyhow::Error::from)?;
         if !meta.is_file() {
-            let message = format!("{name} is not a file; folders cannot be sent yet");
+            let message = format!("{name} is not a file");
             return Err(Error::new(Code::Other, message));
         }
+        self.keep(FileInfo::new(name, meta.len(), None), Chosen::File(file))
+    }
+
+    /// The same for a whole folder.
+    pub fn pick_folder(&self, folder: Folder) -> Result<Picked> {
+        self.keep(FileInfo::of_folder(&folder), Chosen::Folder(folder))
+    }
+
+    fn keep(&self, file: FileInfo, chosen: Chosen) -> Result<Picked> {
         let picked = Picked {
             id: uuid::Uuid::new_v4().to_string(),
-            file: FileInfo::new(name, meta.len(), None),
+            file,
         };
         let mut list = self.list();
         if list.picked.len() >= MAX_PICKED {
@@ -318,12 +352,15 @@ impl App {
             ));
         }
         list.picked
-            .insert(picked.id.clone(), (picked.file.clone(), file));
+            .insert(picked.id.clone(), (picked.file.clone(), chosen));
         Ok(picked)
     }
 
-    /// The same for a file with a path.
+    /// The same for a file or a folder with a path.
     pub async fn pick_path(&self, path: PathBuf) -> Result<Picked> {
+        if tokio::fs::metadata(&path).await.is_ok_and(|it| it.is_dir()) {
+            return self.pick_folder(Folder::scan(path).await?);
+        }
         let name = path.file_name().map(|it| it.to_string_lossy().into_owned());
         let name = name.unwrap_or_default();
         let opened = tokio::task::spawn_blocking(move || File::open(&path)).await;
@@ -354,7 +391,7 @@ impl App {
         self.list().picked.remove(id);
     }
 
-    fn take_picked(&self, ids: &[String]) -> Result<Vec<(FileInfo, File)>> {
+    fn take_picked(&self, ids: &[String]) -> Result<Vec<(FileInfo, Chosen)>> {
         let mut list = self.list();
         if ids.is_empty() || !ids.iter().all(|id| list.picked.contains_key(id)) {
             return Err(Error::unknown());

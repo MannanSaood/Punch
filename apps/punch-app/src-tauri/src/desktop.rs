@@ -440,16 +440,25 @@ pub async fn choose_files(handle: &AppHandle) -> Result<Vec<Picked>> {
         .collect()
 }
 
-pub async fn choose_folder(handle: &AppHandle) -> Result<bool> {
-    let dialog = handle.dialog().file().set_title("Save received files in");
+async fn folder_dialog(handle: &AppHandle, title: &str) -> Result<Option<PathBuf>> {
+    let dialog = handle.dialog().file().set_title(title);
     let dialog = match handle.get_webview_window(MAIN) {
         Some(window) => dialog.set_parent(&window),
         None => dialog,
     };
     let chosen = tokio::task::spawn_blocking(move || dialog.blocking_pick_folder()).await;
-    let chosen = chosen
-        .map_err(pages::other)?
-        .and_then(|it| it.into_path().ok());
+    let chosen = chosen.map_err(pages::other)?;
+    Ok(chosen.and_then(|it| it.into_path().ok()))
+}
+
+pub async fn choose_whole_folder(handle: &AppHandle) -> Result<Vec<Picked>> {
+    let chosen = folder_dialog(handle, "Choose a folder to send").await?;
+    let picked = pick(&app(handle), chosen.into_iter().collect()).await;
+    picked.into_iter().collect()
+}
+
+pub async fn choose_folder(handle: &AppHandle) -> Result<bool> {
+    let chosen = folder_dialog(handle, "Save received files in").await?;
     let Some(folder) = chosen else {
         return Ok(false);
     };

@@ -3,7 +3,7 @@
 
 use crate::history::Past;
 use crate::model::*;
-use crate::{lock, number, Again, App, Code, Error, Inner, Result};
+use crate::{lock, number, Again, App, Chosen, Code, Error, Inner, Result};
 use punch_core::chat::ChatHost;
 use punch_core::devices::pair::{Introduction, PairingHost};
 use punch_core::devices::reach::{Caller, ChatRequest, FilesRequest, Incoming, Reachable};
@@ -11,13 +11,11 @@ use punch_core::devices::terminal::{End, TerminalInput};
 use punch_core::devices::{reach, DeviceInfo, Permission};
 use punch_core::forward::{ForwardGuest, ForwardHost};
 use punch_core::opened::{self, Opened};
-use punch_core::transfer::{FileReceiver, FileSender, OnConflict, Source, TransferMeta};
+use punch_core::transfer::{FileReceiver, FileSender, OnConflict, TransferMeta};
 use punch_core::{
     safety, ConnectionKind, ForwardProtocol, OperationContext, SessionEvent, TransferProgress,
 };
-use std::fs::File;
 use std::future::Future;
-use std::io::Seek;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -174,15 +172,11 @@ impl App {
     fn send_these(
         &self,
         context: OperationContext,
-        files: Vec<(FileInfo, File)>,
+        files: Vec<(FileInfo, Chosen)>,
         peer: Option<Peer>,
         copies: u32,
     ) -> Result<String> {
-        let sources = files.iter().map(|(info, file)| {
-            let mut again = file.try_clone()?;
-            again.rewind()?;
-            Ok(Source::new(info.name.clone(), again))
-        });
+        let sources = files.iter().map(|(info, chosen)| chosen.source(&info.name));
         let sources = sources.collect::<std::io::Result<Vec<_>>>();
         let sources = sources.map_err(anyhow::Error::from)?;
         let shown = files.iter().map(|(info, _)| info.clone()).collect();
@@ -195,8 +189,18 @@ impl App {
             }
             let server = run.app.settings().server;
             let sender = FileSender::open_all(&server, sources, run.context.clone()).await?;
-            let checked = sender.files().iter().map(FileInfo::from).collect();
-            run.update(|it| it.files = checked);
+            let checked = sender.files().iter().map(FileInfo::from);
+            let checked: Vec<_> = checked.collect();
+            run.update(|it| {
+                for (file, checked) in it.files.iter_mut().zip(checked) {
+                    // The core does not tell again what stays here.
+                    let left_out = file.folder.as_ref().map(|it| it.left_out);
+                    *file = checked;
+                    if let Some(folder) = &mut file.folder {
+                        folder.left_out = left_out.unwrap_or_default();
+                    }
+                }
+            });
             run.show_code(sender.code().reveal().to_string(), copies);
             sender.send(copies).await
         });
@@ -946,7 +950,7 @@ impl App {
             ending.is_some_and(|it| it.starts_with("punch_"))
         };
         let files = folder.flatten().map(|it| it.path());
-        let files: Vec<_> = files.filter(|it| it.is_file() && !work(it)).collect();
+        let files: Vec<_> = files.filter(|it| !work(it)).collect();
         for path in files {
             if let Err(error) = deliver_one(deliver, path).await {
                 tracing::warn!("a received file could not be saved: {error}");
@@ -1034,6 +1038,10 @@ impl Run {
         let shown = files.iter().map(FileInfo::from).collect();
         self.update(|it| (it.kind, it.files) = (Kind::Receive, shown));
         self.met();
+        if !self.can_keep(&files) {
+            let _ = receiver.decline().await;
+            return Err(no_folders());
+        }
         let folder = self.app.folder();
         let ask = self.files_question(&files, &folder);
         let answered = self
@@ -1044,10 +1052,8 @@ impl Run {
             _ => vec![],
         };
         for (index, meta) in files.iter().enumerate() {
-            let (name, size, checksum) = (&meta.filename, meta.total_size, &meta.file_checksum);
-            let consent =
-                safety::TransferConsent::build(name, size, checksum, &receiver.sender_id());
-            let accepted = chosen.contains(&index);
+            let consent = safety::TransferConsent::of(meta, &receiver.sender_id());
+            let (size, accepted) = (meta.total_size, chosen.contains(&index));
             safety::log_acceptance(&consent, size, accepted, &folder.to_string_lossy()).await?;
         }
         if chosen.is_empty() {
@@ -1061,8 +1067,17 @@ impl Run {
         Ok(())
     }
 
+    /// Better said before anything arrives.
+    fn can_keep(&self, files: &[TransferMeta]) -> bool {
+        !self.app.0.options.only_files || files.iter().all(|it| it.folder.is_none())
+    }
+
     /// Files offered by a paired device.
     async fn fetch(self, request: FilesRequest) -> anyhow::Result<()> {
+        if !self.can_keep(request.files()) {
+            request.turn_away().await?;
+            return Err(no_folders());
+        }
         let folder = self.app.folder();
         let ask = self.files_question(request.files(), &folder);
         let answered = self.ask(ask, THEIR_QUESTION, request.gone()).await;
@@ -1192,6 +1207,11 @@ fn chosen(answer: Answer, count: usize) -> Vec<usize> {
 
 fn declined() -> anyhow::Error {
     Error::new(Code::Declined, "It was declined on this device.").into()
+}
+
+fn no_folders() -> anyhow::Error {
+    let message = "Whole folders cannot be received on this device yet.";
+    Error::new(Code::Other, message).into()
 }
 
 fn left() -> anyhow::Error {
