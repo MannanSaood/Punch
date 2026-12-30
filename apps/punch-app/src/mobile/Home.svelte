@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import * as api from '../shared/api.ts'
+  import type { Form } from '../shared/alive/body.ts'
   import Shape from '../shared/alive/Shape.svelte'
   import { seen } from '../shared/alive/guide.svelte.ts'
   import { connection } from '../shared/format.ts'
@@ -21,6 +22,7 @@
   const icons: Partial<Record<Session['kind'], IconName>> = {
     send: 'up', receive: 'down', open: 'down', share_port: 'port', use_port: 'port', chat: 'chat', terminal: 'terminal', pair: 'devices',
   }
+  const more: ['chat' | 'terminal' | 'ports', IconName, Form][] = [['chat', 'chat', 'pill'], ['terminal', 'terminal', 'square'], ['ports', 'port', 'flower']]
   const percent = (it: Session) => (it.progress?.total ? Math.floor((it.progress.done / it.progress.total) * 100) : undefined)
 
   function status(it: Session) {
@@ -47,15 +49,23 @@
         <Icon name="go" size={18} />
       </button>
     {/if}
-    <div class="duo">
+    <div class="board">
       <button class="half send" disabled={!online} onclick={() => nav.go({ at: 'send' })}>
         <span class="spot"><Shape is="cookie" size={5} alive><Icon name="up" size={34} weight={2} /></Shape></span>
         <span class="big1">{say.home.send}</span><span class="t2">{say.home.sendNote}</span>
       </button>
       <button class="half get" disabled={!online} onclick={() => nav.go({ at: 'receive' })}>
-        <span class="spot"><Shape is="clover" look="soft" size={5} alive><Icon name="down" size={34} weight={2} /></Shape></span>
+        <span class="spot"><Shape is="clover" look="soft" size={3.75} alive><Icon name="down" size={26} weight={2} /></Shape></span>
         <span class="big1">{say.home.receive}</span><span class="t2">{say.home.receiveNote}</span>
       </button>
+      <div class="trio">
+        {#each more as [at, icon, shape] (at)}
+          <button class="half {at}" disabled={!online} onclick={() => nav.go({ at })}>
+            <span class="spot"><Shape is={shape} look="soft" size={2.5} alive><Icon name={icon} size={20} /></Shape></span>
+            <span class="big1">{say.home[at]}</span>
+          </button>
+        {/each}
+      </div>
     </div>
     {#each active() as it (it.id)}
       <section class="now" aria-label={say.home.running}>

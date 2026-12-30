@@ -3,7 +3,7 @@
 // reader needs, and does what fingers do. Build first:
 //
 //   TAURI_ENV_PLATFORM=android npm run build
-//   node test/phone-screens.ts [--shots <folder>] [--browser <chrome or edge>] [--only <screen>]
+//   node test/phone-screens.ts [--shots <folder>] [--browser <chrome or edge>] [--only <screen>] [--part screens|flows]
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -13,7 +13,7 @@ import { extname, join, normalize } from 'node:path'
 import { parseArgs } from 'node:util'
 
 const { values: args } = parseArgs({
-  options: { shots: { type: 'string' }, browser: { type: 'string' }, only: { type: 'string', default: '' } },
+  options: { shots: { type: 'string' }, browser: { type: 'string' }, only: { type: 'string', default: '' }, part: { type: 'string' } },
 })
 const places = [
   args.browser,
@@ -41,8 +41,11 @@ const scenes: Scene[] = [
   { name: 'first', make: '{ answers: { devices: [], history: [] } }' },
   { name: 'home', make: over('') },
   at('receive'), at('pair'), at('guide'), at('network'), at('devices'), at('history'), at('settings'),
-  at('send'), at('send-chat', { at: 'send', mode: 'chat' }), at('send-port', { at: 'send', mode: 'port' }),
-  { ...at('send-first', { at: 'send', mode: 'chat' }), make: '{ answers: { devices: [] } }' },
+  at('send'), at('chats', { at: 'chat' }), at('terminals', { at: 'terminal' }), at('ports'),
+  ...['chat', 'terminal', 'ports'].map((it) => ({ ...at(`${it}-none`, { at: it }), make: '{ answers: { devices: [] } }' })),
+  { ...at('chats-open', { at: 'chat' }), make: over(`kind: 'chat', files: [], progress: null`) },
+  { ...at('ports-open', { at: 'ports' }), make: over(`kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }`) },
+  { ...at('terminals-strict', { at: 'terminal' }), make: `{ answers: { look: { permissions: [], ports: [] } } }` },
   { ...at('send-files', { at: 'send' }), make: `{ picked: ${PICKED} }` },
   { ...at('send-device', { at: 'send', to: 'pc' }), make: `{ picked: ${PICKED} }` },
   { ...at('devices-none', { at: 'devices' }), make: '{ answers: { devices: [] } }' },
@@ -357,21 +360,34 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.show({ name: 'code', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'send', peer: null, ${failed} })] }` })
     assert.equal(await tab.run(`[...document.querySelectorAll('button')].some((it) => it.innerText.toLowerCase().includes('try again'))`), false)
   },
-  async 'send gives files, a chat or a port'(tab) {
+  async 'everything starts at home'(tab) {
     await tab.show({ name: 'modes' })
-    await tab.tap('Send')
-    await tab.title('Send')
     await tab.tap('Chat')
+    await tab.title('Chat')
     await tab.tap('Studio PC')
     await sleep(100)
     assert.deepEqual(await tab.calls('chat'), [{ with: { with: 'device', id: 'pc' } }])
-    await tab.show({ name: 'port', screen: { at: 'send', mode: 'port' } })
+    await tab.show({ name: 'shell' })
+    await tab.tap('Terminal')
+    await tab.title('Terminal')
+    // Only the computer that allows it can be tapped.
+    await tab.until('the computer', `[...document.querySelectorAll('.item')].some((it) => it.tagName === 'BUTTON' && it.innerText.includes('Studio PC'))`)
+    await tab.tap('Studio PC')
+    await sleep(100)
+    assert.deepEqual(await tab.calls('open_terminal'), [{ device: 'pc' }])
+    await tab.show({ name: 'port' })
+    await tab.tap('Ports')
+    await tab.title('Ports')
+    await tab.tap('Web server')
+    await sleep(100)
+    assert.equal((await tab.calls('use_port')).length, 1)
+    await tab.show({ name: 'share', screen: { at: 'ports' }, make: `{ answers: { look: { permissions: [], ports: [] } } }` })
     await tab.type('input', '70000')
     await tab.says('A port is a number')
     // The tablet may not use ports of this phone, so it is not offered.
     assert(!(await tab.run('document.body.innerText')).includes('tablet'))
     await tab.type('input', '3000')
-    await tab.tap('Someone else')
+    await tab.tap('Share with a code')
     await sleep(100)
     assert.deepEqual(await tab.calls('share_port'), [{ share: { port: 3000, protocol: 'tcp', to: { with: 'code' } } }])
   },
@@ -478,12 +494,12 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
 
 let failed = 0
 try {
-  await Promise.all([examineAll(), examineAll(), examineAll()])
+  if (args.part !== 'flows') await Promise.all([examineAll(), examineAll(), examineAll()])
   console.log(`${scenes.length} screens in ${looks.length} sizes, ${problems.length} problems`)
   const tab = await Tab.open()
   // With everything that moves, which is what most people see.
   tab.still = false
-  for (const [name, flow] of Object.entries(flows)) {
+  for (const [name, flow] of args.part === 'screens' ? [] : Object.entries(flows)) {
     try {
       await flow(tab)
       const errors = await tab.run('fakeErrors')

@@ -161,6 +161,8 @@ export type Sheet = {
   lines: string[]
   words: string[]
   choices: { text: string; detail: string; chosen: boolean; careful: boolean }[]
+  /** Only shown after a click on "Details". */
+  details: string[]
   warning: string | null
   yes: string
   no: string

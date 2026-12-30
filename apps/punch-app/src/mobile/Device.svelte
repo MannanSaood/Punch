@@ -22,7 +22,7 @@
   const view = $derived(looks.of[id])
   const date = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' })
 
-  const near = $derived(looks.online?.includes(id) ?? false)
+  const near = $derived(looks.near(id))
   // A phone never lets anybody open a terminal on it, so that is not a choice.
   const mine: [Permission, IconName][] = [['files', 'file'], ['ports', 'port'], ['chat', 'chat']]
 
@@ -57,7 +57,7 @@
         <div class="who touch">
           <Shape is={formOf(name)} size={6} look={near ? 'full' : 'line'} alive={near}><Icon name={computer ? 'devices' : 'phone'} size={40} weight={1.4} /></Shape>
           <p class="name large">{name}</p>
-          <p class="n t2" role="status">{!looks.online ? say.devices.looking : near ? say.devices.reachable : say.devices.away}</p>
+          <p class="n t2" role="status">{looks.reach(id)}</p>
         </div>
         <div class="does">
           <button onclick={() => nav.go({ at: 'send', to: id })}><Icon name="up" />{say.device.send}</button>
@@ -100,8 +100,4 @@
 <style>
   .who { display: grid; justify-items: center; gap: 4px; text-align: center; }
   .who :global(.shape) { margin-bottom: 10px; }
-  .does { display: flex; flex-wrap: wrap; gap: 8px; }
-  .does button { flex: 1 1 88px; min-height: 84px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border-radius: 26px; background: var(--card); font-weight: 600; font-size: .9375rem; transition: flex-grow .5s var(--spring), border-radius .5s var(--spring), background .15s; }
-  .does button:active { flex-grow: 1.35; border-radius: 16px; background: var(--raised); }
-  .does button:disabled { color: var(--text-3); }
 </style>

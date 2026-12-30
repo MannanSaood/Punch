@@ -117,6 +117,8 @@ const scenes: Scene[] = [
   { name: 'question-terminal', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'work-laptop wants to control this computer', warning: 'Full access. This account can become Administrator, so the device could control everything on this computer.', lines: ['It ends after 10 minutes without use, or 60 minutes in total. You can stop it at any time.'], yes: 'Allow this session', careful: true } } },
   { name: 'question-words', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'Compare these words', words: ['anchor', 'violet', 'harbor', 'copper'], lines: ['Both devices must show the same words in the same order.'], yes: 'They are the same', no: 'They are different', careful: true } } },
   { name: 'question-choices', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: `What may ${'M'.repeat(60)} do here?`, choices: [{ text: 'Files', detail: 'You accept each time.', chosen: true, careful: false }, { text: 'Terminal', detail: 'Full access to your account.\nYou are asked every time.', chosen: false, careful: true }], yes: 'Allow' } } },
+  { name: 'question-file', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'Pixel sends you a file', lines: [], choices: [{ text: 'invoice.pdf', detail: '2.4 MB\nNo known risk. Open it only if you expected it.', chosen: true, careful: false }], details: ['Saved in: C:\\Users\\Sam\\Downloads', 'File fingerprint: 3f9a 77c1 0b2e d418', 'Closing this, or not answering in time, means no.'] } } },
+  { name: 'question-risk', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'The person who gave you this code sends you 2 files', lines: [], warning: 'High risk. Accept only if you know the sender and expected this.', careful: true, choices: [{ text: 'invoice\ufffdfdp.exe', detail: '2.4 MB\nThe name has hidden characters, shown as \ufffd\nHigh risk. A program or script. It can run code on your system.', chosen: true, careful: true }, { text: 'photo.jpg', detail: '2.4 MB\nNo known risk. Open it only if you expected it.', chosen: true, careful: false }], details: ['Saved in: C:\\Users\\Sam\\Downloads', 'invoice\ufffdfdp.exe\n3f9a 77c1 0b2e d418'] } }, open: ['document.querySelector("summary").click()'] },
   { name: 'question-gone', page: 'question', set: (all) => { all.answers.question = { code: 'too_late', message: 'this question is over' } } },
   { name: 'sign', page: 'sign' },
   { name: 'sign-taken', page: 'sign', set: (all) => { all.sign.shortcut = 'taken'; all.sign.controls.push({ name: 'x'.repeat(64), since: hosted.since }) } },
@@ -371,6 +373,13 @@ const tasks: Task[] = [
   ['Escape is the safe answer', () => {}, async (browser) => {
     await browser.key('Escape')
     assert.deepEqual(await calls(browser), [['answer', { reply: { yes: false, chosen: [] } }]])
+  }, 'question'],
+  ['one file has nothing to tick', (all) => { all.sheet.choices = [{ text: 'a.pdf', detail: '1 KB', chosen: true, careful: false }]; all.sheet.details = ['Saved in: Downloads'] }, async (browser) => {
+    assert(!(await browser.run('!!document.querySelector("input")')))
+    await tabTo(browser, 'Accept')
+    await browser.until('document.activeElement.ariaDisabled === "false"')
+    await browser.key('Enter')
+    assert.deepEqual(await calls(browser), [['answer', { reply: { yes: true, chosen: [0] } }]])
   }, 'question'],
   ['the sign stops everybody', () => {}, async (browser) => {
     await browser.until('document.querySelector(".who p")')

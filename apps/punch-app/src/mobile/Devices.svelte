@@ -11,8 +11,6 @@
 
   const looks = new Looks()
   $effect(() => looks.watch(() => [], false))
-  const near = (id: string) => looks.online?.includes(id) ?? false
-  const status = (id: string) => (!looks.online ? say.devices.looking : near(id) ? say.devices.reachable : say.devices.away)
 </script>
 
 <Step title={say.devices.title}>
@@ -20,7 +18,7 @@
     {#if punch.devices.length}
       <div>
         {#each punch.devices as it (it.id)}
-          <Row device={it} near={near(it.id)} title={visible(it.name)} note={status(it.id)} onclick={() => nav.go({ at: 'device', id: it.id })} />
+          <Row device={it} near={looks.near(it.id)} title={visible(it.name)} note={looks.reach(it.id)} onclick={() => nav.go({ at: 'device', id: it.id })} />
         {/each}
       </div>
     {:else}

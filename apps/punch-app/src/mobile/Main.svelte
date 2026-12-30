@@ -6,6 +6,7 @@
   import * as api from '../shared/api.ts'
   import { isOver, size, visible } from '../shared/format.ts'
   import { find, loadHere, punch, run, ui } from './app.svelte.ts'
+  import Chat from './Chat.svelte'
   import Device from './Device.svelte'
   import Devices from './Devices.svelte'
   import Edit from './Edit.svelte'
@@ -16,12 +17,14 @@
   import { nav, type Tab } from './nav.svelte.ts'
   import Network from './Network.svelte'
   import Pair from './Pair.svelte'
+  import Ports from './Ports.svelte'
   import Problem from './Problem.svelte'
   import Receive from './Receive.svelte'
   import Send from './Send.svelte'
   import Session from './Session.svelte'
   import Settings from './Settings.svelte'
   import { watchTextSize } from './size.ts'
+  import Terminals from './Terminals.svelte'
   import { say } from './text.ts'
 
   onMount(() => {
@@ -79,8 +82,11 @@
   {#if nav.isTab}<div class="fx"></div>{/if}
   {#if punch.started}
     {#key nav.step}
-      {#if it.at === 'send'}<Send to={it.to} mode={it.mode} />
+      {#if it.at === 'send'}<Send to={it.to} />
       {:else if it.at === 'receive'}<Receive />
+      {:else if it.at === 'chat'}<Chat />
+      {:else if it.at === 'terminal'}<Terminals />
+      {:else if it.at === 'ports'}<Ports />
       {:else if it.at === 'pair'}<Pair />
       {:else if it.at === 'guide'}<Guide />
       {:else if it.at === 'network'}<Network />

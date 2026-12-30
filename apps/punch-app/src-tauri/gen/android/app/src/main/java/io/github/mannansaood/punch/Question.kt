@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -11,7 +12,7 @@ import android.os.Build
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
-import android.text.style.TypefaceSpan
+import android.text.style.StyleSpan
 import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.MotionEvent
@@ -20,6 +21,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.Window
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
@@ -122,36 +124,38 @@ class Question(
    */
   private fun content(yes: Button): View {
     val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-    list.setPadding(dp(20), dp(20), dp(20), dp(16))
-    val title = text(sheet.getString("title"), 20f, R.font.cinzel)
+    list.setPadding(dp(20), dp(24), dp(20), dp(16))
+    val title = text(sheet.getString("title"), 21f, BOLD)
     title.isAccessibilityHeading = true
     // Not a button: whoever is typing must not answer this with a space.
     title.isFocusableInTouchMode = true
     title.defaultFocusHighlightEnabled = false
     list.addView(title)
     if (!sheet.isNull("warning")) {
-      val warning = text(sheet.getString("warning"), 16f, R.font.courier_prime_bold)
+      val warning = text(sheet.getString("warning"), 16f, BOLD)
       warning.setTextColor(activity.getColor(R.color.warn))
-      list.addView(warning)
+      list.addView(box(warning, R.color.careful))
     }
+    val code = activity.resources.getFont(R.font.courier_prime_bold)
     for (word in strings("words")) {
       // Large, but in one piece on every screen.
       val size = if (large) 20f else 28f
-      list.addView(text(word, size, R.font.courier_prime_bold).apply { gravity = Gravity.CENTER })
+      list.addView(text(word, size, code).apply { gravity = Gravity.CENTER })
     }
     val choices = sheet.getJSONArray("choices")
     single = choices.length() == 1 && choices.getJSONObject(0).getBoolean("chosen")
     for (index in 0 until choices.length()) {
       val it = choices.getJSONObject(index)
       if (single) {
-        list.addView(text("", 16f, R.font.courier_prime).apply { text = words(it) })
+        list.addView(box(text("", 16f, PLAIN).apply { text = words(it) }, R.color.raised))
       } else {
-        val box = choice(it)
-        boxes.add(box)
-        list.addView(box)
+        val tick = choice(it)
+        boxes.add(tick)
+        list.addView(box(tick, R.color.raised))
       }
     }
-    for (line in strings("lines")) list.addView(text(line, 16f, R.font.courier_prime))
+    for (line in strings("lines")) list.addView(text(line, 16f, PLAIN))
+    details(list)
     list.addView(buttons(yes))
     title.post { title.requestFocus() }
     return ScrollView(activity).apply {
@@ -160,13 +164,46 @@ class Question(
     }
   }
 
+  /** What only some people need. It opens in its place. */
+  private fun details(list: LinearLayout) {
+    val lines = strings("details")
+    if (lines.isEmpty()) return
+    val more = text(lines.joinToString("\n\n"), 14f, PLAIN)
+    more.setTextColor(activity.getColor(R.color.second))
+    more.visibility = View.GONE
+    val open = button(activity.getString(R.string.details), false) {}
+    open.background = shape(Color.TRANSPARENT)
+    open.setTextColor(activity.getColor(R.color.second))
+    open.setOnClickListener {
+      more.visibility = View.VISIBLE
+      open.visibility = View.GONE
+      // Whoever cannot see it goes on reading there.
+      more.isFocusable = true
+      more.sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_FOCUSED)
+    }
+    list.addView(open, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    list.addView(more)
+  }
+
+  /** On a surface of its own, with a little room below. */
+  private fun box(it: View, color: Int): View {
+    it.setPadding(dp(16), dp(12), dp(16), dp(12))
+    it.background = GradientDrawable().apply {
+      setColor(activity.getColor(color))
+      cornerRadius = dp(18).toFloat()
+    }
+    val size = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+    size.bottomMargin = dp(if (color == R.color.careful) 14 else 6)
+    it.layoutParams = size
+    return it
+  }
+
   private fun buttons(yes: Button): View {
     val careful = sheet.getBoolean("careful")
     val no = button(sheet.getString("no"), careful) { decline() }
     // The one that stands out is the safe one, if there is a reason for care.
-    if (careful) yes.setTextColor(activity.getColor(R.color.warn))
-    yes.background = shape(!careful, if (careful) R.color.warn else R.color.text)
-    if (!careful) yes.setTextColor(activity.getColor(R.color.background))
+    yes.background = shape(activity.getColor(if (careful) R.color.careful else R.color.text))
+    yes.setTextColor(activity.getColor(if (careful) R.color.warn else R.color.background))
     // Long words and large text need the whole width.
     val long = maxOf(yes.text.length, no.text.length) > 14
     val row = LinearLayout(activity)
@@ -185,30 +222,30 @@ class Question(
     text = name
     textSize = 15f
     isAllCaps = false
-    typeface = activity.resources.getFont(R.font.cinzel)
+    typeface = BOLD
     stateListAnimator = null
     minHeight = dp(56)
     minimumHeight = dp(56)
     setPadding(dp(12), dp(10), dp(12), dp(10))
-    background = shape(filled, R.color.control)
+    background = shape(activity.getColor(if (filled) R.color.text else R.color.raised))
     setTextColor(activity.getColor(if (filled) R.color.background else R.color.text))
     setOnClickListener { tapped() }
   }
 
-  private fun shape(filled: Boolean, line: Int): Drawable {
-    val shape = GradientDrawable()
-    shape.setColor(if (filled) activity.getColor(R.color.text) else Color.TRANSPARENT)
-    shape.setStroke(dp(1), activity.getColor(if (filled) R.color.text else line))
-    val touched = activity.getColor(R.color.off)
-    return RippleDrawable(ColorStateList.valueOf(touched), shape, GradientDrawable())
+  private fun shape(color: Int): Drawable {
+    fun round(color: Int) = GradientDrawable().apply {
+      setColor(color)
+      cornerRadius = dp(28).toFloat()
+    }
+    val touched = ColorStateList.valueOf(activity.getColor(R.color.off))
+    return RippleDrawable(touched, round(color), round(Color.WHITE))
   }
 
   /** What it is, and below it what that means. */
   private fun words(it: JSONObject): CharSequence {
     val name = it.getString("text")
     val shown = SpannableStringBuilder(name).append("\n").append(it.getString("detail"))
-    val bold = TypefaceSpan(activity.resources.getFont(R.font.courier_prime_bold))
-    shown.setSpan(bold, 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    shown.setSpan(StyleSpan(Typeface.BOLD), 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     if (it.getBoolean("careful")) {
       val warn = ForegroundColorSpan(activity.getColor(R.color.warn))
       shown.setSpan(warn, 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -220,17 +257,16 @@ class Question(
     MaterialCheckBox(ContextThemeWrapper(activity, R.style.Question)).apply {
       text = words(it)
       textSize = 16f
-      typeface = activity.resources.getFont(R.font.courier_prime)
+      typeface = PLAIN
       setTextColor(activity.getColor(R.color.text))
       isChecked = it.getBoolean("chosen")
       minHeight = dp(48)
-      setPadding(dp(8), dp(8), 0, dp(8))
     }
 
-  private fun text(it: String, size: Float, font: Int) = TextView(activity).apply {
+  private fun text(it: String, size: Float, font: Typeface) = TextView(activity).apply {
     text = it
     textSize = size
-    typeface = activity.resources.getFont(font)
+    typeface = font
     setTextColor(activity.getColor(R.color.text))
     setPadding(0, 0, 0, dp(14))
   }
@@ -244,6 +280,8 @@ class Question(
 
   companion object {
     private const val PAUSE = 700L
+    private val PLAIN: Typeface = Typeface.SANS_SERIF
+    private val BOLD: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     val GONE: JSObject get() = JSObject().put("gone", true)
   }
 }

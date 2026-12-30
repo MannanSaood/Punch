@@ -64,7 +64,7 @@ export function world(): World {
     },
     watched: 'sam@desk:~$ ls\r\nnotes.txt  photos\r\nsam@desk:~$ ',
     sheet: {
-      id: 'q1', title: 'Pixel wants to send you invoice.pdf', lines: ['It is saved in Downloads.'], words: [], choices: [],
+      id: 'q1', title: 'Pixel wants to send you invoice.pdf', lines: ['It is saved in Downloads.'], words: [], choices: [], details: [],
       warning: null, yes: 'Accept', no: 'Decline', careful: false,
     },
     sign: { controls: [{ name: 'work-laptop', since: ago(4) }], shortcut: 'works' },

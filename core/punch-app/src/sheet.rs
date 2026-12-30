@@ -20,6 +20,9 @@ pub struct Sheet {
     /// Shown one below the other and large: verification words.
     pub words: Vec<String>,
     pub choices: Vec<Choice>,
+    /// Paragraphs that are only shown after a tap on "Details". Nothing that
+    /// somebody needs to know before saying yes may be only here.
+    pub details: Vec<String>,
     /// Shown directly below the title, in the warning colour. Starts with a word
     /// that says what it is.
     pub warning: Option<String>,
@@ -151,6 +154,7 @@ impl Question {
             lines: vec![],
             words: vec![],
             choices: vec![],
+            details: vec![],
             warning: None,
             yes: "Accept".into(),
             no: "Decline".into(),
@@ -166,22 +170,15 @@ impl Question {
                     1 => format!("{who} sends you a file"),
                     count => format!("{who} sends you {count} files"),
                 };
-                sheet.lines = vec![
-                    format!("Saved in: {}", visible(folder)),
-                    "The sender should see the same file fingerprints.".into(),
-                ];
+                sheet.details = vec![format!("Saved in: {}", visible(folder))];
                 for index in in_order(files) {
                     let file = &files[index];
                     let risk = match file.risk {
-                        Risk::High => "High risk",
-                        Risk::Medium => "Some risk",
-                        Risk::Low => "Low risk",
+                        Risk::High => format!("High risk. {}.", file.about),
+                        Risk::Medium => format!("Some risk. {}.", file.about),
+                        Risk::Low => format!("{}.", file.about),
                     };
-                    let mut detail = vec![
-                        size(file.size),
-                        format!("{risk}: {}", file.about),
-                        format!("Fingerprint: {}", file.fingerprint),
-                    ];
+                    let mut detail = vec![size(file.size), risk];
                     if file.disguised {
                         detail.insert(
                             1,
@@ -191,6 +188,10 @@ impl Question {
                     if existing.contains(&index) {
                         detail.push("A file with this name exists. Both are kept.".into());
                     }
+                    sheet.details.push(match files.len() {
+                        1 => format!("File fingerprint: {}", file.fingerprint),
+                        _ => format!("{}\n{}", visible(&file.name), file.fingerprint),
+                    });
                     let careful = is_careful(file);
                     sheet.choices.push(Choice {
                         text: visible(&file.name),
@@ -200,6 +201,11 @@ impl Question {
                     });
                     sheet.careful |= careful;
                 }
+                sheet.details.push(
+                    "The sender should see the same fingerprint. It shows that the file is the \
+                     same, not who sent it."
+                        .into(),
+                );
                 if sheet.careful {
                     let text = "High risk. Accept only if you know the sender and expected this.";
                     sheet.warning = Some(text.into());
@@ -405,7 +411,7 @@ impl Question {
             }
         }
         if self.session.is_some() {
-            sheet.lines.push(NO_ANSWER.into());
+            sheet.details.push(NO_ANSWER.into());
         }
         sheet
     }
@@ -476,6 +482,10 @@ mod tests {
             .starts_with("2.4 MB\nThe name has hidden"));
         assert!(sheet.choices[1].detail.ends_with("Both are kept."));
         assert!(!sheet.choices[1].careful);
+        // What a person has to know is not behind "Details".
+        assert!(sheet.choices[0].detail.contains("High risk."));
+        assert!(!sheet.details.iter().any(|it| it.contains("risk")));
+        assert!(sheet.details[0].contains("Downloads"));
 
         let reply = |yes, chosen: &[usize]| {
             let chosen = chosen.to_vec();
@@ -497,7 +507,7 @@ mod tests {
             existing: vec![],
         });
         assert!(files.sheet_on_mobile_data().lines[0].contains("up to 42.0 MB"));
-        assert!(!files.sheet().lines[0].contains("mobile data"));
+        assert!(files.sheet().lines.is_empty());
         let chat = question(Ask::Chat);
         assert_eq!(chat.sheet_on_mobile_data(), chat.sheet());
     }

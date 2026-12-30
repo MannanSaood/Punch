@@ -33,9 +33,12 @@ export const say = {
 
   home: {
     send: 'Send',
-    sendNote: 'Files, a chat or a port',
+    sendNote: 'Files of any size',
     receive: 'Receive',
-    receiveNote: 'With the code you were given',
+    receiveNote: 'With a code',
+    chat: 'Chat',
+    terminal: 'Terminal',
+    ports: 'Ports',
     offline: 'You are offline',
     offlineNote: 'Sending and receiving need a network. History and settings still work.',
     running: 'Active now',
@@ -45,10 +48,8 @@ export const say = {
 
   send: {
     title: 'Send',
-    what: 'What to send',
-    modes: { files: 'Files', chat: 'Chat', port: 'Port' },
     many: (count: number) => (count === 1 ? 'Send 1 file' : `Send ${count} files`),
-    empty: 'Anything, of any size. The other side sees names and sizes first, and has to accept.',
+    empty: 'The other side sees names and sizes first, and has to accept.',
     choose: 'Choose files',
     add: 'Add files',
     remove: (name: string) => `Remove ${name}`,
@@ -210,6 +211,8 @@ export const say = {
   },
 
   shell: {
+    where: 'On',
+    none: 'No paired computers yet. Pair one, and allow this phone to open a terminal there.',
     keys: 'Terminal keys',
     screen: 'Terminal',
     running: (time: string) => `Terminal open, ${time}`,
@@ -238,7 +241,11 @@ export const say = {
 
   ports: {
     title: 'Ports',
-    which: 'Port on this phone',
+    offered: 'Offered to this phone',
+    none: 'Nothing now. On the computer, open Ports and share one with this phone.',
+    which: 'Share a port of this phone',
+    for: 'With',
+    share: 'Share with a code',
     field: 'Port number',
     codeNote: 'The other side reaches this one port until you stop it, and nothing else on this phone.',
     range: 'A port is a number from 1 to 65535',
@@ -256,6 +263,8 @@ export const say = {
   chat: {
     title: 'Chat',
     private: 'Messages are never stored.',
+    with: 'With',
+    back: 'Tap to go back to it',
     you: 'You',
     field: 'Message',
     send: 'Send',

@@ -4,12 +4,10 @@
 import { tick } from 'svelte'
 
 export type Tab = 'home' | 'devices' | 'history' | 'settings'
-/** What somebody gives to another device. */
-export type Mode = 'files' | 'chat' | 'port'
 export type Screen =
   | { at: Tab }
-  | { at: 'send'; to?: string; mode?: Mode }
-  | { at: 'receive' | 'pair' | 'network' | 'guide' }
+  | { at: 'send'; to?: string }
+  | { at: 'receive' | 'chat' | 'terminal' | 'ports' | 'pair' | 'network' | 'guide' }
   | { at: 'session' | 'device'; id: string }
   | { at: 'edit'; what: 'name' | 'server' | 'relay' }
 
