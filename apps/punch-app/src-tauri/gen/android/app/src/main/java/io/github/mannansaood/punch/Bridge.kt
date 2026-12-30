@@ -233,6 +233,7 @@ class Bridge(first: Activity) : Plugin(first) {
    */
   override fun onDestroy(activity: AppCompatActivity) {
     questions.values.filter { it.activity === activity }.forEach { it.decline() }
+    scan?.takeIf { it.activity === activity }?.close(null)
     if (!activity.isChangingConfigurations) happened("gone")
   }
 
@@ -313,6 +314,28 @@ class Bridge(first: Activity) : Plugin(first) {
       val first = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
       value(first?.text?.take(100)?.toString().orEmpty())
     }
+
+  private var scan: Scan? = null
+
+  /** What the QR code of another device says, or nothing if the person closed it. */
+  @Command
+  fun scan(invoke: Invoke) {
+    if (scan != null) return invoke.reject("the camera is open already")
+    // Nothing may get in front of a question.
+    if (questions.isNotEmpty()) return invoke.reject("answer the open question first")
+    val main = activity() as MainActivity
+    if (main.isFinishing || main.isDestroyed) return invoke.reject("there is no window")
+    val opened = Scan(main) { code ->
+      scan = null
+      invoke.resolve(value(code))
+    }
+    scan = opened
+    try {
+      opened.show()
+    } catch (_: RuntimeException) {
+      opened.close(null)
+    }
+  }
 
   /** Says what is at the top of the screen, and whether the page draws there too. */
   @Command

@@ -15,6 +15,7 @@ export const say = {
   on: 'On',
   off: 'Off',
   paste: 'Paste',
+  scan: 'Scan',
   next: 'Continue',
   tryAgain: 'Try again',
   codeField: 'Code',
@@ -68,13 +69,15 @@ export const say = {
 
   receive: {
     title: 'Receive',
-    text: 'Type or paste the code from the other device.',
+    text: 'Scan the QR code on the other device, or type its code.',
     short: 'A code has ten characters',
     shortNote: 'Check it and type the rest.',
     checking: 'Checking the code',
     checkingNote: 'Waiting for the other device to answer.',
     noPaste: 'There is no code to paste',
     noPasteNote: 'Copy the code first, or type it.',
+    noScan: 'Nothing was scanned',
+    noScanNote: 'Try again, or type the code.',
   },
 
   /** What happened, and what to do now. */
@@ -98,8 +101,8 @@ export const say = {
     port: (port: string) => `For ${port} on this phone`,
     chat: 'For a chat',
     pair: 'To pair another device with this phone',
-    how: 'Type it on the other device, under Receive.',
-    howPair: 'Type it on the other device, under Devices, Pair.',
+    how: 'Scan or type it on the other device, under Receive.',
+    howPair: 'Scan or type it on the other device, under Devices, Pair.',
     once: 'It works once, and stops working when you cancel.',
     waiting: 'Waiting for the other device',
     copy: 'Copy',
@@ -200,7 +203,7 @@ export const say = {
 
   pair: {
     title: 'Pair a device',
-    text: 'On the other device, open Devices, then Pair. Type its code here.',
+    text: 'On the other device, open Devices, then Pair. Scan its QR code, or type the code.',
     show: 'Show a code instead',
     done: 'Paired',
     doneNote: 'No more codes between these two.',

@@ -69,6 +69,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `shareCode(session)` | Android only: the share menu with the code |
 | `pasteCode()` | Android only: the code that was copied. It throws if the clipboard holds anything else, which the page never sees |
 | `qrPath(code)` in `qr.ts`, `<Qr code={…} />` | Draws the QR code of a code, without the network. It holds `PUNCH:` and the code, nothing else. Always dark on light, with the edge that scanners need, so do not cut or colour it. What a camera reads goes to Rust, to `PairingCode::from_qr`, which refuses everything that is not exactly that. Then use the result like a typed code |
+| `scanCode()` | Android only: opens the camera outside the page and gives the code that it saw, or `null` if the person closed it. The page never sees a picture or any other text |
 | `edges()` | Android: how high the status bar is and where the camera in the screen is. The main page draws behind both from then on. All zero on the desktop |
 | `isMetered()` | Whether the network costs money now. Always `false` on the desktop |
 

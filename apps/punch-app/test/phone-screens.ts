@@ -292,6 +292,27 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.title('Receive')
     assert.equal(await tab.run(`document.querySelector('input').value`), '', 'a used code came back')
   },
+  async 'a code is scanned, and goes the way of one that was typed'(tab) {
+    await tab.show({ name: 'scan' })
+    await tab.tap('Receive')
+    await tab.title('Receive')
+    await tab.tap('Scan')
+    await tab.title('Checking the code')
+    assert.deepEqual(await tab.calls('open_code'), [{ code: '7421-K7M-Q2X' }])
+    await tab.run(`fakeSession({ kind: 'open', peer: null, files: [], state: { is: 'failed', error: { code: 'nobody_waiting', message: 'x' } } })`)
+    await tab.until('the form', `document.querySelector('input')?.value === '7421-K7M-Q2X' && document.querySelector('[role=alert]')`)
+    // Closing the camera is no mistake, and typing still works after one.
+    await tab.show({ name: 'closed', screen: { at: 'receive' }, make: '{ answers: { scan_code: null } }' })
+    await tab.tap('Scan')
+    await sleep(100)
+    assert.equal(await tab.run(`document.querySelector('[role=alert]') === null`), true)
+    await tab.show({ name: 'broken', screen: { at: 'receive' }, make: `{ answers: { scan_code: { throw: { code: 'other', message: 'x' } } } }` })
+    await tab.tap('Scan')
+    await tab.says('Nothing was scanned')
+    await tab.type('input', '7421k7mq2x')
+    await tab.tap('Continue')
+    await tab.title('Checking the code')
+  },
   async 'the code comes back only to continue a lost transfer'(tab) {
     await tab.show({ name: 'lost' })
     await tab.tap('Receive')
