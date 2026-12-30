@@ -1,0 +1,177 @@
+// What the desktop pages share: which page is open, what was said last, and the
+// facts that several of them need.
+import { getContext, setContext, tick, untrack } from 'svelte'
+import * as api from '../shared/api.ts'
+import { isOver } from '../shared/format.ts'
+import { Punch } from '../shared/state.svelte.ts'
+import type { Desktop, Kind, Past, Problem, Session, ThisDevice, View } from '../shared/types.ts'
+import { ended, sentence } from './words.ts'
+
+export type Page =
+  | 'home' | 'send' | 'session' | 'devices' | 'device' | 'pair' | 'ports' | 'terminal' | 'watch' | 'chat'
+  | 'history' | 'settings' | 'network'
+/** `id` is a session or a device, depending on the page. */
+export type Place = { page: Page; id?: string }
+
+const PARENT: Partial<Record<Page, Page>> = {
+  send: 'home', device: 'devices', pair: 'devices', watch: 'terminal', network: 'settings',
+}
+const OF_KIND: Record<Kind, Page> = {
+  open: 'home', send: 'home', receive: 'home', share_port: 'ports', use_port: 'ports', chat: 'chat',
+  terminal: 'terminal', hosted_terminal: 'terminal', pair: 'devices',
+}
+
+export class Desk {
+  punch = new Punch()
+  place = $state<Place>({ page: 'home' })
+  /** For screen readers. */
+  said = $state('')
+  toast = $state('')
+  /** Stays until the person closes it. */
+  failure = $state('')
+  here = $state<ThisDevice>()
+  desktop = $state<Desktop>()
+  /** False until the first answer of Rust. */
+  ready = $state(false)
+  /** Ids of the devices that can be reached now. Nothing if that is not known. */
+  reachable = $state<string[]>()
+  views = $state<Record<string, View | Problem | undefined>>({})
+  past = $state<Past[]>()
+  /** Counts sessions that ended, so that the history is read again. */
+  over = $state(0)
+  /** Who gets the files that are picked: a device, or nobody in particular. */
+  to = $state('')
+  #seen = new Map<string, string>()
+  #timer: ReturnType<typeof setTimeout> | undefined
+
+  session = (id = this.place.id) => this.punch.sessions.find((it) => it.id === id)
+  device = (id = this.place.id) => this.punch.devices.find((it) => it.id === id)
+  hosted = $derived(this.punch.sessions.find((it) => it.kind === 'hosted_terminal' && it.state.is === 'running'))
+  active = $derived(this.punch.sessions.filter((it) => !isOver(it)))
+  /** Which entry of the sidebar belongs to this page. */
+  section = $derived.by((): Page => {
+    const { page } = this.place
+    if (page === 'session') return OF_KIND[this.session()?.kind ?? 'open']
+    return PARENT[page] ?? page
+  })
+
+  /** `focus` moves the focus to the title, for shortcuts and for whatever the
+   * person clicked on that is not there any more. */
+  go(page: Page, id?: string, focus = true) {
+    this.place = id === undefined ? { page } : { page, id }
+    void tick().then(() => {
+      document.getElementById('page')?.scrollTo(0, 0)
+      if (focus) document.getElementById('title')?.focus()
+    })
+  }
+
+  enterCode() {
+    this.go('home', undefined, false)
+    void tick().then(() => document.getElementById('code')?.focus())
+  }
+
+  /** The page changed by itself. Nobody may be left without a focus. */
+  async settle() {
+    await tick()
+    if (document.activeElement === document.body) document.getElementById('title')?.focus({ preventScroll: true })
+  }
+
+  say(text: string) {
+    this.said = text
+  }
+
+  tell(text: string) {
+    if (!text) return
+    this.toast = text
+    this.say(text)
+    clearTimeout(this.#timer)
+    this.#timer = setTimeout(() => (this.toast = ''), 6000)
+  }
+
+  fail(error: unknown) {
+    this.failure = sentence(api.problem(error).message)
+  }
+
+  /** Does something, and shows what goes wrong. */
+  run = async <T>(work: () => Promise<T>): Promise<T | undefined> => {
+    this.failure = ''
+    try {
+      return await work()
+    } catch (error) {
+      this.fail(error)
+      return undefined
+    }
+  }
+
+  /** Starts something that becomes a session, and shows it. */
+  async begin(work: () => Promise<string>) {
+    const id = await this.run(work)
+    if (id !== undefined) this.go('session', id)
+  }
+
+  async pick(to?: string) {
+    if (to !== undefined) this.to = to
+    const chosen = await this.run(api.chooseFiles)
+    if (!chosen?.length) return
+    this.punch.picked.push(...chosen)
+    if (this.place.page !== 'send') this.go('send')
+  }
+
+  async stop(session: Session) {
+    await this.run(() => api.stop(session.id))
+    await this.settle()
+  }
+
+  leave(session: Session) {
+    void api.dismiss(session.id).catch(() => {})
+    this.go(OF_KIND[session.kind])
+  }
+
+  async loadHere() {
+    this.here = await this.run(api.thisDevice)
+  }
+
+  async loadDesktop() {
+    this.desktop = await api.desktop().catch(() => this.desktop)
+  }
+
+  async loadPast() {
+    this.past = (await this.run(api.history)) ?? this.past ?? []
+  }
+
+  async loadReachable() {
+    const now = await api.online().catch(() => undefined)
+    // The same answer again is no reason to ask every device again.
+    if (now?.toSorted().join() !== this.reachable?.toSorted().join()) this.reachable = now
+  }
+
+  /** What this computer may do on another device. Asks that device. */
+  async look(device: string) {
+    this.views[device] = await api.look(device).catch(api.problem)
+  }
+
+  /** It was here, and somebody closed it. */
+  gone = (id = '') => this.#seen.has(id)
+
+  /** Notices what ended while another page was open. Call it in an effect. */
+  follow() {
+    for (const it of this.punch.sessions) {
+      const [before, now] = [this.#seen.get(it.id), it.state.is]
+      this.#seen.set(it.id, now)
+      if (before === now || !isOver(it)) continue
+      untrack(() => {
+        this.over += 1
+        if (before !== undefined && it.id !== this.place.id) this.tell(ended(it))
+      })
+    }
+  }
+}
+
+const KEY = Symbol()
+export const provide = (desk: Desk) => setContext(KEY, desk)
+export const useDesk = () => getContext<Desk>(KEY)
+
+export const mac = navigator.userAgent.includes('Mac')
+/** A shortcut, as it is written on this system. */
+export const keys = (key: string) => (mac ? `Cmd+${key}` : `Ctrl+${key}`)
+export const KILL = mac ? 'Control+Option+K' : 'Ctrl+Alt+K'

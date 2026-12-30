@@ -105,6 +105,15 @@ export type ThisDevice = {
   idle_minutes: number
   max_minutes: number
 }
+export type Desktop = {
+  /** Whether Punch stays in the tray when its window closes. */
+  tray: boolean
+  autostart: boolean
+  /** The shortcut that stops every terminal of this computer. */
+  shortcut: Shortcut
+}
+/** `taken`: another program has it. `unsupported`: this desktop has none. */
+export type Shortcut = 'works' | 'taken' | 'unsupported'
 export type Service = { port: number; protocol: Protocol; name: string; program: string }
 export type Settings = {
   server: string
@@ -157,6 +166,10 @@ export type Sheet = {
   no: string
   careful: boolean
 }
+
+// ─── The sign ───
+
+export type Sign = { controls: { name: string; since: string }[]; shortcut: Shortcut }
 
 // ─── The page of a terminal ───
 

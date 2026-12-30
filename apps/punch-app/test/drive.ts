@@ -213,7 +213,8 @@ async function main() {
   const page = await Page.at('/index.html').catch(() => Page.at('/'))
 
   step('the page shows something, and Rust answers it')
-  await until('the test page', () => page.run(`document.body.innerText.includes('Punch test page')`))
+  const there = args.adb ? `document.body.innerText.includes('Punch test page')` : `!!document.getElementById('title')`
+  await until('the first page', () => page.run(there))
   const before = await page.invoke('settings')
   assert.equal(typeof before.saved_in, 'string')
   const here = await page.invoke('this_device')

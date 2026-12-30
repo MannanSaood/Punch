@@ -110,10 +110,22 @@ export const settings = () => invoke<T.Settings>('settings')
  * False if nothing was changed. */
 export const changeSettings = (change: T.Change) => invoke<boolean>('change_settings', { change })
 
+/** Desktop only: what belongs to the computer and not to Punch. */
+export const desktop = () => invoke<T.Desktop>('desktop')
+export const setAutostart = (on: boolean) => invoke<void>('set_autostart', { on })
+
 /** Only for the page of a question. */
 export const question = {
   read: () => invoke<T.Sheet>('question'),
   answer: (yes: boolean, chosen: number[]) => invoke<void>('answer', { reply: { yes, chosen } }),
+}
+
+/** Only for the sign that shows while somebody controls this computer. */
+export const sign = {
+  /** `height` is what the text needs, in pixels of the page. */
+  read: (height: number) => invoke<T.Sign>('sign_read', { height }),
+  open: () => invoke<void>('sign_open'),
+  stop: () => invoke<void>('sign_stop'),
 }
 
 /** Only for the page of a terminal. */

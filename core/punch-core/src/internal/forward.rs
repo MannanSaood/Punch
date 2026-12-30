@@ -1067,8 +1067,13 @@ mod tests {
         // Another local program neither gets the replies nor takes over.
         let other = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         other.send_to(b"other", to).await.unwrap();
-        let nothing =
-            tokio::time::timeout(Duration::from_millis(200), other.recv_from(&mut buffer)).await;
+        let reply = async {
+            // The tests of `guess.rs` knock on many ports of this computer.
+            while !matches!(other.recv_from(&mut buffer).await, Ok((_, from)) if from == to.into())
+            {
+            }
+        };
+        let nothing = tokio::time::timeout(Duration::from_millis(200), reply).await;
         assert!(nothing.is_err());
         client.send_to(b"still mine", to).await.unwrap();
         let (count, _) = within(client.recv_from(&mut buffer)).await.unwrap();
