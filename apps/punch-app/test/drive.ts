@@ -262,16 +262,18 @@ async function answer(yes: string) {
 async function attach() {
   return until('a page', async () => {
     const all: Target[] = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
-    const it = all.find((it) => it.type === 'page' && it.url.startsWith('http'))
-    if (!it) return
     // Not by its path: a page that goes away just now would never come back.
-    const page = await Page.of(it)
-    if (await page.run(`!!window.punchPage && !!document.querySelector('main h1')`).catch(() => false)) return page
-    page.close()
+    for (const it of all.filter((it) => it.type === 'page' && it.url.startsWith('http'))) {
+      const page = await Page.of(it)
+      if (await page.run(`document.visibilityState === 'visible' && !!window.punchPage && !!document.querySelector('main h1')`).catch(() => false)) return page
+      page.close()
+    }
   })
 }
+const pages = async (): Promise<number> =>
+  (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).filter((it: Target) => it.type === 'page').length
 
-const tools = { PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach }
+const tools = { PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach, pages }
 
 async function main() {
   if (args.scan) return scan(tools, args.scan)
