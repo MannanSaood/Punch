@@ -72,7 +72,10 @@ pub fn newer(handle: &AppHandle) -> Option<String> {
 
 async fn look(handle: &AppHandle) -> Result<Option<Update>> {
     if state(handle) == Updates::Off {
-        return Err(Error::new(Code::Other, "this Punch cannot look for updates"));
+        return Err(Error::new(
+            Code::Other,
+            "this Punch cannot look for updates",
+        ));
     }
     let updater = handle.updater_builder().timeout(Duration::from_secs(30));
     // Windows starts the new one with the arguments of this one, and then this.
@@ -82,7 +85,10 @@ async fn look(handle: &AppHandle) -> Result<Option<Update>> {
         None => updater = updater.configure_client(|it| it.https_only(true)),
         Some((address, key)) => {
             let address = address.parse().map_err(pages::other)?;
-            updater = updater.pubkey(key).endpoints(vec![address]).map_err(failed)?;
+            updater = updater
+                .pubkey(key)
+                .endpoints(vec![address])
+                .map_err(failed)?;
         }
     }
     let update = updater.build().map_err(failed)?.check().await;
@@ -103,7 +109,8 @@ fn found(handle: &AppHandle, version: Option<String>) {
 /// Like `1.2.3`. Anything longer could carry a message of its own.
 fn is_plain(version: &str) -> bool {
     let parts: Vec<_> = version.split('.').collect();
-    let is_number = |it: &&str| (1..=5).contains(&it.len()) && it.bytes().all(|it| it.is_ascii_digit());
+    let is_number =
+        |it: &&str| (1..=5).contains(&it.len()) && it.bytes().all(|it| it.is_ascii_digit());
     parts.len() == 3 && parts.iter().all(is_number)
 }
 
@@ -111,7 +118,9 @@ fn failed(error: tauri_plugin_updater::Error) -> Error {
     use tauri_plugin_updater::Error as E;
     tracing::warn!("no update: {error}");
     let message = match error {
-        E::ReleaseNotFound => "the newest release of Punch has no update for this app",
+        E::ReleaseNotFound => {
+            "the releases of Punch have no update for this app, or cannot be read now"
+        }
         E::PreviousAppNotRestored(path) => {
             let path = path.display();
             let message = format!("the update failed. Punch is now here: {path}. Move it back");
@@ -145,7 +154,12 @@ pub async fn update(handle: &AppHandle, app: &App) -> Result<Updated> {
     let Ok(_one) = shared.work.try_lock() else {
         return Err(Error::new(Code::Busy, "Punch is looking already"));
     };
-    let refused = || shared.refused.lock().unwrap_or_else(PoisonError::into_inner);
+    let refused = || {
+        shared
+            .refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    };
     if refused().is_some_and(|it| it.elapsed() < PAUSE) {
         let message = "you said no a moment ago; try again in a minute";
         return Err(Error::new(Code::Busy, message));

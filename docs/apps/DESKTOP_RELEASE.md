@@ -70,7 +70,7 @@ In the settings of the repository, under "Environments":
 
 4. Make a variable of the repository (not a secret) named `APP_RELEASE` with the value `true`. Without it, a release contains only the command line, as before.
 
-GitHub asks you twice for each release: for macOS, which signs while it packs, and for the job `sign`. That one alone has the key for updates. It builds nothing.
+GitHub asks you twice for each release: for the job that packs and signs for macOS, and for the job that signs the updates and alone has the key for them. Neither compiles anything, so no code of a dependency runs next to your secrets, except the tool of Tauri that packs and signs.
 
 **The certificate for Windows is not connected yet.** How depends on which one you buy: Azure needs a login step and `signCommand` in the configuration, others need their own tool. Tell whoever continues this which one it is. Without it, the app still updates itself, and Windows shows its warning when somebody installs it.
 

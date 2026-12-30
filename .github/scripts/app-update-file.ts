@@ -1,6 +1,7 @@
 // Writes `latest.json`, where installed apps look for a new version. Refuses if
 // a file or its signature is missing, or if an installed app would not accept
 // it: another key than the one in the app, or no version in the signature.
+// A trial, such as 1.2.3-rc.1, is only checked. Installed apps never see one.
 //
 //   node app-update-file.ts <folder> <version> <address of the folder> <tauri.conf.json>
 import { createHash, createPublicKey, verify } from 'node:crypto'
@@ -37,7 +38,7 @@ function signedComment(file: Buffer, signature: string, pubkey: string) {
 export function updateFile(folder: string, version: string, address: string, pubkey: string) {
   if (!pubkey) throw Error('the app has no key, so it would never look')
   if (pubkey !== pubkey.trim()) throw Error('there is a space around the key in the app, which it does not accept')
-  if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error(`apps only take versions like 1.2.3, not ${version}`)
+  if (!/^\d+\.\d+\.\d+(-[\w.]+)?$/.test(version)) throw Error(`apps only take versions like 1.2.3, not ${version}`)
   const files = readdirSync(folder)
   const platforms = Object.entries(PLATFORMS).map(([platform, name]) => {
     const found = files.filter((it) => name.test(it))
@@ -62,5 +63,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (!config) throw Error('see the start of this file')
   const { pubkey } = JSON.parse(readFileSync(config, 'utf8')).plugins.updater
   const all = updateFile(folder!, version!, address!, pubkey)
-  writeFileSync(join(folder!, 'latest.json'), `${JSON.stringify(all, null, 2)}\n`)
+  if (!version!.includes('-')) writeFileSync(join(folder!, 'latest.json'), `${JSON.stringify(all, null, 2)}\n`)
 }

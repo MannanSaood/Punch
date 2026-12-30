@@ -120,7 +120,9 @@ fn started(handle: &AppHandle, args: &[OsString], folder: &Path) {
 /// Everything after [`SEND`], as a file of the folder where it was typed.
 fn files(args: &[OsString], folder: &Path) -> Vec<PathBuf> {
     match args.get(1) {
-        Some(first) if first == SEND && !is_updated(args) => args[2..].iter().map(|it| folder.join(it)).collect(),
+        Some(first) if first == SEND && !is_updated(args) => {
+            args[2..].iter().map(|it| folder.join(it)).collect()
+        }
         _ => vec![],
     }
 }
