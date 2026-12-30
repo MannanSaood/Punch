@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { picture } from './qr-picture.ts'
 
 type Page = { run(it: string): Promise<any>; invoke(command: string, args?: object): Promise<any>; close(): void; early(source: string): void }
 type Command = { child: { stdin: { write(it: string): void } | null; kill(): void }; said: string; ended: number | null | undefined }
@@ -155,6 +156,63 @@ export async function phone(tools: Tools) {
     await home()
     shot('phone-large-home')
     assert.equal(await page.run('window.marker'), 1, 'the page was loaded again')
+  })
+
+  await part('a page never gets the camera', async () => {
+    // The app has the permission here, which is when a page could try.
+    const tried = `navigator.mediaDevices.getUserMedia({ video: true }).then(() => 'allowed', (it) => it.name)`
+    assert.equal(await page.run(tried), 'NotAllowedError')
+  })
+
+  const camera = process.env.PUNCH_CAMERA
+  if (camera) {
+    await part('scans the code of another device, and nothing else', async () => {
+      await home()
+      await press('Receive')
+      await title('Receive')
+      await press('Scan')
+      // The camera sees a link that only contains a code.
+      await until('the words about another code', () => screen().includes('This is not a code of Punch'))
+      shot('phone-scan-other')
+      await tap('Type it instead')
+      await title('Receive')
+      assert.equal(await page.run(`document.querySelector('main input').value`), '')
+      picture(camera, 'PUNCH:7421-K7M-Q2X')
+      await press('Scan')
+      // Nobody waits there, but it was tried like a code that was typed.
+      await until('the answer to the code', () => page.run(`document.querySelector('main input')?.value === '7421-K7M-Q2X' && !!document.querySelector('main [role=alert]')`))
+      shot('phone-scanned')
+      await home()
+    })
+  }
+
+  await part('without permission for the camera, typing still works', async () => {
+    page.close()
+    shell('pm', 'revoke', PACKAGE, 'android.permission.CAMERA')
+    await sleep(1000)
+    await open()
+    page = await attach()
+    await press('Receive')
+    await title('Receive')
+    await press('Scan')
+    await until('the reason', () => screen().includes('Punch needs the camera'))
+    shot('phone-scan-why')
+    await tap('Continue')
+    await tap('Don.t allow')
+    await until('the reason again', () => screen().includes('Punch needs the camera'))
+    await tap('Continue')
+    await tap('Don.t allow.*')
+    await until('the words about the settings', () => screen().includes('Punch may not use the camera'))
+    shot('phone-scan-denied')
+    key('KEYCODE_BACK')
+    await title('Receive')
+    await typeCode('7421-K7M-Q2X')
+    await home()
+    page.close()
+    shell('pm', 'grant', PACKAGE, 'android.permission.CAMERA')
+    await sleep(1000)
+    await open()
+    page = await attach()
   })
 
   await part('a question in large text keeps its buttons', async () => {

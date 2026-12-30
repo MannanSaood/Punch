@@ -19,7 +19,12 @@ export PATH=$sdk/platform-tools:$PATH
 export ANDROID_AVD_HOME=${RUNNER_TEMP:-/tmp}/avd
 mkdir -p "$ANDROID_AVD_HOME"
 echo no | "$tools/avdmanager" create avd --force --name punch --package "$image" --device pixel_6
+# What its camera sees. The test puts another code there later.
+export PUNCH_CAMERA=$ANDROID_AVD_HOME/camera.png
+(cd "$(dirname "$0")/../../apps/punch-app" &&
+    node test/qr-picture.ts "$PUNCH_CAMERA" 'https://example.com/PUNCH:7421-K7M-Q2X')
 "$sdk/emulator/emulator" -avd punch -no-window -no-audio -no-boot-anim -no-snapshot \
+    -camera-back "imagefile:$PUNCH_CAMERA" -camera-front none \
     -gpu swiftshader_indirect -memory 3072 > emulator.txt 2>&1 &
 trap 'adb emu kill || true' EXIT
 if ! timeout 300 adb wait-for-device shell \

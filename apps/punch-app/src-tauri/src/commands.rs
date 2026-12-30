@@ -135,6 +135,23 @@ pub async fn paste_code(webview: Webview, handle: AppHandle) -> Result<String> {
     Ok(code.reveal().to_string())
 }
 
+/// The code in the QR code that somebody held the phone over, on Android, or
+/// nothing if they closed the camera. A page never gets anything else from it.
+#[tauri::command]
+pub async fn scan_code(webview: Webview, handle: AppHandle) -> Result<Option<String>> {
+    only(Page::Main, &webview)?;
+    #[cfg(target_os = "android")]
+    let seen = pages::scan(&handle).await?;
+    #[cfg(not(target_os = "android"))]
+    let seen: Option<String> = {
+        let _ = handle;
+        return Err(Error::new(Code::Other, "this device cannot scan a code"));
+    };
+    let Some(seen) = seen else { return Ok(None) };
+    let code = punch_core::code::PairingCode::from_qr(&seen)?;
+    Ok(Some(code.reveal().to_string()))
+}
+
 /// What the system has at the top of the screen. From then on, the main page
 /// also draws behind it.
 #[tauri::command]

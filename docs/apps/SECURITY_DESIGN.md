@@ -262,6 +262,7 @@ v1 does not confine the shell and does not claim to.
 - **The warning comes first**, right after who asks, and risky files are listed before the others. A long list cannot push them off the screen.
 - On Android 12 and later, other apps cannot cover a question. Before that, no tap counts while another app covers any part of it.
 - **A QR code only saves typing.** It holds `PUNCH:` and the code: no server, relay, link or name. Whatever a camera finds goes to Rust, which refuses everything else, so a page never sees other text. After that, every question and the comparison of the words are the same as for a typed code.
+- **The camera is outside the page (Android).** Pictures are read in memory on the phone, one at a time, and none is kept or sent. The app asks for the camera when somebody taps "Scan", after saying why. Once the app may use it, the web view could pass that on to a script, so every request of a page for the camera, the microphone or the location is refused. Punch registers no link of its own, so no other app or web page can hand it a code.
 - **Less protection needs a question as well:** another server or relay, allowing relays again, and longer limits for terminals.
 - Files that another app shares with Punch are only taken by their content address, never by a path, which could point into Punch's own folder.
 - **The local HTTP API gets none of this.** It cannot pair, approve, change permissions, or open or host a terminal. A program with its token is not a person.

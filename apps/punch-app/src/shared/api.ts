@@ -42,6 +42,9 @@ export const openPort = (id: string) => invoke<void>('open_port', { id })
 /** The code that was copied, on Android. Throws if there is none, because a page
  * gets nothing else from the clipboard. */
 export const pasteCode = () => invoke<string>('paste_code')
+/** Opens the camera of the phone and gives the code that it saw, or null if the
+ * person closed it. Android only. A page gets nothing else that the camera sees. */
+export const scanCode = () => invoke<string | null>('scan_code')
 /** Where the top of the screen is, and lets the main page draw up to it. The
  * page has to keep its content below `top`. */
 export const edges = () => invoke<T.Edges>('edges')

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::plugin::PluginHandle;
-use tauri::webview::PageLoadEvent;
+use tauri::webview::{PageLoadEvent, PermissionResponse};
 use tauri::{AppHandle, Manager, Webview, WebviewUrl, WebviewWindowBuilder, Wry};
 use tokio::sync::{broadcast::error::RecvError, watch};
 use zeroize::Zeroizing;
@@ -52,7 +52,10 @@ pub fn plugins(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             Ok(())
         })
         .build();
-    builder.plugin(plugin)
+    // The app may use the camera to scan a code. A page never may, and without
+    // this it could as soon as the person has allowed it to the app.
+    let deny = |_, _| PermissionResponse::Deny;
+    builder.plugin(plugin).on_permission_request(deny)
 }
 
 pub fn options(app: &tauri::App) -> anyhow::Result<Options> {
@@ -423,6 +426,13 @@ pub async fn share_code(handle: &AppHandle, code: &str) -> Result<()> {
 pub async fn clipboard(handle: &AppHandle) -> String {
     let copied: Result<Value<String>> = parts(handle).1.call("clipboard", ()).await;
     copied.map(|it| it.value).unwrap_or_default()
+}
+
+/// What a QR code says that looks like one of Punch, or nothing if somebody
+/// closed the camera. `commands.rs` lets only a code through.
+pub async fn scan(handle: &AppHandle) -> Result<Option<String>> {
+    let seen: Value<Option<String>> = parts(handle).1.call("scan", ()).await?;
+    Ok(seen.value)
 }
 
 /// The main page asks for this, and keeps its content below the status bar then.

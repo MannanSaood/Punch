@@ -62,6 +62,7 @@ pub fn run() {
             commands::question,
             commands::retry,
             commands::say,
+            commands::scan_code,
             commands::send,
             commands::services,
             commands::set_autostart,

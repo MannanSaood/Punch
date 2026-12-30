@@ -30,6 +30,7 @@
     "paste_code",
     "retry",
     "say",
+    "scan_code",
     "send",
     "services",
     "set_autostart",
