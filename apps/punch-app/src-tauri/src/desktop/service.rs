@@ -23,6 +23,7 @@ define_class!(
                 super::show(self.ivars());
                 return super::offer(self.ivars(), files);
             }
+            tracing::warn!("the menu of the Finder gave nothing that is a file");
             let message = NSString::from_str("There is no file to send.");
             if !error.is_null() {
                 // SAFETY: the system passes a place for the message, or null.
