@@ -19,6 +19,9 @@ export const ui = $state<{
   again: string
 }>({ problem: '', data: null, code: '', again: '' })
 
+/** Sessions that may use a relay although "Direct only" is on. */
+export const relayed = new Set<string>()
+
 /** Does something after a tap, and shows what goes wrong. */
 export async function run(work: () => Promise<unknown>) {
   ui.problem = ''
