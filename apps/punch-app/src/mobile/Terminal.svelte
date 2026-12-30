@@ -118,12 +118,13 @@
     screen?.focus()
   }
 
-  // Android can move the focus from the terminal to a button at the moment when
-  // the keyboard comes up. Only a finger does that on purpose: Tab is a key of
-  // the terminal.
+  // Android can move the focus from the terminal to the first button when the web
+  // view gets the focus itself. For a moment nothing has it then. Only a finger
+  // and Tab do that on purpose, and in the terminal Tab is a key like others.
   function strayed(event: FocusEvent) {
     const [from, to] = [event.relatedTarget as Node | null, event.target as Element]
-    if (!runs || leaving || !place.contains(from) || place.contains(to) || to.matches(':active')) return
+    if (!runs || leaving || moved || place.contains(to) || to.matches(':active')) return
+    if (from && !place.contains(from)) return
     screen?.focus()
   }
 

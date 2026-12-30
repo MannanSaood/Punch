@@ -596,6 +596,16 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.title('Punch')
     await tab.run('fakeSession({})')
     await tab.title('Receiving')
+    // Over before the page hears of it.
+    await tab.show({ name: 'quick' })
+    await tab.run(`fakeSession({ state: { is: 'question', id: 'q' } }), fakeSession({ state: { is: 'declined' } })`)
+    await sleep(100)
+    await tab.title('Punch')
+    const text = `kind: 'receive_clipboard', files: [], progress: null`
+    await tab.run(`fakeSession({ id: 't', ${text}, state: { is: 'question', id: 'q' } })`)
+    await sleep(100)
+    await tab.run(`fakeSession({ id: 't', ${text}, state: { is: 'done' } })`)
+    await tab.title('Ready to paste')
   },
   async 'the first message of a chat is there'(tab) {
     await tab.show({ name: 'message', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'chat', files: [], progress: null })], answers: { messages: undefined } }` })
@@ -652,8 +662,8 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
   async 'typing never presses the button that ends a terminal'(tab) {
     await tab.show({ name: 'stop', page: 'terminal.html' })
     await tab.says('Studio PC')
-    const key = async (key: string, code: string, number: number, text?: string) => {
-      const it = { key, code, windowsVirtualKeyCode: number }
+    const key = async (key: string, code: string, number: number, text?: string, modifiers = 0) => {
+      const it = { key, code, windowsVirtualKeyCode: number, modifiers }
       await tab.do('Input.dispatchKeyEvent', { type: 'keyDown', ...it, text })
       await tab.do('Input.dispatchKeyEvent', { type: 'keyUp', ...it })
     }
@@ -666,14 +676,18 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     for (const it of [[' ', 'Space', 32, ' '], ['Enter', 'Enter', 13, '\r'], ['l', 'KeyL', 76, 'l']] as const) {
       await tab.run(`document.activeElement.blur()`)
       await tab.run(`${stop}.focus()`)
+      assert(await tab.run(`document.activeElement.matches('.xterm-helper-textarea')`), 'also from nowhere')
       await key(...it)
     }
+    // Nothing has the focus.
+    await tab.run(`document.activeElement.blur()`)
+    await key('s', 'KeyS', 83, 's')
     await sleep(100)
     assert.deepEqual(await tab.calls('terminal_close'), [])
-    assert.equal((await tab.calls('terminal_type')).map((it: { keys: string }) => it.keys).join(''), ' \rl')
-    // Somebody who goes there with the keyboard means it.
-    await tab.run(`document.activeElement.blur(), document.querySelector('main h1').focus()`)
-    await key('Tab', 'Tab', 9)
+    assert.equal((await tab.calls('terminal_type')).map((it: { keys: string }) => it.keys).join(''), ' \rls')
+    // Somebody who goes there with the keyboard means it. 8 is Shift.
+    await tab.run(`document.activeElement.blur()`)
+    await key('Tab', 'Tab', 9, undefined, 8)
     assert(await tab.run(`document.activeElement === ${stop}`), 'Tab goes to the button')
     await key('Enter', 'Enter', 13, '\r')
     await sleep(100)

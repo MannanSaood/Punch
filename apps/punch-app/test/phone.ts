@@ -529,6 +529,8 @@ export async function phone(tools: Tools, camera: boolean) {
     await press('May send you text')
     await tap('Save')
     await until('the permission', async () => (await page.invoke('devices'))[0].permissions.includes('clipboard'))
+    // What arrives only opens from a start page.
+    await home()
     const sending = clipboard('pc', 'send', phone, text)
     await question(sending)
     assert(!screen().includes(secret), 'the question shows the text')
@@ -562,6 +564,7 @@ export async function phone(tools: Tools, camera: boolean) {
     // code gets half of the emoji.
     const long = join(work, 'long.txt')
     writeFileSync(long, `${'a'.repeat(99)}🙂`.padEnd(512 * 1024 - 2, 'b'))
+    await home()
     const filling = clipboard('pc', 'send', phone, `@${long}`)
     await question(filling)
     await answer('Put on clipboard')
@@ -635,8 +638,12 @@ export async function phone(tools: Tools, camera: boolean) {
     watching.early(WATCH)
     await terminal(listening)
     const shown = (text: string, times = 1) => until(`the terminal to show ${text}`, () => page.run(`document.querySelector('.xterm-rows')?.innerText.split(${JSON.stringify(text)}).length > ${times}`))
-    await page.run(`document.querySelector('.xterm-helper-textarea').focus()`)
-    // Android loses a key that comes while its keyboard is on the way.
+    // A script may not open the keyboard, but a finger does.
+    const middle = await page.run(`(() => {
+      const it = document.querySelector('.screen').getBoundingClientRect()
+      return [it.left + it.width / 2, it.top + it.height / 2].map((at) => String(Math.round(at * devicePixelRatio)))
+    })()`)
+    shell('input', 'tap', ...middle)
     await until('the keyboard', () => /mInputShown=true/.test(shell('dumpsys', 'input_method')))
     await sleep(1000)
     shell('input', 'text', 'echo%spun\\"\\"ch')
@@ -677,6 +684,7 @@ export async function phone(tools: Tools, camera: boolean) {
       shell('input', 'text', 'echo%sagain')
       await sleep(2000)
       assert.equal(await page.run('location.pathname'), '/terminal.html', `it went away: ${listening.said}`)
+      step(`  the terminal shows: ${await page.run(`document.querySelector('.xterm-rows').innerText.trim()`)}`)
       await press('Stop')
       await says(listening, 'The terminal is closed')
       watching.close()
