@@ -92,6 +92,16 @@ const scenes: Scene[] = [
   { name: 'devices-none', set: (all) => { all.devices = [] }, open: ['press("Devices")'] },
   { name: 'device-phone', open: ['press("Devices")', 'press("Pixel")'] },
   { name: 'device-computer', open: ['press("Devices")', 'press("work-laptop")'] },
+  // Each question is a connection, and the server refuses too many of them.
+  {
+    name: 'device-asked-once',
+    set: (all) => { all.answers.look = all.views.d1 },
+    open: [
+      'press("Devices")', 'press("Pixel")', 'calls.length = 0',
+      ...Array(6).fill('emit({ type: "devices" })'),
+      'if (calls.some(([it]) => it === "look")) throw Error("a change of the list asks the device again")',
+    ],
+  },
   { name: 'device-unattended', set: (all) => { all.devices[1]!.unattended_until = new Date(Date.now() + 8e7).toISOString(); all.here.hosting = false }, open: ['press("Devices")', 'press("work-laptop")'] },
   { name: 'device-away', open: ['press("Devices")', 'press("Studio")'] },
   { name: 'device-shortcut', set: (all) => { all.desktop.clipboard_to = 'd1'; all.desktop.clipboard_shortcut = 'taken' }, open: ['press("Devices")', 'press("Pixel")', 'press("More about this device")'] },
@@ -108,6 +118,15 @@ const scenes: Scene[] = [
   { name: 'ports-not-allowed', set: (all) => { all.answers.share_port = { code: 'needs_permission', message: 'x' } }, open: ['press("Ports")', 'press("node.exe")', 'press("Pixel")', 'press("Share this port")'] },
   { name: 'port-shared', set: show({ kind: 'share_port', port: web, peer: pixel, streams: 2 }), open: start },
   { name: 'port-used', set: show({ kind: 'use_port', port: { ...web, local_port: 3001 }, peer: pixel, connection: 'direct' }), open: start },
+  {
+    name: 'terminal-asked-once',
+    set: (all) => { all.online = ['d2']; all.answers.look = all.views.d2 },
+    open: [
+      'press("Terminal")', 'calls.length = 0',
+      'for (let it = 0; it < 6; it += 1) dispatchEvent(new Event("focus"))',
+      '(() => { const all = calls.filter(([it]) => it === "look").length; if (all !== 2) throw Error(`one after the other, and not ${all} times`) })()',
+    ],
+  },
   { name: 'terminal', open: ['press("Terminal")'] },
   { name: 'watch', set: one(hosted), open: ['press("Watch")'] },
   { name: 'watch-taken', set: (all) => { one(hosted)(all); all.desktop.shortcut = 'taken' } },

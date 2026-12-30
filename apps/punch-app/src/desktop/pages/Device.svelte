@@ -20,8 +20,11 @@
   )
   let hours = $state(1)
 
+  // The device is a new object after every change to any of them.
+  const id = $derived(device.id)
+  const near = $derived(!!desk.reachable?.includes(id))
   $effect(() => {
-    if (desk.reachable?.includes(device.id)) void desk.look(device.id)
+    if (near) void desk.look(id)
   })
 
   const alone = $derived(!!device.unattended_until && new Date(device.unattended_until) > new Date())

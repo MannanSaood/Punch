@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { openTerminal } from '../../shared/api.ts'
   import { visible } from '../../shared/format.ts'
   import type { Device } from '../../shared/types.ts'
@@ -14,9 +15,10 @@
   const near = $derived(desk.punch.devices.filter((it) => !isPhone(it.platform) && desk.reachable?.includes(it.id)))
   // Somebody may have changed it there, so also after everything that ended.
   const look = () => near.forEach((it) => void desk.look(it.id))
+  const who = $derived(near.map((it) => it.id).join())
   $effect(() => {
-    void desk.over
-    look()
+    void [desk.over, who]
+    untrack(look)
   })
 
   function about(device: Device): [allowed: boolean, text: string] {
