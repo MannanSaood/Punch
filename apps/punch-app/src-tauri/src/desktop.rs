@@ -2,11 +2,13 @@
 //! that ends every terminal.
 
 mod autostart;
+mod seen;
 mod sign;
 mod tray;
 
 use crate::pages::{self, Desktop, Shortcut, Sign, Terminals, MAIN};
 use punch_app::*;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -36,7 +38,10 @@ pub fn plugins(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
     let builder = match may_run_twice() {
         true => builder,
         false => builder.plugin(tauri_plugin_single_instance::init(
-            |handle, args, folder| started(handle, &args, Path::new(&folder)),
+            |handle, args, folder| {
+                let args: Vec<_> = args.into_iter().map(OsString::from).collect();
+                started(handle, &args, Path::new(&folder));
+            },
         )),
     };
     builder
@@ -57,10 +62,10 @@ pub fn options(_: &tauri::App) -> anyhow::Result<Options> {
 pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
     handle.manage(Keys(Mutex::new(Shortcut::Works)));
     // Some Linux desktops have no place for it.
-    if let Err(error) = tray::build(handle) {
-        tracing::warn!("no tray icon: {error}");
-    }
-    let args: Vec<_> = std::env::args().collect();
+    let tray = tray::build(handle);
+    let tray = tray.inspect_err(|error| tracing::warn!("no tray icon: {error}"));
+    // Not `args`, which ends the program if a file has a name that is not text.
+    let args: Vec<_> = std::env::args_os().collect();
     let hidden = is_hidden(&args);
     let main = window(handle, MAIN, "index.html")
         .title("Punch")
@@ -74,17 +79,21 @@ pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
     offer(handle, &args, &std::env::current_dir().unwrap_or_default());
 
     let (handle, app) = (handle.clone(), app(handle));
-    tauri::async_runtime::spawn(watch(handle, app));
+    tauri::async_runtime::spawn(watch(handle, app, tray.ok()));
     Ok(())
 }
 
 /// Only when the system started it. Not if there are files to send.
-fn is_hidden(args: &[String]) -> bool {
+fn is_hidden(args: &[OsString]) -> bool {
     args.get(1).is_some_and(|it| it == autostart::HIDDEN)
 }
 
 /// Punch was started again, while this one runs.
-fn started(handle: &AppHandle, args: &[String], folder: &Path) {
+fn started(handle: &AppHandle, args: &[OsString], folder: &Path) {
+    if handle.try_state::<App>().is_none() {
+        // This one is not that far yet.
+        return;
+    }
     if !is_hidden(args) {
         show(handle);
     }
@@ -92,7 +101,7 @@ fn started(handle: &AppHandle, args: &[String], folder: &Path) {
 }
 
 /// Everything after [`SEND`], as a file of the folder where it was typed.
-fn files(args: &[String], folder: &Path) -> Vec<PathBuf> {
+fn files(args: &[OsString], folder: &Path) -> Vec<PathBuf> {
     match args.get(1) {
         Some(first) if first == SEND => args[2..].iter().map(|it| folder.join(it)).collect(),
         _ => vec![],
@@ -100,7 +109,7 @@ fn files(args: &[String], folder: &Path) -> Vec<PathBuf> {
 }
 
 /// The person still chooses who gets them, and nothing is sent before that.
-fn offer(handle: &AppHandle, args: &[String], folder: &Path) {
+fn offer(handle: &AppHandle, args: &[OsString], folder: &Path) {
     let (app, files) = (app(handle), files(args, folder));
     if !files.is_empty() {
         tauri::async_runtime::spawn(async move { app.offer(pick(&app, files).await) });
@@ -248,12 +257,13 @@ async fn pick(app: &App, paths: Vec<PathBuf>) -> Vec<Result<Picked>> {
 
 /// Opens a window for every question. While somebody controls this computer, it
 /// also has the shortcut and shows the sign.
-async fn watch(handle: AppHandle, app: App) {
+async fn watch(handle: AppHandle, app: App, mut tray: Option<tray::Shown>) {
     use tokio::sync::broadcast::error::RecvError;
     let mut events = app.subscribe();
-    let mut looks = tray::Looks::default();
     // Whether the main window is in front changes without an event of the app.
     let mut tick = tokio::time::interval(Duration::from_millis(500));
+    // It only runs now and then, and must not make up for the hours between.
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // Once at the start, so that the settings can say that it is taken.
     arm(&handle, true);
     let mut armed = true;
@@ -266,12 +276,8 @@ async fn watch(handle: AppHandle, app: App) {
             armed = controlled;
         }
         sign::update(&handle, controlled);
-        let now = tray::Looks::of(&sessions);
-        if now != looks {
-            if let Err(error) = tray::update(&handle, &now) {
-                tracing::warn!("the tray icon could not be changed: {error}");
-            }
-            looks = now;
+        if let Some(Err(error)) = tray.as_mut().map(|it| it.update(&handle, &sessions)) {
+            tracing::warn!("the tray icon could not be changed: {error}");
         }
         let event = tokio::select! {
             event = events.recv() => event,
@@ -285,7 +291,14 @@ async fn watch(handle: AppHandle, app: App) {
                 }
             }
             Err(RecvError::Lagged(_)) => {
-                for question in app.overview().questions {
+                let open = app.overview().questions;
+                for (label, window) in handle.webview_windows() {
+                    let id = label.strip_prefix("question-");
+                    if id.is_some_and(|id| open.iter().all(|it| it.id != id)) {
+                        let _ = window.destroy();
+                    }
+                }
+                for question in open {
                     ask(&handle, &app, &question.id);
                 }
             }
@@ -298,8 +311,12 @@ async fn watch(handle: AppHandle, app: App) {
 /// Wayland has no shortcuts for programs in the background. Asking for one
 /// seems to work there, but only windows of X11 programs would notice it.
 fn has_shortcuts() -> bool {
+    !is_wayland()
+}
+
+fn is_wayland() -> bool {
     let is_set = |name| std::env::var_os(name).is_some_and(|it| !it.is_empty());
-    !cfg!(target_os = "linux") || !is_set("WAYLAND_DISPLAY")
+    cfg!(target_os = "linux") && is_set("WAYLAND_DISPLAY")
 }
 
 /// Takes the shortcut, or gives it back.
@@ -367,7 +384,10 @@ fn ask(handle: &AppHandle, app: &App, id: &str) {
         .build();
     match opened {
         // Windows does not let a program in the background take the focus.
-        Ok(window) => drop(window.request_user_attention(Some(UserAttentionType::Critical))),
+        Ok(window) => {
+            seen::above_everything(&window);
+            drop(window.request_user_attention(Some(UserAttentionType::Critical)));
+        }
         Err(error) => {
             tracing::error!("the question could not be shown: {error}");
             let _ = app.answer(id, Answer::default());
@@ -469,7 +489,7 @@ mod tests {
     fn only_what_follows_the_word_is_sent() {
         let folder = Path::new("folder");
         let read = |args: &[&str]| {
-            let args: Vec<_> = args.iter().map(|it| it.to_string()).collect();
+            let args: Vec<_> = args.iter().map(OsString::from).collect();
             (files(&args, folder), is_hidden(&args))
         };
         assert_eq!(read(&["punch"]), (vec![], false));

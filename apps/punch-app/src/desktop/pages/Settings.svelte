@@ -146,7 +146,7 @@
     {#if desk.desktop?.shortcut === 'taken'}
       <p class="box warned"><b class="warn">{KILL} does not work.</b> Another program uses it. Close that program, or stop sessions with the Stop buttons.</p>
     {:else if desk.desktop?.shortcut === 'unsupported'}
-      <p>This desktop does not let Punch have a shortcut. Stop sessions with the Stop buttons.</p>
+      <p>This desktop does not let Punch have a shortcut, and other windows may cover the sign that somebody controls this computer. Stop sessions with the Stop buttons.</p>
     {:else}
       <p>Stop every session at once: <kbd>{KILL}</kbd></p>
     {/if}

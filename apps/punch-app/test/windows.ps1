@@ -9,6 +9,9 @@ public static class W {
   [DllImport("user32")] static extern bool IsWindowVisible(IntPtr w);
   [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder t, int n);
   [DllImport("user32")] public static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+  [DllImport("user32")] public static extern bool ShowWindow(IntPtr w, int how);
+  [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr w);
+  [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32")] public static extern int GetWindowLong(IntPtr w, int i);
   [DllImport("user32")] public static extern bool RegisterHotKey(IntPtr w, int i, uint m, uint k);
   [DllImport("user32")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
@@ -27,6 +30,16 @@ switch ($do) {
   # Like the cross in the corner.
   'close' { [W]::Of($id) | Where-Object { $_.Value -eq 'Punch' } | ForEach-Object { [void][W]::PostMessage($_.Key, 0x10, 0, 0) } }
   'close-sign' { [W]::Of($id) | Where-Object { $_.Value -like 'Someone*' } | ForEach-Object { [void][W]::PostMessage($_.Key, 0x10, 0, 0) } }
+  'hide-sign' { [W]::Of($id) | Where-Object { $_.Value -like 'Someone*' } | ForEach-Object { [void][W]::ShowWindow($_.Key, 0) } }
+  # Windows only allows this after a key was pressed. Alt does nothing here.
+  'front' {
+    [W]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+    $all = [W]::Of($id) | Where-Object { $_.Value -eq 'Punch' }
+    $all | ForEach-Object { [void][W]::ShowWindow($_.Key, 9); [void][W]::SetForegroundWindow($_.Key) }
+    [W]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 300
+    "$([W]::GetForegroundWindow() -eq @($all)[0].Key)"
+  }
   'close-question' { [W]::Of($id) | Where-Object { $_.Value -eq 'Punch asks you' } | ForEach-Object { [void][W]::PostMessage($_.Key, 0x10, 0, 0) } }
   # Another program that has Ctrl+Alt+K, until it is ended.
   'take' { if ([W]::RegisterHotKey([IntPtr]::Zero, 1, 3, 0x4B)) { 'taken' } else { 'busy' }; Start-Sleep 120 }

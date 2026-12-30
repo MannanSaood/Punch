@@ -3,27 +3,25 @@
 
 use super::*;
 use crate::pages::{Control, Sign};
-use tauri::{LogicalSize, WebviewWindow};
+use tauri::LogicalSize;
 
 const LABEL: &str = "sign";
 const WIDTH: f64 = 400.0;
 const HEIGHT: f64 = 130.0;
 const EDGE: f64 = 16.0;
 
-/// Whether a person who looks at the screen sees the bar in the main window.
-fn is_in_front(window: &WebviewWindow) -> bool {
-    window.is_focused().unwrap_or(false)
-        && window.is_visible().unwrap_or(false)
-        && !window.is_minimized().unwrap_or(true)
-}
-
 /// Opens or closes it. Call it from an async task: on Windows, a window that is
 /// made inside an event of another one hangs.
 pub fn update(handle: &AppHandle, controlled: bool) {
+    // The main window has a bar that says the same.
     let main = handle.get_webview_window(MAIN);
-    let needed = controlled && !main.is_some_and(|it| is_in_front(&it));
+    let needed = controlled && !main.is_some_and(|it| seen::is_in_front(&it));
     match handle.get_webview_window(LABEL) {
         Some(sign) if !needed => drop(sign.destroy()),
+        // Hidden by another program, or left on another desktop. The next call
+        // makes a new one where the person is.
+        Some(sign) if !seen::is_shown(&sign) => drop(sign.destroy()),
+        Some(sign) => seen::above_everything(&sign),
         None if needed => {
             if let Err(error) = open(handle) {
                 tracing::error!("the sign could not be shown: {error}");
@@ -43,7 +41,8 @@ fn open(handle: &AppHandle) -> tauri::Result<()> {
         .decorations(false)
         .always_on_top(true)
         .visible_on_all_workspaces(true)
-        .skip_taskbar(true)
+        // Wayland does not let a window stay above others, so it has to be found.
+        .skip_taskbar(!is_wayland())
         // It must not take the keys that somebody is typing.
         .focused(false);
     if let Some(screen) = handle.primary_monitor()? {
@@ -52,7 +51,8 @@ fn open(handle: &AppHandle) -> tauri::Result<()> {
         let x = right / scale - WIDTH - EDGE;
         sign = sign.position(x, f64::from(area.position.y) / scale + EDGE);
     }
-    sign.build().map(drop)
+    seen::above_everything(&sign.build()?);
+    Ok(())
 }
 
 /// What it shows. It gets as high as its text needs, but never fills the screen.

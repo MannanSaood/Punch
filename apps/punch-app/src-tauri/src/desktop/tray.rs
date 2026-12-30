@@ -4,7 +4,7 @@
 use super::*;
 use punch_core::ConnectionKind;
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder};
+use tauri::menu::{Menu, MenuBuilder, MenuItem, MenuItemBuilder};
 use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
 
 const ID: &str = "punch";
@@ -101,31 +101,65 @@ fn line(session: &Session) -> String {
     parts.join(", ")
 }
 
-fn menu(handle: &AppHandle, looks: &Looks) -> tauri::Result<Menu<Wry>> {
-    let mut menu = MenuBuilder::new(handle);
-    let nothing = ["Nothing is running".to_string()];
-    let lines = match looks.lines.as_slice() {
-        [] => &nothing,
-        lines => lines,
-    };
-    for line in lines {
-        // A single `&` would underline the next letter instead.
-        let text = line.replace('&', "&&");
-        menu = menu.item(&MenuItemBuilder::new(text).enabled(false).build(handle)?);
+type Line = MenuItem<Wry>;
+
+/// The icon and its menu, as they are now. Only what is different changes: a new
+/// menu would swallow the click of a person who has the old one open.
+pub struct Shown {
+    looks: Looks,
+    menu: Menu<Wry>,
+    lines: Vec<Line>,
+    end: Line,
+    stop: Line,
+}
+
+fn line_item(handle: &AppHandle, line: &str) -> tauri::Result<Line> {
+    // A single `&` would underline the next letter instead.
+    let text = line.replace('&', "&&");
+    MenuItemBuilder::new(text).enabled(false).build(handle)
+}
+
+impl Shown {
+    pub fn update(&mut self, handle: &AppHandle, sessions: &[Session]) -> tauri::Result<()> {
+        let looks = Looks::of(sessions);
+        if looks == self.looks {
+            return Ok(());
+        }
+        self.show(handle, &looks)?;
+        self.looks = looks;
+        Ok(())
     }
-    menu = menu
-        .separator()
-        .text("open", "Open Punch")
-        .text("send", "Send files")
-        .text("receive", "Receive with a code")
-        .separator();
-    if !looks.controls.is_empty() {
-        menu = menu.text("end", "Stop all terminals");
+
+    fn show(&mut self, handle: &AppHandle, looks: &Looks) -> tauri::Result<()> {
+        // First what stops something, in case the rest fails.
+        self.end.set_enabled(!looks.controls.is_empty())?;
+        self.stop.set_enabled(!looks.lines.is_empty())?;
+        let nothing = ["Nothing is running".to_string()];
+        let lines = match looks.lines.as_slice() {
+            [] => &nothing,
+            lines => lines,
+        };
+        while self.lines.len() > lines.len() {
+            if let Some(line) = self.lines.pop() {
+                self.menu.remove(&line)?;
+            }
+        }
+        for (index, line) in lines.iter().enumerate() {
+            match self.lines.get(index) {
+                Some(item) => item.set_text(line.replace('&', "&&"))?,
+                None => {
+                    let item = line_item(handle, line)?;
+                    self.menu.insert(&item, index)?;
+                    self.lines.push(item);
+                }
+            }
+        }
+        if let Some(tray) = handle.tray_by_id(ID) {
+            tray.set_tooltip(Some(looks.tooltip()))?;
+            tray.set_icon(icon(handle, !looks.controls.is_empty()))?;
+        }
+        Ok(())
     }
-    if !looks.lines.is_empty() {
-        menu = menu.text("stop", "Stop everything");
-    }
-    menu.text("quit", "Quit Punch").build()
 }
 
 /// The icon, with a mark in a corner while somebody controls this computer.
@@ -144,10 +178,25 @@ fn icon(handle: &AppHandle, marked: bool) -> Option<Image<'static>> {
     Some(Image::new_owned(dots, width, height))
 }
 
-pub fn build(handle: &AppHandle) -> tauri::Result<()> {
+pub fn build(handle: &AppHandle) -> tauri::Result<Shown> {
+    let item = |id: &str, text: &str| MenuItemBuilder::with_id(id, text).enabled(false);
+    let end = item("end", "Stop all terminals").build(handle)?;
+    let stop = item("stop", "Stop everything").build(handle)?;
+    let line = line_item(handle, "Nothing is running")?;
+    let menu = MenuBuilder::new(handle)
+        .item(&line)
+        .separator()
+        .text("open", "Open Punch")
+        .text("send", "Send files")
+        .text("receive", "Receive with a code")
+        .separator()
+        .item(&end)
+        .item(&stop)
+        .text("quit", "Quit Punch")
+        .build()?;
     let looks = Looks::default();
     let mut tray = TrayIconBuilder::with_id(ID)
-        .menu(&menu(handle, &looks)?)
+        .menu(&menu)
         .show_menu_on_left_click(false)
         .tooltip(looks.tooltip())
         .on_menu_event(|handle, event| chosen(handle, event.id.as_ref()))
@@ -163,16 +212,14 @@ pub fn build(handle: &AppHandle) -> tauri::Result<()> {
     if let Some(icon) = icon(handle, false) {
         tray = tray.icon(icon);
     }
-    tray.build(handle).map(drop)
-}
-
-pub fn update(handle: &AppHandle, looks: &Looks) -> tauri::Result<()> {
-    let Some(tray) = handle.tray_by_id(ID) else {
-        return Ok(());
-    };
-    tray.set_menu(Some(menu(handle, looks)?))?;
-    tray.set_tooltip(Some(looks.tooltip()))?;
-    tray.set_icon(icon(handle, !looks.controls.is_empty()))
+    tray.build(handle)?;
+    Ok(Shown {
+        looks,
+        menu,
+        lines: vec![line],
+        end,
+        stop,
+    })
 }
 
 /// Whether the window can be hidden, because this icon brings it back. Linux

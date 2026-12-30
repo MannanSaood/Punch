@@ -45,7 +45,7 @@
     {#if it?.shortcut === 'works'}<kbd>{KILL}</kbd>{/if}
   </div>
   {#if it?.shortcut === 'taken'}<p>{KILL} is used by another program. Stop it here.</p>{/if}
-  {#if failed}<p role="alert">That did not work. Open Punch from the tray.</p>{/if}
+  {#if failed}<p role="alert">That did not work. Open Punch and stop it there.</p>{/if}
 </div></main>
 
 <style>
