@@ -4,10 +4,11 @@ import { writeFileSync } from 'node:fs'
 import { crc32, deflateSync } from 'node:zlib'
 import { encode } from 'uqr'
 
-/** Dark on light in the middle of a picture as large as a camera takes it. */
-export function picture(file: string, text: string, wide = 1280, high = 960) {
+/** Dark on light in the middle of a picture. It is upright like the phone: the
+ * emulator cuts off the right side of a wide one. */
+export function picture(file: string, text: string, wide = 720, high = 960) {
   const { size, data } = encode(text, { ecc: 'M', border: 4 })
-  const scale = Math.floor((high * 0.7) / size)
+  const scale = Math.floor((wide * 0.75) / size)
   const [left, top] = [(wide - size * scale) >> 1, (high - size * scale) >> 1]
   // Each line starts with a byte that says how it is stored: 0 is "as it is".
   const lines = Buffer.alloc((wide * 3 + 1) * high, 235)
