@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -689,8 +689,29 @@ pub(crate) async fn serve_files(
 
 struct ServedItem {
     offered: Offered,
-    /// How each file looked when it was last found to be what was offered.
-    intact: Vec<Mutex<Option<Stamp>>>,
+    states: Vec<FileState>,
+}
+
+/// What the streams that send the same file share.
+#[derive(Default)]
+struct FileState {
+    /// How it looked when it was last found to be what was offered.
+    intact: Mutex<Option<Stamp>>,
+    /// A file of a folder, while a stream still has it open. Some apps of a phone
+    /// make a new copy each time, which would have to be read again.
+    open: Mutex<Weak<std::fs::File>>,
+}
+
+impl FileState {
+    async fn open(&self, opener: folder::Opener) -> anyhow::Result<Arc<std::fs::File>> {
+        let mut open = self.open.lock().await;
+        if let Some(file) = open.upgrade() {
+            return Ok(file);
+        }
+        let file = Arc::new(tokio::task::spawn_blocking(move || opener()).await??);
+        *open = Arc::downgrade(&file);
+        Ok(file)
+    }
 }
 
 /// Changes when somebody replaces a file or writes to it: its volume and number,
@@ -774,7 +795,7 @@ impl ServedItem {
                 meta: offered.meta.clone(),
                 content: offered.content.clone(),
             },
-            intact: std::iter::repeat_with(Default::default)
+            states: std::iter::repeat_with(Default::default)
                 .take(count)
                 .collect(),
         }
@@ -879,16 +900,9 @@ async fn serve_stream(
             let number = number as usize;
             let entry = folder.list.files.get(number).context(UNKNOWN)?;
             let source = folder.source.files().get(number).context(UNKNOWN)?;
-            let open = Arc::clone(&source.open);
             // Only now: there can be more files than a program may have open.
-            let file = tokio::task::spawn_blocking(move || open()).await?.ok();
-            (
-                number,
-                &entry.path,
-                entry.size,
-                &entry.sha256,
-                file.map(Arc::new),
-            )
+            let file = item.states[number].open(Arc::clone(&source.open)).await;
+            (number, &entry.path, entry.size, &entry.sha256, file.ok())
         }
     };
     let Some(file) = file else {
@@ -899,7 +913,7 @@ async fn serve_stream(
         name,
         size,
         checksum,
-        seen: &item.intact[number],
+        seen: &item.states[number].intact,
     };
     serve_chunk_stream(
         send,
@@ -3134,10 +3148,51 @@ mod metadata_tests {
             // As long as before, and the connection is still the same.
             std::fs::remove_file(source.join("notes.txt")).unwrap();
             std::fs::write(source.join("notes.txt"), b"diary").unwrap();
-            assert!(ask().await.is_err());
+            // The first stream may still have the old one open for a moment.
+            while let Ok(content) = ask().await {
+                assert_eq!(content, b"notes");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
         };
         let (served, ()) = tokio::join!(serve_files(&offered, &sending, &context), asking);
         assert!(served.unwrap_err().to_string().contains("notes.txt"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Some apps of a phone do this.
+    #[tokio::test]
+    async fn a_file_that_is_another_copy_each_time_is_opened_only_twice() {
+        let root = std::env::temp_dir().join(format!("punch-copies-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("copies")).unwrap();
+        let film = payload(6_500_000);
+        let opened = Arc::new(AtomicU64::new(0));
+        let (count, copies, bytes) = (Arc::clone(&opened), root.join("copies"), film.clone());
+        let open = move || {
+            let number = count.fetch_add(1, Ordering::Relaxed);
+            let copy = copies.join(number.to_string());
+            std::fs::write(&copy, &bytes)?;
+            std::fs::File::open(copy)
+        };
+        let file = FolderFile {
+            path: "film.mp4".into(),
+            size: film.len() as u64,
+            open: Arc::new(open),
+        };
+        let folder = Folder::new("trip", vec![file], vec![], 0).unwrap();
+        let context = OperationContext::default();
+        let offered = Outgoing::describe(vec![Source::folder(folder)], &context);
+        let offered = offered.await.unwrap();
+        let (_host, sending, _guest, receiving) = connected(Purpose::File).await;
+        let wanted = Wanted::new(&offered.metas(), &[0], &root, OnConflict::Refuse).unwrap();
+        let (delivery, saved) = tokio::join!(
+            serve_files(&offered, &sending, &context),
+            fetch_files(&wanted, &receiving, &context)
+        );
+        saved.unwrap();
+        assert_eq!(delivery.unwrap(), Delivery::Delivered);
+        assert_eq!(std::fs::read(root.join("trip/film.mp4")).unwrap(), film);
+        // Once for its checksum, and once for all streams together.
+        assert_eq!(opened.load(Ordering::Relaxed), 2);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

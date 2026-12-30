@@ -9,7 +9,7 @@
   import Wave from '../shared/alive/Wave.svelte'
   import { isOver, size, visible } from '../shared/format.ts'
   import type { Session } from '../shared/types.ts'
-  import { drawing, finish, mind, punch, run, start, stopAndLeave, subject, ui, who, words } from './app.svelte.ts'
+  import { drawing, finish, mind, punch, relayed, run, start, stopAndLeave, subject, ui, who, words } from './app.svelte.ts'
   import Connection from './Connection.svelte'
   import { edges } from './edges.svelte.ts'
   import Icon from './Icon.svelte'
@@ -111,7 +111,9 @@
       mind(session.kind === 'send' ? total : 0, () =>
         void run(async () => {
           const id = await api.relayOnce(session.id)
-          if (id) nav.replace({ at: 'session', id })
+          if (!id) return
+          relayed.add(id)
+          nav.replace({ at: 'session', id })
         }),
       ),
     )
@@ -147,7 +149,7 @@
 {:else if waiting}
   <Step title={waiting[0]}>
     <Wait title={waiting[0]} text={waiting[1]} scene={phase.is === 'preparing' ? undefined : drawing(session)}>
-      {#if phase.is === 'trying'}<p class="n t3">{onlyDirect ? say.wait.tryingOnly : say.wait.tryingRelay}</p>{/if}
+      {#if phase.is === 'trying'}<p class="n t3">{onlyDirect && !relayed.has(session.id) ? say.wait.tryingOnly : say.wait.tryingRelay}</p>{/if}
       {#if session.kind === 'send' && phase.is === 'preparing'}<p class="name">{subject(session)}</p>{/if}
     </Wait>
     {#snippet foot()}<button class="btn" onclick={() => stopAndLeave(session.id)}>{say.cancel}</button>{/snippet}

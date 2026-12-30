@@ -519,7 +519,11 @@ impl App {
         let ports = view.ports.into_iter().map(|it| SharedPort {
             port: it.port,
             protocol: it.protocol,
-            name: it.name,
+            // What the core calls one without a name. The pages show the number.
+            name: match it.name == format!("Port {}", it.port) {
+                true => String::new(),
+                false => it.name,
+            },
         });
         Ok(View {
             permissions: view.permissions,

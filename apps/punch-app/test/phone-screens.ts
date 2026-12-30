@@ -458,6 +458,13 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
       const stays = await tab.run(`document.body.innerText.toLowerCase().includes('use a relay')`)
       assert.equal(stays, answer === 'null')
     }
+    // "Direct only" is still on, but not for this one.
+    const trying = `kind: 'use_port', state: { is: 'trying' }`
+    await tab.show({ name: 'only', screen, make: `{ only: true, sessions: [session({ ${trying} })] }` })
+    await tab.says('nothing goes through a relay')
+    await tab.show({ name: 'but', screen, make: `{ only: true, sessions: [session({ kind: 'use_port', can_relay: true, ${failed} }), session({ id: 't', ${trying} })], answers: { relay_once: 't' } }` })
+    await tab.tap('Use a relay')
+    await tab.says('uses an encrypted relay')
   },
   async 'everything starts at home'(tab) {
     await tab.show({ name: 'modes' })

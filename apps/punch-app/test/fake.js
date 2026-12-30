@@ -32,6 +32,7 @@
   const made = scene.make ? new Function('session', 'file', 'devices', 'past', `return ${scene.make}`)(session, file, devices, past) : {}
   Object.assign(answers, made.answers)
   if (made.saved) answers.settings.saved_ports = made.saved
+  if (made.only) answers.settings.direct_only = true
   answers.open_saved = 's'
   const callbacks = new Map()
   const called = (window.fakeCalls = [])

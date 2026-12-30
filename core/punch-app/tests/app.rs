@@ -643,6 +643,19 @@ async fn paired_devices_send_chat_and_share_ports() {
         let view = phone.app.look(&there).await.unwrap();
         assert_eq!(view.permissions, allowed);
         assert_eq!(view.ports[0].name, "My site");
+        let unnamed = SharePort {
+            port: 9,
+            protocol: ForwardProtocol::Tcp,
+            name: String::new(),
+            to: device(&known),
+            uses: 1,
+        };
+        let sharing_unnamed = computer.app.share_port(unnamed).await.unwrap();
+        computer.running(&sharing_unnamed).await;
+        let both = phone.app.look(&there).await.unwrap().ports;
+        let other = both.iter().find(|it| it.port == 9).unwrap();
+        assert_eq!(other.name, "", "the number is no name");
+        computer.app.stop(&sharing_unnamed).await.unwrap();
         let shared = view.ports[0].clone();
         let using = phone.app.use_port(&there, shared, None).await.unwrap();
         // Until the other device agreed, the page could have made it up.

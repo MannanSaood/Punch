@@ -1,7 +1,7 @@
 // What only a phone does: the screens, tapped like a person does, and what goes
 // on when nobody looks. `drive.ts` calls this with an emulator.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -755,6 +755,166 @@ export async function phone(tools: Tools, camera: boolean) {
       host?.child.kill()
     }
   })
+
+  /** Lets no UDP arrive on this computer, and so none in the emulator, except for
+   * looking up names and addresses. No direct connection works without it. */
+  const blocked = async (work: () => Promise<void>) => {
+    const rule = ['INPUT', '-p', 'udp', '-m', 'multiport', '!', '--ports', '53,67,68,546,547', '-j', 'DROP']
+    const added: string[] = []
+    try {
+      for (const tool of ['iptables', 'ip6tables']) {
+        execFileSync('sudo', ['-n', tool, '-I', ...rule])
+        added.push(tool)
+      }
+      await work()
+    } finally {
+      for (const tool of added) spawnSync('sudo', ['-n', tool, '-D', ...rule], { stdio: 'inherit' })
+    }
+  }
+
+  const relays = async () => {
+    const { phone } = device!
+    const large = randomBytes(1_000_000)
+    const web = createServer((_, response) => response.end(large))
+    await new Promise<void>((done) => web.listen(0, '127.0.0.1', done))
+    const { port } = web.address() as AddressInfo
+    const strict = async () => (await page.invoke('settings')).direct_only
+    const words = () => page.run('document.body.innerText.toLowerCase()')
+    const once = 'Use a relay this once'
+    /** There is no direct way, and nothing goes another way by itself. */
+    const refused = async () => {
+      await until('the button for a relay', async () => (await words()).includes(once.toLowerCase()), 120_000)
+      assert.match(await words(), /no direct connection/)
+    }
+    const relayed = (kind: string) =>
+      until(`${kind} over the relay`, async () => {
+        const it = await session((it) => it.kind === kind && it.state.is === 'running')
+        return it?.connection === 'relay' && it
+      })
+    const openPort = async () => {
+      await home()
+      await press('Devices')
+      await press(device!.name)
+      await title('Device')
+      await press(`Port ${port}`)
+      await refused()
+    }
+    try {
+      const allowing = command('pc', 'devices', 'allow', phone, 'ports')
+      await until('an answer', () => allowing.ended !== undefined || allowing.said.includes('(yes/no):'))
+      if (allowing.ended === undefined) await type(allowing, 'yes')
+      await until('the end of the command', () => allowing.ended === 0)
+      const listening = (host = command('pc', 'listen', '--dest', work, '--share', `${port}=${phone}`))
+      await says(listening, 'Ready.')
+      await home()
+      await press('Settings')
+      await press('Direct only')
+      await until('that it is on', strict)
+
+      await openPort()
+      shot('phone-relay-refused')
+      await press(once)
+      await answer('Do not use it')
+      await sleep(2000)
+      await refused()
+      assert(!(await session((it) => it.kind === 'use_port' && !it.ended)), 'it went on after a no')
+      await press(once)
+      await until('the question', () => screen().includes('one time?'))
+      await sleep(1000)
+      shot('phone-relay-question')
+      await tap('Use it once')
+      const { port: used } = await relayed('use_port')
+      adb('forward', 'tcp:18471', `tcp:${used.local_port}`)
+      const load = async () => Buffer.from(await (await fetch('http://127.0.0.1:18471/', { signal: AbortSignal.timeout(30_000) })).arrayBuffer())
+      assert(large.equals(await until('what the computer has', load, 120_000)), 'it is not the same')
+      assert.equal((await relayed('use_port')).connection, 'relay')
+      assert.match(await words(), /through a relay/)
+      shot('phone-relay')
+      assert(await strict(), 'the setting changed')
+      await press('Stop')
+      // Only that once.
+      await openPort()
+
+      const file = join(work, 'risk', 'relayed.bin')
+      writeFileSync(file, large)
+      const sending = command('one', 'send', file)
+      await home()
+      await press('Receive')
+      await title('Receive')
+      await typeCode(await code(sending))
+      await press('Continue')
+      const accept = async () => {
+        await until('the question about the file', () => screen().includes('relayed.bin'), 120_000)
+        await answer('Accept')
+      }
+      // Nothing looks for a way before the yes.
+      await accept()
+      await refused()
+      assert.equal(sending.ended, undefined, sending.said)
+      await press(once)
+      await answer('Use it once')
+      await accept()
+      await until('the end of the command', () => sending.ended !== undefined, 120_000)
+      assert.equal(sending.ended, 0, sending.said)
+      const received = await until('the file', () => session((it) => it.kind === 'receive' && it.files[0]?.name === 'relayed.bin' && it.state.is === 'done'))
+      assert.equal(received.connection, 'relay')
+      const there = shell('sha256sum', '/sdcard/Download/Punch/relayed.bin').split(' ')[0]
+      assert.equal(there, createHash('sha256').update(large).digest('hex'))
+
+      await home()
+      await press('Terminal')
+      const allow = async () => {
+        await says(listening, 'means no:', 120_000)
+        const number = listening.said.match(/type (\S+) to give it a terminal/)![1]!
+        listening.said = ''
+        await type(listening, number)
+      }
+      listening.said = ''
+      await press(device!.name)
+      await allow()
+      page.close()
+      page = await attach()
+      await until('the page of the terminal', () => page.run(`location.pathname === '/terminal.html'`))
+      await refused()
+      await press(once)
+      await answer('Use it once')
+      await allow()
+      await says(listening, 'HAS A TERMINAL', 120_000)
+      page.close()
+      page = await attach()
+      await until('the terminal', () => page.run(`!!document.querySelector('.xterm-helper-textarea') && !document.querySelector('.cover')`))
+      await until('the words about the relay', async () => (await words()).includes('through a relay'))
+      await page.run(`document.querySelector('.xterm-helper-textarea').focus()`)
+      shell('input', 'text', 'echo%sre\\"\\"layed')
+      key('KEYCODE_ENTER')
+      await until('the answer of the terminal', () => page.run(`document.querySelector('.xterm-rows').innerText.includes('relayed')`))
+      shot('phone-relay-terminal')
+      await press('Stop')
+      await says(listening, 'The terminal is closed')
+      page.close()
+      page = await attach()
+      await title('Terminal')
+      assert(await strict(), 'the setting changed')
+    } finally {
+      web.closeAllConnections()
+      web.close()
+      host?.child.kill()
+      host = undefined
+    }
+  }
+  if (process.platform === 'linux' && process.env.CI) {
+    await part('goes through a public relay once, after a question', () => blocked(relays))
+    await part('"Direct only" goes off again after a question', async () => {
+      // The part before may have failed early.
+      if (!(await page.invoke('settings')).direct_only) return
+      await home()
+      await press('Settings')
+      await press('Direct only')
+      await answer('Change')
+      await until('that it is off', async () => !(await page.invoke('settings')).direct_only)
+      await home()
+    })
+  } else step('phone: leaves out the relay, which needs a computer whose network it may block')
 
   await part('the phone takes a permission away, and nothing is asked any more', async () => {
     await home()
