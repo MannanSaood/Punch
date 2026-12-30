@@ -38,6 +38,7 @@ body:has(> #app > .app)::before {
 .page > .stack, .page > .home { min-height: 100%; max-width: 66rem; margin-inline: auto; }
 .page > .home { max-width: 80rem; }
 .page > .stack:has(> .wide) { max-width: 50rem; }
+.page > .stack > .wide { margin-bottom: 0.75rem; }
 .page > .home { display: flex; flex-direction: column; gap: 0.75rem; }
 
 /* Two halves: what it is about, and what to do. */
