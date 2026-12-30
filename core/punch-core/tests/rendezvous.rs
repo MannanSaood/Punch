@@ -337,3 +337,21 @@ async fn a_server_that_meddles_after_pairing_is_detected() {
         .await;
     }
 }
+
+#[tokio::test]
+async fn a_server_that_is_asked_too_often_does_not_look_like_no_network() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut client, _) = listener.accept().await.unwrap();
+        let mut request = [0; 2048];
+        let _ = client.read(&mut request).await.unwrap();
+        let answer = "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\n\r\n";
+        client.write_all(answer.as_bytes()).await.unwrap();
+    });
+    let code = PairingCode::parse("7421-K7M-Q2X").unwrap();
+    let error = within(join(&url, &code)).await.unwrap_err();
+    assert!(matches!(kind(&error), RendezvousError::Server(_)));
+    assert!(error.to_string().contains("wait a minute"), "{error:#}");
+}

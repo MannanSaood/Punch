@@ -7,7 +7,8 @@ $ErrorActionPreference = 'Stop'
 if ($env:CI -ne 'true') { throw 'this adds a user; only for CI' }
 
 $folder = Join-Path $env:RUNNER_TEMP 'as-normal-user'
-New-Item -ItemType Directory $folder | Out-Null
+New-Item -ItemType Directory -Force $folder | Out-Null
+Remove-Item "$folder\said", "$folder\code" -ErrorAction Ignore
 # What is read and written: the repository, the pictures and this folder.
 foreach ($it in $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP) { icacls $it /grant '*S-1-5-32-545:(OI)(CI)M' /q | Out-Null }
 
@@ -29,8 +30,11 @@ echo %errorlevel% >"$folder\code"
 
 # Nobody needs to know the password. The computer is gone after this job.
 $secret = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force
-New-LocalUser tester -Password $secret | Out-Null
-Add-LocalGroupMember -SID S-1-5-32-545 -Member tester
+if (Get-LocalUser tester -ErrorAction Ignore) { Set-LocalUser tester -Password $secret }
+else {
+  New-LocalUser tester -Password $secret | Out-Null
+  Add-LocalGroupMember -SID S-1-5-32-545 -Member tester
+}
 $who = [pscredential]::new('tester', $secret)
 $child = Start-Process "$folder\run.cmd" -Credential $who -LoadUserProfile -WorkingDirectory $folder -PassThru
 if (-not $child.WaitForExit(600000)) { taskkill /T /F /PID $child.Id | Out-Null }

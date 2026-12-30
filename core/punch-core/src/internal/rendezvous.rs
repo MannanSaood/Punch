@@ -14,7 +14,7 @@ use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio_tungstenite::{
     connect_async_tls_with_config,
-    tungstenite::{protocol::WebSocketConfig, Message},
+    tungstenite::{http::StatusCode, protocol::WebSocketConfig, Error as WebSocketError, Message},
     Connector, MaybeTlsStream, WebSocketStream,
 };
 
@@ -147,7 +147,18 @@ impl Room {
         let (ws, _) = tokio::time::timeout(CONNECT_TIMEOUT, connecting)
             .await
             .map_err(|_| offline("the server did not answer in time"))?
-            .map_err(|error| offline(format!("could not reach the server: {error}")))?;
+            .map_err(|error| match error {
+                // The server is there, so this device is not offline.
+                WebSocketError::Http(answer)
+                    if answer.status() == StatusCode::TOO_MANY_REQUESTS =>
+                {
+                    RendezvousError::Server(
+                        "too many connections came from this network; wait a minute and try again",
+                    )
+                    .into()
+                }
+                error => offline(format!("could not reach the server: {error}")),
+            })?;
         Ok(Self { ws, guest: 0 })
     }
 
