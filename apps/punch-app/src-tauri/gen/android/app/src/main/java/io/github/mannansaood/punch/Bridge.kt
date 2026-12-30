@@ -227,10 +227,13 @@ class Bridge(first: Activity) : Plugin(first) {
     invoke.resolve()
   }
 
-  /** A question without its activity cannot be seen, so the answer is no. */
+  /**
+   * A question without its activity cannot be seen, so the answer is no. The page
+   * is gone too, also if it was the system that ended the activity.
+   */
   override fun onDestroy(activity: AppCompatActivity) {
     questions.values.filter { it.activity === activity }.forEach { it.decline() }
-    if (activity.isFinishing) happened("gone")
+    if (!activity.isChangingConfigurations) happened("gone")
   }
 
   // ─── Without the window ───

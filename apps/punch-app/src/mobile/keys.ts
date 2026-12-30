@@ -33,6 +33,10 @@ export function changed(before: string, after: string): string {
   return '\x7f'.repeat(old.length - same) + now.slice(same).join('').replaceAll('\n', '\r')
 }
 
+/** What the terminal says by itself when a program asks where the cursor is or
+ * what it is running in. Nobody typed that. */
+export const isReply = (keys: string) => /^\x1b\[(?:[?>]?[\d;]*[cnR]|\?[\d;]*\$y|[IO])$/.test(keys)
+
 export type Held = { ctrl: boolean; alt: boolean }
 
 /** What a tap on a key sends. Programs that fill the screen want other arrows. */

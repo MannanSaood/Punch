@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { changed, combined, KEYS, tapped } from './keys.ts'
+import { changed, combined, isReply, KEYS, tapped } from './keys.ts'
 
 const none = { ctrl: false, alt: false }
 const ctrl = { ctrl: true, alt: false }
@@ -28,6 +28,11 @@ test('arrows follow the mode of the program and the held keys', () => {
   assert.equal(tapped(key('PGUP'), true, none), '\x1b[5~')
   assert.equal(tapped(key('TAB'), false, none), '\t')
   assert.equal(tapped(key('CTRL'), false, none), '')
+})
+
+test('answers of the terminal are not typed', () => {
+  for (const it of ['\x1b[?1;2c', '\x1b[>0;276;0c', '\x1b[12;40R', '\x1b[0n', '\x1b[I', '\x1b[O', '\x1b[?2004;1$y']) assert(isReply(it), it)
+  for (const it of ['c', '\x1b', '\x1b[A', '\x1b[1;5D', '\x1b[5~', '\x1bOA', '\x1b[200~c\x1b[201~']) assert(!isReply(it), it)
 })
 
 test('a keyboard on the screen sends each change at once', () => {

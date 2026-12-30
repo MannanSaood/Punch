@@ -254,10 +254,16 @@ async fn keep(app: App, bridge: Bridge, visible: watch::Receiver<bool>) {
 /// Somebody who only looks up a code elsewhere is back before this ends.
 const GRACE: Duration = Duration::from_secs(10);
 
+/// Without its activity, the bridge refuses every call. A new activity is there
+/// within this time if somebody opened the app again.
+const PATIENCE: u32 = 3;
+
 /// What happens to the app outside its pages.
 async fn live(app: App, bridge: Bridge, visible: watch::Sender<bool>) {
+    let mut refused = 0;
     loop {
         let event: Result<Value<String>> = bridge.call("life", ()).await;
+        refused = if event.is_ok() { 0 } else { refused + 1 };
         match event.as_ref().map(|it| it.value.as_str()) {
             Ok("visible") => {
                 visible.send_replace(true);
@@ -278,23 +284,35 @@ async fn live(app: App, bridge: Bridge, visible: watch::Sender<bool>) {
             // From the notification
             Ok("stop") => app.stop_all().await,
             // Somebody threw the app away, so nothing may go on without them.
-            Ok("gone") => {
-                app.pause();
-                app.stop_all().await;
-                let ended = async {
-                    while app.is_busy() {
-                        tokio::time::sleep(Duration::from_millis(50)).await;
-                    }
-                };
-                let _ = tokio::time::timeout(Duration::from_secs(3), ended).await;
-                let _: Result<()> = bridge.call("leave", ()).await;
-            }
+            Ok("gone") => leave(&app, &bridge).await,
             Ok(_) => {}
+            // It went while something else was going on here.
+            Err(_) if refused >= PATIENCE => leave(&app, &bridge).await,
             Err(error) => {
                 tracing::warn!("nobody says what happens to the app: {error}");
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
         }
+    }
+}
+
+/// The window cannot come back in this process, so it ends once the other side
+/// knows.
+async fn leave(app: &App, bridge: &Bridge) {
+    app.pause();
+    app.stop_all().await;
+    let ended = async {
+        while app.is_busy() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(3), ended).await;
+    // Starts the app again if somebody opened it in the meantime. Usually nobody
+    // did, and without an activity the bridge cannot be reached. The service and
+    // its notification end together with the process.
+    let left: Result<()> = bridge.call("leave", ()).await;
+    if left.is_err() {
+        std::process::exit(0);
     }
 }
 

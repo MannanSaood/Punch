@@ -1,9 +1,9 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import * as api from '../shared/api.ts'
   import { size, visible } from '../shared/format.ts'
   import { deviceName, punch, run, sendPicked } from './app.svelte.ts'
   import Icon from './Icon.svelte'
-  import { nav } from './nav.svelte.ts'
   import Row from './Row.svelte'
   import Step from './Step.svelte'
   import { say } from './text.ts'
@@ -29,15 +29,15 @@
       await api.unpick(id)
     })
 
-  /** Leaving without sending forgets the files. */
-  function back() {
+  // Leaving without sending forgets the files, also with the back gesture, or
+  // they would go to whoever is chosen next. What was sent is not in there.
+  onDestroy(() => {
     for (const it of punch.picked) void api.unpick(it.id)
     punch.picked = []
-    nav.back()
-  }
+  })
 </script>
 
-<Step title={files.length ? say.send.many(files.length) : say.send.title} {back}>
+<Step title={files.length ? say.send.many(files.length) : say.send.title}>
   <div class="scroll">
     <div class="stack">
       {#if choosing}

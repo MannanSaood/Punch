@@ -299,6 +299,36 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.title('Punch')
     assert.equal((await tab.calls('unpick')).length, 2)
   },
+  async 'the back gesture forgets files and ends the check of a code'(tab) {
+    await tab.show({ name: 'gesture', make: `{ picked: ${PICKED} }` })
+    await tab.title('Send 2 files')
+    await tab.run('history.back()')
+    await tab.title('Punch')
+    assert.equal((await tab.calls('unpick')).length, 2)
+    await tab.tap('Send')
+    await tab.title('Send')
+    await tab.run('history.back()')
+    await tab.tap('Receive')
+    await tab.type('input', '7421k7mq2x')
+    await tab.tap('Continue')
+    await tab.title('Checking the code')
+    await tab.run('history.back()')
+    await tab.title('Punch')
+    assert.equal((await tab.calls('stop')).length, 1)
+  },
+  async 'trying again asks about mobile data too'(tab) {
+    const failed = `state: { is: 'failed', error: { code: 'offline', message: 'x' } }`
+    await tab.show({ name: 'again', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'send', ${failed} })], answers: { is_metered: true, retry: 's' } }` })
+    await tab.tap('Try again')
+    await tab.until('the question', `document.querySelector('[role=dialog]')`)
+    assert.equal((await tab.calls('retry')).length, 0)
+    await tab.tap('Use ')
+    await sleep(100)
+    assert.equal((await tab.calls('retry')).length, 1)
+    // With a code, there is nothing to try again with.
+    await tab.show({ name: 'code', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'send', peer: null, ${failed} })] }` })
+    assert.equal(await tab.run(`[...document.querySelectorAll('button')].some((it) => it.innerText.toLowerCase().includes('try again'))`), false)
+  },
   async 'files from another app open the send screen'(tab) {
     await tab.show({ name: 'shared' })
     await tab.run(`fakeEvent({ type: 'picked', files: ${PICKED.replaceAll('file(', '((name, size) => ({ name, size }))(')}, problems: [] })`)

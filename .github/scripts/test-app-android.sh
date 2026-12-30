@@ -9,7 +9,11 @@ tools=$sdk/cmdline-tools/latest/bin
 image='system-images;android-35;google_apis;x86_64'
 
 yes | "$tools/sdkmanager" --licenses > /dev/null || true
-"$tools/sdkmanager" emulator platform-tools "$image" > /dev/null
+# The image is large, and downloads break off now and then.
+for try in 1 2 3; do
+    "$tools/sdkmanager" emulator platform-tools "$image" > /dev/null && break
+    [ "$try" != 3 ]
+done
 export PATH=$sdk/platform-tools:$PATH
 # The two tools do not look in the same place by themselves.
 export ANDROID_AVD_HOME=${RUNNER_TEMP:-/tmp}/avd
@@ -33,6 +37,7 @@ adb install -g "$apk"
 adb logcat -c
 cd "$(dirname "$0")/../../apps/punch-app"
 if ! node test/drive.ts --adb --punch "$punch" --server ws://127.0.0.1:18470 --shots "$shots"; then
-    adb logcat -d | grep -iE "punch|rust|AndroidRuntime|DEBUG|chromium" | tail -200
+    adb logcat -d | grep -E "RustStdoutStderr|Tauri/|AndroidRuntime|DEBUG  |chromium|(ActivityManager|ActivityTaskManager|ForegroundService).*mannansaood" \
+        | cut -c1-400 | tail -200
     exit 1
 fi

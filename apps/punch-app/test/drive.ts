@@ -260,6 +260,7 @@ async function main() {
     step('a page that is gone, or has another address, cannot ask for anything')
     await page.refused('overview', {}, '""')
     const old = JSON.stringify(await page.run('window.punchPage'))
+    const entries = await page.run('history.length')
     await page.run(`location.href = '/terminal.html'`).catch(() => {})
     await until('the page of a terminal', () => page.run(`document.title !== '' && location.pathname === '/terminal.html' && !!window.punchPage`))
     await page.refused('overview')
@@ -268,7 +269,9 @@ async function main() {
     await page.refused('overview', {}, old)
     await page.refused('listen', { channel: '__CHANNEL__:1' })
     const terminal = JSON.stringify(await page.run('window.punchPage'))
-    await page.run('history.go(-3)')
+    // The page of a terminal adds an entry by itself, as soon as it has started.
+    await until('the terminal', () => page.run(`!!document.querySelector('main h1')`))
+    await page.run(`history.go(${entries} - history.length)`)
     await until('the main page', () => page.run(`!!document.querySelector('main h1') && !!window.punchPage`))
     await page.refused('overview', {}, terminal)
     await page.refused('overview', {}, old)
@@ -376,6 +379,8 @@ try {
 } catch (error) {
   shot('failed')
   console.error(error)
+  const pages = await fetch(`http://127.0.0.1:${PORT}/json`).then((it) => it.json(), () => [])
+  for (const it of pages) console.error(`page: ${it.type} ${it.url} ${it.title}`)
   for (const it of started) console.error(`${it.spawnfile}: ${it.exitCode ?? 'still runs'}`)
   if (process.platform === 'win32')
     console.error(execFileSync('tasklist', { encoding: 'utf8' }).match(/^.*(webview|punch).*$/gim)?.join('\n'))

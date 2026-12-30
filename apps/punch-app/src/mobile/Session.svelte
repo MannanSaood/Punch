@@ -4,7 +4,7 @@
   import * as api from '../shared/api.ts'
   import { isOver, size, visible } from '../shared/format.ts'
   import type { Session } from '../shared/types.ts'
-  import { finish, punch, run, start, stopAndLeave, subject, ui, who, words } from './app.svelte.ts'
+  import { finish, mind, punch, run, start, stopAndLeave, subject, ui, who, words } from './app.svelte.ts'
   import Connection from './Connection.svelte'
   import Icon from './Icon.svelte'
   import { nav } from './nav.svelte.ts'
@@ -87,7 +87,8 @@
     if (receives) return { title, what: [say.transfer.declinedHere, say.transfer.declinedHereNote] }
     return { title, what: [say.transfer.declinedThere, session.kind === 'send' ? say.transfer.declinedNote : ''] }
   })
-  const again = $derived(session.kind === 'send' && (phase.is === 'failed' || phase.is === 'declined'))
+  // Punch keeps the files only for this case.
+  const again = $derived(session.kind === 'send' && phase.is === 'failed' && session.peer !== null)
   const lost = $derived(phase.is === 'failed' && phase.error.code === 'lost' && !session.peer && ui.code !== '')
 
   const copy = () =>
@@ -252,7 +253,7 @@
       </div>
     </div>
     {#snippet foot()}
-      {#if again}<button class="btn" onclick={() => start(() => api.retry(session.id))}>{say.tryAgain}</button>{/if}
+      {#if again}<button class="btn" onclick={() => run(() => mind(total, () => start(() => api.retry(session.id))))}>{say.tryAgain}</button>{/if}
       {#if lost}<button class="btn" onclick={() => nav.replace({ at: 'receive' })}>{say.tryAgain}</button>{/if}
       <button class="btn p" onclick={() => finish(session.id)}>{say.finished}</button>
     {/snippet}

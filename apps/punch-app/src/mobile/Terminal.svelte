@@ -10,7 +10,7 @@
   import { bytes, connection, isOver, visible } from '../shared/format.ts'
   import type { Session } from '../shared/types.ts'
   import Icon from './Icon.svelte'
-  import { changed, combined, KEYS, tapped, type Held, type Key } from './keys.ts'
+  import { changed, combined, isReply, KEYS, tapped, type Held, type Key } from './keys.ts'
   import Problem from './Problem.svelte'
   import { watchTextSize } from './size.ts'
   import { say } from './text.ts'
@@ -135,7 +135,7 @@
     void document.fonts.load("14px 'Courier Prime'").then(async () => {
       it.open(place)
       fit.fit()
-      it.onData(type)
+      it.onData((keys) => (isReply(keys) ? send(keys) : type(keys)))
       // 229 is what every key of a keyboard on the screen says.
       it.attachCustomKeyEventHandler((event) => {
         soft = event.type === 'keyup' || event.keyCode === 229

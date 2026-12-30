@@ -40,7 +40,7 @@ export const say = {
   send: {
     title: 'Send',
     many: (count: number) => (count === 1 ? 'Send 1 file' : `Send ${count} files`),
-    empty: 'Choose the files that you want to send. Nothing leaves this phone before the other side accepts it.',
+    empty: 'Choose the files that you want to send. The other side sees their names and sizes first, and gets nothing else before it accepts.',
     choose: 'Choose files',
     add: 'Add files',
     remove: (name: string) => `Remove ${name}`,
@@ -54,7 +54,7 @@ export const say = {
 
   data: {
     title: 'Use mobile data?',
-    text: (size: string) => `You are not on Wi-Fi. This uses about ${size} of mobile data.`,
+    text: (size: string) => `This phone is on mobile data, or on Wi-Fi with a limit. This uses about ${size}.`,
     note: 'Your provider may charge for it.',
     wait: 'Not now',
     use: (size: string) => `Use ${size}`,
@@ -185,7 +185,7 @@ export const say = {
     send: 'Send files',
     sendNote: (name: string) => `Choose, then ${name} accepts`,
     terminal: 'Terminal',
-    terminalNote: (name: string) => `${name} approves each time`,
+    terminalNote: (name: string) => `Usually approved first by someone at ${name}`,
     chat: 'Chat',
     chatNote: 'Nothing is stored',
     here: (name: string) => `On this phone, ${name}`,
@@ -194,7 +194,7 @@ export const say = {
     mayPorts: 'Can open ports that this phone shares.',
     mayChat: 'Can start a chat with you. You still accept each time.',
     thereFiles: (name: string) => `Can send files. ${name} accepts each one.`,
-    thereTerminal: (name: string) => `Can open a terminal, if someone at ${name} approves each time.`,
+    thereTerminal: (name: string) => `Can open a terminal. Someone at ${name} approves each one, unless they turned that off.`,
     therePorts: 'Can open the ports that it shares.',
     thereChat: 'Can start a chat.',
     thereNothing: 'Can do nothing yet.',
@@ -220,7 +220,7 @@ export const say = {
   terminals: {
     title: 'Terminal',
     text: 'On which computer?',
-    asks: 'Reachable. Asks there each time.',
+    asks: 'Reachable. Usually asks there first.',
     denied: (name: string) => `Does not allow terminals. Change it on ${name}.`,
     empty: 'Pair a computer first. Then turn on terminals for this phone there.',
     pair: 'Pair a computer',

@@ -1,7 +1,7 @@
 <script lang="ts">
   // Types a code and waits for the answer of the other side. Whatever the code
   // is for, the session says so afterwards.
-  import type { Snippet } from 'svelte'
+  import { onDestroy, type Snippet } from 'svelte'
   import * as api from '../shared/api.ts'
   import type { Problem as Wrong } from '../shared/types.ts'
   import { find, ui, words } from './app.svelte.ts'
@@ -38,6 +38,7 @@
     wrong = undefined
     try {
       session = await api.openCode(typed)
+      if (left) cancel()
     } catch (it) {
       failed(api.problem(it))
     }
@@ -62,11 +63,19 @@
     session = ''
   }
 
+  // Also with the back gesture.
+  let left = false
+  onDestroy(() => {
+    left = true
+    if (session) cancel()
+  })
+
   $effect(() => {
     const it = session && find(session)
     if (!it) return
     if (it.kind !== 'open') {
       ui.code = typed
+      session = ''
       return nav.replace({ at: 'session', id: it.id })
     }
     if (it.state.is === 'failed') {
