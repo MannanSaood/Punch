@@ -10,6 +10,7 @@
   import type { Session } from './types.ts'
 
   let place: HTMLDivElement
+  let button: HTMLButtonElement
   let name = $state('')
   let session = $state<Session>()
   let error = $state('')
@@ -36,12 +37,29 @@
   })
 
   onMount(() => {
+    // The size of text that was chosen in the settings of the desktop app.
+    const size = Number(localStorage.getItem('punch-text-size')) || 100
+    const scale = Math.min(Math.max(size, 100), 200) / 100
+    document.documentElement.style.fontSize = `${scale * 100}%`
     const screen = new Terminal({
       fontFamily: "'Courier Prime', 'Courier New', monospace",
-      fontSize: 14,
+      fontSize: 14 * scale,
       scrollback: 5000,
       theme: { background: '#080808', foreground: '#f0ece4' },
     })
+    // Everything goes to the other computer, Tab too. This is the way out.
+    screen.attachCustomKeyEventHandler((event) => {
+      if (event.key !== 'F6') return true
+      if (event.type === 'keydown') button.focus()
+      event.preventDefault()
+      return false
+    })
+    const back = (event: KeyboardEvent) => {
+      if (event.key !== 'F6' || event.defaultPrevented) return
+      event.preventDefault()
+      screen.focus()
+    }
+    addEventListener('keydown', back)
     const fit = new FitAddon()
     screen.loadAddon(fit)
     let shown: ResizeObserver | undefined
@@ -65,6 +83,7 @@
       }
     })
     return () => {
+      removeEventListener('keydown', back)
       shown?.disconnect()
       screen.dispose()
     }
@@ -75,7 +94,8 @@
   <header>
     <b class="name">{visible(name)}</b>
     <span class="note" role="status">{status}</span>
-    <button onclick={() => terminal.close()}>{session && isOver(session) ? 'Close' : 'End'}</button>
+    <span class="note keys">F6: to this bar and back</span>
+    <button bind:this={button} onclick={() => terminal.close()}>{session && isOver(session) ? 'Close' : 'End'}</button>
   </header>
   <div class="screen" bind:this={place}></div>
 </main>
@@ -83,6 +103,8 @@
 <style>
   main { height: 100dvh; display: flex; flex-direction: column; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); }
-  header button { margin-left: auto; }
+  .keys { margin-left: auto; }
+  /* A phone has no such key. */
+  @media (pointer: coarse) { .keys { visibility: hidden; } }
   .screen { flex: 1; min-height: 0; padding: 0.25rem; }
 </style>

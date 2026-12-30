@@ -15,7 +15,14 @@ mkdir -p installers "$PUNCH_HOME"
 keeps_running() {
   "$@" &
   local app=$!
-  sleep 20
+  sleep 15
+  # A second one hands over its files and ends. Not on macOS, where the system
+  # sees to it that there is only one.
+  if [ "$RUNNER_OS" = Windows ]; then
+    echo hello >"$RUNNER_TEMP/hello.txt"
+    timeout 15 "$@" --send "$(cygpath -w "$RUNNER_TEMP/hello.txt")" || { echo "a second one keeps running" >&2; exit 1; }
+  fi
+  sleep 5
   kill -0 "$app" || { echo "it ended by itself: $*" >&2; exit 1; }
   [ -n "$(ls -A "$PUNCH_HOME")" ] || { echo "it did not get far: $*" >&2; exit 1; }
   kill "$app"

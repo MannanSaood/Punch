@@ -67,16 +67,21 @@ class Side {
     const home = join(work, this.name, 'home')
     mkdirSync(home, { recursive: true })
     writeFileSync(join(home, 'app.json'), JSON.stringify({ server: args.server, folder: this.saved }))
-    this.child = spawn(program, rest, {
+    this.child = this.launch(...rest)
+    this.main = await this.page('/index.html', '/')
+    await this.see('Send')
+  }
+
+  launch(...rest: string[]) {
+    const child = spawn(program, rest, {
       env: {
-        ...process.env, PUNCH_HOME: home, PUNCH_KEY_STORE: 'file', PUNCH_TEST_TWICE: '1',
+        ...process.env, PUNCH_HOME: join(work, this.name, 'home'), PUNCH_KEY_STORE: 'file', PUNCH_TEST_TWICE: '1',
         PUNCH_TEST_WEBVIEW: join(work, this.name, 'webview'), PUNCH_TEST_PORT: String(this.port),
       },
       stdio: 'inherit',
     })
-    started.push(this.child)
-    this.main = await this.page('/index.html', '/')
-    await this.see('Send')
+    started.push(child)
+    return child
   }
 
   async page(...paths: string[]) {
@@ -285,6 +290,10 @@ async function main() {
   await page.run('document.querySelector(".xterm-helper-textarea").focus()')
   await page.type('echo pun^ch%OS%')
   await page.key('Enter')
+  await page.key('F6')
+  assert.equal(await page.run('document.activeElement.textContent'), 'End', 'the keyboard gets out')
+  await page.key('F6')
+  assert.match(await page.run('document.activeElement.className'), /xterm/)
   await desk.press('Watch')
   await until('the output', async () => /punchWindows_NT|pun.*%OS%/.test(await desk.main.run('document.querySelector(".xterm-rows")?.textContent')))
   await desk.shot(desk.main, 'watch')
@@ -350,6 +359,14 @@ async function main() {
   await desk.see('No paired devices yet')
 
   for (const side of [desk, laptop]) assert.deepEqual(side.main.problems, [], side.name)
+
+  step('starts without a window when the system starts it')
+  laptop.child.kill()
+  await sleep(1500)
+  laptop.child = laptop.launch('--hidden')
+  await until('its page', () => laptop.has('/').then((it) => it || laptop.has('/index.html')))
+  await sleep(1500)
+  assert.deepEqual(laptop.windows(), [''])
 }
 
 try {
