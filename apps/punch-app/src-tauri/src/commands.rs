@@ -68,6 +68,13 @@ pub async fn choose_files(webview: Webview, handle: AppHandle) -> Result<Vec<Pic
     pages::choose_files(&handle).await
 }
 
+/// The same for a whole folder to send. Nothing if none was chosen.
+#[tauri::command]
+pub async fn choose_whole_folder(webview: Webview, handle: AppHandle) -> Result<Vec<Picked>> {
+    only(Page::Main, &webview)?;
+    pages::choose_whole_folder(&handle).await
+}
+
 #[tauri::command]
 pub fn unpick(webview: Webview, app: App<'_>, id: String) -> Result<()> {
     only(Page::Main, &webview)?;

@@ -398,6 +398,11 @@ pub async fn choose_files(handle: &AppHandle) -> Result<Vec<Picked>> {
     files.pick(&app).into_iter().collect()
 }
 
+pub async fn choose_whole_folder(_: &AppHandle) -> Result<Vec<Picked>> {
+    let message = "whole folders cannot be chosen on this device yet";
+    Err(Error::new(Code::Other, message))
+}
+
 /// Received files always go to Downloads/Punch, where other apps find them.
 pub async fn choose_folder(_: &AppHandle) -> Result<bool> {
     let message = "files are always saved in Downloads on this device";

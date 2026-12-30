@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Session } from '../shared/types.ts'
-import { duration, ended, moment, sentence, status, title, trouble } from './words.ts'
+import { duration, ended, files, inside, moment, sentence, status, title, trouble } from './words.ts'
 
 const file = (name: string) => ({ name, size: 1, risk: 'low' as const, about: '', disguised: false, fingerprint: '' })
 const session = (change: Partial<Session>): Session => ({
@@ -17,6 +17,15 @@ test('names of others cannot hide anything in a list', () => {
   assert.equal(trouble({ code: 'other', message: '' }, { ...it, kind: 'use_port' }), 'This port is closed')
   const port = { port: 80, protocol: 'tcp' as const, name: 'We\u202eb', local_port: null }
   assert.equal(title(session({ kind: 'use_port', port })), 'Port 80, We\ufffdb')
+})
+
+test('folders are told apart from files', () => {
+  const folder = { ...file('trip'), folder: { files: 312, risky: [], left_out: 2 } }
+  assert.equal(title(session({ files: [folder] })), 'Sending trip')
+  assert.equal(status(session({ files: [folder], state: { is: 'preparing' } })), 'Checking the folder')
+  assert.equal(files([folder, folder]), '2 folders')
+  assert.equal(files([folder, file('a')]), '2 items')
+  assert.equal(inside(folder.folder), '312 files, 2 links not sent')
 })
 
 test('a code is never part of a list', () => {

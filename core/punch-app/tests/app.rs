@@ -280,9 +280,45 @@ async fn a_no_and_a_wrong_code_are_told_apart() {
         sender.app.stop(&sending).await.unwrap();
         assert_eq!(sender.over(&sending).await.state, State::Stopped);
         assert!(!sender.app.is_busy());
+    })
+    .await;
+}
 
-        let folder = sender.app.pick_path(sender.folder.clone()).await;
-        assert!(folder.is_err());
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_arrives_beside_one_of_the_same_name() {
+    within(async {
+        let server = switchboard().await;
+        let mut sender = Side::new(&server, "sender").await;
+        let mut receiver = Side::new(&server, "receiver").await;
+        let folder = sender.folder.join("trip");
+        std::fs::create_dir_all(folder.join("photos")).unwrap();
+        std::fs::write(folder.join("photos/a.jpg"), b"picture").unwrap();
+        std::fs::write(folder.join("photos/tool.exe"), b"program").unwrap();
+        let picked = sender.app.pick_path(folder).await.unwrap();
+        let about = picked.file.folder.clone().unwrap();
+        assert_eq!((about.files, picked.file.size), (2, 14));
+        assert_eq!(about.risky, ["photos/tool.exe"]);
+        let ids = [picked.id];
+        let sending = sender.app.send(&ids, &Target::Code, 1).await.unwrap();
+        let code = sender.code(&sending).await;
+
+        let older = receiver.folder.join("downloads/trip");
+        std::fs::create_dir_all(&older).unwrap();
+        std::fs::write(older.join("mine.txt"), b"mine").unwrap();
+        let receiving = receiver.app.open_code(&code).unwrap();
+        let question = receiver.yes().await;
+        let sheet = question.sheet();
+        assert!(sheet.careful && sheet.choices[0].detail.contains("photos/tool.exe"));
+        let received = receiver.over(&receiving).await;
+        assert_eq!(received.state, State::Done);
+        assert_eq!(received.saved, ["trip (2)"]);
+        assert_eq!(receiver.downloaded("trip (2)/photos/a.jpg"), b"picture");
+        assert_eq!(std::fs::read_dir(&older).unwrap().count(), 1);
+        assert_eq!(sender.over(&sending).await.state, State::Done);
+        let past = receiver.app.history().await.unwrap();
+        assert!(past
+            .iter()
+            .any(|it| it.files.len() == 1 && it.files[0].folder == Some(2)));
     })
     .await;
 }

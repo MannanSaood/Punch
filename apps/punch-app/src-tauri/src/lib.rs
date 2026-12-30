@@ -41,6 +41,7 @@ pub fn run() {
             commands::check_network,
             commands::choose_files,
             commands::choose_folder,
+            commands::choose_whole_folder,
             commands::deny,
             commands::deny_unattended,
             commands::desktop,

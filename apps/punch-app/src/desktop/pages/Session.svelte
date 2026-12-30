@@ -14,18 +14,19 @@
   import Name from '../Name.svelte'
   import Path from '../Path.svelte'
   import Progress from '../Progress.svelte'
-  import { files, portName, protocols, sentence, title, trouble, who } from '../words.ts'
+  import { checking, files, portName, protocols, sentence, title, trouble, who } from '../words.ts'
 
   let { session }: { session: Session } = $props()
   const desk = useDesk()
   const { kind, state: now } = $derived(session)
   const other = $derived(who(session))
   const total = $derived(session.files.reduce((sum, it) => sum + it.size, 0))
+  const folders = $derived(session.files.every((it) => it.folder))
   const risky = $derived(session.files.some((it) => it.risk === 'high' || it.disguised))
 
   const headline = $derived.by(() => {
     switch (now.is) {
-      case 'preparing': return kind === 'send' ? 'Checking the file' : 'Starting'
+      case 'preparing': return kind === 'send' ? checking(session.files) : 'Starting'
       case 'code':
         return kind === 'pair' ? 'Enter this code on the other device' : 'Give them this code'
       case 'calling': return `Looking for ${other}`
@@ -63,7 +64,7 @@
   <h1 id="title" tabindex="-1" class={{ long: (session.files[0]?.name.length ?? 0) > 60 }}>
     {#if (now.is === 'calling' || now.is === 'asking') && session.peer}{now.is === 'calling' ? 'Looking' : 'Waiting'} for <Name text={session.peer.name} />
     {:else if (now.is === 'trying' || now.is === 'running') && session.files.length === 1}{kind === 'send' ? 'Sending' : 'Receiving'}
-      <Name text={session.files[0]!.name} file />
+      <Name text={session.files[0]!.name} file={!session.files[0]!.folder} />
     {:else if (now.is === 'trying' || now.is === 'running') && session.port}{kind === 'share_port' ? 'Sharing port' : 'Port'} <span class="name">{portName(session.port)}</span>
     {:else}{headline}{/if}
   </h1>
@@ -71,9 +72,9 @@
 
 {#snippet fingerprints()}
   {#if session.files.some((it) => it.fingerprint)}
-    <h3>File fingerprints</h3>
+    <h3>Fingerprints</h3>
     {#each session.files as file, index (index)}
-      <p class="note">{#if session.files.length > 1}<Name text={file.name} file /><br />{/if}<span class="machine">{file.fingerprint}</span></p>
+      <p class="note">{#if session.files.length > 1}<Name text={file.name} file={!file.folder} /><br />{/if}<span class="machine">{file.fingerprint}</span></p>
     {/each}
     <p class="note">The other side sees the same ones, if nothing changed on the way.</p>
   {/if}
@@ -182,7 +183,7 @@
           <p class="lead">Everything you accepted arrived unchanged.</p>
           <ul class="rows">
             {#each session.saved as name, index (index)}
-              <li class="row"><Icon name="file" /><div class="grow"><Name text={name} file /></div>
+              <li class="row"><Icon name={folders ? 'folder' : 'file'} /><div class="grow"><Name text={name} file={!folders} /></div>
                 <button aria-label="Show {visible(name)} in its folder" onclick={() => desk.run(() => showSaved(session.id, index))}>Show in folder</button></li>
             {/each}
           </ul>

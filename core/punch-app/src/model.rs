@@ -5,6 +5,7 @@ use chrono::{DateTime, Utc};
 use punch_core::devices::terminal::End;
 use punch_core::devices::{DeviceInfo, Permission};
 use punch_core::doctor::Diagnosis;
+use punch_core::folder::Folder;
 use punch_core::safety::{self, RiskLevel};
 use punch_core::{ConnectionKind, ForwardProtocol, TransferMeta};
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,19 @@ pub struct FileInfo {
     pub disguised: bool,
     /// Empty until the file was checked.
     pub fingerprint: String,
+    /// This is a whole folder. Then `risk` is that of its riskiest file, and
+    /// `size` that of all of them.
+    pub folder: Option<FolderInfo>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FolderInfo {
+    pub files: u32,
+    /// Paths of the riskiest files in it, if any has a risk. Never shown as they
+    /// are, like the name.
+    pub risky: Vec<String>,
+    /// Links and special files in a folder to send. They stay here.
+    pub left_out: u32,
 }
 
 impl FileInfo {
@@ -66,13 +80,50 @@ impl FileInfo {
             fingerprint: checksum
                 .map(safety::session_fingerprint)
                 .unwrap_or_default(),
+            folder: None,
         }
+    }
+
+    pub(crate) fn of_folder(folder: &Folder) -> Self {
+        let mut info = Self::from(&folder.preview());
+        info.fingerprint.clear();
+        if let Some(about) = &mut info.folder {
+            about.left_out = folder.left_out();
+        }
+        info
     }
 }
 
 impl From<&TransferMeta> for FileInfo {
     fn from(meta: &TransferMeta) -> Self {
-        Self::new(&meta.filename, meta.total_size, Some(&meta.file_checksum))
+        let mut info = Self::new(&meta.filename, meta.total_size, Some(&meta.file_checksum));
+        let Some(folder) = &meta.folder else {
+            return info;
+        };
+        let (risk, about) = match meta.risk() {
+            RiskLevel::High => (
+                Risk::High,
+                "Has programs or scripts in it. They can run code on your system",
+            ),
+            RiskLevel::Medium => (Risk::Medium, "Could have programs or scripts in it"),
+            RiskLevel::Low => (Risk::Low, "No known risk. Open it only if you expected it"),
+        };
+        let risky = folder.riskiest.iter();
+        let risky = risky.filter(|it| safety::classify_path(it) != RiskLevel::Low);
+        info.disguised |= folder
+            .riskiest
+            .iter()
+            .any(|it| it.chars().any(safety::is_hidden));
+        info.folder = Some(FolderInfo {
+            files: folder.files,
+            risky: risky.cloned().collect(),
+            left_out: 0,
+        });
+        Self {
+            risk,
+            about: about.into(),
+            ..info
+        }
     }
 }
 

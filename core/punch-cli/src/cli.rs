@@ -111,12 +111,15 @@ pub async fn send(server: String, files: Vec<PathBuf>, uses: u32) -> anyhow::Res
 pub async fn open_sources(files: &[PathBuf]) -> anyhow::Result<Vec<Source>> {
     let mut sources = Vec::new();
     for file in files {
-        anyhow::ensure!(
-            !file.is_dir(),
-            "{} is a folder; Punch sends files, so pack it into an archive first",
-            file.display()
-        );
-        sources.push(Source::open(file).await?);
+        let source = Source::open(file).await?;
+        if source.left_out() > 0 {
+            println!(
+                "  Not sent from {}: {} links or special files",
+                file.display(),
+                source.left_out()
+            );
+        }
+        sources.push(source);
     }
     Ok(sources)
 }
@@ -137,12 +140,7 @@ pub async fn receive(
     show_files(receiver.files());
     let accepted = ask("Accept? (yes/no): ", CONSENT_TIMEOUT).await?;
     for meta in receiver.files() {
-        let consent = safety::TransferConsent::build(
-            &meta.filename,
-            meta.total_size,
-            &meta.file_checksum,
-            &receiver.sender_id(),
-        );
+        let consent = safety::TransferConsent::of(meta, &receiver.sender_id());
         safety::log_acceptance(&consent, meta.total_size, accepted, &dest).await?;
     }
     if !accepted {
@@ -174,19 +172,27 @@ pub fn show_files(files: &[TransferMeta]) {
     println!("{rule}");
     let mut worst = RiskLevel::Low;
     for meta in files {
-        let risk = safety::classify(&meta.filename);
-        println!("  {}  ({})", meta.filename, show_size(meta.total_size));
+        let risk = meta.risk();
+        let size = show_size(meta.total_size);
+        match &meta.folder {
+            None => println!("  {}  ({size})", meta.filename),
+            Some(folder) => {
+                println!("  {}/  ({} files, {size})", meta.filename, folder.files);
+                for path in &folder.riskiest {
+                    let risk = safety::classify_path(path);
+                    if risk != RiskLevel::Low {
+                        println!("      {} {}", risk.icon(), safety::visible(path));
+                    }
+                }
+            }
+        }
         println!(
             "      {} {}   Fingerprint: {}",
             risk.icon(),
             risk.label(),
             safety::session_fingerprint(&meta.file_checksum)
         );
-        worst = match (worst, risk) {
-            (RiskLevel::High, _) | (_, RiskLevel::High) => RiskLevel::High,
-            (RiskLevel::Medium, _) | (_, RiskLevel::Medium) => RiskLevel::Medium,
-            _ => RiskLevel::Low,
-        };
+        worst = worst.max(risk);
     }
     println!("{rule}");
     match worst {

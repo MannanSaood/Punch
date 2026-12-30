@@ -245,8 +245,20 @@ v1 does not confine the shell and does not claim to.
 - Unknown versions, kinds and fields end the connection. Numbers are checked before they are used.
 - Names of devices: 1 to 40 visible characters. Control characters and characters that change the direction of text are refused.
 - File names keep their rules, and characters that change direction are now refused as well.
+- **Folders:** see [below](#whole-folders).
 - Chat and names are text, never markup. The app sets them as text.
 - The parsers are fuzzed.
+
+### Whole folders
+
+- An offer says the name, the size, the number of files, the three riskiest files, and the hash of the full list. The list itself comes after the person said yes, because it can be 8 MB. It has to have that hash.
+- **The whole list is checked before anything is created.** One bad path refuses all of it. Each part of a path follows the rules for file names, on every system: no `..`, no drive, no `/` or `\` inside, no reserved Windows names, no `:`, no characters that change direction, none of Punch's own endings. Folders with a Windows class in their name (`x.{…}`) are refused.
+- At most 10 folders in an offer, 10,000 files in a folder, 32 levels, and 512 bytes for a path.
+- Two paths that differ only in upper and lower case, or a file and a folder of the same name, refuse the folder. File systems have more rules of their own about what is the same. So files are only ever created, never replaced, and are counted at the end.
+- **The risk is that of the riskiest part.** The receiver works it out itself. If the list has something riskier than the offer said, or another number of files or size, nothing is saved. `.app` and similar folders, which a Mac starts like a program, and folders such as `.git` or `.vscode`, whose settings start programs, count as high risk.
+- It grows in a work folder next to its place, whose name depends on the sender and the content. A link in the place of that folder, or of one inside it, is refused. Only a complete folder gets its name, and it is never merged into one that exists.
+- **Sending never follows links**, which could lead out of the folder. They are left out, counted, and the person sees the number before sending. A folder that the person chose may itself be a link.
+- Permissions and times are not sent, so nothing arrives as executable.
 
 ## The apps
 
@@ -306,6 +318,9 @@ There is one version of the paired protocol. It is part of the name of the proto
 | On Android, the key of the device passes through the app's Java memory as text when it is loaded and saved, where it cannot be wiped | The bridge between Rust and Kotlin only carries text |
 | The server can follow a device by its names, and a network can see that Punch is used | See [Finding a paired device](#finding-a-paired-device). Your own server avoids the first |
 | Somebody shows a QR code of their own and talks a person into scanning it | It leads to the same questions as a code that was typed. Whoever scans it still has to say yes, and to compare the words when pairing |
+| The question for a folder names its three riskiest files, not all | Nobody reads 10,000 names. The number of files, the size and the highest risk are checked against the full list |
+| A risky file with a harmless ending is not noticed, also inside a folder | Punch goes by names and never looks inside files |
+| Power that fails right after a folder arrived can damage small files in it | Waiting for the disk after each of thousands of files would take too long. A single file is written safely |
 | People tap "They match" without comparing | Making one side pick the right words from three would help. It changes the approved mockups, so it is a suggestion for the owner |
 | Nobody independent has audited this. The review was done by an AI reviewer | An audit costs money and time. Worth it before promising security to others |
 
