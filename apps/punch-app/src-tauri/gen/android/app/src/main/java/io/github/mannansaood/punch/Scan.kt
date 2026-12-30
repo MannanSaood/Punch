@@ -155,9 +155,9 @@ class Scan(val activity: MainActivity, private val done: (String?) -> Unit) {
     val which = if (cameras.hasCamera(back)) back else CameraSelector.DEFAULT_FRONT_CAMERA
     val shown = Preview.Builder().build()
     shown.setSurfaceProvider(view.surfaceProvider)
-    // Enough to read a code from some distance.
+    // Enough to read a code from some distance, and as wide as what is shown.
     val size = ResolutionStrategy(
-      Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+      Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
     )
     val read = ImageAnalysis.Builder()
       .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(size).build())

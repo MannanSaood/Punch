@@ -92,6 +92,10 @@ class Page {
       const all: Target[] = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
       return all.find((it) => it.type === 'page' && new URL(it.url).pathname === path)
     })
+    return Page.of(target)
+  }
+
+  static async of(target: Target): Promise<Page> {
     const socket = new WebSocket(target.webSocketDebuggerUrl)
     await new Promise((done, failed) => {
       socket.onopen = done
@@ -252,13 +256,15 @@ async function answer(yes: string) {
 
 /** The page that Android shows, whichever it is. */
 async function attach() {
-  const page = await until('a page', async () => {
+  return until('a page', async () => {
     const all: Target[] = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()
     const it = all.find((it) => it.type === 'page' && it.url.startsWith('http'))
-    return it && Page.at(new URL(it.url).pathname)
+    if (!it) return
+    // Not by its path: a page that goes away just now would never come back.
+    const page = await Page.of(it)
+    if (await page.run(`!!window.punchPage && !!document.querySelector('main h1')`).catch(() => false)) return page
+    page.close()
   })
-  await until('the page', () => page.run(`!!window.punchPage && !!document.querySelector('main h1')`))
-  return page
 }
 
 async function main() {
