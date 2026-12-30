@@ -33,7 +33,10 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge(dark, dark)
     hideFromRecents()
     stayOnBack()
+    Phone.opened(this)
     super.onCreate(savedInstanceState)
+    // What was shared once does not come again with a window that comes back.
+    if (savedInstanceState == null) Bridge.now?.opened(intent)
     // The page stays clear of the bars, the camera and the keyboard. Older web
     // views do not tell a page where those are.
     ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, all ->
@@ -116,6 +119,7 @@ class MainActivity : TauriActivity() {
       it.destroy()
     }
     page = null
+    if (!isChangingConfigurations) Phone.closed(this)
   }
 
   override fun onWebViewCreate(webView: WebView) {

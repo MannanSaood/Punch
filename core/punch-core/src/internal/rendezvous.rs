@@ -23,6 +23,8 @@ use tokio_tungstenite::{
 pub const MAX_WRONG_CODES: u32 = 5;
 const STEP_TIMEOUT: Duration = Duration::from_secs(20);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// The server says something every 25 seconds, and gives up after 70 itself.
+const SILENCE: Duration = Duration::from_secs(75);
 const MAX_MESSAGE_BYTES: usize = 32 * 1024;
 /// Most messages are small, and a phone waits for others all day.
 const READ_BUFFER_BYTES: usize = 8 * 1024;
@@ -171,7 +173,10 @@ impl Room {
 
     async fn recv(&mut self) -> anyhow::Result<RoomMessage> {
         loop {
-            match self.ws.next().await {
+            // A connection can die without a word, for example while a phone
+            // sleeps. Then nobody would notice, and nobody could call.
+            let next = tokio::time::timeout(SILENCE, self.ws.next()).await;
+            match next.map_err(|_| offline("the server does not answer any more"))? {
                 Some(Ok(Message::Text(text))) => {
                     // The error of the parser would repeat parts of it.
                     return serde_json::from_str(&text)

@@ -161,11 +161,42 @@ impl Page {
     }
 }
 
-/// A computer has no camera that somebody could hold over a code.
-#[cfg(not(target_os = "android"))]
-pub async fn scan(_: &tauri::AppHandle) -> Result<Option<String>> {
-    Err(Error::new(Code::Other, "this device cannot scan a code"))
+/// Whether paired devices reach this phone while the app is not open.
+#[derive(Serialize)]
+pub struct Reach {
+    pub on: bool,
+    /// Android may still pause the app to save battery.
+    pub limited: bool,
 }
+
+/// No computer has this, and no page there asks for it.
+#[cfg(not(target_os = "android"))]
+mod no_phone {
+    use super::*;
+
+    fn not_here<T>() -> Result<T> {
+        Err(Error::new(Code::Other, "this is only for phones"))
+    }
+
+    /// Nobody holds a computer over a code.
+    pub async fn scan(_: &tauri::AppHandle) -> Result<Option<String>> {
+        not_here()
+    }
+
+    pub async fn reach() -> Result<Reach> {
+        not_here()
+    }
+
+    pub async fn set_reach(_: bool) -> Result<()> {
+        not_here()
+    }
+
+    pub async fn open_battery() -> Result<()> {
+        not_here()
+    }
+}
+#[cfg(not(target_os = "android"))]
+pub use no_phone::*;
 
 /// A page of this app, and not of a website.
 pub fn is_own(url: &Url) -> bool {
@@ -270,6 +301,19 @@ impl Terminals {
 
     /// The address of the page that may start it.
     pub fn expect(&self, label: &str, device: Peer) -> String {
+        Self::put(&mut self.all(), label, device)
+    }
+
+    /// The same, if the page with this ticket is still there.
+    pub fn expect_again(&self, label: &str, ticket: &str, device: Peer) -> Result<String> {
+        let mut all = self.all();
+        if all.get(label).is_none_or(|it| it.ticket != ticket) {
+            return Err(gone());
+        }
+        Ok(Self::put(&mut all, label, device))
+    }
+
+    fn put(all: &mut HashMap<String, Terminal>, label: &str, device: Peer) -> String {
         let ticket = uuid::Uuid::new_v4().to_string();
         // Not after a `#`: then a script that is at this address already could
         // stay, because nothing would be loaded.
@@ -280,7 +324,7 @@ impl Terminals {
             started: false,
             session: None,
         };
-        self.all().insert(label.into(), terminal);
+        all.insert(label.into(), terminal);
         page
     }
 
@@ -367,7 +411,10 @@ mod tests {
         assert_eq!(terminals.session("main", ticket).unwrap(), "7");
         assert!(terminals.session("main", "guess").is_err());
         // The next page starts from the beginning.
-        terminals.expect("main", device);
+        assert!(terminals
+            .expect_again("main", "guess", device.clone())
+            .is_err());
+        assert!(terminals.expect_again("main", ticket, device).is_ok());
         assert!(terminals.session("main", ticket).is_err());
         assert!(!terminals.opened("main", ticket, "8"));
     }

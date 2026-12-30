@@ -3,7 +3,7 @@
 
 use crate::history::Past;
 use crate::model::*;
-use crate::{lock, number, App, Chosen, Code, Error, Inner, Result};
+use crate::{lock, number, Again, App, Chosen, Code, Error, Inner, Result};
 use punch_core::chat::ChatHost;
 use punch_core::devices::clipboard::{ClipboardRequest, Text};
 use punch_core::devices::pair::{Introduction, PairingHost};
@@ -19,13 +19,15 @@ use punch_core::{
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::{broadcast, mpsc, watch, Semaphore};
 
 /// As long as the core lets a caller wait.
 const THEIR_QUESTION: Duration = Duration::from_secs(5 * 60);
+/// How long a yes to a relay waits for the page of the next terminal.
+const NEXT_TERMINAL: Duration = Duration::from_secs(30);
 /// How long a session may take to end politely before it is cut off.
 const GOODBYE: Duration = Duration::from_secs(4);
 /// What the host can still look at when it opens the page of a terminal later.
@@ -80,12 +82,16 @@ impl App {
             return Err(Error::new(Code::Other, message));
         }
         let files = self.take_picked(picked)?;
-        self.send_these(files, peer, copies)
+        self.send_these(self.context(), files, peer, copies)
     }
 
     /// Send the same files to the same device again. Only for a session that
     /// failed; it continues where it stopped.
     pub async fn retry(&self, id: &str) -> Result<String> {
+        self.send_again(self.context(), id)
+    }
+
+    fn send_again(&self, context: OperationContext, id: &str) -> Result<String> {
         let (peer, files) = {
             let mut list = self.list();
             let entry = list
@@ -100,12 +106,73 @@ impl App {
                 std::mem::take(&mut entry.sources),
             )
         };
-        let id = self.send_these(files, peer, 1)?;
-        Ok(id)
+        self.send_these(context, files, peer, 1)
+    }
+
+    /// Ask whether a session that found no direct way may use a relay, and then
+    /// start the same again. The setting stays as it is, and so does everything
+    /// else. Nothing if the person said no. For a terminal this is the same
+    /// session, and the next terminal to that device may use a relay, if it opens
+    /// right away.
+    pub async fn relay_once(&self, id: &str) -> Result<Option<String>> {
+        let device = self.with_entry(id, |it| (it.session.can_relay, it.session.peer.clone()));
+        let Some((true, peer)) = device else {
+            return Err(Error::unknown());
+        };
+        let device = match peer {
+            Some(peer) => Some(self.device(&peer.id).await?),
+            None => None,
+        };
+        let asked = self.ask_here(device.as_ref(), Ask::RelayOnce).await?;
+        if asked.is_none() {
+            return Ok(None);
+        }
+        let context = OperationContext::default().with_direct_only(false);
+        // Only once, also if a page asked more than once.
+        let again = self.with_entry(id, |entry| {
+            let again = entry.again.take().filter(|_| entry.session.can_relay);
+            entry.session.can_relay = false;
+            self.tell(Event::Session {
+                session: entry.session.clone(),
+            });
+            again
+        });
+        let started = match again.flatten().ok_or_else(Error::unknown)? {
+            Again::Files => self.send_again(context, id)?,
+            Again::Code(code) => self.open_code_with(context, code),
+            Again::Port(device, port, local_port) => {
+                self.use_port_with(context, &device, port, local_port)
+                    .await?
+            }
+            Again::Chat(with) => self.chat_with(context, &with).await?,
+            Again::Terminal => {
+                self.with_entry(id, |it| {
+                    it.relay_next = Some(Instant::now() + NEXT_TERMINAL)
+                });
+                id.to_string()
+            }
+        };
+        Ok(Some(started))
+    }
+
+    /// Whether somebody said yes to a relay for the next terminal of a device.
+    fn take_relay(&self, device: &str) -> bool {
+        let mut list = self.list();
+        let allowed = list.sessions.values_mut().find(|it| {
+            it.relay_next.is_some()
+                && it
+                    .session
+                    .peer
+                    .as_ref()
+                    .is_some_and(|peer| peer.id == device)
+        });
+        let until = allowed.and_then(|it| it.relay_next.take());
+        until.is_some_and(|it| Instant::now() < it)
     }
 
     fn send_these(
         &self,
+        context: OperationContext,
         files: Vec<(FileInfo, Chosen)>,
         peer: Option<Peer>,
         copies: u32,
@@ -114,7 +181,9 @@ impl App {
         let sources = sources.collect::<std::io::Result<Vec<_>>>();
         let sources = sources.map_err(anyhow::Error::from)?;
         let shown = files.iter().map(|(info, _)| info.clone()).collect();
-        let id = self.begin(Kind::Send, peer.clone(), move |run| async move {
+        let again = peer.is_some().then_some(Again::Files);
+        let to = peer.clone();
+        let id = self.begin_with(context, Kind::Send, to, again, move |run| async move {
             if let Some(peer) = peer {
                 let caller = run.caller().await?;
                 return caller.send_files(&peer.id, sources).await;
@@ -149,7 +218,12 @@ impl App {
         let code = code.trim().to_string();
         // Before anything connects, so that a typo is noticed at once.
         punch_core::code::PairingCode::parse(&code)?;
-        Ok(self.begin(Kind::Open, None, move |run| async move {
+        Ok(self.open_code_with(self.context(), code))
+    }
+
+    fn open_code_with(&self, context: OperationContext, code: String) -> String {
+        let again = Some(Again::Code(code.clone()));
+        self.begin_with(context, Kind::Open, None, again, move |run| async move {
             run.state(State::Calling);
             let server = run.app.settings().server;
             match opened::open(&server, &code, run.context.clone()).await? {
@@ -173,7 +247,7 @@ impl App {
                     Err(Error::new(Code::Other, message).into())
                 }
             }
-        }))
+        })
     }
 
     /// Let someone use a port of this device, until the session is stopped.
@@ -216,9 +290,10 @@ impl App {
             let mut used = shares.used();
             let cancelled = run.context.cancellation_token();
             loop {
-                let count = used.borrow_and_update().get(&share.id).copied();
-                run.update(|it| it.streams = count.unwrap_or_default());
-                if count.is_some() {
+                let now = used.borrow_and_update().get(&share.id).copied();
+                let now = now.unwrap_or_default();
+                run.update(|it| (it.streams, it.bytes) = (now.calls, now.bytes));
+                if now.calls > 0 {
                     run.met();
                 }
                 let allowed = devices.find(&share.device);
@@ -245,8 +320,20 @@ impl App {
         port: SharedPort,
         local_port: Option<u16>,
     ) -> Result<String> {
+        self.use_port_with(self.context(), device, port, local_port)
+            .await
+    }
+
+    async fn use_port_with(
+        &self,
+        context: OperationContext,
+        device: &str,
+        port: SharedPort,
+        local_port: Option<u16>,
+    ) -> Result<String> {
         let device = self.device(device).await?;
-        let peer = Peer::from(&device);
+        let peer = Some(Peer::from(&device));
+        let again = Some(Again::Port(device.id.clone(), port.clone(), local_port));
         let shown = Port {
             port: port.port,
             protocol: port.protocol,
@@ -254,7 +341,7 @@ impl App {
             local_port: None,
         };
         let number = port.port;
-        let id = self.begin(Kind::UsePort, Some(peer), move |run| async move {
+        let id = self.begin_with(context, Kind::UsePort, peer, again, move |run| async move {
             let caller = run.caller().await?;
             caller.use_port(&device.id, number, local_port).await
         });
@@ -263,8 +350,14 @@ impl App {
     }
 
     pub async fn chat(&self, with: &Target) -> Result<String> {
+        self.chat_with(self.context(), with).await
+    }
+
+    async fn chat_with(&self, context: OperationContext, with: &Target) -> Result<String> {
         let peer = self.target(with).await?;
-        Ok(self.begin(Kind::Chat, peer.clone(), move |run| async move {
+        let again = peer.is_some().then(|| Again::Chat(with.clone()));
+        let to = peer.clone();
+        let work = move |run: Run| async move {
             let (reader, log) = (run.keyboard(), run.app.settings().chat_log);
             let screen = tokio::io::sink();
             if let Some(peer) = peer {
@@ -275,7 +368,8 @@ impl App {
             let host = ChatHost::open(&server, run.context.clone()).await?;
             run.show_code(host.code().reveal().to_string(), 1);
             host.run(1, log, reader, screen).await.map(drop)
-        }))
+        };
+        Ok(self.begin_with(context, Kind::Chat, to, again, work))
     }
 
     /// Say something in a chat that is running.
@@ -346,8 +440,17 @@ impl App {
     ) -> Result<String> {
         let peer = Peer::from(&self.device(device).await?);
         let device = peer.id.clone();
-        Ok(
-            self.begin(Kind::Terminal, Some(peer), move |run| async move {
+        let context = match self.take_relay(&device) {
+            true => OperationContext::default().with_direct_only(false),
+            false => self.context(),
+        };
+        let again = Some(Again::Terminal);
+        Ok(self.begin_with(
+            context,
+            Kind::Terminal,
+            Some(peer),
+            again,
+            move |run| async move {
                 let (typing, input) = mpsc::channel(256);
                 let room = run.app.with_entry(&run.id, |entry| {
                     entry.terminal = Some(typing);
@@ -365,8 +468,8 @@ impl App {
                 let end = end?;
                 run.update(|it| it.end = Some(end));
                 Ok(())
-            }),
-        )
+            },
+        ))
     }
 
     /// **Only for the page of that terminal.**
@@ -607,7 +710,7 @@ impl App {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Incoming::Terminal(request) => {
                 let context = self.context().with_watcher(watcher(&self.0));
-                self.begin_with(context, Kind::HostedTerminal, peer, move |run| {
+                self.begin_with(context, Kind::HostedTerminal, peer, None, move |run| {
                     run.host_terminal(request)
                 });
             }
@@ -652,7 +755,7 @@ impl App {
         F: FnOnce(Run) -> R,
         R: Future<Output = anyhow::Result<()>> + Send + 'static,
     {
-        self.begin_with(self.context(), kind, peer, work)
+        self.begin_with(self.context(), kind, peer, None, work)
     }
 
     fn begin_with<F, R>(
@@ -660,13 +763,14 @@ impl App {
         context: OperationContext,
         kind: Kind,
         peer: Option<Peer>,
+        again: Option<Again>,
         work: F,
     ) -> String
     where
         F: FnOnce(Run) -> R,
         R: Future<Output = anyhow::Result<()>> + Send + 'static,
     {
-        let id = self.add(kind, peer, context.clone());
+        let id = self.add(kind, peer, context.clone(), again);
         let events = context.subscribe();
         let run = Run {
             app: self.clone(),
@@ -753,6 +857,10 @@ impl App {
                 it.state = State::Running;
             }),
             SessionEvent::ForwardStream { count } => self.update(id, |it| it.streams = count),
+            SessionEvent::ForwardTraffic { streams, bytes } => self.update(id, |it| {
+                it.streams = streams;
+                it.bytes += bytes;
+            }),
             SessionEvent::PeerMessage { direction, text } => {
                 let message = Message {
                     mine: direction == "sent",
@@ -800,6 +908,7 @@ impl App {
         let delivered = self.deliver(id).await;
         let result = result.map_err(Error::from).and(delivered);
         let stopped = self.with_entry(id, |it| it.stopped).unwrap_or_default();
+        let relays = self.settings().relay != "disabled";
         let last = self.with_entry(id, |entry| {
             let mut last = entry.session.clone();
             let transfer = matches!(
@@ -823,6 +932,13 @@ impl App {
                 entry.sources.clear();
             }
             last.streams = 0;
+            last.can_relay = relays
+                && entry.again.is_some()
+                && entry.context.is_direct_only()
+                && matches!(&last.state, State::Failed { error } if error.code == Code::NoDirectPath);
+            if !last.can_relay {
+                entry.again = None;
+            }
             (last, entry.met)
         });
         let Some((last, met)) = last else { return };
@@ -830,7 +946,9 @@ impl App {
         if met {
             self.remember(Past::of(&last)).await;
         }
-        self.update(id, |it| (it.state, it.streams) = (last.state, 0));
+        self.update(id, |it| {
+            (it.state, it.streams, it.can_relay) = (last.state, 0, last.can_relay);
+        });
     }
 
     /// Take what has arrived to where the person finds it, even if the rest did
@@ -857,24 +975,34 @@ impl App {
     }
 
     /// Files that arrived earlier and could not be taken to their place.
-    pub(crate) async fn deliver_rest(&self) {
-        let Some(deliver) = &self.0.options.deliver else {
+    pub(crate) fn deliver_rest(&self) {
+        let Some(deliver) = self.0.options.deliver.clone() else {
             return;
         };
         let Ok(folder) = std::fs::read_dir(self.folder()) else {
             return;
         };
-        let work = |path: &PathBuf| {
-            let ending = path.extension().and_then(|it| it.to_str());
-            ending.is_some_and(|it| it.starts_with("punch_"))
+        // Nothing can arrive with one of these endings.
+        let has = |path: &Path, endings: &[&str]| {
+            let its = path.extension().and_then(|it| it.to_str());
+            its.is_some_and(|it| endings.contains(&it))
         };
-        let files = folder.flatten().map(|it| it.path());
-        let files: Vec<_> = files.filter(|it| !work(it)).collect();
-        for path in files {
-            if let Err(error) = deliver_one(deliver, path).await {
-                tracing::warn!("a received file could not be saved: {error}");
+        const DONE: &str = "punch_done";
+        let own = [DONE, "punch_partial", "punch_state", "punch_tmp"];
+        let all = folder.flatten().map(|it| it.path());
+        let (own, files): (Vec<_>, Vec<_>) = all.partition(|it| has(it, &own));
+        // A large folder takes a while, and nothing else has to wait for it.
+        tokio::spawn(async move {
+            // Folders that were delivered, but not completely deleted.
+            for path in own.into_iter().filter(|it| has(it, &[DONE])) {
+                let _ = tokio::fs::remove_dir_all(path).await;
             }
-        }
+            for path in files {
+                if let Err(error) = deliver_one(&deliver, path).await {
+                    tracing::warn!("a received file could not be saved: {error}");
+                }
+            }
+        });
     }
 }
 
@@ -957,10 +1085,6 @@ impl Run {
         let shown = files.iter().map(FileInfo::from).collect();
         self.update(|it| (it.kind, it.files) = (Kind::Receive, shown));
         self.met();
-        if !self.can_keep(&files) {
-            let _ = receiver.decline().await;
-            return Err(no_folders());
-        }
         let folder = self.app.folder();
         let ask = self.files_question(&files, &folder);
         let answered = self
@@ -986,17 +1110,8 @@ impl Run {
         Ok(())
     }
 
-    /// Better said before anything arrives.
-    fn can_keep(&self, files: &[TransferMeta]) -> bool {
-        !self.app.0.options.only_files || files.iter().all(|it| it.folder.is_none())
-    }
-
     /// Files offered by a paired device.
     async fn fetch(self, request: FilesRequest) -> anyhow::Result<()> {
-        if !self.can_keep(request.files()) {
-            request.turn_away().await?;
-            return Err(no_folders());
-        }
         let folder = self.app.folder();
         let ask = self.files_question(request.files(), &folder);
         let answered = self.ask(ask, THEIR_QUESTION, request.gone()).await;
@@ -1161,11 +1276,6 @@ fn declined() -> anyhow::Error {
     Error::new(Code::Declined, "It was declined on this device.").into()
 }
 
-fn no_folders() -> anyhow::Error {
-    let message = "Whole folders cannot be received on this device yet.";
-    Error::new(Code::Other, message).into()
-}
-
 fn left() -> anyhow::Error {
     Error::new(Code::OtherLeft, "The other device did not wait any longer.").into()
 }
@@ -1297,7 +1407,7 @@ impl App {
             id: String::new(),
             name: device.to_string(),
         });
-        let id = self.add(Kind::HostedTerminal, Some(peer), self.context());
+        let id = self.add(Kind::HostedTerminal, Some(peer), self.context(), None);
         self.update(&id, |it| it.state = State::Running);
         id
     }
@@ -1374,5 +1484,86 @@ impl App {
             context.cancellation_token().cancel();
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_relay_for_once_is_asked_for_and_changes_no_setting() {
+        let folder = std::env::temp_dir().join(format!("punch-once-{}", uuid::Uuid::new_v4()));
+        let home = folder.join("home");
+        std::fs::create_dir(&folder).unwrap();
+        punch_core::private_fs::ensure_directory(&home).unwrap();
+        // Nobody listens there.
+        let settings = r#"{"server":"ws://127.0.0.1:9","direct_only":true}"#;
+        std::fs::write(home.join("app.json"), settings).unwrap();
+        let app = App::new(crate::Options {
+            downloads: folder.join("downloads"),
+            home: Some(home),
+            ..Default::default()
+        });
+        let app = app.unwrap();
+        let fail = |kind, direct_only| {
+            let context = OperationContext::default().with_direct_only(direct_only);
+            let again = Some(Again::Code("7421-K7M-Q2X".into()));
+            app.begin_with(context, Kind::Open, None, again, move |_| async move {
+                Err(Error::new(kind, "no way").into())
+            })
+        };
+        let over = |id: String| {
+            let app = app.clone();
+            async move {
+                loop {
+                    let session = app.session(&id).unwrap();
+                    if session.state.is_over() {
+                        return session;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+        };
+        // Another reason, or the other device is the one that wants no relay.
+        for (kind, direct_only) in [(Code::NoDirectPath, false), (Code::Lost, true)] {
+            let session = over(fail(kind, direct_only)).await;
+            assert!(!session.can_relay);
+            assert!(app.relay_once(&session.id).await.is_err());
+        }
+
+        let refused = over(fail(Code::NoDirectPath, true)).await;
+        assert!(refused.can_relay);
+        let reply = |yes| {
+            let app = app.clone();
+            async move {
+                let question = loop {
+                    if let Some(question) = app.overview().questions.into_iter().next() {
+                        break question;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                };
+                assert_eq!(question.ask, Ask::RelayOnce);
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                let answer = Answer {
+                    yes,
+                    ..Default::default()
+                };
+                app.answer(&question.id, answer).unwrap();
+            }
+        };
+        let (no, ()) = tokio::join!(app.relay_once(&refused.id), reply(false));
+        assert_eq!(no.unwrap(), None);
+        assert!(app.session(&refused.id).unwrap().can_relay);
+
+        let (yes, ()) = tokio::join!(app.relay_once(&refused.id), reply(true));
+        let again = yes.unwrap().unwrap();
+        assert_ne!(again, refused.id);
+        let direct_only = app.with_entry(&again, |it| it.context.is_direct_only());
+        assert_eq!(direct_only, Some(false));
+        assert!(app.settings().direct_only && app.context().is_direct_only());
+        assert!(app.relay_once(&refused.id).await.is_err());
+        app.stop_all().await;
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

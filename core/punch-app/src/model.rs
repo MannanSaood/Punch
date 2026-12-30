@@ -281,6 +281,11 @@ pub struct Session {
     pub port: Option<Port>,
     /// How many connections use the port.
     pub streams: u32,
+    /// How much went through the port, both ways.
+    pub bytes: u64,
+    /// There was no direct way, and only the setting of this device keeps it from
+    /// using a relay. See `App::relay_once`.
+    pub can_relay: bool,
     /// Why a terminal is over.
     pub end: Option<End>,
     pub since: DateTime<Utc>,
@@ -377,6 +382,8 @@ pub enum Ask {
     ClearHistory,
     /// Let paired devices reach this phone while the app is not open?
     StayReachable,
+    /// Let one session use a relay, although only direct ones are allowed?
+    RelayOnce,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

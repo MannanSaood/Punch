@@ -19,3 +19,6 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Rust calls this by its name, and it calls Rust.
+-keep class io.github.mannansaood.punch.Phone { *; }
