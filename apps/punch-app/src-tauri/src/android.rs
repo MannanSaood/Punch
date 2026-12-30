@@ -140,6 +140,7 @@ fn options() -> anyhow::Result<Options> {
         deliver: Some(Arc::new(|path: &Path| {
             phone::call("deliver", json!({ "path": path }))
         })),
+        clipboard: None,
         delivered_to: Some("Downloads/Punch".into()),
     })
 }
@@ -602,6 +603,12 @@ pub async fn choose_files(handle: &AppHandle) -> Result<Vec<Picked>> {
     let (app, bridge) = parts(handle);
     let files: Files = bridge.call("chooseFiles", ()).await?;
     files.pick(&app).into_iter().collect()
+}
+
+/// The bridge only tells the first characters, which is enough for a code.
+pub async fn send_clipboard(_: &AppHandle, _: &str) -> Result<String> {
+    let message = "the clipboard cannot be sent from this device yet";
+    Err(Error::new(Code::Other, message))
 }
 
 pub async fn choose_whole_folder(handle: &AppHandle) -> Result<Vec<Picked>> {

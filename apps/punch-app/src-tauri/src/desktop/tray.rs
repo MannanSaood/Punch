@@ -83,6 +83,7 @@ fn line(session: &Session) -> String {
         Kind::Terminal => "Terminal".into(),
         Kind::HostedTerminal => "Terminal on this computer".into(),
         Kind::Pair => "Pairing".into(),
+        Kind::SendClipboard | Kind::ReceiveClipboard => "Clipboard".into(),
     };
     let how = match (&session.state, &session.connection) {
         (State::Code { .. } | State::Lost { .. }, _) => "waiting for the other device",

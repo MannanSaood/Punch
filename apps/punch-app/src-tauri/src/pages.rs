@@ -47,6 +47,9 @@ pub struct Desktop {
     pub updates: Updates,
     /// A version that was found, and is not installed.
     pub newer: Option<String>,
+    /// The device that gets the clipboard with a shortcut, if that is on.
+    pub clipboard_to: Option<String>,
+    pub clipboard_shortcut: Shortcut,
 }
 
 /// Whether this Punch can replace itself by a new one.
@@ -116,6 +119,10 @@ mod no_desktop {
     }
 
     pub fn desktop(_: &AppHandle) -> Result<Desktop> {
+        not_here()
+    }
+
+    pub async fn set_clipboard_key(_: &AppHandle, _: Option<String>) -> Result<bool> {
         not_here()
     }
 

@@ -71,10 +71,16 @@ pub struct Options {
     /// tells its name there. For systems where Punch cannot write to that
     /// place itself. May block.
     pub deliver: Option<Deliver>,
+    /// Puts text on the clipboard. Without it, nobody can send any here. May
+    /// block. It must not keep the text anywhere else.
+    pub clipboard: Option<Clipboard>,
     /// What to call that place, for example "Downloads/Punch".
     pub delivered_to: Option<String>,
 }
 
+/// Gets the text, and tells whether it is still wanted. That has to be asked
+/// right before the text is put there: a person can stop it meanwhile.
+pub type Clipboard = Arc<dyn Fn(&str, &dyn Fn() -> bool) -> anyhow::Result<()> + Send + Sync>;
 pub type Deliver = Arc<dyn Fn(&Path) -> anyhow::Result<String> + Send + Sync>;
 
 #[derive(Clone)]
@@ -424,6 +430,33 @@ impl App {
         self.save(settings).await
     }
 
+    /// Which device gets the clipboard with a shortcut. Choosing one asks first,
+    /// because pressing it does not. `false` if the person did not want that.
+    pub async fn set_clipboard_to(&self, device: Option<String>) -> Result<bool> {
+        if let Some(device) = &device {
+            let device = self.device(device).await?;
+            let yes = self.ask_here(Some(&device), Ask::ClipboardKey).await?;
+            if yes.is_none() {
+                return Ok(false);
+            }
+        }
+        let _one = self.0.changing.lock().await;
+        let mut settings = self.settings();
+        settings.clipboard_to = device;
+        self.save(settings).await?;
+        Ok(true)
+    }
+
+    /// Settings that are about a device which is not paired any more.
+    async fn forget_device(&self, device: &str) -> Result<()> {
+        let _one = self.0.changing.lock().await;
+        let mut settings = self.settings();
+        match settings.clipboard_to.take_if(|it| it == device) {
+            Some(_) => self.save(settings).await,
+            None => Ok(()),
+        }
+    }
+
     // ─── Settings ───────────────────────────────────────────────────────────
 
     pub fn settings(&self) -> Settings {
@@ -478,6 +511,7 @@ impl App {
             name: settings.name,
             hosting: settings.hosting,
             can_host,
+            can_paste: self.0.options.clipboard.is_some(),
             administrator,
             idle_minutes: settings.idle_minutes,
             max_minutes: settings.max_minutes,

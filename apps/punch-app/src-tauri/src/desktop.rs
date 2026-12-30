@@ -2,6 +2,7 @@
 //! that ends every terminal.
 
 mod autostart;
+mod clipboard;
 mod seen;
 #[cfg(target_os = "macos")]
 mod service;
@@ -25,20 +26,34 @@ use tauri_plugin_opener::OpenerExt;
 
 /// Ends every terminal of this computer, while there is one.
 const KILL: &str = "Ctrl+Alt+K";
+/// Sends the clipboard to the device chosen for that. Only while there is one.
+/// Not Ctrl+Alt+V, which types a letter on some keyboards.
+const CLIPBOARD: &str = "Ctrl+Alt+Shift+V";
 /// The files after it are for sending. The menu of the file manager uses it.
 const SEND: &str = "--send";
 /// Comes last, after an update. What comes before it was for the old one.
 const UPDATED: &str = "--updated";
 
-/// Whether [`KILL`] works, as far as anybody could find out.
-struct Keys(Mutex<Shortcut>);
+/// Whether [`KILL`] and [`CLIPBOARD`] work, as far as anybody could find out.
+struct Keys {
+    kill: Mutex<Shortcut>,
+    clipboard: Mutex<Shortcut>,
+    /// Two that take the same shortcut at once would each think that another
+    /// program has it.
+    taking: Mutex<()>,
+}
 
 pub fn plugins(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
-    let shortcut = tauri_plugin_global_shortcut::Builder::new().with_handler(|handle, _, event| {
-        if event.state() == ShortcutState::Pressed {
-            stop_terminals(handle);
-        }
-    });
+    let shortcut =
+        tauri_plugin_global_shortcut::Builder::new().with_handler(|handle, keys, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            match CLIPBOARD.parse::<tauri_plugin_global_shortcut::Shortcut>() {
+                Ok(clipboard) if clipboard == *keys => clipboard::pressed(handle),
+                _ => stop_terminals(handle),
+            }
+        });
     // Has to be the first one.
     let builder = match may_run_twice() {
         true => builder,
@@ -61,13 +76,18 @@ pub fn options(_: &tauri::App) -> anyhow::Result<Options> {
     let downloads = dirs::download_dir().or_else(dirs::home_dir);
     Ok(Options {
         downloads: downloads.unwrap_or_else(|| PathBuf::from(".")),
+        clipboard: Some(std::sync::Arc::new(clipboard::put)),
         ..Options::default()
     })
 }
 
 pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
-    handle.manage(Keys(Mutex::new(Shortcut::Works)));
     handle.manage(updates::Newer::default());
+    handle.manage(Keys {
+        kill: Mutex::new(Shortcut::Works),
+        clipboard: Mutex::new(Shortcut::Works),
+        taking: Mutex::new(()),
+    });
     // Some Linux desktops have no place for it.
     let tray = tray::build(handle);
     let tray = tray.inspect_err(|error| tracing::warn!("no tray icon: {error}"));
@@ -286,6 +306,7 @@ async fn watch(handle: AppHandle, app: App, mut tray: Option<tray::Shown>) {
     // Once at the start, so that the settings can say that it is taken.
     arm(&handle, true);
     let mut armed = true;
+    take_clipboard_key(&handle);
     loop {
         let sessions = app.overview().sessions;
         let controlled = sessions.iter().any(controls_this_computer);
@@ -304,6 +325,8 @@ async fn watch(handle: AppHandle, app: App, mut tray: Option<tray::Shown>) {
         };
         match event {
             Ok(Event::Question { question }) => ask(&handle, &app, &question.id),
+            // Its device may have been removed.
+            Ok(Event::Settings) => take_clipboard_key(&handle),
             Ok(Event::QuestionClosed { id }) => {
                 if let Some(window) = handle.get_webview_window(&format!("question-{id}")) {
                     let _ = window.destroy();
@@ -338,30 +361,62 @@ fn is_wayland() -> bool {
     cfg!(target_os = "linux") && is_set("WAYLAND_DISPLAY")
 }
 
-/// Takes the shortcut, or gives it back.
+type Which = fn(&Keys) -> &Mutex<Shortcut>;
+
 fn arm(handle: &AppHandle, on: bool) {
+    take_keys(handle, KILL, on, |it| &it.kill);
+}
+
+/// Takes a shortcut, or gives it back.
+fn take_keys(handle: &AppHandle, wanted: &str, on: bool, which: Which) {
+    let keys = handle.state::<Keys>();
+    let _one = keys.taking.lock().unwrap_or_else(PoisonError::into_inner);
     let shortcuts = handle.global_shortcut();
+    let has = shortcuts.is_registered(wanted);
     if !on {
-        if shortcuts.is_registered(KILL) {
-            let _ = shortcuts.unregister(KILL);
+        if has {
+            let _ = shortcuts.unregister(wanted);
         }
         return;
     }
     let now = match has_shortcuts() {
         false => Shortcut::Unsupported,
-        true => match shortcuts.register(KILL) {
+        true if has => Shortcut::Works,
+        true => match shortcuts.register(wanted) {
             Ok(()) => Shortcut::Works,
             Err(_) => Shortcut::Taken,
         },
     };
-    let keys = handle.state::<Keys>();
-    *keys.0.lock().unwrap_or_else(PoisonError::into_inner) = now;
+    *lock(which(&keys)) = now;
+}
+
+fn lock(now: &Mutex<Shortcut>) -> std::sync::MutexGuard<'_, Shortcut> {
+    now.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn shortcut(handle: &AppHandle) -> Shortcut {
-    let keys = handle.state::<Keys>();
-    let now = keys.0.lock().unwrap_or_else(PoisonError::into_inner);
-    *now
+    *lock(&handle.state::<Keys>().kill)
+}
+
+pub async fn set_clipboard_key(handle: &AppHandle, device: Option<String>) -> Result<bool> {
+    let changed = app(handle).set_clipboard_to(device).await?;
+    take_clipboard_key(handle);
+    Ok(changed)
+}
+
+fn take_clipboard_key(handle: &AppHandle) {
+    let on = app(handle).settings().clipboard_to.is_some();
+    take_keys(handle, CLIPBOARD, on, |it| &it.clipboard);
+}
+
+pub async fn send_clipboard(handle: &AppHandle, device: &str) -> Result<String> {
+    // Nothing leaves the clipboard while somebody does something else.
+    let main = handle.get_webview_window(MAIN);
+    if !may_run_twice() && !main.is_some_and(|it| it.is_focused().unwrap_or_default()) {
+        let message = "the clipboard is only sent while Punch is in front";
+        return Err(Error::new(Code::NotAllowed, message));
+    }
+    clipboard::send(handle, device).await
 }
 
 pub fn desktop(handle: &AppHandle) -> Result<Desktop> {
@@ -371,6 +426,8 @@ pub fn desktop(handle: &AppHandle) -> Result<Desktop> {
         shortcut: shortcut(handle),
         updates: updates::state(handle),
         newer: updates::newer(handle),
+        clipboard_to: app(handle).settings().clipboard_to,
+        clipboard_shortcut: *lock(&handle.state::<Keys>().clipboard),
     })
 }
 

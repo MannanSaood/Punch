@@ -6,6 +6,7 @@
 
 #[cfg(test)]
 mod attacks;
+pub mod clipboard;
 pub mod keystore;
 pub mod pair;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -66,10 +67,19 @@ pub enum Permission {
     Chat,
     /// Ask for a terminal, which is full control of this account.
     Terminal,
+    /// Offer text for the clipboard. This device is still asked each time.
+    Clipboard,
 }
 
 impl Permission {
-    pub const ALL: [Self; 4] = [Self::Files, Self::Ports, Self::Chat, Self::Terminal];
+    /// In the order in which people see them.
+    pub const ALL: [Self; 5] = [
+        Self::Files,
+        Self::Clipboard,
+        Self::Ports,
+        Self::Chat,
+        Self::Terminal,
+    ];
 }
 
 impl std::fmt::Display for Permission {
@@ -79,6 +89,7 @@ impl std::fmt::Display for Permission {
             Self::Ports => "ports",
             Self::Chat => "chat",
             Self::Terminal => "terminal",
+            Self::Clipboard => "clipboard",
         })
     }
 }
@@ -98,6 +109,9 @@ struct Grants {
     ports: Option<Mark>,
     chat: Option<Mark>,
     terminal: Option<Mark>,
+    /// Missing in lists that an older version wrote.
+    #[serde(default)]
+    clipboard: Option<Mark>,
 }
 
 impl Grants {
@@ -107,6 +121,7 @@ impl Grants {
             Permission::Ports => &self.ports,
             Permission::Chat => &self.chat,
             Permission::Terminal => &self.terminal,
+            Permission::Clipboard => &self.clipboard,
         }
     }
 
@@ -116,6 +131,7 @@ impl Grants {
             Permission::Ports => &mut self.ports,
             Permission::Chat => &mut self.chat,
             Permission::Terminal => &mut self.terminal,
+            Permission::Clipboard => &mut self.clipboard,
         }
     }
 }

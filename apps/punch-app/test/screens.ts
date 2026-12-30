@@ -93,8 +93,22 @@ const scenes: Scene[] = [
   { name: 'devices-none', set: (all) => { all.devices = [] }, open: ['press("Devices")'] },
   { name: 'device-phone', open: ['press("Devices")', 'press("Pixel")'] },
   { name: 'device-computer', open: ['press("Devices")', 'press("work-laptop")'] },
+  // Each question is a connection, and the server refuses too many of them.
+  {
+    name: 'device-asked-once',
+    set: (all) => { all.answers.look = all.views.d1 },
+    open: [
+      'press("Devices")', 'press("Pixel")', 'calls.length = 0',
+      ...Array(6).fill('emit({ type: "devices" })'),
+      'if (calls.some(([it]) => it === "look")) throw Error("a change of the list asks the device again")',
+    ],
+  },
   { name: 'device-unattended', set: (all) => { all.devices[1]!.unattended_until = new Date(Date.now() + 8e7).toISOString(); all.here.hosting = false }, open: ['press("Devices")', 'press("work-laptop")'] },
   { name: 'device-away', open: ['press("Devices")', 'press("Studio")'] },
+  { name: 'device-shortcut', set: (all) => { all.desktop.clipboard_to = 'd1'; all.desktop.clipboard_shortcut = 'taken' }, open: ['press("Devices")', 'press("Pixel")', 'press("More about this device")'] },
+  { name: 'clipboard-sent', set: show({ kind: 'send_clipboard', peer: pixel, connection: 'direct', state: { is: 'done' } }), open: start },
+  { name: 'clipboard-asking', set: show({ kind: 'send_clipboard', peer: pixel, state: { is: 'asking' } }), open: start },
+  { name: 'clipboard-received', set: show({ kind: 'receive_clipboard', peer: pixel, state: { is: 'done' } }), open: start },
   { name: 'pair', open: ['press("Devices")', 'press("Pair a device")'] },
   { name: 'pair-code', set: show({ kind: 'pair', state: { is: 'code', code: '7421-K7M-Q2X' } }), open: start },
   { name: 'pair-question', set: show({ kind: 'pair', state: { is: 'question', id: 'q' } }), open: start },
@@ -105,6 +119,15 @@ const scenes: Scene[] = [
   { name: 'ports-not-allowed', set: (all) => { all.answers.share_port = { code: 'needs_permission', message: 'x' } }, open: ['press("Ports")', 'press("node.exe")', 'press("Pixel")', 'press("Share this port")'] },
   { name: 'port-shared', set: show({ kind: 'share_port', port: web, peer: pixel, streams: 2 }), open: start },
   { name: 'port-used', set: show({ kind: 'use_port', port: { ...web, local_port: 3001 }, peer: pixel, connection: 'direct' }), open: start },
+  {
+    name: 'terminal-asked-once',
+    set: (all) => { all.online = ['d2']; all.answers.look = all.views.d2 },
+    open: [
+      'press("Terminal")', 'calls.length = 0',
+      'for (let it = 0; it < 6; it += 1) dispatchEvent(new Event("focus"))',
+      '(() => { const all = calls.filter(([it]) => it === "look").length; if (all !== 2) throw Error(`one after the other, and not ${all} times`) })()',
+    ],
+  },
   { name: 'terminal', open: ['press("Terminal")'] },
   { name: 'watch', set: one(hosted), open: ['press("Watch")'] },
   { name: 'watch-taken', set: (all) => { one(hosted)(all); all.desktop.shortcut = 'taken' } },
@@ -115,7 +138,7 @@ const scenes: Scene[] = [
   { name: 'history-none', set: (all) => { all.history = [] }, open: ['press("History")'] },
   { name: 'settings', open: ['press("Settings")'] },
   { name: 'settings-updates', set: (all) => { all.desktop.updates = 'works'; all.answers.update = { is: 'newest' } }, open: ['press("Settings")', 'press("Look for updates")', 'document.body.innerText.includes("This is the newest Punch.") || (() => { throw Error("it does not say what it found") })()'] },
-  { name: 'settings-limits', set: (all) => { all.desktop = { tray: false, autostart: true, shortcut: 'taken', updates: 'works', newer: '0.11.0' }; all.settings.look_for_updates = true; all.here.can_host = all.here.hosting = false }, open: ['press("Settings")'] },
+  { name: 'settings-limits', set: (all) => { all.desktop = { ...all.desktop, tray: false, autostart: true, shortcut: 'taken', updates: 'works', newer: '0.11.0' }; all.settings.look_for_updates = true; all.here.can_host = all.here.hosting = false }, open: ['press("Settings")'] },
   { name: 'network', open: ['press("Settings")', 'press("Check this network")'] },
   { name: 'active', set: (all) => { for (const it of [{ files: [invoice], progress, peer: pixel }, { kind: 'share_port', port: web }, { files: [long], state: { is: 'code', code: '7421-K7M-Q2X' } }] as Partial<T.Session>[]) one({ ...it, id: String(all.overview.sessions.length) })(all) } },
   { name: 'question', page: 'question' },
@@ -123,6 +146,7 @@ const scenes: Scene[] = [
   { name: 'question-words', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'Compare these words', words: ['anchor', 'violet', 'harbor', 'copper'], lines: ['Both devices must show the same words in the same order.'], yes: 'They are the same', no: 'They are different', careful: true } } },
   { name: 'question-choices', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: `What may ${'M'.repeat(60)} do here?`, choices: [{ text: 'Files', detail: 'You accept each time.', chosen: true, careful: false }, { text: 'Terminal', detail: 'Full access to your account.\nYou are asked every time.', chosen: false, careful: true }], yes: 'Allow' } } },
   { name: 'question-folder', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'Pixel sends you a folder', lines: [], choices: [{ text: 'trip', detail: 'Folder with 312 files, 2.4 GB\nHigh risk. Has programs or scripts in it. They can run code on your system.\nThe riskiest:\ntools/a.exe\nfilms.zip', chosen: true, careful: true }], warning: 'High risk. Accept only if you know the sender and expected this.', details: ['Saved in: C:\\Users\\Sam\\Downloads', 'Fingerprint: 3f9a-77c1-0b2e'] } } },
+  { name: 'question-clipboard', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'Pixel sends you text to paste', lines: ['3 lines, 212 bytes. It replaces what is on your clipboard.', 'Paste it only where you expect it. A terminal can run each line as a command.'], yes: 'Put on clipboard' } } },
   { name: 'question-file', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'Pixel sends you a file', lines: [], choices: [{ text: 'invoice.pdf', detail: '2.4 MB\nNo known risk. Open it only if you expected it.', chosen: true, careful: false }], details: ['Saved in: C:\\Users\\Sam\\Downloads', 'Fingerprint: 3f9a-77c1-0b2e', 'Closing this, or not answering in time, means no.'] } } },
   { name: 'question-risk', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'The person who gave you this code sends you 2 files', lines: [], warning: 'High risk. Accept only if you know the sender and expected this.', careful: true, choices: [{ text: 'invoice\ufffdfdp.exe', detail: '2.4 MB\nThe name has hidden characters, shown as \ufffd\nHigh risk. A program or script. It can run code on your system.', chosen: true, careful: true }, { text: 'photo.jpg', detail: '2.4 MB\nNo known risk. Open it only if you expected it.', chosen: true, careful: false }], details: ['Saved in: C:\\Users\\Sam\\Downloads', 'invoice\ufffdfdp.exe\n3f9a 77c1 0b2e d418'] } }, open: ['document.querySelector("summary").click()'] },
   { name: 'question-gone', page: 'question', set: (all) => { all.answers.question = { code: 'too_late', message: 'this question is over' } } },
@@ -274,6 +298,19 @@ const tasks: Task[] = [
     await browser.run('dispatchEvent(new Event("offline"))')
     await browser.until(said)
   }],
+  ['the clipboard goes to a device, and the shortcut for it is turned on', (all) => { all.answers.send_clipboard = 's1'; one({ kind: 'send_clipboard', peer: pixel, state: { is: 'asking' } })(all) }, async (browser) => {
+    await browser.key('Ctrl+2')
+    await tabTo(browser, 'Pixel')
+    await browser.key('Enter')
+    await browser.until(title('Pixel'))
+    await browser.run('press("More about this device")')
+    await browser.run('press("Send my clipboard here")')
+    await browser.until('calls.some(([it]) => it === "set_clipboard_key")')
+    await browser.run('press("Send clipboard")')
+    await browser.until(title('Waiting for Pixel'))
+    const said = (await calls(browser)).filter(([it]) => it.includes('clipboard'))
+    assert.deepEqual(said, [['set_clipboard_key', { device: 'd1' }], ['send_clipboard', { device: 'd1' }]])
+  }],
   ['receive with a code', (all) => { all.answers.open_code = 's1' }, async (browser) => {
     await browser.key('Ctrl+3')
     await browser.until(title('Share a port'))
@@ -405,13 +442,19 @@ const tasks: Task[] = [
     const yes = '[...document.querySelectorAll("button")].find((it) => it.textContent === "Accept")'
     assert.equal(await browser.run('document.activeElement.tagName'), 'H1')
     for (const key of ['Enter', ' ']) await browser.key(key)
-    await browser.run(`${yes}.click()`)
-    assert.deepEqual(await calls(browser), [])
-    await browser.until(`${yes}.ariaDisabled === 'false'`)
-    // Another window came to the front, and this one again.
-    await browser.run('dispatchEvent(new Event("blur")); dispatchEvent(new Event("focus"))')
-    await browser.until(`${yes}.ariaDisabled === 'true'`, 300)
-    await browser.run(`${yes}.click()`)
+    // Another window comes to the front, and then this one again. All in one
+    // go, because a busy computer would press too late from out here.
+    const [pressed, pause] = await browser.run(`(async () => {
+      dispatchEvent(new Event('blur')); dispatchEvent(new Event('focus'))
+      const began = performance.now(), yes = ${yes}
+      await new Promise((done) => setTimeout(done))
+      const pressed = yes.ariaDisabled
+      yes.click()
+      await new Promise((done) => new MutationObserver(done).observe(yes, { attributes: true }))
+      return [pressed, performance.now() - began]
+    })()`)
+    assert.equal(pressed, 'true')
+    assert(pause > 650, `only ${pause} ms`)
     assert.deepEqual(await calls(browser), [])
     await browser.until(`${yes}.ariaDisabled === 'false'`)
     await browser.key('Tab')

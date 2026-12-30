@@ -30,6 +30,9 @@ pub struct Settings {
     pub look_for_updates: bool,
     /// Where received files go. Only a native dialog sets it.
     pub folder: Option<PathBuf>,
+    /// The id of the device that gets the clipboard when a person presses the
+    /// shortcut for that. Without one there is no such shortcut.
+    pub clipboard_to: Option<String>,
 }
 
 impl Default for Settings {
@@ -44,6 +47,7 @@ impl Default for Settings {
             keep_running: true,
             look_for_updates: false,
             folder: None,
+            clipboard_to: None,
         }
     }
 }

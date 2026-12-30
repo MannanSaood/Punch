@@ -253,6 +253,24 @@ pub async fn chat(webview: Webview, app: App<'_>, with: Target) -> Result<String
     app.chat(&with).await
 }
 
+/// Sends the text on the clipboard to a paired device. The page never sees it.
+#[tauri::command]
+pub async fn send_clipboard(webview: Webview, handle: AppHandle, device: String) -> Result<String> {
+    only(Page::Main, &webview)?;
+    pages::send_clipboard(&handle, &device).await
+}
+
+/// Which device gets it with the shortcut. Choosing one asks first. No device turns the shortcut off.
+#[tauri::command]
+pub async fn set_clipboard_key(
+    webview: Webview,
+    handle: AppHandle,
+    device: Option<String>,
+) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    pages::set_clipboard_key(&handle, device).await
+}
+
 #[tauri::command]
 pub fn say(webview: Webview, app: App<'_>, id: String, text: String) -> Result<()> {
     only(Page::Main, &webview)?;

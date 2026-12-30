@@ -33,6 +33,7 @@ tracing-subscriber = "0.3"
 uuid               = { version = "1", features = ["v4"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+arboard                      = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 dirs                         = "7"
 tauri                        = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog          = "2"

@@ -28,7 +28,7 @@ export type Picked = { id: string; file: FileInfo }
 export type Protocol = 'tcp' | 'udp' | 'both'
 export type Port = { port: number; protocol: Protocol; name: string; local_port: number | null }
 export type SharedPort = { port: number; protocol: Protocol; name: string }
-export type Permission = 'files' | 'ports' | 'chat' | 'terminal'
+export type Permission = 'files' | 'clipboard' | 'ports' | 'chat' | 'terminal'
 export type Target = { with: 'code' } | { with: 'device'; id: string }
 export type SharePort = {
   port: number
@@ -47,7 +47,7 @@ export type ProblemCode =
   | 'cannot_host' | 'too_late' | 'too_soon' | 'unknown' | 'other'
 
 export type Kind =
-  | 'open' | 'send' | 'receive' | 'share_port' | 'use_port' | 'chat' | 'terminal'
+  | 'open' | 'send' | 'receive' | 'share_port' | 'use_port' | 'chat' | 'send_clipboard' | 'receive_clipboard' | 'terminal'
   | 'hosted_terminal' | 'pair'
 export type SessionState =
   | { is: 'preparing' | 'calling' | 'asking' | 'trying' | 'running' }
@@ -116,6 +116,8 @@ export type ThisDevice = {
   name: string
   hosting: boolean
   can_host: boolean
+  /** Whether `clipboard` can be allowed here at all. */
+  can_paste: boolean
   administrator: boolean
   idle_minutes: number
   max_minutes: number
@@ -129,6 +131,9 @@ export type Desktop = {
   updates: Updates
   /** A version that was found, and is not installed. */
   newer: string | null
+  /** The device that gets the clipboard with a shortcut, if that is on. */
+  clipboard_to: string | null
+  clipboard_shortcut: Shortcut
 }
 /** `off`: this Punch has no key to check them with. `by_hand`: something else installed it. */
 export type Updates = 'off' | 'by_hand' | 'works'
@@ -147,10 +152,11 @@ export type Settings = {
   keep_running: boolean
   look_for_updates: boolean
   folder: string | null
+  clipboard_to: string | null
   /** Where received files go now. */
   saved_in: string
 }
-export type Change = Partial<Omit<Settings, 'folder' | 'saved_in'>>
+export type Change = Partial<Omit<Settings, 'folder' | 'clipboard_to' | 'saved_in'>>
 export type Past = {
   kind: Kind
   /** Empty if a code was used. */

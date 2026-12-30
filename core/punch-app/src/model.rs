@@ -211,6 +211,9 @@ pub enum Kind {
     /// Another device controls this one.
     HostedTerminal,
     Pair,
+    /// Text of this clipboard for that of a paired device.
+    SendClipboard,
+    ReceiveClipboard,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -318,6 +321,15 @@ pub enum Ask {
         port: Port,
     },
     Chat,
+    /// Replace what is on the clipboard with text of that device?
+    Clipboard {
+        bytes: u32,
+        lines: u32,
+        /// With characters that cannot be seen or that change the direction.
+        hidden: bool,
+    },
+    /// Let a shortcut send the clipboard to that device, from any program?
+    ClipboardKey,
     /// Give a terminal of this computer?
     Terminal {
         /// The person there proved with a finger, face or lock that they are
@@ -341,6 +353,8 @@ pub enum Ask {
         now: Vec<Permission>,
         wanted: Vec<Permission>,
         administrator: bool,
+        /// Text from other devices can be put on the clipboard here.
+        clipboard: bool,
     },
     /// Let paired devices ask for a terminal at all?
     Hosting {
@@ -460,6 +474,8 @@ pub struct ThisDevice {
     /// A terminal can be hosted at all: not on a phone, and not as root or
     /// Administrator.
     pub can_host: bool,
+    /// Other devices can send text for the clipboard here, if they are allowed.
+    pub can_paste: bool,
     pub administrator: bool,
     pub idle_minutes: u32,
     pub max_minutes: u32,
