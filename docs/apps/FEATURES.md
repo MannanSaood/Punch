@@ -29,7 +29,7 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 | S12 | Settings: device name, download folder, own server, own relay, direct only, logs | v1 | Partly: the relay is set by an environment variable |
 | S13 | QR code next to every code | v1 | Exists. It only saves typing |
 | S14 | Several files at once | v1 | New (P1) |
-| S15 | Whole folders | Later | New |
+| S15 | Whole folders | v1 | New |
 | S16 | Share the clipboard | Later | New |
 | S17 | Saved connections, such as "Jellyfin on the home server" | Later | New |
 | S18 | Accept low-risk files from chosen devices without asking | Later | New |

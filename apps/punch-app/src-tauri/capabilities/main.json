@@ -15,6 +15,7 @@
     "allow-check-network",
     "allow-choose-files",
     "allow-choose-folder",
+    "allow-choose-whole-folder",
     "allow-deny",
     "allow-deny-unattended",
     "allow-desktop",

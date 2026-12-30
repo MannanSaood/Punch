@@ -59,7 +59,7 @@
   const waiting = $derived.by((): [string, string] | undefined => {
     switch (phase.is) {
       case 'preparing':
-        return session.kind === 'send' ? [say.wait.files, say.wait.filesNote] : [say.wait.starting, say.wait.startingNote]
+        return session.kind === 'send' ? [session.files.some((it) => it.folder) ? say.wait.folder : say.wait.files, say.wait.filesNote] : [say.wait.starting, say.wait.startingNote]
       case 'calling':
         return session.kind === 'open'
           ? [say.receive.checking, say.receive.checkingNote]
@@ -122,7 +122,7 @@
 
 {#snippet fingerprints()}
   {#if session.files.some((it) => it.fingerprint)}
-    <p class="b">{say.code.fingerprint}</p>
+    <p class="b">{session.files.length === 1 && session.files[0]?.folder ? say.code.folderFingerprint : say.code.fingerprint}</p>
     {#each session.files as it}
       <div>
         {#if session.files.length > 1}<p class="name">{visible(it.name)}</p>{/if}

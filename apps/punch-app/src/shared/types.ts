@@ -12,6 +12,17 @@ export type FileInfo = {
   disguised: boolean
   /** Empty until the file was checked. */
   fingerprint: string
+  /** This is a whole folder. `size` and `risk` are then about all of it. */
+  folder?: FolderInfo | null
+}
+export type FolderInfo = {
+  files: number
+  /** Inside of it, on every level. */
+  folders: number
+  /** Paths of its riskiest files, if any has a risk. Only through `visible()`. */
+  risky: string[]
+  /** Links and special files in a folder to send. They stay here. */
+  left_out: number
 }
 export type Picked = { id: string; file: FileInfo }
 export type Protocol = 'tcp' | 'udp' | 'both'
@@ -140,7 +151,8 @@ export type Past = {
   ended: string
   outcome: 'done' | 'stopped' | 'declined' | 'failed'
   connection: Connection | null
-  files: { name: string; size: number }[]
+  /** `folder` is how many files were in it, if it was one. */
+  files: { name: string; size: number; folder?: number | null }[]
   port: number | null
   unattended: boolean
 }

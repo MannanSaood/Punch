@@ -43,6 +43,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 |---|---|
 | `listen({overview, event})` | Everything that is there now, then every change. Call it once |
 | `chooseFiles()`, `unpick(id)` | The file dialog of the system. The page gets a number, a name and a size, never a path |
+| `chooseWholeFolder()` | The same for a folder to send. In `file.folder` are the number of files, the riskiest paths and how many links stay here. In Rust, `App::pick_folder(Folder)` takes one: `Folder::scan(path)` for a real path, or `Folder::new(name, files, empty, left_out)` with a function to open each file. Android does the second |
 | `send(files, to, copies)` | Sends picked files. `to` is a code or a device. `copies` (1 to 100) is for a code |
 | `openCode(code)` | Any code: files, a port, a chat or pairing. The session tells what it became |
 | `sharePort({port, protocol, name, to, uses})` | Shares a port with a code, or offers it to a device |
@@ -79,7 +80,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 
 | State | Meaning | Show |
 |---|---|---|
-| `preparing` | Files are read once, or something is being opened | "Checking the file" |
+| `preparing` | Files are read once, or something is being opened | "Checking the file" or "Checking the folder" |
 | `code` | `state.code` can be used now | The code, "Waiting for the other device" |
 | `calling` | Looking for a paired device | "Looking for …" |
 | `asking` | A person on the other side has to say yes | "Waiting for approval" |

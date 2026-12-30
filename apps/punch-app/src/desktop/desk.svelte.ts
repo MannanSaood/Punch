@@ -111,9 +111,9 @@ export class Desk {
     if (id !== undefined) this.go('session', id)
   }
 
-  async pick(to?: string) {
+  async pick(to?: string, choose = api.chooseFiles) {
     if (to !== undefined) this.to = to
-    const chosen = await this.run(api.chooseFiles)
+    const chosen = await this.run(choose)
     if (!chosen?.length) return
     this.punch.picked.push(...chosen)
     if (this.place.page !== 'send') this.go('send')

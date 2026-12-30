@@ -12,6 +12,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use punch_app::*;
 use punch_core::devices::unlock::UnlockKey;
 use punch_core::devices::SecretStore;
+use punch_core::folder::{Folder, FolderFile};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -601,6 +602,51 @@ pub async fn choose_files(handle: &AppHandle) -> Result<Vec<Picked>> {
     let (app, bridge) = parts(handle);
     let files: Files = bridge.call("chooseFiles", ()).await?;
     files.pick(&app).into_iter().collect()
+}
+
+pub async fn choose_whole_folder(handle: &AppHandle) -> Result<Vec<Picked>> {
+    #[derive(Deserialize)]
+    struct Chosen {
+        folder: Option<Listed>,
+    }
+    #[derive(Deserialize)]
+    struct Listed {
+        name: String,
+        tree: String,
+        files: Vec<Inside>,
+        empty: Vec<String>,
+        left_out: u32,
+    }
+    #[derive(Deserialize)]
+    struct Inside {
+        path: String,
+        id: String,
+        size: i64,
+    }
+    let (app, bridge) = parts(handle);
+    let Chosen { folder } = bridge.call("chooseFolder", ()).await?;
+    let Some(listed) = folder else {
+        return Ok(vec![]);
+    };
+    let tree: Arc<str> = listed.tree.into();
+    // Files stay closed until they are read: there can be thousands. All of this
+    // comes from another app, so `Folder` checks every path.
+    let files = listed.files.into_iter().map(|Inside { path, id, size }| {
+        let tree = Arc::clone(&tree);
+        let open = move || {
+            let with = json!({ "tree": &*tree, "id": id });
+            let fd: i32 = phone::call("openInside", with).map_err(std::io::Error::other)?;
+            // SAFETY: `Files.kt` detached it, so nothing else closes it.
+            Ok(File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+        };
+        FolderFile {
+            path,
+            size: size.try_into().unwrap_or_default(),
+            open: Arc::new(open),
+        }
+    });
+    let folder = Folder::new(listed.name, files.collect(), listed.empty, listed.left_out)?;
+    Ok(vec![app.pick_folder(folder)?])
 }
 
 /// Received files always go to Downloads/Punch, where other apps find them.

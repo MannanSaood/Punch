@@ -43,6 +43,7 @@ const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 
 type Scene = { name: string; page?: string; set?: (all: World) => void; open?: string[] }
 const invoice = file('invoice.pdf')
+const trip = file('trip', 2_400_000_000, { folder: { files: 312, folders: 14, risky: ['tools/a.exe'], left_out: 2 }, risk: 'high' })
 const [trick, long] = [file('photo\u202egpj.exe', 900, { risk: 'high', disguised: true }), file(`${'a very long name of a file '.repeat(8)}.tar.gz`, 5e9)]
 const one = (change: Partial<T.Session>) => (all: World) => all.overview.sessions.push(session(change))
 const over = (code: T.ProblemCode, message: string, change: Partial<T.Session> = {}) =>
@@ -69,6 +70,8 @@ const scenes: Scene[] = [
   { name: 'home-question', open: ['emit({ type: "question", question: { id: "q" } })'] },
   { name: 'home-wrong-code', set: (all) => { all.answers.open_code = { code: 'invalid_code', message: 'a code looks like 1234-ABC-DEF' } }, open: start },
   { name: 'send', set: (all) => { all.overview.picked = [{ id: 'f1', file: invoice }, { id: 'f2', file: trick }, { id: 'f3', file: long }] } },
+  { name: 'send-folder', set: (all) => { all.overview.picked = [{ id: 'f1', file: trip }, { id: 'f2', file: invoice }] } },
+  { name: 'receive-folder', set: show({ kind: 'receive', files: [trip], saved: ['trip'], state: { is: 'done' } }), open: start },
   { name: 'send-preparing', set: show({ files: [invoice], state: { is: 'preparing' } }), open: start },
   { name: 'send-code', set: show({ files: [invoice, trick], state: { is: 'code', code: '7421-K7M-Q2X' } }), open: start },
   { name: 'send-calling', set: show({ files: [invoice], peer: pixel, state: { is: 'calling' } }), open: start },
@@ -117,7 +120,8 @@ const scenes: Scene[] = [
   { name: 'question-terminal', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'work-laptop wants to control this computer', warning: 'Full access. This account can become Administrator, so the device could control everything on this computer.', lines: ['It ends after 10 minutes without use, or 60 minutes in total. You can stop it at any time.'], yes: 'Allow this session', careful: true } } },
   { name: 'question-words', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'Compare these words', words: ['anchor', 'violet', 'harbor', 'copper'], lines: ['Both devices must show the same words in the same order.'], yes: 'They are the same', no: 'They are different', careful: true } } },
   { name: 'question-choices', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: `What may ${'M'.repeat(60)} do here?`, choices: [{ text: 'Files', detail: 'You accept each time.', chosen: true, careful: false }, { text: 'Terminal', detail: 'Full access to your account.\nYou are asked every time.', chosen: false, careful: true }], yes: 'Allow' } } },
-  { name: 'question-file', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'Pixel sends you a file', lines: [], choices: [{ text: 'invoice.pdf', detail: '2.4 MB\nNo known risk. Open it only if you expected it.', chosen: true, careful: false }], details: ['Saved in: C:\\Users\\Sam\\Downloads', 'File fingerprint: 3f9a 77c1 0b2e d418', 'Closing this, or not answering in time, means no.'] } } },
+  { name: 'question-folder', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'Pixel sends you a folder', lines: [], choices: [{ text: 'trip', detail: 'Folder with 312 files, 2.4 GB\nHigh risk. Has programs or scripts in it. They can run code on your system.\nThe riskiest:\ntools/a.exe\nfilms.zip', chosen: true, careful: true }], warning: 'High risk. Accept only if you know the sender and expected this.', details: ['Saved in: C:\\Users\\Sam\\Downloads', 'Fingerprint: 3f9a-77c1-0b2e'] } } },
+  { name: 'question-file', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'Pixel sends you a file', lines: [], choices: [{ text: 'invoice.pdf', detail: '2.4 MB\nNo known risk. Open it only if you expected it.', chosen: true, careful: false }], details: ['Saved in: C:\\Users\\Sam\\Downloads', 'Fingerprint: 3f9a-77c1-0b2e', 'Closing this, or not answering in time, means no.'] } } },
   { name: 'question-risk', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'The person who gave you this code sends you 2 files', lines: [], warning: 'High risk. Accept only if you know the sender and expected this.', careful: true, choices: [{ text: 'invoice\ufffdfdp.exe', detail: '2.4 MB\nThe name has hidden characters, shown as \ufffd\nHigh risk. A program or script. It can run code on your system.', chosen: true, careful: true }, { text: 'photo.jpg', detail: '2.4 MB\nNo known risk. Open it only if you expected it.', chosen: true, careful: false }], details: ['Saved in: C:\\Users\\Sam\\Downloads', 'invoice\ufffdfdp.exe\n3f9a 77c1 0b2e d418'] } }, open: ['document.querySelector("summary").click()'] },
   { name: 'question-gone', page: 'question', set: (all) => { all.answers.question = { code: 'too_late', message: 'this question is over' } } },
   { name: 'sign', page: 'sign' },
@@ -249,6 +253,17 @@ const tasks: Task[] = [
     await browser.run(`emit({ type: 'session', session: ${JSON.stringify(session({ id: 's9', files: [invoice], peer: pixel, state: { is: 'done' } }))} })`)
     await browser.until(title('Sent'))
     assert.notEqual(await browser.run('document.activeElement.tagName'), 'BODY')
+  }],
+  ['send a whole folder', (all) => { all.answers.choose_files = [{ id: 'f1', file: invoice }]; all.answers.choose_whole_folder = [{ id: 'f2', file: trip }]; all.answers.send = 's9' }, async (browser) => {
+    await browser.key('Ctrl+o')
+    await browser.until(title('Send files'))
+    await tabTo(browser, 'A whole folder')
+    await browser.key('Enter')
+    await browser.until('document.body.innerText.includes("312 files, 2 links not sent")')
+    await tabTo(browser, 'Make a code')
+    await browser.key('Enter')
+    await browser.until('calls.some(([it]) => it === "send")')
+    assert.deepEqual((await calls(browser)).find(([it]) => it === 'send')![1], { files: ['f1', 'f2'], to: { with: 'code' }, copies: 1 })
   }],
   ['receive with a code', (all) => { all.answers.open_code = 's1' }, async (browser) => {
     await browser.key('Ctrl+3')

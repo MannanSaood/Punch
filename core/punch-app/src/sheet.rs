@@ -166,9 +166,13 @@ impl Question {
                 folder,
                 existing,
             } => {
-                sheet.title = match files.len() {
-                    1 => format!("{who} sends you a file"),
-                    count => format!("{who} sends you {count} files"),
+                let folders = files.iter().filter(|it| it.folder.is_some()).count();
+                sheet.title = match (files.len(), folders) {
+                    (1, 0) => format!("{who} sends you a file"),
+                    (1, _) => format!("{who} sends you a folder"),
+                    (count, 0) => format!("{who} sends you {count} files"),
+                    (count, all) if all == count => format!("{who} sends you {count} folders"),
+                    (count, _) => format!("{who} sends you {count} files and folders"),
                 };
                 sheet.details = vec![format!("Saved in: {}", visible(folder))];
                 for index in in_order(files) {
@@ -178,7 +182,28 @@ impl Question {
                         Risk::Medium => format!("Some risk. {}.", file.about),
                         Risk::Low => format!("{}.", file.about),
                     };
-                    let mut detail = vec![size(file.size), risk];
+                    let size = size(file.size);
+                    let mut detail = match &file.folder {
+                        None => vec![size, risk],
+                        Some(folder) => {
+                            let mut count = match folder.files {
+                                1 => "1 file".to_string(),
+                                count => format!("{count} files"),
+                            };
+                            match folder.folders {
+                                0 => {}
+                                1 => count.push_str(" and 1 folder"),
+                                more => count.push_str(&format!(" and {more} folders")),
+                            }
+                            let mut detail = vec![format!("Folder with {count}, {size}"), risk];
+                            if !folder.risky.is_empty() {
+                                let risky = folder.risky.iter().map(|it| visible(it));
+                                let risky = risky.collect::<Vec<_>>().join("\n");
+                                detail.push(format!("The riskiest:\n{risky}"));
+                            }
+                            detail
+                        }
+                    };
                     if file.disguised {
                         detail.insert(
                             1,
@@ -186,10 +211,15 @@ impl Question {
                         );
                     }
                     if existing.contains(&index) {
-                        detail.push("A file with this name exists. Both are kept.".into());
+                        let what = if file.folder.is_some() {
+                            "folder"
+                        } else {
+                            "file"
+                        };
+                        detail.push(format!("A {what} with this name exists. Both are kept."));
                     }
                     sheet.details.push(match files.len() {
-                        1 => format!("File fingerprint: {}", file.fingerprint),
+                        1 => format!("Fingerprint: {}", file.fingerprint),
                         _ => format!("{}\n{}", visible(&file.name), file.fingerprint),
                     });
                     let careful = is_careful(file);
@@ -202,7 +232,7 @@ impl Question {
                     sheet.careful |= careful;
                 }
                 sheet.details.push(
-                    "The sender should see the same fingerprint. It shows that the file is the \
+                    "The sender should see the same fingerprint. It shows that this is the \
                      same, not who sent it."
                         .into(),
                 );
@@ -526,6 +556,30 @@ mod tests {
         assert!(!reply(true, &[]).unwrap().yes);
         assert!(!reply(false, &[0]).unwrap().yes);
         assert!(reply(true, &[2]).is_err());
+    }
+
+    #[test]
+    fn a_folder_says_what_is_the_riskiest_in_it() {
+        let folder = FolderInfo {
+            files: 312,
+            folders: 14,
+            risky: vec!["tools/a\u{202e}b.exe".into(), "b.zip".into()],
+            left_out: 0,
+        };
+        let mut file = FileInfo::new("trip", 2_400_000_000, None);
+        (file.risk, file.folder) = (Risk::High, Some(folder));
+        let asked = question(Ask::Files {
+            files: vec![file],
+            folder: "Downloads".into(),
+            existing: vec![0],
+        });
+        let sheet = asked.sheet_on(true);
+        assert!(sheet.careful && sheet.warning.is_some());
+        assert!(sheet.title.ends_with("sends you a folder"));
+        let detail = &sheet.choices[0].detail;
+        assert!(detail.starts_with("Folder with 312 files and 14 folders, 2.4 GB\nHigh risk."));
+        assert!(detail.contains("The riskiest:\ntools/a\u{fffd}b.exe\nb.zip"));
+        assert!(detail.ends_with("A folder with this name exists. Both are kept."));
     }
 
     #[test]

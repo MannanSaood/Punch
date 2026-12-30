@@ -2,7 +2,7 @@
 // on when nobody looks. `drive.ts` calls this with an emulator.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -365,6 +365,62 @@ export async function phone(tools: Tools) {
     other = command('one', 'connect', own)
     await until('the chat', () => session((it) => it.kind === 'chat' && it.state.is === 'running'))
     await notice('Chat')
+  })
+
+  await part('a whole folder arrives in Downloads, beside one of the same name', async () => {
+    const trip = join(work, 'risk', 'trip')
+    mkdirSync(join(trip, 'photos', 'nothing'), { recursive: true })
+    const parts = { 'photos/a.jpg': randomBytes(3_000_000), 'photos/.hidden': randomBytes(10), 'b.txt': Buffer.from('hello') }
+    for (const [name, content] of Object.entries(parts)) writeFileSync(join(trip, name), content)
+    for (const name of ['trip', 'trip (2)']) {
+      const sender = command('two', 'send', trip)
+      const receiving = await page.invoke('open_code', { code: await code(sender) })
+      await answer('Accept')
+      const done = await until('the folder', async () => {
+        const it = await session((it) => it.id === receiving)
+        assert.notEqual(it.state.is, 'failed', JSON.stringify(it.state))
+        return it.state.is === 'done' && it
+      }, 60_000)
+      assert.deepEqual(done.saved, [name])
+      for (const [file, content] of Object.entries(parts)) {
+        const sum = shell(`sha256sum '/sdcard/Download/Punch/${name}/${file}'`).split(' ')[0]
+        assert.equal(sum, createHash('sha256').update(content).digest('hex'), file)
+      }
+      shell(`test -d '/sdcard/Download/Punch/${name}/photos/nothing'`)
+    }
+    assert.equal(shell('ls', '-a', '/sdcard/Download/Punch').includes('.arriving'), false)
+  })
+
+  await part('a whole folder is chosen in the dialog of the system, and sent', async () => {
+    show()
+    await home()
+    await press('Send')
+    await title('Send')
+    await press('A folder')
+    // Android opens where somebody was last, so this goes there from the top.
+    await until('the dialog', () => screen().includes('documentsui'))
+    shot('phone-folder')
+    if (!screen().includes('text="trip"')) {
+      if (!screen().includes('text="Punch"')) await tap('Download')
+      await tap('Punch')
+    }
+    await tap('trip')
+    await tap('USE THIS FOLDER')
+    await tap('ALLOW')
+    await title('Send 1 folder')
+    await until('what is in it', () => page.run(`document.body.innerText.includes('3 files')`))
+    const picked = (await page.invoke('overview')).picked
+    const sending = await page.invoke('send', { files: [picked[0].id], to: { with: 'code' }, copies: 1 })
+    const own = await until('a code', async () => (await session((it) => it.id === sending))?.state.code)
+    mkdirSync(join(work, 'folder'), { recursive: true })
+    const receiver = command('one', 'receive', own, '--dest', join(work, 'folder'))
+    await says(receiver, 'trip')
+    await type(receiver, 'yes')
+    await until('the end of the command', () => receiver.ended !== undefined, 60_000)
+    assert.equal(receiver.ended, 0, receiver.said)
+    const [before, after] = [join(work, 'risk', 'trip'), join(work, 'folder', 'trip')]
+    execFileSync('diff', ['-r', before, after])
+    await home()
   })
 
   await part('the button in the notification stops what runs', async () => {

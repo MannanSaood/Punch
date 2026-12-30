@@ -47,6 +47,7 @@ const scenes: Scene[] = [
   { ...at('ports-open', { at: 'ports' }), make: over(`kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }`) },
   { ...at('terminals-strict', { at: 'terminal' }), make: `{ answers: { look: { permissions: [], ports: [] } } }` },
   { ...at('send-files', { at: 'send' }), make: `{ picked: ${PICKED} }` },
+  { ...at('send-folder', { at: 'send' }), make: `{ picked: [{ id: 'f', file: { ...file('Summer in the mountains', 2_400_000_000), folder: { files: 312, folders: 14, risky: [], left_out: 2 } } }] }` },
   { ...at('send-device', { at: 'send', to: 'pc' }), make: `{ picked: ${PICKED} }` },
   { ...at('devices-none', { at: 'devices' }), make: '{ answers: { devices: [] } }' },
   { ...at('history-none', { at: 'history' }), make: '{ answers: { history: [] } }' },
@@ -365,6 +366,16 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await sleep(100)
     assert.deepEqual(await tab.calls('send'), [{ files: ['1', '2'], to: { with: 'device', id: 'pc' }, copies: 1 }])
     assert.deepEqual(await tab.calls('unpick'), [])
+  },
+  async 'a whole folder is chosen and sent'(tab) {
+    await tab.show({ name: 'folder', screen: { at: 'send' } })
+    await tab.tap('A folder')
+    await tab.title('Send 1 folder')
+    await tab.says('312 files, 2.4 GB')
+    await tab.says('2 things in it cannot be sent')
+    await tab.tap('Someone else')
+    await sleep(100)
+    assert.deepEqual(await tab.calls('send'), [{ files: ['f'], to: { with: 'code' }, copies: 1 }])
   },
   async 'leaving the files forgets them'(tab) {
     await tab.show({ name: 'forget', make: `{ picked: ${PICKED} }` })

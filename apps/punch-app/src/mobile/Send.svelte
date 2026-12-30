@@ -17,13 +17,14 @@
 
   let choosing = $state(false)
   const files = $derived(punch.picked)
+  const folders = $derived(files.some((it) => it.file.folder))
   const total = $derived(files.reduce((sum, it) => sum + it.file.size, 0))
 
-  const choose = () =>
+  const choose = (from = api.chooseFiles) =>
     run(async () => {
       choosing = true
       try {
-        punch.picked.push(...(await api.chooseFiles()))
+        punch.picked.push(...(await from()))
       } finally {
         choosing = false
       }
@@ -43,7 +44,7 @@
   })
 </script>
 
-<Step title={files.length ? say.send.many(files.length) : say.send.title}>
+<Step title={files.length ? (folders ? say.send.items : say.send.many)(files.length) : say.send.title} two={!files.length}>
   <div class="scroll">
     <div class={['stack', { center: !files.length }]}>
       {#if !files.length}
@@ -53,15 +54,17 @@
         <div>
           {#each files as it (it.id)}
             <div class="item">
-              <span class="ic"><Icon name="file" size={20} /></span>
+              <span class="ic"><Icon name={it.file.folder ? 'folder' : 'file'} size={20} /></span>
               <div class="g">
                 <p class="name">{visible(it.file.name)}</p>
-                <p class="n t2">{size(it.file.size)}</p>
+                <p class="n t2">{it.file.folder ? `${say.send.inside(it.file.folder.files)}, ` : ''}{size(it.file.size)}</p>
+                {#if it.file.folder?.left_out}<p class="n t2">{say.send.leftOut(it.file.folder.left_out)}</p>{/if}
               </div>
               <button class="ib" aria-label={say.send.remove(visible(it.file.name))} onclick={() => remove(it.id)}><Icon name="x" size={18} /></button>
             </div>
           {/each}
-          <button class="item" onclick={choose}><span class="ic"><Icon name="plus" size={20} /></span><span class="g b">{say.send.add}</span>{#if files.length > 1}<span class="n t2">{size(total)}</span>{/if}</button>
+          <button class="item" onclick={() => choose()}><span class="ic"><Icon name="plus" size={20} /></span><span class="g b">{say.send.add}</span>{#if files.length > 1}<span class="n t2">{size(total)}</span>{/if}</button>
+          <button class="item" onclick={() => choose(api.chooseWholeFolder)}><span class="ic"><Icon name="folder" size={20} /></span><span class="g b">{say.send.addFolder}</span></button>
         </div>
       {/if}
       {#if !to && files.length && punch.devices.length}
@@ -76,7 +79,8 @@
   </div>
   {#snippet foot()}
     {#if !files.length}
-      <button class="btn p" disabled={choosing} onclick={choose}>{say.send.choose}</button>
+      <button class="btn" disabled={choosing} onclick={() => choose(api.chooseWholeFolder)}>{say.send.folder}</button>
+      <button class="btn p" disabled={choosing} onclick={() => choose()}>{say.send.choose}</button>
     {:else if to}
       <button class="btn p" onclick={() => sendPicked({ with: 'device', id: to })}>{say.send.toDevice(deviceName(to))}</button>
     {:else}
