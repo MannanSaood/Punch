@@ -140,12 +140,12 @@ fn options() -> anyhow::Result<Options> {
         deliver: Some(Arc::new(|path: &Path| {
             phone::call("deliver", json!({ "path": path }))
         })),
-        clipboard: Some(Arc::new(|text: &str, is_wanted: &dyn Fn() -> bool| {
-            match is_wanted() {
+        clipboard: Some(Arc::new(
+            |text: &str, is_wanted: &dyn Fn() -> bool| match is_wanted() {
                 true => phone::call("putText", BTreeMap::from([("text", text)])),
                 false => Ok(()),
-            }
-        })),
+            },
+        )),
         delivered_to: Some("Downloads/Punch".into()),
     })
 }
