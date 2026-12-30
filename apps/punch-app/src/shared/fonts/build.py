@@ -1,5 +1,5 @@
-"""Makes the fonts of the apps from the ones of Google Fonts. Only needed to
-change them; the results are in the repository.
+"""Makes the fonts of the apps and the dashboard from the ones of Google Fonts.
+Only needed to change them; the results are in the repository.
 
     python -m pip install fonttools==4.56.0 brotli==1.2.1
     python build.py <folder with flex.ttf and code.ttf>
@@ -39,7 +39,8 @@ FONTS = {
     ),
 }
 
-here = Path(__file__).parent
+here = Path(__file__).resolve().parent
+FOLDERS = [here, here.parents[4] / "dashboard" / "src" / "fonts"]
 for source, it in FONTS.items():
     data = Path(sys.argv[1], f"{source}.ttf").read_bytes()
     if hashlib.sha256(data).hexdigest() != it["sha"]:
@@ -65,6 +66,7 @@ for source, it in FONTS.items():
     for number, text in {1: it["name"], 3: f"{plain}, from {source}.ttf", 4: it["name"], 6: plain}.items():
         font["name"].setName(text, number, 3, 1, 0x409)
     font.flavor = "woff2"
-    file = here / f"{plain}.woff2"
-    font.save(file)
+    for folder in FOLDERS:
+        file = folder / f"{plain}.woff2"
+        font.save(file)
     print(file.name, len(data), "->", file.stat().st_size)

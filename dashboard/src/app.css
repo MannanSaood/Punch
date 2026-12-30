@@ -1,4 +1,7 @@
-
+/* The fonts of the apps, made by apps/punch-app/src/shared/fonts/build.py.
+   Letters they do not have come from the fonts of the system. */
+@font-face { font-family: 'Punch Sans'; font-weight: 400 800; src: url('./fonts/PunchSans.woff2') format('woff2'); }
+@font-face { font-family: 'Punch Code'; font-weight: 400 700; src: url('./fonts/PunchCode.woff2') format('woff2'); }
 
 :root {
   --black:    #080808;
@@ -8,8 +11,9 @@
   --border:   rgba(240, 236, 228, 0.14);
   --active:   rgba(240, 236, 228, 0.06);
 
-  --font-display: 'Cinzel', serif;
-  --font-mono:    'Courier Prime', 'Courier New', monospace;
+  --sans: 'Punch Sans', system-ui, sans-serif;
+  /* What a machine reads. */
+  --mono: 'Punch Code', Consolas, Menlo, monospace;
 }
 
 *, *::before, *::after {
@@ -26,7 +30,9 @@ html {
 body {
   background: var(--black);
   color: var(--white);
-  font-family: var(--font-mono);
+  font-family: var(--sans);
+  /* Numbers in a list stand below each other. */
+  font-variant-numeric: tabular-nums;
   min-height: 100vh;
   overflow-x: hidden;
   cursor: crosshair;
@@ -64,7 +70,7 @@ body::before {
 
 button {
   cursor: crosshair;
-  font-family: var(--font-display);
+  font-family: var(--sans);
 }
 
 a {

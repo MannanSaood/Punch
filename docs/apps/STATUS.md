@@ -56,7 +56,7 @@ Read at commit `eee33d4`. This table was read, not run.
 | The v0.9.2 shell starts a host shell with no sandbox | True for the `v0.9.2` tag. The version at `c127363^` is **different**: it needs a configured sandbox program and otherwise refuses. It also handles input line by line and blocks control characters, so full-screen programs would not work |
 | Apps need to see file or port details before accepting | The library can already do it: `FileReceiver::open` and `ForwardGuest::open`. The simpler `PunchClient` calls and the sidecar ask for the decision first |
 | Replace `native-tls` with `rustls` | It is used only for the connection to the signalling server (`tokio-tungstenite`), and brings OpenSSL to Linux and Android |
-| Fonts are Cinzel and Courier Prime | Named in the CSS, but not included in the dashboard |
+| Fonts are Cinzel and Courier Prime | Were named in the CSS, but not included in the dashboard. Since 31 December 2026 it has the fonts of the apps, and includes them |
 
 ## Findings that affect the plan
 
