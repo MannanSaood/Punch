@@ -2,6 +2,9 @@
   import { onMount } from 'svelte'
   import { checkNetwork, copy } from '../../shared/api.ts'
   import type { NetworkCheck } from '../../shared/types.ts'
+  import { formOf } from '../../shared/alive/body.ts'
+  import Shape from '../../shared/alive/Shape.svelte'
+  import Wall from '../../shared/alive/Wall.svelte'
   import Back from '../Back.svelte'
   import { useDesk } from '../desk.svelte.ts'
 
@@ -53,11 +56,11 @@
 <Back to="settings">Settings</Back>
 <h1 id="title" tabindex="-1">Network check</h1>
 {#if running}
-  <p role="status">Testing UDP, IPv6 and your router. This takes a few seconds.</p>
+  <div class="scene"><Shape turns={['cookie', 'pill', 'clover', 'gem', 'sun', 'triangle']} size={5.5} /><p role="status">Testing UDP, IPv6 and your router. This takes a few seconds.</p></div>
 {:else}
   {#if result}
-    <p class="lead"><b>{outlook[result.outlook]}</b></p>
-    <dl>{#each rows as [name, value] (name)}<dt>{name}</dt><dd>{value}</dd>{/each}</dl>
+    <div class="scene"><Wall how={result.outlook === 'good' ? 'direct' : result.outlook === 'unknown' ? 'alone' : 'relay'} mine={desk.here ? formOf(desk.here.name) : 'circle'} /><p><b>{outlook[result.outlook]}</b></p></div>
+    <dl class="box">{#each rows as [name, value] (name)}<dt>{name}</dt><dd>{value}</dd>{/each}</dl>
     {#if result.advice.length}
       <section class="stack tight">
         <h2>What helps</h2>
@@ -73,5 +76,5 @@
 
 <style>
   .advice { display: grid; gap: 0.75rem; }
-  .advice li { border-left: 2px solid var(--control); padding-left: 0.75rem; }
+  .advice li { background: var(--card); border-radius: 1.25rem; padding: 0.875rem 1rem; }
 </style>

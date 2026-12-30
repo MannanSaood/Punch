@@ -1,6 +1,10 @@
 <script lang="ts">
   import { showSaved } from '../../shared/api.ts'
   import type { Kind } from '../../shared/types.ts'
+  import { formOf } from '../../shared/alive/body.ts'
+  import { seen } from '../../shared/alive/guide.svelte.ts'
+  import Shape from '../../shared/alive/Shape.svelte'
+  import Wall from '../../shared/alive/Wall.svelte'
   import CodeField from '../CodeField.svelte'
   import { keys, useDesk } from '../desk.svelte.ts'
   import Icon from '../Icon.svelte'
@@ -13,6 +17,10 @@
     void desk.over
     void desk.loadPast()
   })
+  let letters = $state(0)
+  const own = $derived(desk.here ? formOf(desk.here.name) : 'circle')
+  const known = seen()
+  const first = $derived(!known && desk.past?.length === 0 && !desk.punch.devices.length)
   const arrived = $derived(
     desk.punch.sessions.filter((it) => it.kind === 'receive' && it.state.is === 'done' && it.saved.length).toReversed(),
   )
@@ -23,20 +31,28 @@
 </script>
 
 <h1 class="sr" id="title" tabindex="-1">Home</h1>
+{#if first}
+  <button class="hello" onclick={() => desk.go('guide')}>
+    <Shape turns={['triangle', 'cookie', 'pill', 'clover']} each={1.6} size={2.5}><Icon name="play" /></Shape>
+    <span class="grow"><b>See how it works</b><span class="note">Five clicks, no account</span></span>
+    <Icon name="next" />
+  </button>
+{/if}
 <div class="halves">
-  <section aria-labelledby="home-send">
-    <h2 class="title" id="home-send">Send</h2>
-    <p class="lead">
-      {desk.past?.length === 0
-        ? 'Nothing sent yet. Choose a file to make your first code.'
-        : 'Drop files anywhere in this window, or choose them.'}
-    </p>
+  <section class="touch" aria-labelledby="home-send">
+    <Shape is="cookie" size={4.5} alive><Icon name="send" /></Shape>
+    <div>
+      <h2 class="title" id="home-send">Send</h2>
+      <p class="lead">Drop files anywhere in this window, or choose them.</p>
+    </div>
     <div class="buttons"><button class="main" onclick={() => desk.pick('')}>Choose files</button><kbd>{keys('O')}</kbd></div>
   </section>
-  <div class="wall" aria-hidden="true"><i></i><b></b><i></i></div>
-  <section aria-labelledby="home-receive">
+  <!-- The logo at full size. It opens with every character of a code. -->
+  <div class="wall"><Wall tall mine={own} open={desk.punch.dragging ? 0.9 : letters * 0.09} push={letters} /></div>
+  <section class="touch" aria-labelledby="home-receive">
+    <Shape is="clover" look="soft" size={4.5} alive><Icon name="receive" /></Shape>
     <h2 class="title" id="home-receive">Receive</h2>
-    <CodeField />
+    <CodeField bind:letters />
   </section>
 </div>
 
@@ -83,22 +99,19 @@
 {/if}
 
 <style>
-  /* The logo at full size: your side, the wall with its gap, their side. */
-  .halves { display: grid; grid-template-columns: minmax(0, 1fr) 1.25rem minmax(0, 1fr); gap: clamp(1rem, 3cqi, 2.25rem); min-height: 21rem; }
-  .halves section { display: grid; gap: 1.25rem; align-content: start; padding-top: 4rem; }
-  .wall { display: grid; grid-template-rows: 1fr 4.5rem 1fr; }
-  .wall i { background: var(--text); }
-  .wall i:first-child { border-radius: 0 0 50% 50% / 0 0 0.625rem 0.625rem; }
-  .wall i:last-child { border-radius: 50% 50% 0 0 / 0.625rem 0.625rem 0 0; }
-  .wall b { position: relative; }
-  .wall b::before { content: ''; position: absolute; top: calc(50% - 2px); left: -0.75rem; right: -0.75rem; height: 4px; background: var(--text); }
-  .recent { margin-top: 2.25rem; }
-  .recent .row { min-height: 2.75rem; }
-  @container app (max-width: 34rem) {
-    .halves { grid-template-columns: minmax(0, 1fr); min-height: 0; }
-    .halves section { padding-top: 0; }
-    .wall { grid-template-rows: none; grid-template-columns: 1fr 4.5rem 1fr; height: 1rem; }
-    .wall i { border-radius: 0 !important; }
-    .wall b::before { left: calc(50% - 2px); right: auto; top: -0.375rem; bottom: -0.375rem; width: 4px; height: auto; }
+  .halves { display: grid; grid-template-columns: minmax(0, 1fr) clamp(6rem, 14cqi, 9rem) minmax(0, 1fr); min-height: 24rem; }
+  .halves section { display: flex; flex-direction: column; gap: 1rem; padding: 1.5rem; border-radius: 2rem; background: var(--card); }
+  .halves section > :global(.shape) { margin-bottom: auto; }
+  .halves section :global(.shape .icon) { width: 1.875rem; height: 1.875rem; }
+  .halves .title { font-size: 2.125rem; line-height: 1.15; }
+  .halves section :global(form) { width: 100%; }
+  .wall { min-height: 0; display: grid; align-items: center; }
+  .hello { display: flex; align-items: center; justify-content: flex-start; gap: 1rem; width: 100%; margin-bottom: 0.625rem; padding: 0.75rem 1rem; border-radius: 1.5rem; background: var(--card); text-align: left; }
+  .hello .grow { flex: 1; min-width: 0; display: grid; overflow-wrap: anywhere; }
+  .hello .note { font-weight: 400; }
+  .recent { margin-top: 1.75rem; }
+  @container app (max-width: 40rem) {
+    .halves { grid-template-columns: minmax(0, 1fr); min-height: 0; gap: 0.625rem; }
+    .wall { display: none; }
   }
 </style>

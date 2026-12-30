@@ -3,7 +3,7 @@
 // apps show it, each in its own frame.
 import type { How } from './Wall.svelte'
 
-const KEY = 'guide'
+const KEY = 'punch-guide'
 export const seen = () => localStorage.getItem(KEY) !== null
 export const CODE = '7421-K7M-Q2X'
 

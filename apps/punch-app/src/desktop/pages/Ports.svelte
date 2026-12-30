@@ -68,8 +68,7 @@
 <svelte:window onfocus={look} />
 <h1 id="title" tabindex="-1">Share a port</h1>
 <p class="lead">
-  Let another device use one program that runs on this computer. This list is only for you: nothing is shared until you
-  say so.
+  Let another device use one program that runs on this computer. Nothing is shared until you say so.
 </p>
 <div class="stack tight">
   {#if !found}
@@ -85,7 +84,7 @@
           <label class="row">
             <input type="radio" name="service" value={it.port} bind:group={picked} onchange={() => (typed = '')} />
             <span class="grow"><span>{visible(it.name || it.program)}</span>{#if it.name}<span class="note name">{visible(it.program)}</span>{/if}</span>
-            <b>{it.port}</b>
+            <b class="machine">{it.port}</b>
           </label>
         {/each}
       </div>
@@ -151,5 +150,5 @@
 <style>
   .port { width: 6rem; }
   .services { max-height: 16rem; overflow: auto; }
-  .others { padding-top: 1.25rem; border-top: 1px solid var(--line); }
+  .others { padding-top: 0.75rem; }
 </style>

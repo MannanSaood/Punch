@@ -55,7 +55,7 @@
     {#if device}
       <div class="stack">
         <div class="who touch">
-          <Shape is={formOf(id)} size={6} look={near ? 'full' : 'line'} alive={near}><Icon name={computer ? 'devices' : 'phone'} size={40} weight={1.4} /></Shape>
+          <Shape is={formOf(name)} size={6} look={near ? 'full' : 'line'} alive={near}><Icon name={computer ? 'devices' : 'phone'} size={40} weight={1.4} /></Shape>
           <p class="name large">{name}</p>
           <p class="n t2" role="status">{!looks.online ? say.devices.looking : near ? say.devices.reachable : say.devices.away}</p>
         </div>

@@ -1,15 +1,18 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { visible } from '../shared/format.ts'
   import type { Kind } from '../shared/types.ts'
   import { Desk, keys, KILL, provide, type Page } from './desk.svelte.ts'
   import './desktop.css'
+  import { formOf } from '../shared/alive/body.ts'
+  import Shape from '../shared/alive/Shape.svelte'
   import Icon from './Icon.svelte'
   import type { IconName } from './icons.ts'
   import Name from './Name.svelte'
   import Chat from './pages/Chat.svelte'
   import Device from './pages/Device.svelte'
   import Devices from './pages/Devices.svelte'
+  import Guide from './pages/Guide.svelte'
   import History from './pages/History.svelte'
   import Home from './pages/Home.svelte'
   import Network from './pages/Network.svelte'
@@ -100,6 +103,23 @@
     return () => clearInterval(timer)
   })
 
+  // The mark of the sidebar goes to the page that is open.
+  let bar = $state<HTMLElement>()
+  let mark = $state<{ top: number; height: number }>()
+  $effect(() => {
+    if (!bar) return
+    void desk.section
+    const place = () => {
+      const it = bar!.querySelector<HTMLElement>('[aria-current]')
+      mark = it ? { top: it.offsetTop, height: it.offsetHeight } : undefined
+    }
+    void tick().then(place)
+    // Larger text makes the buttons higher.
+    const sizes = new ResizeObserver(place)
+    for (const it of bar.querySelectorAll('button')) sizes.observe(it)
+    return () => sizes.disconnect()
+  })
+
   function parts() {
     return [...document.querySelectorAll<HTMLElement>('[data-part]')]
   }
@@ -181,19 +201,26 @@
   {/if}
 
   <div class="body">
-    <nav class="nav" aria-label="Main" data-part>
+    <nav class="nav" aria-label="Main" data-part bind:this={bar}>
+      {#if mark}<i class="here" style:height="{mark.height}px" style:transform="translateY({mark.top}px)"></i>{/if}
       {#each nav as [page, text, name], index (page)}
         {#if page === 'history'}<hr />{/if}
         <button aria-current={desk.section === page ? 'page' : undefined} title="{text} ({keys(String(index + 1))})" onclick={() => desk.go(page)}>
           <Icon {name} /><span>{text}</span>
         </button>
       {/each}
+      {#if desk.here}
+        <p class="me" title="How other devices see this computer">
+          <Shape is={formOf(desk.here.name)} size={2.25} alive /><span class="note"><Name text={desk.here.name} /></span>
+        </p>
+      {/if}
     </nav>
     <main class="page" id="page" data-part>
       {#key desk.place.page === 'chat' ? 'chat' : `${desk.place.page} ${desk.place.id ?? ''}`}
-        <div class={{ stack: desk.place.page !== 'home' }}>
+        <div class={desk.place.page === 'home' ? 'home' : 'stack'}>
           {#if desk.place.page === 'home'}<Home />
           {:else if desk.place.page === 'send'}<Send />
+          {:else if desk.place.page === 'guide'}<Guide />
           {:else if desk.place.page === 'session'}
             {const session = $derived(desk.session())}
             {#if session}<SessionPage {session} />
@@ -224,7 +251,7 @@
 
   {#if desk.active.length}
     <section class="active" aria-label="Active now" data-part>
-      <h2>Active now</h2>
+      <h2 class="sr">Active now</h2>
       <ul class="rows">
         {#each desk.active as it (it.id)}
           <li class="row">
@@ -245,7 +272,7 @@
   {/if}
 </div>
 {#if punch.dragging}
-  <div class="drop"><Icon name="send" /><p class="big">Drop to send</p><p>You choose who gets it next. Nothing is sent yet.</p></div>
+  <div class="drop"><Shape turns={['cookie', 'clover', 'sun', 'gem']} size={6}><Icon name="send" /></Shape><p class="big">Drop to send</p><p>You choose who gets it next. Nothing is sent yet.</p></div>
 {/if}
 {#if desk.toast}<p class="toast">{desk.toast}</p>{/if}
 

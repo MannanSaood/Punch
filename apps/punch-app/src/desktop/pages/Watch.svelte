@@ -63,7 +63,7 @@
 </script>
 
 <h1 id="title" tabindex="-1">{#if session.peer}<Name text={session.peer.name} />{:else}Somebody{/if} is using this computer</h1>
-<div class="watch solid">
+<div class="watch">
   <p class="note">You are watching. Typing here does nothing. Lines may break elsewhere than on the other device.</p>
   <div class="screen" bind:this={place} role="region" aria-label="What {who(session)} sees and types"></div>
 </div>
@@ -78,8 +78,8 @@
 </div>
 
 <style>
-  .watch { border: 1px solid var(--warn); }
-  .watch p { padding: 0.375rem 0.75rem; border-bottom: 1px solid var(--line); }
-  .screen { height: 20rem; padding: 0.25rem; }
+  .watch { background: var(--bg); border: 2px solid var(--warn); border-radius: 1.25rem; overflow: clip; }
+  .watch p { padding: 0.5rem 1rem; }
+  .screen { height: 20rem; padding: 0.25rem 0.75rem 0.5rem; }
   .screen:focus-within { outline: 2px solid var(--text); outline-offset: -2px; }
 </style>

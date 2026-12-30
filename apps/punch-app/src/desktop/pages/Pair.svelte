@@ -10,7 +10,7 @@
 <Back to="devices">All devices</Back>
 <h1 id="title" tabindex="-1">Pair a device</h1>
 <p class="lead">
-  Paired devices find each other without a code. Pairing alone allows nothing: you choose that at the end.
+  They find each other without a code from then on. You choose at the end what the other one may do.
 </p>
 <section class="stack tight">
   <h2>Show a code here</h2>

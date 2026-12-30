@@ -2,8 +2,10 @@
   // Who gets something: whoever has the code, or a paired device.
   import { visible } from '../shared/format.ts'
   import { useDesk } from './desk.svelte.ts'
+  import Shape from '../shared/alive/Shape.svelte'
+  import DeviceShape from './DeviceShape.svelte'
   import Icon from './Icon.svelte'
-  import { isPhone, system } from './words.ts'
+  import { system } from './words.ts'
 
   let { label, note, to = $bindable() }: { label: string; note: string; to: string } = $props()
   const desk = useDesk()
@@ -17,13 +19,13 @@
   <div class="rows" role="radiogroup" aria-labelledby="{id}-label">
     <label class="row">
       <input type="radio" name={id} value="" bind:group={to} />
-      <Icon name="code" />
+      <Shape is="circle" look="soft" size={2.5}><Icon name="code" /></Shape>
       <span class="grow"><span>Anyone with a code</span><span class="note">{note}</span></span>
     </label>
     {#each desk.punch.devices as device (device.id)}
       <label class="row">
         <input type="radio" name={id} value={device.id} bind:group={to} />
-        <Icon name={isPhone(device.platform) ? 'phone' : 'computer'} />
+        <DeviceShape {device} />
         <span class="grow">
           <span class="name">{visible(device.name)}</span>
           <span class="note">{system(device.platform)}{near(device.id)}</span>

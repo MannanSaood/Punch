@@ -35,11 +35,11 @@ const FORMS = {
 export type Form = keyof typeof FORMS
 
 const OWN: Form[] = ['clover', 'cookie', 'flower', 'square', 'gem', 'triangle', 'pill', 'sun']
-/** Every device keeps a shape of its own. That helps to find it in a list, and
- * proves nothing: others may have the same one. */
-export function formOf(id: string): Form {
+/** Every name has a shape, which is the same on all devices. That helps to find
+ * one in a list, and proves nothing: others may have the same one. */
+export function formOf(name: string): Form {
   let sum = 7
-  for (const it of id) sum = (sum * 31 + it.codePointAt(0)!) >>> 0
+  for (const it of name) sum = (sum * 31 + it.codePointAt(0)!) >>> 0
   return OWN[(sum ^ (sum >>> 13)) % OWN.length]!
 }
 

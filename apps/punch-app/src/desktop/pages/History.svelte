@@ -1,6 +1,8 @@
 <script lang="ts">
   import { askClearHistory } from '../../shared/api.ts'
+  import Shape from '../../shared/alive/Shape.svelte'
   import { useDesk } from '../desk.svelte.ts'
+  import Icon from '../Icon.svelte'
   import { matches, moment, outcome, pastTitle, pastWho, type Filter } from '../past.ts'
 
   const desk = useDesk()
@@ -27,7 +29,7 @@
 {#if !desk.past}
   <p>Reading the history</p>
 {:else if !desk.past.length}
-  <p class="lead">Nothing here yet. Transfers, ports, chats and terminals appear here, without their contents.</p>
+  <div class="scene"><Shape is="flower" look="soft" size={6} alive><Icon name="history" /></Shape><p class="lead">Nothing here yet. Transfers, ports, chats and terminals appear here, without their contents.</p></div>
   <div><button class="main" onclick={() => desk.pick('')}>Send a file</button></div>
 {:else}
   <div class="tabs" role="group" aria-label="Show">
@@ -59,12 +61,13 @@
 {/if}
 
 <style>
-  table { width: 100%; border-collapse: collapse; text-align: left; }
+  table { width: 100%; border-collapse: collapse; text-align: left; background: var(--card); border-radius: 1.25rem; }
+  tr:last-child > td { border: 0; }
   th { font-weight: 400; color: var(--text-2); font-size: 0.8125rem; }
-  th, td { padding: 0.625rem 0.75rem 0.625rem 0.25rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th, td { padding: 0.625rem 1rem; border-bottom: 1px solid var(--line); vertical-align: top; }
   @container app (max-width: 44rem) {
     thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-    tr { display: grid; padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
+    tr { display: grid; padding: 0.625rem 1rem; border-bottom: 1px solid var(--line); }
     td { border: 0; padding: 0; }
   }
 </style>

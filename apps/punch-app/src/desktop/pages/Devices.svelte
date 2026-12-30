@@ -1,8 +1,10 @@
 <script lang="ts">
   import { visible } from '../../shared/format.ts'
   import { useDesk } from '../desk.svelte.ts'
+  import Shape from '../../shared/alive/Shape.svelte'
+  import DeviceShape from '../DeviceShape.svelte'
   import Icon from '../Icon.svelte'
-  import { isPhone, system } from '../words.ts'
+  import { system } from '../words.ts'
 
   const desk = useDesk()
   const allowed = (count: number) => (count ? `${count} of 4 allowed` : 'Nothing allowed')
@@ -12,12 +14,11 @@
 
 <h1 id="title" tabindex="-1">Devices</h1>
 {#if desk.punch.devices.length}
-  <p class="lead">Paired devices find each other without a code, while Punch is open on both.</p>
   <ul class="rows">
     {#each desk.punch.devices as device (device.id)}
       <li>
         <button class="row" onclick={() => desk.go('device', device.id)}>
-          <Icon name={isPhone(device.platform) ? 'phone' : 'computer'} />
+          <DeviceShape {device} />
           <span class="grow">
             <span class="name">{visible(device.name)}</span>
             <span class="note">{system(device.platform)}{near(device.id)}</span>
@@ -29,6 +30,6 @@
     {/each}
   </ul>
 {:else}
-  <p class="lead">No paired devices yet. Pair one to send without a code.</p>
+  <div class="scene"><Shape is="square" look="soft" size={6} alive><Icon name="devices" /></Shape><p class="lead">No paired devices yet. Pair one to send without a code.</p></div>
 {/if}
 <div><button class="main" onclick={() => desk.go('pair')}>Pair a device</button></div>

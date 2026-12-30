@@ -44,7 +44,7 @@ export const loadHere = () =>
 
 /** What the drawing of a connection has to show. */
 export function drawing(session: Session): { how: How; mine: Form; theirs: Form; flow?: 'in' | 'out' | 'both' } {
-  const forms = { mine: here.form, theirs: session.peer?.id ? formOf(session.peer.id) : ('circle' as Form) }
+  const forms = { mine: here.form, theirs: session.peer ? formOf(session.peer.name) : ('circle' as Form) }
   switch (session.state.is) {
     case 'calling': return { how: 'look', ...forms }
     case 'asking': return { how: 'ask', ...forms }

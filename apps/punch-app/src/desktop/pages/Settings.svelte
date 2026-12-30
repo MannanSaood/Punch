@@ -172,6 +172,7 @@
   <section class="settings">
     <h2>About</h2>
     <p>Punch {version}. It does not look for updates by itself.</p>
+    <div><button onclick={() => desk.go('guide')}>How it works</button></div>
   </section>
 {:else}
   <p>Reading the settings</p>
@@ -179,5 +180,5 @@
 
 <style>
   .line { display: flex; gap: 0.75rem; }
-  dl { gap: 0.625rem 1rem; }
+  dl { gap: 0.625rem 1rem; align-items: baseline; }
 </style>

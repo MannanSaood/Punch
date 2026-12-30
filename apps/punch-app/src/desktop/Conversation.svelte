@@ -35,8 +35,8 @@
   <ol class="messages" role="log" aria-label="Messages" aria-live="polite">
     {#each messages as message, index (index)}
       <li class={{ mine: message.mine }}>
-        <time datetime={message.time}>{time(message.time)}</time>
         <p><span class="sr">{message.mine ? 'You' : other}: </span>{message.text}</p>
+        <time datetime={message.time}>{time(message.time)}</time>
       </li>
     {/each}
   </ol>
@@ -59,9 +59,11 @@
 
 <style>
   .messages { display: grid; gap: 0.75rem; }
-  li { display: grid; grid-template-columns: 3.25rem minmax(0, 1fr); gap: 0 0.75rem; }
-  time { color: var(--text-3); font-size: 0.8125rem; padding-top: 0.125rem; }
-  li p { border-left: 2px solid var(--line); padding-left: 0.625rem; overflow-wrap: anywhere; white-space: pre-wrap; }
-  li.mine p { border-color: var(--text); }
+  li { display: grid; gap: 0.125rem; justify-items: start; min-width: 0; }
+  time { color: var(--text-3); font-size: 0.8125rem; padding-inline: 0.25rem; }
+  li p { max-width: 80%; padding: 0.5rem 0.9375rem; border-radius: 1.25rem 1.25rem 1.25rem 0.375rem; background: var(--card); overflow-wrap: anywhere; white-space: pre-wrap; transform-origin: 0 100%; animation: pop 0.5s var(--spring); }
+  li.mine { justify-items: end; }
+  li.mine p { background: var(--text); color: var(--bg); border-radius: 1.25rem 1.25rem 0.375rem 1.25rem; transform-origin: 100% 100%; }
+  @keyframes pop { from { transform: scale(0.7); opacity: 0; } }
   form { display: flex; gap: 0.75rem; }
 </style>

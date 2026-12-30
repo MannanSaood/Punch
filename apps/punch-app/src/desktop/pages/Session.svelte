@@ -3,15 +3,17 @@
   import { copy, openPort, retry, showSaved } from '../../shared/api.ts'
   import { size, visible } from '../../shared/format.ts'
   import type { Session } from '../../shared/types.ts'
+  import Shape from '../../shared/alive/Shape.svelte'
   import CodeBox from '../CodeBox.svelte'
   import Conversation from '../Conversation.svelte'
   import { useDesk } from '../desk.svelte.ts'
   import FileRow from '../FileRow.svelte'
   import Icon from '../Icon.svelte'
+  import More from '../More.svelte'
   import Name from '../Name.svelte'
   import Path from '../Path.svelte'
   import Progress from '../Progress.svelte'
-  import { files, portName, protocols, sentence, status, title, trouble, who } from '../words.ts'
+  import { files, portName, protocols, sentence, title, trouble, who } from '../words.ts'
 
   let { session }: { session: Session } = $props()
   const desk = useDesk()
@@ -64,41 +66,56 @@
   {:else}{headline}{/if}
 </h1>
 
+{#snippet fingerprints()}
+  {#if session.files.some((it) => it.fingerprint)}
+    <h3>File fingerprints</h3>
+    {#each session.files as file, index (index)}
+      <p class="note">{#if session.files.length > 1}<Name text={file.name} file /><br />{/if}<span class="machine">{file.fingerprint}</span></p>
+    {/each}
+    <p class="note">The other side sees the same ones, if nothing changed on the way.</p>
+  {/if}
+{/snippet}
 {#if now.is === 'preparing'}
-  <p class="lead">
-    {kind === 'send'
-      ? 'Punch reads everything first, so that the other side can check that it arrived unchanged. Large files take a while.'
-      : 'This takes a moment.'}
-  </p>
+  <div class="scene">
+    <Shape turns={['cookie', 'pill', 'clover', 'gem', 'sun', 'triangle']} size={5.5} />
+    <p class="lead">
+      {kind === 'send'
+        ? 'Punch reads every file once, so that the other side can check that nothing changed.'
+        : 'This takes a moment.'}
+    </p>
+  </div>
   <div><button onclick={() => desk.stop(session)}>Cancel</button></div>
 {:else if now.is === 'code'}
   <CodeBox {session} code={now.code}>
-    {#if kind === 'send'}For receiving <b class="name">{files(session.files)}</b>, {size(total)}.
-    {:else if kind === 'share_port' && session.port}For opening port <b class="name">{portName(session.port)}</b> on another computer.
-    {:else if kind === 'pair'}For pairing one device with <b class="name">{visible(desk.here?.name ?? 'this computer')}</b>.
-    {:else}For a chat with one person.{/if}
+    {#if kind === 'pair'}Type it on the other device, under Devices, Pair a device.{:else}Type it on the other device, under Receive.{/if}
   </CodeBox>
-  <p>Waiting for the other device</p>
+  <Path {session} />
+  <p class="note middle">Waiting for the other device. The code works once.</p>
   {#if kind === 'send'}
-    <section class="stack tight">
-      <h2>What they get</h2>
-      <ul class="rows">{#each session.files as file, index (index)}<FileRow {file} />{/each}</ul>
-      <p class="note">The receiver should see the same file fingerprints.</p>
-    </section>
-    <dl><dt>In a terminal</dt><dd>punch receive {now.code}</dd></dl>
-  {:else if kind === 'share_port'}
-    <dl><dt>In a terminal</dt><dd>punch forward {now.code}</dd></dl>
+    <ul class="rows">{#each session.files as file, index (index)}<FileRow {file} />{/each}</ul>
+  {:else if kind === 'share_port' && session.port}
+    <p class="lead">It opens port <b class="machine">{portName(session.port)}</b> for one other device.</p>
+  {/if}
+  {#if kind === 'send' || kind === 'share_port'}
+    <More>
+      {@render fingerprints()}
+      <h3>With the punch command</h3>
+      <p class="machine">punch {kind === 'send' ? 'receive' : 'forward'} {now.code}</p>
+    </More>
   {/if}
 {:else if now.is === 'calling'}
+  <Path {session} />
   <p class="lead">{session.peer ? 'It has to be on, with Punch open.' : 'Checking the code with the other device.'}</p>
   <div><button onclick={() => desk.stop(session)}>Cancel</button></div>
 {:else if now.is === 'asking'}
+  <Path {session} />
   <p class="lead">
     {#if kind === 'pair'}Someone has to confirm the words there too. Nothing is paired before that.
     {:else}Someone there has to approve {kind === 'send' ? files(session.files) : 'this'} first.{/if}
   </p>
   <div><button onclick={() => desk.stop(session)}>Cancel</button></div>
 {:else if now.is === 'question'}
+  <Path {session} />
   <p class="lead">
     {kind === 'pair'
       ? 'Compare the words in the window that opened, face to face or on a call.'
@@ -111,25 +128,24 @@
     The code still works. Try again on the other device.
   </p>
   <CodeBox {session} code={now.code}>The same code as before.</CodeBox>
+  <Path {session} />
 {:else if kind === 'chat'}
   <Conversation {session} />
 {:else if now.is === 'trying' || now.is === 'running'}
   <Path {session} />
   {#if kind === 'send' || kind === 'receive'}
     {#if now.is === 'running'}<Progress {session} />{/if}
-    <p class="note">You can leave this page. It keeps running and stays under Active now.</p>
     <div><button onclick={() => desk.stop(session)}><Icon name="stop" />Stop</button></div>
   {:else if kind === 'share_port' && session.port}
     <p class="lead">
       {session.peer ? visible(session.peer.name) : 'The other device'} can use port {session.port.port}
-      ({protocols[session.port.protocol]}) and nothing else. This ends when you stop it or quit Punch.
+      ({protocols[session.port.protocol]}) and nothing else. {session.streams ? `${session.streams} open now.` : 'Not used now.'}
     </p>
-    <p>{status(session)}</p>
     <div><button class="main" onclick={() => desk.stop(session)}><Icon name="stop" />Stop sharing</button></div>
   {:else if kind === 'use_port' && session.port}
     {const address = $derived(`localhost:${session.port.local_port}`)}
     {#if session.port.local_port}
-      <p class="lead">Programs on this computer can use it at <b>{address}</b>.</p>
+      <p class="lead">Programs on this computer can use it at <b class="machine">{address}</b>.</p>
       <div class="buttons">
         {#if session.port.protocol !== 'udp'}<button class="main" onclick={() => desk.run(() => openPort(session.id))}>Open in browser</button>{/if}
         <button onclick={() => desk.run(async () => { await copy(address); desk.tell('Address copied.') })}>Copy address</button>
@@ -142,8 +158,10 @@
     <div><button onclick={() => desk.stop(session)}><Icon name="stop" />Stop</button></div>
   {/if}
 {:else if now.is === 'done'}
+  {#if kind === 'send' || kind === 'receive' || kind === 'pair'}<Path {session} />{/if}
   {#if kind === 'send'}
     <p class="lead"><b class="name">{files(session.files)}</b> arrived{session.peer ? ` on ${visible(session.peer.name)}` : ''} unchanged.</p>
+    {#if session.files.some((it) => it.fingerprint)}<More>{@render fingerprints()}</More>{/if}
     <div class="buttons">
       <button class="main" onclick={() => desk.leave(session)}>Done</button>
       <button onclick={() => desk.pick(session.peer?.id ?? '')}>Send more</button>
@@ -156,12 +174,13 @@
           <button aria-label="Show {visible(name)} in its folder" onclick={() => desk.run(() => showSaved(session.id, index))}>Show in folder</button></li>
       {/each}
     </ul>
-    {#if risky}<p><b class="warn">High risk.</b> Punch never opens files for you.</p>{/if}
+    {#if risky}<p><b class="warn">High risk.</b> Open it only if you trust the sender.</p>{/if}
+    {#if session.files.some((it) => it.fingerprint)}<More>{@render fingerprints()}</More>{/if}
     <div><button class="main" onclick={() => desk.leave(session)}>Done</button></div>
   {:else if kind === 'pair' && session.peer}
     <p class="lead">
-      <b class="name">{visible(session.peer.name)}</b> is paired. It may do nothing here until you allow it. Punch asks you about
-      that in a window of its own.
+      <b class="name">{visible(session.peer.name)}</b> is paired. No more codes between these two. It may only do here what you
+      allow.
     </p>
     <div><button class="main" onclick={() => { const id = session.peer!.id; desk.leave(session); desk.go('device', id) }}>See this device</button></div>
   {:else}
@@ -200,6 +219,8 @@
 {/if}
 
 <style>
-  .steps { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; color: var(--text-3); font-size: 0.8125rem; }
-  .steps [aria-current] { color: var(--text); font-weight: 700; text-decoration: underline; text-underline-offset: 0.35em; }
+  .steps { display: flex; flex-wrap: wrap; gap: 0.25rem; color: var(--text-2); font-size: 0.8125rem; }
+  .steps li { padding: 0.375rem 0.875rem; border-radius: 1rem; background: var(--card); }
+  .steps [aria-current] { color: var(--bg); background: var(--text); font-weight: 600; }
+  .middle { text-align: center; }
 </style>

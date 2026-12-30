@@ -16,6 +16,10 @@ export const icons = {
   offline: 'M3 3l14 14M4 9a9 9 0 0 1 3-2M10 6a9 9 0 0 1 6 3M7 12.5a4 4 0 0 1 5 0M10 16v.5',
   close: 'M4 4l12 12M16 4L4 16',
   plus: 'M10 3v14M3 10h14',
+  back: 'M12 4l-6 6 6 6',
+  copy: 'M7 7V3h10v10h-4M3 7h10v10H3z',
+  done: 'M4 10.5l4 4L16 6',
+  play: 'M7 4l9 6-9 6z',
   next: 'M8 4l6 6-6 6',
   stop: 'M5 5h10v10H5z',
 }

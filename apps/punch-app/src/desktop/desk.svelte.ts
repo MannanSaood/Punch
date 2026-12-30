@@ -9,12 +9,12 @@ import { ended, sentence } from './words.ts'
 
 export type Page =
   | 'home' | 'send' | 'session' | 'devices' | 'device' | 'pair' | 'ports' | 'terminal' | 'watch' | 'chat'
-  | 'history' | 'settings' | 'network'
+  | 'history' | 'settings' | 'network' | 'guide'
 /** `id` is a session or a device, depending on the page. */
 export type Place = { page: Page; id?: string }
 
 const PARENT: Partial<Record<Page, Page>> = {
-  send: 'home', device: 'devices', pair: 'devices', watch: 'terminal', network: 'settings',
+  send: 'home', guide: 'home', device: 'devices', pair: 'devices', watch: 'terminal', network: 'settings',
 }
 const OF_KIND: Record<Kind, Page> = {
   open: 'home', send: 'home', receive: 'home', share_port: 'ports', use_port: 'ports', chat: 'chat',

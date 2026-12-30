@@ -19,7 +19,7 @@
 
 {#snippet inside()}
   {#if device}
-    <Shape is={formOf(device.id)} look={near ? 'full' : 'line'} alive={near} size={2.75}>
+    <Shape is={formOf(device.name)} look={near ? 'full' : 'line'} alive={near} size={2.75}>
       <Icon name={device.platform === 'android' || device.platform === 'ios' ? 'phone' : 'devices'} size={20} />
     </Shape>
   {:else if icon}<span class="ic"><Icon name={icon} size={20} /></span>{/if}

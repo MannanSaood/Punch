@@ -60,6 +60,7 @@ const web: T.Port = { port: 3000, protocol: 'tcp', name: 'Web', local_port: null
 const scenes: Scene[] = [
   { name: 'home' },
   { name: 'home-first', set: (all) => { all.history = []; all.devices = [] } },
+  { name: 'guide', set: (all) => { all.history = []; all.devices = [] }, open: ['press("See how it works")', 'press("Push the wall")'] },
   { name: 'home-offline', set: (all) => { all.overview.online = false } },
   { name: 'home-arrived', set: one({ kind: 'receive', files: [invoice], saved: ['invoice.pdf'], state: { is: 'done' } }) },
   { name: 'home-picked', set: (all) => { all.overview.picked = [{ id: 'f1', file: trick }] } },
@@ -131,7 +132,7 @@ async function enter(browser: Browser, scene: Scene, text = 100) {
   const all = world()
   scene.set?.(all)
   // Tauri freezes it too (`freezePrototype`), and not every package expects that.
-  const script = `Object.freeze(Object.prototype);(${install})(${JSON.stringify(all)});(${helpers})();localStorage.setItem('punch-text-size', ${text});
+  const script = `Object.freeze(Object.prototype);(${install})(${JSON.stringify(all)});(${helpers})();localStorage.setItem('punch-text-size', ${text});localStorage.removeItem('punch-guide');
     window.go = (id) => { const it = world.overview.sessions.find((one) => one.id === id); emit({ type: 'session', session: { ...it, state: { is: 'calling' } } }); return new Promise((done) => setTimeout(() => { press('Sending'); emit({ type: 'session', session: it }); done() }, 50)) }`
   await browser.open(`${address}/${scene.page ?? 'index'}.html`, script)
   await browser.until(scene.page ? 'document.querySelector("h1, [role=alert]")' : 'document.getElementById("title") && window.world')
@@ -161,6 +162,7 @@ async function look(browser: Browser, scene: Scene) {
     const where = `${scene.name} ${width}x${height} ${text}%`
     try {
       await browser.size(width, height)
+      await browser.still(true)
       await enter(browser, scene, text)
       const alone = scene.name === 'question-gone'
       const wrong: string[] = (await browser.run(`check(${JSON.stringify(scene.page ?? 'index')})`))
@@ -269,11 +271,11 @@ const tasks: Task[] = [
     await tabTo(browser, 'Pixel')
     await browser.key('Enter')
     await browser.until(title('Pixel'))
-    await tabTo(browser, 'Can open ports')
+    await tabTo(browser, 'Open ports')
     await browser.key(' ')
     await browser.until('calls.some(([it]) => it === "ask_permissions")')
     assert.equal(await browser.run('document.activeElement.getAttribute("aria-checked")'), 'false')
-    await browser.run('press("Can start a chat")')
+    await browser.run('press("Start a chat")')
     await browser.until('calls.some(([it]) => it === "deny")')
     const said = (await calls(browser)).filter(([it]) => it !== 'look')
     assert.deepEqual(said, [['ask_permissions', { device: 'd1', wanted: ['ports'] }], ['deny', { device: 'd1', permission: 'chat' }]])
@@ -305,6 +307,22 @@ const tasks: Task[] = [
       seen.add(await browser.run('document.activeElement.closest("[data-part]").className.split(" ")[0]'))
     }
     assert.deepEqual([...seen].sort(), ['active', 'nav', 'page'])
+  }],
+  ['the guide can be done with the keyboard, and is offered once', (all) => { all.history = []; all.devices = [] }, async (browser) => {
+    await tabTo(browser, 'See how it works')
+    await browser.key('Enter')
+    await browser.until(title('How it works'))
+    for (const act of ['Push the wall', 'Type the code', 'Knock together', 'Let it in', 'Bring them together']) {
+      await tabTo(browser, act)
+      await browser.key('Enter')
+      const on = act === 'Bring them together' ? 'Finished' : 'Continue'
+      await browser.until(`[...document.querySelectorAll('button')].some((it) => it.textContent === '${on}')`)
+      await tabTo(browser, on)
+      await browser.key('Enter')
+    }
+    await browser.until(title('Home'))
+    assert(!(await browser.run('document.body.innerText')).includes('See how it works'))
+    assert.deepEqual((await calls(browser)).filter(([it]) => it !== 'look'), [])
   }],
   ['larger text is kept', () => {}, async (browser) => {
     await browser.key('Ctrl++')
@@ -365,6 +383,8 @@ const tasks: Task[] = [
 async function perform(browser: Browser, [name, set, work, page]: Task) {
   try {
     await browser.size(1120, 740)
+    // With everything that moves, which is what most people see.
+    await browser.still(false)
     await enter(browser, { name, set, page })
     await work(browser)
     assert.deepEqual(browser.problems, [])

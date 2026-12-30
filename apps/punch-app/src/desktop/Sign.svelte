@@ -49,7 +49,7 @@
 </div></main>
 
 <style>
-  main { display: block; height: 100%; overflow: auto; padding: 0; }
+  main { display: block; height: 100%; overflow: auto; padding: 0; border-radius: 0; }
   .all { display: grid; gap: 0.5rem; padding: 0.75rem; }
   .who p { display: flex; gap: 0.5rem; align-items: baseline; }
   .who p > :global(span:nth-child(2)) { flex: 1; min-width: 0; }

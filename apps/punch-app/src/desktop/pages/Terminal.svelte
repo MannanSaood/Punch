@@ -3,7 +3,7 @@
   import { visible } from '../../shared/format.ts'
   import type { Device } from '../../shared/types.ts'
   import { useDesk } from '../desk.svelte.ts'
-  import Icon from '../Icon.svelte'
+  import DeviceShape from '../DeviceShape.svelte'
   import { isPhone, trouble } from '../words.ts'
 
   const desk = useDesk()
@@ -29,14 +29,14 @@
 <svelte:window onfocus={look} />
 <h1 id="title" tabindex="-1">Open a terminal</h1>
 <p class="lead">
-  Choose a computer that allows it. The person there approves every session. It opens in a window of its own.
+  It opens in a window of its own. Usually, someone there has to approve it first.
 </p>
 {#if desk.punch.devices.length}
   <ul class="rows">
     {#each desk.punch.devices as device (device.id)}
       {const [allowed, text] = $derived(about(device))}
       <li class="row">
-        <Icon name={isPhone(device.platform) ? 'phone' : 'computer'} />
+        <DeviceShape {device} />
         <span class="grow"><span class={['name', { faint: !allowed }]}>{visible(device.name)}</span><span class="note">{text}</span></span>
         {#if allowed}
           <button class="main" aria-label="Ask {visible(device.name)} for a terminal" onclick={() => desk.run(() => openTerminal(device.id))}>Ask</button>
