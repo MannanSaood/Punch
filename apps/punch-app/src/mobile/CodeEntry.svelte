@@ -6,6 +6,7 @@
   import Wall from '../shared/alive/Wall.svelte'
   import type { Problem as Wrong } from '../shared/types.ts'
   import { find, here, ui, words } from './app.svelte.ts'
+  import Icon from './Icon.svelte'
   import { nav } from './nav.svelte.ts'
   import Problem from './Problem.svelte'
   import Step from './Step.svelte'
@@ -63,6 +64,24 @@
     }
   }
 
+  // Goes on by itself, like a code that was typed. Every question comes after it.
+  let scanning = $state(false)
+  async function scan() {
+    if (scanning) return
+    scanning = true
+    wrong = undefined
+    try {
+      const code = await api.scanCode()
+      if (!code || left) return
+      typed = shaped(code)
+      await open()
+    } catch {
+      wrong = [say.receive.noScan, say.receive.noScanNote]
+    } finally {
+      scanning = false
+    }
+  }
+
   function cancel() {
     void api.stop(session).catch(() => {})
     session = ''
@@ -114,7 +133,9 @@
     </form>
     {#snippet foot()}
       <button class="btn" onclick={paste}>{say.paste}</button>
-      <button class="btn p" form="code" disabled={letters < 10}>{say.next}</button>
+      <!-- One place for the next step: nobody types and scans. -->
+      {#if letters}<button class="btn p" form="code" disabled={letters < 10}>{say.next}</button>
+      {:else}<button class="btn p" onclick={scan}><Icon name="scan" size={20} />{say.scan}</button>{/if}
     {/snippet}
   </Step>
 {/if}

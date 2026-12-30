@@ -3,6 +3,7 @@
   // they are dialogs of the system, which no script can answer.
   import * as api from '../shared/api.ts'
   import Drops from '../shared/alive/Drops.svelte'
+  import Qr from '../shared/Qr.svelte'
   import Tick from '../shared/alive/Tick.svelte'
   import Wall from '../shared/alive/Wall.svelte'
   import Wave from '../shared/alive/Wave.svelte'
@@ -122,6 +123,7 @@
 {/snippet}
 {#snippet theCode()}
   <div class="ticket">
+    <div class="scan"><Qr {code} /></div>
     <p class="code"><span class="sr">{spelled}</span><span aria-hidden="true">{#each code as letter, index}<i style:--n={index}>{letter}</i>{/each}</span></p>
   </div>
 {/snippet}
@@ -294,6 +296,8 @@
 
 <style>
   .ticket { margin-inline: -4px; padding: 18px 4px; border-radius: 28px; background: var(--card); text-align: center; overflow: hidden; }
+  /* Large enough for the camera of another phone. */
+  .scan { width: min(62cqw, 32dvh, 280px); min-width: 150px; margin: 0 auto 14px; }
   .ticket i { font-style: normal; display: inline-block; animation: drop .55s calc(var(--n) * 28ms) var(--spring) backwards; }
   @keyframes drop { from { transform: translateY(-.7em) scale(.7); opacity: 0; } }
   .way { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100%; gap: 28px; }
@@ -307,6 +311,9 @@
   /* Large text needs the room more. */
   :global(.big) .way { --wide: min(56cqw, 22dvh); gap: 20px; }
   @media (max-height: 480px) and (orientation: landscape) {
+    .ticket { display: flex; align-items: center; justify-content: center; gap: 20px; }
+    .scan { margin: 0; }
+    .ticket .code { font-size: calc(min(100cqw - 280px, 400px) / 7.25 / var(--z)); }
     .way { flex-direction: row; gap: 32px; --wide: 46dvh; }
     .way .about { width: auto; flex: 1; justify-items: start; text-align: left; }
   }

@@ -9,6 +9,13 @@
         <item name="colorPrimary">@color/text</item>
         <item name="colorOnPrimary">@color/background</item>
     </style>
+    <!-- The camera has the whole screen. -->
+    <style name="Scan" parent="Theme.punch_gui">
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
     <!-- A question lies on the lower edge, over whatever the app shows. -->
     <style name="Question" parent="ThemeOverlay.Material3.Dialog">
         <item name="android:windowBackground">@drawable/question</item>

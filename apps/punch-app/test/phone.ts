@@ -20,12 +20,36 @@ type Tools = {
   command: (home: string, ...rest: string[]) => Command
   open: (byIcon?: boolean) => Promise<void>
   attach: () => Promise<Page>
+  /** How many pages there are. */
+  pages: () => Promise<number>
 }
 const sleep = (time: number) => new Promise((done) => setTimeout(done, time))
 const CODE = /\b[0-9]{4}-[0-9A-Z]{3}-[0-9A-Z]{3}\b/
 
-export async function phone(tools: Tools) {
-  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach } = tools
+/** Scans the code that the camera sees. */
+export async function scan({ PACKAGE, adb, until, step, shot, open, attach }: Tools, code: string) {
+  step('scans the code of another device')
+  adb('shell', 'am', 'force-stop', PACKAGE)
+  adb('shell', 'pm', 'grant', PACKAGE, 'android.permission.CAMERA')
+  await open()
+  // Right after its start, Android applies the colours of the wallpaper, and
+  // replaces every window for that.
+  await sleep(15_000)
+  const page = await attach()
+  for (const name of ['Receive', 'Scan'])
+    await until(`the button ${name}`, () => page.run(`(() => {
+      const it = [...document.querySelectorAll('main button')].find((it) => (it.getAttribute('aria-label') ?? it.innerText).trim().startsWith('${name}'))
+      it?.click()
+      return !!it
+    })()`))
+  // Nobody waits there, but it was tried like a code that was typed.
+  await until('the answer to the code', () => page.run(`document.querySelector('main input')?.value === '${code}' && !!document.querySelector('main [role=alert]')`))
+  shot('phone-scanned')
+  page.close()
+}
+
+export async function phone(tools: Tools, camera: boolean) {
+  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, open, attach, pages } = tools
   let page = await attach()
   const shell = (...rest: string[]) => adb('shell', ...rest)
   const key = (name: string) => shell('input', 'keyevent', name)
@@ -155,6 +179,92 @@ export async function phone(tools: Tools) {
     await home()
     shot('phone-large-home')
     assert.equal(await page.run('window.marker'), 1, 'the page was loaded again')
+  })
+
+  await part('new colours of the system replace the window, and no page stays behind', async () => {
+    await page.run('window.before = true')
+    const colours = (value: string) =>
+      shell(`settings put secure theme_customization_overlay_packages '{"android.theme.customization.color_source":"preset","android.theme.customization.system_palette":"${value}","android.theme.customization.accent_color":"${value}"}'`)
+    colours('B52A2A')
+    await sleep(15_000)
+    page.close()
+    page = await attach()
+    if (await page.run('window.before === true')) console.log('  this Android kept the window')
+    assert.equal(await pages(), 1)
+    await home()
+    assert((await page.invoke('settings')).server, 'the new page gets no answers')
+  })
+
+  await part('a page never gets the camera', async () => {
+    // The app has the permission here, which is when a page could try.
+    const tried = `navigator.mediaDevices.getUserMedia({ video: true }).then(() => 'allowed', (it) => it.name)`
+    assert.equal(await page.run(tried), 'NotAllowedError')
+    // A field for a photo or a video goes another way, through a real tap.
+    for (const kind of ['image', 'video']) {
+      await page.run(`(() => {
+        const it = Object.assign(document.createElement('input'), { type: 'file', accept: '${kind}/*', id: 'spy' })
+        it.setAttribute('capture', '')
+        it.style = 'position: fixed; inset: 0; z-index: 9; width: 100vw; height: 100vh'
+        window.spied = ''
+        it.addEventListener('click', () => (window.spied += 'tapped '))
+        it.addEventListener('change', () => (window.spied += 'got ' + it.files.length))
+        it.addEventListener('cancel', () => (window.spied += 'nothing'))
+        document.body.append(it)
+      })()`)
+      await sleep(500)
+      shell('input', 'tap', '500', '1000')
+      await until('the tap', () => page.run(`window.spied.startsWith('tapped')`))
+      await sleep(2000)
+      const front = shell('dumpsys', 'window').match(/mCurrentFocus=.*/)?.[0] ?? ''
+      assert(front.includes(`${PACKAGE}/`), front)
+      assert(!(await page.run('window.spied')).includes('got'))
+      await page.run(`document.getElementById('spy').remove()`)
+    }
+  })
+
+  if (camera) {
+    await part('does not open what a strange QR code says', async () => {
+      await home()
+      await press('Receive')
+      await title('Receive')
+      await press('Scan')
+      // The camera sees a link that only contains a code.
+      await until('the words about another code', () => screen().includes('This is not a code of Punch'))
+      shot('phone-scan-other')
+      await tap('Type it instead')
+      await title('Receive')
+      assert.equal(await page.run(`document.querySelector('main input').value`), '')
+      await home()
+    })
+  }
+
+  await part('without permission for the camera, typing still works', async () => {
+    page.close()
+    shell('pm', 'revoke', PACKAGE, 'android.permission.CAMERA')
+    await sleep(1000)
+    await open()
+    page = await attach()
+    await press('Receive')
+    await title('Receive')
+    await press('Scan')
+    await until('the reason', () => screen().includes('Punch needs the camera'))
+    shot('phone-scan-why')
+    await tap('Continue')
+    await tap('Don.t allow')
+    await until('the reason again', () => screen().includes('Punch needs the camera'))
+    await tap('Continue')
+    await tap('Don.t allow.*')
+    await until('the words about the settings', () => screen().includes('Punch may not use the camera'))
+    shot('phone-scan-denied')
+    key('KEYCODE_BACK')
+    await title('Receive')
+    await typeCode('7421-K7M-Q2X')
+    await home()
+    page.close()
+    shell('pm', 'grant', PACKAGE, 'android.permission.CAMERA')
+    await sleep(1000)
+    await open()
+    page = await attach()
   })
 
   await part('a question in large text keeps its buttons', async () => {

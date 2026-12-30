@@ -38,6 +38,7 @@
     "allow-paste-code",
     "allow-retry",
     "allow-say",
+    "allow-scan-code",
     "allow-send",
     "allow-services",
     "allow-set-autostart",

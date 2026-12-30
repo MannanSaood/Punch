@@ -161,6 +161,12 @@ impl Page {
     }
 }
 
+/// A computer has no camera that somebody could hold over a code.
+#[cfg(not(target_os = "android"))]
+pub async fn scan(_: &tauri::AppHandle) -> Result<Option<String>> {
+    Err(Error::new(Code::Other, "this device cannot scan a code"))
+}
+
 /// A page of this app, and not of a website.
 pub fn is_own(url: &Url) -> bool {
     match (url.scheme(), url.host_str()) {

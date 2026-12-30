@@ -288,6 +288,7 @@ v1 does not confine the shell and does not claim to.
 - **The warning comes first**, right after who asks, and risky files are listed before the others. A long list cannot push them off the screen.
 - On Android 12 and later, other apps cannot cover a question. Before that, no tap counts while another app covers any part of it.
 - **A QR code only saves typing.** It holds `PUNCH:` and the code: no server, relay, link or name. Whatever a camera finds goes to Rust, which refuses everything else, so a page never sees other text. After that, every question and the comparison of the words are the same as for a typed code.
+- **The camera is outside the page (Android).** Pictures are read in memory on the phone, one at a time, and none is kept or sent. The app asks for the camera when somebody taps "Scan", after saying why. Once the app may use it, the web view could pass that on to a script, so every request of a page for the camera, the microphone or the location is refused, and so is every field of a page for a file, a photo or a video. Scanning never opens in front of a question. Punch registers no link of its own, so no other app or web page can hand it a code.
 - **Less protection needs a question as well:** another server or relay, allowing relays again, and longer limits for terminals.
 - Files that another app shares with Punch are only taken by their content address, never by a path, which could point into Punch's own folder.
 - **The local HTTP API gets none of this.** It cannot pair, approve, change permissions, or open or host a terminal. A program with its token is not a person.
@@ -321,6 +322,7 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Other programs of the same user can read Punch's key and list | No separation between them on desktop systems |
 | Without a desktop keyring, the key is a plain file | Nothing better exists on every server |
 | The host trusts what the phone said about its unlock key | Checking it (key attestation) depends on Google's certificates and does not work on every phone |
+| Once the app may use the camera, a script that got into the page could open the screen for scanning without a tap | It is visible, never in front of a question, and gives the page nothing but a code of Punch, which it could also make up |
 | The other device learns this device's IP address | Direct connections cannot avoid it |
 | A stolen unlocked phone can send files, use shared ports and chat until it is removed | Asking for an unlock each time was judged too annoying. The receiving side is still asked about files and chats |
 | Detached programs survive the end of a terminal | Same as SSH |
