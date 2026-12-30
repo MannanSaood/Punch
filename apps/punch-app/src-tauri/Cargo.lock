@@ -4433,7 +4433,7 @@ dependencies = [
  "uuid",
  "webpki-roots 1.0.12",
  "windows-native-keyring-store",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "zbus-secret-service-keyring-store",
  "zeroize",
 ]
@@ -4461,7 +4461,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "windows-registry",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "zeroize",
 ]
 
