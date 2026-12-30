@@ -13,6 +13,8 @@ export class Punch {
   problems = $state<Problem[]>([])
   dragging = $state(false)
   online = $state(false)
+  /** Everything that was there already has arrived, so an empty list is empty. */
+  started = $state(false)
   /** Hears what a terminal of this computer shows. */
   onwatched: (text: string) => void = () => {}
 
@@ -34,6 +36,7 @@ export class Punch {
     this.picked = all.picked
     this.online = all.online
     void this.loadDevices()
+    this.started = true
     for (const it of all.sessions) if (it.kind === 'chat') void this.loadMessages(it.id)
   }
 

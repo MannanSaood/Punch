@@ -68,6 +68,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `showSaved(session, index)` | Desktop: shows the file in its folder. Android: opens the list of downloads |
 | `copy(text)` | Copies. Call it from a click |
 | `shareCode(session)` | Android only: the share menu with the code |
+| `pasteCode()` | Android only: the code that was copied. It throws if the clipboard holds anything else, which the page never sees |
 | `isMetered()` | Whether the network costs money now. Always `false` on the desktop |
 
 ## States of a session

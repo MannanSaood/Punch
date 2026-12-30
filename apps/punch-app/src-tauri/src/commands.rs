@@ -119,6 +119,22 @@ pub async fn open_port(webview: Webview, handle: AppHandle, id: String) -> Resul
     pages::open_local(&handle, &format!("http://localhost:{port}")).await
 }
 
+/// The code that somebody copied, on Android. A page never gets anything else
+/// from the clipboard.
+#[tauri::command]
+pub async fn paste_code(webview: Webview, handle: AppHandle) -> Result<String> {
+    only(Page::Main, &webview)?;
+    #[cfg(target_os = "android")]
+    let copied = pages::clipboard(&handle).await;
+    #[cfg(not(target_os = "android"))]
+    let copied = {
+        let _ = handle;
+        String::new()
+    };
+    let code = punch_core::code::PairingCode::parse(&copied)?;
+    Ok(code.reveal().to_string())
+}
+
 /// Whether using the network now may cost the person money.
 #[tauri::command]
 pub async fn is_metered(webview: Webview, handle: AppHandle) -> Result<bool> {
