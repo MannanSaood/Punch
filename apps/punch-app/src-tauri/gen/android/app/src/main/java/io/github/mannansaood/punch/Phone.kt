@@ -15,7 +15,9 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 
@@ -90,7 +92,12 @@ object Phone {
   fun call(what: String, with: String): String {
     val said = JSONObject()
     try {
-      val args = if (with == "null") JSONObject() else JSONObject(with)
+      val args = try {
+        if (with == "null") JSONObject() else JSONObject(with)
+      } catch (_: JSONException) {
+        // Its own message repeats all of it, and that can be a secret.
+        throw IOException("this cannot be read")
+      }
       val value = answer(what, args)
       said.put("value", if (value == null || value is Unit) JSONObject.NULL else value)
     } catch (error: Exception) {
@@ -109,7 +116,12 @@ object Phone {
       val clip = ClipData.newPlainText("Punch", args.getString("text"))
       clip.description.extras =
         PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-      context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+      try {
+        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+      } catch (_: RuntimeException) {
+        // How much fits also depends on what else goes to the system just then.
+        throw IOException("Android did not take the text; try a shorter one, or a file")
+      }
     }
     "loadSecret" -> vault.load()
     "saveSecret" -> vault.save(args.getString("value"))

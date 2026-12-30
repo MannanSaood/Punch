@@ -260,13 +260,13 @@ pub async fn send_clipboard(webview: Webview, handle: AppHandle, device: String)
     pages::send_clipboard(&handle, &device).await
 }
 
-/// Which device gets it with the shortcut. No device turns the shortcut off.
+/// Which device gets it with the shortcut. Choosing one asks first. No device turns the shortcut off.
 #[tauri::command]
 pub async fn set_clipboard_key(
     webview: Webview,
     handle: AppHandle,
     device: Option<String>,
-) -> Result<()> {
+) -> Result<bool> {
     only(Page::Main, &webview)?;
     pages::set_clipboard_key(&handle, device).await
 }

@@ -50,8 +50,8 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `usePort(device, port, localPort)` | Opens a port that a paired device shares |
 | `openPort(session)` | Opens that port in the browser |
 | `chat(to)`, `say(session, text)`, `messages(session)` | Chat. Kept in memory only |
-| `sendClipboard(device)` | Sends the text on the clipboard here to the clipboard there. Call it from a click: on computers it is refused while no window of Punch is in front. Rust reads the clipboard, so the page never gets the text. The session has the kind `send_clipboard`, and `receive_clipboard` on the other side, which is only reached if `Options.clipboard` can put text there |
-| `setClipboardKey(device)` | Computers only: which device gets it with the shortcut. `null` turns the shortcut off |
+| `sendClipboard(device)` | Sends the text on the clipboard here to the clipboard there. Call it from a click: on computers it is refused while no window of Punch is in front. Rust reads the clipboard, so the page never gets the text. The session has the kind `send_clipboard`, and `receive_clipboard` on the other side, which is only reached if `Options.clipboard` can put text there. **Android has neither yet**: `clipboard` in `Options` and `send_clipboard` in `android.rs` are still to be built, with a call of the bridge that does not cut the text and marks it as sensitive. Until then `thisDevice().can_paste` is `false`: do not offer the permission |
+| `setClipboardKey(device)` | Computers only: which device gets it with the shortcut. Choosing one opens a question, and `false` means that nothing was changed. `null` turns the shortcut off |
 | `pair()` | Makes a code to pair with. To type a code, use `openCode` |
 | `openTerminal(device)` | Opens the page of a terminal |
 | `stop(session)`, `stopAll()`, `stopTerminals()` | Always possible, without a question |

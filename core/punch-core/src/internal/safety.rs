@@ -83,12 +83,20 @@ const MAX_SHOWN: usize = 600;
 /// Text from somewhere else, on one line and without anything that a terminal
 /// obeys or that a person cannot see.
 pub fn visible(text: &str) -> String {
-    let shown = text.chars().take(MAX_SHOWN).map(|it| match it {
+    text.chars().take(MAX_SHOWN).map(shown).collect()
+}
+
+/// The same for one line of a text that has to stay complete.
+pub fn visible_line(line: &str) -> String {
+    line.chars().map(shown).collect()
+}
+
+fn shown(character: char) -> char {
+    match character {
         '\n' | '\t' => ' ',
         it if is_hidden(it) => char::REPLACEMENT_CHARACTER,
         it => it,
-    });
-    shown.collect()
+    }
 }
 
 /// An error for a person to read. Always use this instead of printing an error:

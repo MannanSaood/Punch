@@ -94,7 +94,7 @@ mod no_desktop {
         not_here()
     }
 
-    pub async fn set_clipboard_key(_: &AppHandle, _: Option<String>) -> Result<()> {
+    pub async fn set_clipboard_key(_: &AppHandle, _: Option<String>) -> Result<bool> {
         not_here()
     }
 

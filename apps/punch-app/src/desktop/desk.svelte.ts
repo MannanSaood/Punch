@@ -150,7 +150,15 @@ export class Desk {
 
   /** What this computer may do on another device. Asks that device. */
   async look(device: string) {
-    this.views[device] = await api.look(device).catch(api.problem)
+    const ask = () => api.look(device).catch(api.problem)
+    let view = await ask()
+    // A connection can fail for a moment. This would be shown until the window
+    // comes to the front again, so ask once more.
+    if ('code' in view && (view.code === 'other' || view.code === 'lost')) {
+      await new Promise((done) => setTimeout(done, 1000))
+      view = await ask()
+    }
+    this.views[device] = view
   }
 
   /** It was here, and somebody closed it. */

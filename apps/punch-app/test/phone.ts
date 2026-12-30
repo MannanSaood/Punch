@@ -538,6 +538,21 @@ export async function phone(tools: Tools, camera: boolean) {
     await title('Sent')
     assert(!adb('logcat', '-d').includes(secret), 'the text is in the log')
     assert(!JSON.stringify(await page.invoke('history')).includes(secret), 'the text is in the history')
+
+    // As long as it may be. Whoever only reads the first 100 characters for a
+    // code gets half of the emoji.
+    const long = join(work, 'long.txt')
+    writeFileSync(long, `${'a'.repeat(99)}🙂`.padEnd(512 * 1024 - 2, 'b'))
+    const filling = clipboard('pc', 'send', phone, `@${long}`)
+    await until('the question', () => screen().includes('text to paste'))
+    await answer('Put on clipboard')
+    await until('the end of the command', () => filling.ended !== undefined)
+    assert.equal(filling.ended, 0, filling.said)
+    await title('Ready to paste')
+    await home()
+    await press('Receive')
+    await press('Paste')
+    await until('the answer', () => page.run(`document.body.innerText.includes('There is no code to paste')`))
     await home()
   })
 

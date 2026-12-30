@@ -33,6 +33,9 @@ const SEND: &str = "--send";
 struct Keys {
     kill: Mutex<Shortcut>,
     clipboard: Mutex<Shortcut>,
+    /// Two that take the same shortcut at once would each think that another
+    /// program has it.
+    taking: Mutex<()>,
 }
 
 pub fn plugins(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
@@ -76,6 +79,7 @@ pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
     handle.manage(Keys {
         kill: Mutex::new(Shortcut::Works),
         clipboard: Mutex::new(Shortcut::Works),
+        taking: Mutex::new(()),
     });
     // Some Linux desktops have no place for it.
     let tray = tray::build(handle);
@@ -283,8 +287,7 @@ async fn watch(handle: AppHandle, app: App, mut tray: Option<tray::Shown>) {
     // Once at the start, so that the settings can say that it is taken.
     arm(&handle, true);
     let mut armed = true;
-    let wanted = app.settings().clipboard_to.is_some();
-    take_keys(&handle, CLIPBOARD, wanted, |it| &it.clipboard);
+    take_clipboard_key(&handle);
     loop {
         let sessions = app.overview().sessions;
         let controlled = sessions.iter().any(controls_this_computer);
@@ -303,6 +306,8 @@ async fn watch(handle: AppHandle, app: App, mut tray: Option<tray::Shown>) {
         };
         match event {
             Ok(Event::Question { question }) => ask(&handle, &app, &question.id),
+            // Its device may have been removed.
+            Ok(Event::Settings) => take_clipboard_key(&handle),
             Ok(Event::QuestionClosed { id }) => {
                 if let Some(window) = handle.get_webview_window(&format!("question-{id}")) {
                     let _ = window.destroy();
@@ -345,6 +350,8 @@ fn arm(handle: &AppHandle, on: bool) {
 
 /// Takes a shortcut, or gives it back.
 fn take_keys(handle: &AppHandle, wanted: &str, on: bool, which: Which) {
+    let keys = handle.state::<Keys>();
+    let _one = keys.taking.lock().unwrap_or_else(PoisonError::into_inner);
     let shortcuts = handle.global_shortcut();
     let has = shortcuts.is_registered(wanted);
     if !on {
@@ -361,7 +368,7 @@ fn take_keys(handle: &AppHandle, wanted: &str, on: bool, which: Which) {
             Err(_) => Shortcut::Taken,
         },
     };
-    *lock(which(&handle.state::<Keys>())) = now;
+    *lock(which(&keys)) = now;
 }
 
 fn lock(now: &Mutex<Shortcut>) -> std::sync::MutexGuard<'_, Shortcut> {
@@ -372,11 +379,15 @@ fn shortcut(handle: &AppHandle) -> Shortcut {
     *lock(&handle.state::<Keys>().kill)
 }
 
-pub async fn set_clipboard_key(handle: &AppHandle, device: Option<String>) -> Result<()> {
-    let on = device.is_some();
-    app(handle).set_clipboard_to(device).await?;
+pub async fn set_clipboard_key(handle: &AppHandle, device: Option<String>) -> Result<bool> {
+    let changed = app(handle).set_clipboard_to(device).await?;
+    take_clipboard_key(handle);
+    Ok(changed)
+}
+
+fn take_clipboard_key(handle: &AppHandle) {
+    let on = app(handle).settings().clipboard_to.is_some();
     take_keys(handle, CLIPBOARD, on, |it| &it.clipboard);
-    Ok(())
 }
 
 pub async fn send_clipboard(handle: &AppHandle, device: &str) -> Result<String> {

@@ -116,6 +116,8 @@ export type ThisDevice = {
   name: string
   hosting: boolean
   can_host: boolean
+  /** Whether `clipboard` can be allowed here at all. */
+  can_paste: boolean
   administrator: boolean
   idle_minutes: number
   max_minutes: number

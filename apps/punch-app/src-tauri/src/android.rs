@@ -140,8 +140,11 @@ fn options() -> anyhow::Result<Options> {
         deliver: Some(Arc::new(|path: &Path| {
             phone::call("deliver", json!({ "path": path }))
         })),
-        clipboard: Some(Arc::new(|text: &str| {
-            phone::call("putText", BTreeMap::from([("text", text)]))
+        clipboard: Some(Arc::new(|text: &str, is_wanted: &dyn Fn() -> bool| {
+            match is_wanted() {
+                true => phone::call("putText", BTreeMap::from([("text", text)])),
+                false => Ok(()),
+            }
         })),
         delivered_to: Some("Downloads/Punch".into()),
     })
@@ -653,8 +656,13 @@ pub async fn choose_whole_folder(handle: &AppHandle) -> Result<Vec<Picked>> {
 }
 
 pub async fn send_clipboard(handle: &AppHandle, device: &str) -> Result<String> {
-    // Android refuses this while no window of Punch is in front.
     let (app, bridge) = parts(handle);
+    // Reading it shows a notice of Android, so not for nothing.
+    if !app.list_devices().await?.iter().any(|it| it.id == device) {
+        let message = "this device is not paired any more";
+        return Err(Error::new(Code::Removed, message));
+    }
+    // Android refuses this while no window of Punch is in front.
     let copied: Value<String> = bridge.call("copied", ()).await?;
     app.send_clipboard(device, copied.value).await
 }

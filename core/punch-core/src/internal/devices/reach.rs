@@ -73,6 +73,7 @@ pub(crate) enum Request {
     Clipboard {
         bytes: u32,
         lines: u32,
+        hidden: bool,
     },
 }
 
@@ -787,8 +788,16 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
             })
             .await;
         }
-        Request::Clipboard { bytes, lines } => {
-            let about = About { bytes, lines };
+        Request::Clipboard {
+            bytes,
+            lines,
+            hidden,
+        } => {
+            let about = About {
+                bytes,
+                lines,
+                hidden,
+            };
             anyhow::ensure!(about.is_possible(), UNEXPECTED);
             ask(&desk, session, Permission::Clipboard, |asked| {
                 Incoming::Clipboard(ClipboardRequest { asked, about })
@@ -869,6 +878,15 @@ pub(super) fn refused(device: &str, wanted: Permission) {
         entry.0 += 1;
         let pause = if entry.0 >= 3 { 600 } else { 30 };
         entry.1 = Instant::now() + Duration::from_secs(pause);
+    });
+}
+
+/// Like a refusal, but short, and nobody's.
+fn pause(device: &str, wanted: Permission) {
+    let end = Instant::now() + Duration::from_secs(10);
+    refusals(|all| {
+        let entry = all.entry((device.into(), wanted)).or_insert((0, end));
+        entry.1 = entry.1.max(end);
     });
 }
 
@@ -1022,6 +1040,13 @@ impl Asked {
         if !self.is_over() {
             refused(self.session.device.id(), self.wanted);
         }
+        self.session.answer(Reply::Declined).await;
+    }
+
+    /// This device cannot do that at all, and nobody was asked. So the pause is
+    /// short and does not grow. It only keeps a program from asking without end.
+    pub(super) async fn turn_away(self) {
+        pause(self.session.device.id(), self.wanted);
         self.session.answer(Reply::Declined).await;
     }
 }

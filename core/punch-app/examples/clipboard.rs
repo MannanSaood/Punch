@@ -3,7 +3,7 @@
 //! everything. Not part of any release.
 //!
 //! ```text
-//! clipboard <server> send <device> <text>
+//! clipboard <server> send <device> <text, or @file>
 //! clipboard <server> take
 //! ```
 
@@ -25,7 +25,7 @@ async fn main() -> anyhow::Result<()> {
     )?;
     let app = App::new(Options {
         downloads: std::env::temp_dir(),
-        clipboard: Some(Arc::new(|text| {
+        clipboard: Some(Arc::new(|text, _| {
             println!("took {text:?}");
             Ok(())
         })),
@@ -38,7 +38,13 @@ async fn main() -> anyhow::Result<()> {
 async fn run(app: &App, work: &[&str]) -> anyhow::Result<()> {
     let mut events = app.subscribe();
     let sent = match work {
-        ["send", device, text] => Some(app.send_clipboard(device, text.to_string()).await?),
+        ["send", device, text] => {
+            let text = match text.strip_prefix('@') {
+                Some(file) => std::fs::read_to_string(file)?,
+                None => text.to_string(),
+            };
+            Some(app.send_clipboard(device, text).await?)
+        }
         ["take"] => {
             app.start().await?;
             println!("ready");
