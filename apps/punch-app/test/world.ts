@@ -97,6 +97,10 @@ export function install(all: World) {
     watched: () => all.watched,
     question: () => all.sheet,
     sign_read: () => all.sign,
+    terminal_start: (args) => {
+      setTimeout(() => heard.get(args.channel.id)!({ index: 0, message: { is: 'session', session: all.overview.sessions[0] } }), 20)
+      return { id: 'd2', name: 'work-laptop' }
+    },
   }
   Object.assign(window, {
     calls,

@@ -172,7 +172,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | Active now | Sessions that are not over |
 | Tray menu | Done, in `desktop/tray.rs`. It never shows a code |
 | The sign: somebody controls this computer, and the window is not in front | Done. A page of its own (`sign.html`) that can only stop them or show the main window |
-| "Send with Punch" in the menu of files | Done on Windows, by the installer. `punch-app --send <files>` works everywhere |
+| "Send with Punch" in the menu of files | Done. Windows: the installer, for files and folders. macOS: a service in `Info.plist` and `desktop/service.rs`. Linux: the `.deb` has entries for Dolphin, Nautilus, Nemo and Thunar ("Send To"); an AppImage installs nothing. `punch-app --send <files>` works everywhere |
 | Quit while something runs | Done, in `desktop.rs` |
 | Ctrl+Alt+K | Done. Registered only while somebody controls this computer, and tried once at the start. If another program has it, the main window, the settings and the sign say so, and Punch tries again until it is free. Not possible on Wayland, which they say too |
 

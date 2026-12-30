@@ -322,13 +322,15 @@ const SETTINGS_FOLDERS: &[&str] = &[
 
 /// Some file systems ignore characters that nobody sees, and take the old long
 /// form of s for the usual one.
-fn is_settings_folder(name: &str) -> bool {
+fn as_found(name: &str) -> String {
     let seen = name.chars().filter(|it| !is_hidden(*it));
-    let name = seen
-        .collect::<String>()
+    seen.collect::<String>()
         .to_lowercase()
-        .replace('\u{17f}', "s");
-    SETTINGS_FOLDERS.contains(&name.as_str())
+        .replace('\u{17f}', "s")
+}
+
+fn is_settings_folder(name: &str) -> bool {
+    SETTINGS_FOLDERS.contains(&as_found(name).as_str())
 }
 
 /// The same for the name of a folder.
@@ -386,9 +388,7 @@ pub fn is_plain(path: &str) -> bool {
     (folders.is_empty() || folders.split('/').all(is_plain_folder))
         && classify_path(path) == RiskLevel::Low
         && !name.starts_with('.')
-        && !NOT_PLAIN
-            .iter()
-            .any(|it| name.to_lowercase().starts_with(it))
+        && !NOT_PLAIN.iter().any(|it| as_found(name).starts_with(it))
         && !name.chars().any(is_unseen)
         && PLAIN_EXTENSIONS.contains(&extension.as_str())
 }

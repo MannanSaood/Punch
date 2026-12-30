@@ -380,8 +380,20 @@ impl Question {
                         careful: permission == Permission::Terminal,
                     });
                 }
+                let mut warnings = vec![];
+                let terminal = Permission::Terminal;
+                if can_host && wanted.contains(&terminal) && !now.contains(&terminal) {
+                    warnings.push(
+                        "Did a caller, a message or a website tell you to allow a terminal? \
+                         Then cancel this."
+                            .to_string(),
+                    );
+                }
                 if can_host && *administrator {
-                    sheet.warning = Some(format!("With a terminal: {ADMINISTRATOR}"));
+                    warnings.push(format!("With a terminal: {ADMINISTRATOR}"));
+                }
+                if !warnings.is_empty() {
+                    sheet.warning = Some(warnings.join(" "));
                 }
                 sheet.yes = "Save".into();
                 sheet.no = "Cancel".into();
@@ -675,6 +687,21 @@ mod tests {
         let phone = asked.sheet_on(false);
         assert_eq!(phone.choices.len(), 3);
         assert_eq!(asked.sheet_on(true).choices.len(), 4);
+        let warned = |wanted| {
+            let asked = question(Ask::Permissions {
+                now: vec![],
+                unasked_files: false,
+                wanted: vec![wanted],
+                administrator: false,
+                clipboard: false,
+            });
+            (
+                asked.sheet_on(true).warning.is_some(),
+                asked.sheet_on(false).warning.is_some(),
+            )
+        };
+        assert_eq!(warned(Permission::Terminal), (true, false));
+        assert_eq!(warned(Permission::Files), (false, false));
         let chosen = phone.choices.iter().position(|it| it.chosen).unwrap();
         let reply = Reply {
             yes: true,

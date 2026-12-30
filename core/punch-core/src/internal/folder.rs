@@ -651,6 +651,7 @@ mod tests {
             "x{1}/a.jpg",
             ".x/a.jpg",
             "p/CMakeLists.txt",
+            "p/CMakeLi\u{17f}ts.txt",
             "a\u{fe0f}.jpg",
             "x\u{e0100}/a.jpg",
             "a.m\u{212a}v",
