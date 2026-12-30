@@ -1,6 +1,6 @@
 # Releasing the desktop app
 
-What is there, and what only the owner can provide. Nothing in this file has been done yet.
+What is there, and what only the owner can provide. The steps for a signed release are built, but have never run: they need the keys.
 
 ## What there is now
 
@@ -38,23 +38,52 @@ A yearly fee. Needed:
 
 `signingIdentity` in `tauri.conf.json` is `-` until then. That is a signature without a name: enough to start on Apple silicon, not enough for Apple to trust it.
 
-### 3. Updates: a key and an address
+### 3. Updates: a key
 
-The app has no updater. Left out on purpose, because whoever has this key can run programs on every computer with Punch.
+The app can update itself, but it is switched off because there is no key. Settings says so. Whoever has this key can run programs on every computer with Punch.
 
-- **A key pair** made with `npx tauri signer generate`, on a computer that the owner trusts. The public key goes into `tauri.conf.json`. The private key and its password become two secrets. Keep a copy offline: if it is lost, no installed app can be updated any more. If it is stolen, installed apps cannot be told to stop trusting it.
-- **An address** for the update file. Releases on GitHub are enough.
-- **A decision:** whether Punch looks for updates by itself. That tells GitHub the address of the computer, so it should be asked first, or be off at the start.
+1. On a computer that you trust, in `apps/punch-app`: `npx tauri signer generate -w <a file outside the repository>`. Choose a password.
+2. Put the text of the `.pub` file into `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`, through a pull request. It is not a secret.
+3. The private key and its password become secrets, see below.
+4. Keep a copy of both offline. If the key is lost, no installed app can be updated any more. If it is stolen, installed apps cannot be told to stop trusting it.
 
-### 4. A decision to release
+An app that was installed before the key was there cannot update itself. Its owner has to install the next one by hand.
 
-Version, notes, a tag, and the text of the download page. `release.yml` builds only the command line now.
+The update file is `latest.json` in the latest release on GitHub. **Once there was a release with the app, every later one needs the app too.** If the newest one has only the command line, apps say that there is no update for them. Apps never see a release that is marked as a trial.
+
+### 4. The environment on GitHub
+
+In the settings of the repository, under "Environments":
+
+1. Make one named `app-release`, with yourself as "Required reviewer", and only for tags that start with `v`. **Without the reviewer, everybody who can push a tag can sign.**
+2. Before you approve, check that the commit of the tag is on `main` and is the one you want. A tag can bring its own, changed `release.yml`.
+3. Put these secrets into it, not into the secrets of the whole repository:
+
+| Secret | Needed | What |
+|---|---|---|
+| `TAURI_SIGNING_PRIVATE_KEY` | Always | The text of the private key for updates |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Always | Its password |
+| `APPLE_CERTIFICATE` | For macOS without a warning | The exported certificate, as base64 in one line |
+| `APPLE_CERTIFICATE_PASSWORD` | With it | The password of the export |
+| `APPLE_SIGNING_IDENTITY` | With it | `Developer ID Application: <name> (<team>)` |
+| `APPLE_API_ISSUER`, `APPLE_API_KEY`, `APPLE_API_KEY_CONTENT` | With it | Issuer ID, key ID, and the text of the `.p8` file |
+
+4. Make a variable of the repository (not a secret) named `APP_RELEASE` with the value `true`. Without it, a release contains only the command line, as before.
+
+GitHub asks you twice for each release: for the job that packs and signs for macOS, and for the job that signs the updates and alone has the key for them. Neither compiles anything, so no code of a dependency runs next to your secrets, except the tool of Tauri that packs and signs.
+
+**The certificate for Windows is not connected yet.** How depends on which one you buy: Azure needs a login step and `signCommand` in the configuration, others need their own tool. Tell whoever continues this which one it is. Without it, the app still updates itself, and Windows shows its warning when somebody installs it.
+
+### 5. A decision to release
+
+The version in `package.json` and `tauri.conf.json`, notes, a tag, and the text of the download page. With the variable above, `release.yml` builds the app for a tag, signs it, checks every signature with the key in the app and for this version, writes `latest.json`, and publishes everything together. If one part fails, nothing is published.
+
+**`release.yml` does not install and start the app.** The checks in `apps.yml` do that, for the change on `main`. Tag only a change whose checks have passed, and install each file by hand once before you tell people about it.
 
 ## What remains to be built after that
 
-1. Signing in a job that runs only for tags and waits for approval.
-2. The updater plugin, with a question before it installs anything.
-3. Installers for Intel Macs, and for ARM if somebody asks for them.
-4. The app in the release, next to the command line.
+1. The signature for Windows, once there is a certificate.
+2. Installers for Intel Macs, and for ARM if somebody asks for them.
+3. The first real run. Start with a trial such as `v0.11.0-rc.1`, which shows whether building and signing work. Updating an installed app can only be tried with two normal releases.
 
 Prices and rules above change. Check them before paying.

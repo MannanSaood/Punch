@@ -392,6 +392,11 @@ pub enum Ask {
     ClearHistory,
     /// Let paired devices reach this phone while the app is not open?
     StayReachable,
+    /// Replace this app by a newer one? `busy` if that would stop something.
+    Update {
+        version: String,
+        busy: bool,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

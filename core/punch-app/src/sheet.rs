@@ -531,6 +531,22 @@ impl Question {
                 sheet.no = "Keep history".into();
                 sheet.careful = true;
             }
+            Ask::Update { version, busy } => {
+                sheet.title = format!("Install Punch {}?", visible(version));
+                sheet.lines = vec![
+                    "It comes from the releases of Punch on GitHub, and is only installed if it \
+                     has the signature of Punch."
+                        .into(),
+                    "Punch ends, with everything that runs then, and starts again as the new version."
+                        .into(),
+                ];
+                if *busy {
+                    sheet.warning = Some("Something is running now. It will stop.".into());
+                }
+                sheet.yes = "Install".into();
+                sheet.no = "Not now".into();
+                sheet.careful = true;
+            }
             Ask::StayReachable => {
                 sheet.title = "Stay reachable while Punch is closed?".into();
                 sheet.lines = vec![

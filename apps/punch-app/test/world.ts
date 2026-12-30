@@ -52,8 +52,8 @@ export function world(): World {
       { kind: 'hosted_terminal', device: 'work-laptop', began: ago(3000), ended: ago(2900), outcome: 'done', connection: 'direct', files: [], port: null, traffic: 0, unattended: true },
     ],
     here: { name: 'Desk', hosting: true, can_host: true, can_paste: true, administrator: false, idle_minutes: 10, max_minutes: 60 },
-    settings: { server: 'wss://punch.example', relay: '', direct_only: false, chat_log: false, keep_history: true, warn_mobile_data: true, keep_running: true, folder: null, clipboard_to: null, saved_ports: [], saved_in: 'C:\\Users\\Sam\\Downloads' },
-    desktop: { tray: true, autostart: false, shortcut: 'works', clipboard_to: null, clipboard_shortcut: 'works' },
+    settings: { server: 'wss://punch.example', relay: '', direct_only: false, chat_log: false, keep_history: true, warn_mobile_data: true, keep_running: true, look_for_updates: false, folder: null, clipboard_to: null, saved_ports: [], saved_in: 'C:\\Users\\Sam\\Downloads' },
+    desktop: { tray: true, autostart: false, shortcut: 'works', clipboard_to: null, clipboard_shortcut: 'works', updates: 'off', newer: null },
     services: [
       { port: 3000, protocol: 'tcp', name: '', program: 'node.exe' },
       { port: 5432, protocol: 'tcp', name: 'PostgreSQL', program: 'postgres.exe' },

@@ -145,6 +145,8 @@ export const changeSettings = (change: T.Change) => invoke<boolean>('change_sett
 /** Desktop only: what belongs to the computer and not to Punch. */
 export const desktop = () => invoke<T.Desktop>('desktop')
 export const setAutostart = (on: boolean) => invoke<void>('set_autostart', { on })
+/** Looks for a new version. If there is one, Rust asks, installs it and starts Punch again. */
+export const update = () => invoke<T.Updated>('update')
 
 /** Only for the page of a question. */
 export const question = {

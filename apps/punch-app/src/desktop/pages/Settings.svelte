@@ -47,6 +47,15 @@
   const choices = (value: number) => (lengths.includes(value) ? lengths : [...lengths, value].sort((a, b) => a - b))
   const minutes = (value: number) => (value < 60 ? `${value} minutes` : value === 60 ? '1 hour' : `${value / 60} hours`)
 
+  let looking = $state(false)
+  // Not `disabled`: that would take the focus away.
+  async function look() {
+    if (looking) return
+    looking = true
+    await desk.update()
+    looking = false
+  }
+
   const shortcuts: [string, string][] = [
     [keys('O'), 'Send files'],
     [keys('E'), 'Receive with a code'],
@@ -175,8 +184,20 @@
 
   <section class="settings">
     <h2>About</h2>
-    <p>Punch {version}. It does not look for updates by itself.</p>
-    <div><button onclick={() => desk.go('guide')}>How it works</button></div>
+    <p>Punch {version}{desk.desktop?.updates === 'off' ? '. It cannot look for updates yet, because nobody signs them yet.' : ''}</p>
+    <div class="buttons">
+      <button onclick={() => desk.go('guide')}>How it works</button>
+      {#if desk.desktop && desk.desktop.updates !== 'off'}
+        <button aria-disabled={looking} onclick={look}>{looking ? 'Looking' : 'Look for updates'}</button>
+      {/if}
+    </div>
+    {#if desk.desktop && desk.desktop.updates !== 'off'}
+      <div class="rows">
+        <Switch label="Look for updates by itself" on={now.look_for_updates} change={(on) => change({ look_for_updates: on })}>
+          After each start and once a day. GitHub then sees the IP address of this computer. Punch installs nothing without asking.
+        </Switch>
+      </div>
+    {/if}
     <More title="Keyboard"><dl>{#each shortcuts as [key, does] (key)}<dt><kbd>{key}</kbd></dt><dd>{does}</dd>{/each}</dl></More>
   </section>
 </div>

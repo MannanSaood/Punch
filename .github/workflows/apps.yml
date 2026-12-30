@@ -146,14 +146,26 @@ jobs:
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
             file patchelf xdg-utils xvfb dbus-x11
 
+      # In the same steps as release.yml.
       - name: Build the installer
+        shell: bash
         working-directory: apps/punch-app
         env:
           # The tool for AppImages is one itself, and runners cannot mount them.
           APPIMAGE_EXTRACT_AND_RUN: '1'
         run: |
           npm ci
-          npx tauri build --bundles ${{ matrix.bundles }} -- --locked
+          npx tauri build --ci --no-bundle -- --locked
+          # A release packs for macOS in a job of its own, with nothing but the
+          # program: see release.yml.
+          if [ "$RUNNER_OS" = macOS ]; then
+            tar -czf "$RUNNER_TEMP/program.tar.gz" -C src-tauri/target/release punch-app
+            git clean -xfdq .
+            npm ci --ignore-scripts
+            mkdir -p src-tauri/target/release
+            tar -xzf "$RUNNER_TEMP/program.tar.gz" -C src-tauri/target/release
+          fi
+          npx tauri bundle --ci --bundles ${{ matrix.bundles }}
 
       - name: Install it, start it, and remove it again
         run: .github/scripts/test-app-installer.sh apps/punch-app/src-tauri/target/release/bundle

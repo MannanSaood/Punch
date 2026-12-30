@@ -8,6 +8,7 @@ mod seen;
 mod service;
 mod sign;
 mod tray;
+mod updates;
 
 use crate::pages::{self, Desktop, Shortcut, Sign, Terminals, MAIN};
 use punch_app::*;
@@ -30,6 +31,8 @@ const KILL: &str = "Ctrl+Alt+K";
 const CLIPBOARD: &str = "Ctrl+Alt+Shift+V";
 /// The files after it are for sending. The menu of the file manager uses it.
 const SEND: &str = "--send";
+/// Comes last, after an update. What comes before it was for the old one.
+const UPDATED: &str = "--updated";
 
 /// Whether [`KILL`] and [`CLIPBOARD`] work, as far as anybody could find out.
 struct Keys {
@@ -65,6 +68,7 @@ pub fn plugins(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(shortcut.build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(on_window_event)
 }
 
@@ -78,6 +82,7 @@ pub fn options(_: &tauri::App) -> anyhow::Result<Options> {
 }
 
 pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
+    handle.manage(updates::Newer::default());
     handle.manage(Keys {
         kill: Mutex::new(Shortcut::Works),
         clipboard: Mutex::new(Shortcut::Works),
@@ -106,13 +111,18 @@ pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
     service::offer(handle);
 
     let (handle, app) = (handle.clone(), app(handle));
+    tauri::async_runtime::spawn(updates::watch(handle.clone(), app.clone()));
     tauri::async_runtime::spawn(watch(handle, app, tray.ok()));
     Ok(())
 }
 
 /// Only when the system started it. Not if there are files to send.
 fn is_hidden(args: &[OsString]) -> bool {
-    args.get(1).is_some_and(|it| it == autostart::HIDDEN)
+    args.get(1).is_some_and(|it| it == autostart::HIDDEN) && !is_updated(args)
+}
+
+fn is_updated(args: &[OsString]) -> bool {
+    args.last().is_some_and(|it| it == UPDATED)
 }
 
 /// Punch was started again, while this one runs.
@@ -130,7 +140,9 @@ fn started(handle: &AppHandle, args: &[OsString], folder: &Path) {
 /// Everything after [`SEND`], as a file of the folder where it was typed.
 fn files(args: &[OsString], folder: &Path) -> Vec<PathBuf> {
     match args.get(1) {
-        Some(first) if first == SEND => args[2..].iter().map(|it| folder.join(it)).collect(),
+        Some(first) if first == SEND && !is_updated(args) => {
+            args[2..].iter().map(|it| folder.join(it)).collect()
+        }
         _ => vec![],
     }
 }
@@ -412,10 +424,14 @@ pub fn desktop(handle: &AppHandle) -> Result<Desktop> {
         tray: tray::is_sure(handle),
         autostart: autostart::is_on(),
         shortcut: shortcut(handle),
+        updates: updates::state(handle),
+        newer: updates::newer(handle),
         clipboard_to: app(handle).settings().clipboard_to,
         clipboard_shortcut: *lock(&handle.state::<Keys>().clipboard),
     })
 }
+
+pub use updates::update;
 
 pub fn set_autostart(on: bool) -> Result<()> {
     autostart::set(on).map_err(pages::other)
@@ -572,6 +588,9 @@ mod tests {
         };
         assert_eq!(read(&["punch"]), (vec![], false));
         assert_eq!(read(&["punch", "--hidden"]), (vec![], true));
+        let nothing = (vec![], false);
+        assert_eq!(read(&["punch", "--hidden", "--updated"]), nothing);
+        assert_eq!(read(&["punch", "--send", "a", "--updated"]), nothing);
         assert_eq!(read(&["punch", "a.txt"]), (vec![], false));
         assert_eq!(read(&["punch", "--send"]), (vec![], false));
         let sent = vec![folder.join("a b.txt"), folder.join("--hidden")];

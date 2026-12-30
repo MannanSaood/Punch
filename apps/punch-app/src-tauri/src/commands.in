@@ -58,6 +58,7 @@
     "stop_terminals",
     "this_device",
     "unpick",
+    "update",
     "use_port",
     "watched",
     // The page of a question

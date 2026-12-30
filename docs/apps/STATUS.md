@@ -32,7 +32,7 @@ On 29 December 2026 the owner chose **"No stops"**: the recommended security des
 | N: direct connections | `feat/direct-first` | `core/`, `server/` until it is merged, `CONNECTIVITY.md` | Merged on 29 December 2026 ([pull request](https://github.com/MannanSaood/Punch/pull/13)). The real network tests (N4) are open |
 | A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | Done: A1 to A3 ([pull request](https://github.com/MannanSaood/Punch/pull/14)), A4 ([pull request](https://github.com/MannanSaood/Punch/pull/15)) |
 | B: Android | `feat/android` | `docs/apps/mockups/mobile/`, then `apps/punch-app/src/mobile` and Android files | B1 approved (M1). B2 is built ([shared parts](https://github.com/MannanSaood/Punch/pull/29), [app](https://github.com/MannanSaood/Punch/pull/30)). A real phone is not tested yet |
-| C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 approved (D1). C2 is built ([shared parts](https://github.com/MannanSaood/Punch/pull/32), [app](https://github.com/MannanSaood/Punch/pull/33)). Signing and updates wait for the owner: [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md) |
+| C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 approved (D1). C2 is built ([shared parts](https://github.com/MannanSaood/Punch/pull/32), [app](https://github.com/MannanSaood/Punch/pull/33)). Everything that was marked "Later" for computers is built too. Signing and updates wait for the owner: [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md) |
 
 After A4, `apps/punch-app/src/shared` and `core/` change only through small separate pull requests.
 
@@ -224,4 +224,28 @@ Also fixed: a burst of work after hours without a terminal; questions that staye
 
 **Found by the tests with the real app, in shared code, and fixed** ([pull request](https://github.com/MannanSaood/Punch/pull/31)): no terminal opened in a real build, because xterm does not expect a frozen `Object.prototype`; and the first message of each chat was missing on both sides.
 
-For Track B: `src/shared/Bench.svelte` is used only by the mobile page now. Delete it when that is replaced.
+**30 December 2026, what was marked "Later".** The owner asked for all of it. It is built, and the owner has not reviewed it ("No stops").
+
+| What | Pull request |
+|---|---|
+| QR codes beside every code | [39](https://github.com/MannanSaood/Punch/pull/39) |
+| Whole folders | [43](https://github.com/MannanSaood/Punch/pull/43) |
+| Sending the clipboard, with a button or a shortcut | [46](https://github.com/MannanSaood/Punch/pull/46) |
+| "Send with Punch" on macOS and Linux, and for folders on Windows | [48](https://github.com/MannanSaood/Punch/pull/48) |
+| Saved ports, and files of a paired device without asking | [49](https://github.com/MannanSaood/Punch/pull/49), together with Track B |
+| "Use the relay once" in the terminal window, and a warning before a terminal is allowed. Both were missing compared with D1 | [50](https://github.com/MannanSaood/Punch/pull/50) |
+| Updates, off until there is a key | [51](https://github.com/MannanSaood/Punch/pull/51) |
+
+Every screen of D1 was compared with the app again. Apart from the two parts in pull request 50, nothing that is planned was missing.
+
+**Reviews.** Agents who did not write the code looked at whole folders, the clipboard, saved ports with files without asking, and the updater. No problem of high weight was open at the end, and everything of medium weight is fixed. The last fixes of the updater were not looked at again.
+
+What was tested, and what was not, is in the [test report](TEST_REPORT.md#functions-two-desktop-apps). The main gaps: nobody has clicked the menus of the file managers, no real update was ever installed, and `release.yml` has not run with the new jobs.
+
+**New remaining risks** are in [SECURITY_DESIGN.md](SECURITY_DESIGN.md). The ones to know:
+
+- Whoever has the key for updates can install programs on every computer with Punch. It cannot be replaced in installed apps.
+- A device that may send pictures without asking can fill the disk with up to 1 GB a day, and what it sends is not checked for harmful contents.
+- Text that somebody accepts for the clipboard can be a harmful command.
+
+**For whoever continues:** worktrees that share one `CARGO_TARGET_DIR` can test the code of another branch, because cargo only compares times. Touch the sources first, or give each its own folder.

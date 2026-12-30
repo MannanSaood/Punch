@@ -55,6 +55,32 @@ The apps for macOS and Linux are built, installed, started and removed in CI. No
 | Removing a device ends its terminal and port at once, and it can no longer ask | Passed | | both |
 | Works after a new start, with the same key | | Passed | both |
 
+## Functions, two desktop apps
+
+Both on one computer with Windows. The person's part, such as every click on a question, is done by the test.
+
+| Case | Result |
+|---|---|
+| Send two files and a whole folder to a paired device | Passed. The folder was a small one |
+| Text for the clipboard of the other device: only after a yes, by button and by shortcut | Passed in CI only. On a computer that somebody uses, the test skips it, so that it does not replace what is on the clipboard |
+| Two programs want the shortcut for the clipboard, and the second one says so | Passed in CI only |
+| Save a port with a name, and open it again with one click | Passed. The other device was asked nothing new, because it allowed ports |
+| A picture of a chosen device comes without a question, after a yes to that | Passed. Files that still need a question, the limits for a day, and files after a refusal: in `core` only |
+| Use the relay once, for a file and for a terminal | Tested in a browser with a pretended Rust, and in `core`. With two real devices and a relay: **not tested** |
+| The amount of data that went through a port | Counted in `core`, shown in the browser test. **Not compared** with another program |
+| Look for an update, say no, a wrong signature, a wrong version, a page that asks again and again | Passed, with a pretended GitHub (`drive.ts`) |
+| Install a real update, and start again as the new version | **Not tested** on any system. It needs a key and two releases |
+| Build, sign and publish the app with `release.yml` | **Not tested.** It needs the keys of the owner |
+| A QR code beside each code | Read back by another library in a unit test. With a real camera: **not tested** |
+
+**"Send with Punch" in the menu of the file manager**
+
+| System | What was tested in CI | Not tested |
+|---|---|---|
+| Windows | The entries for files and folders are there after installing and gone after removing | A click in the Explorer |
+| macOS | The system finds the service, and it hands a file to Punch. Text that is no file is ignored | A click in the Finder |
+| Linux | The files for GNOME, KDE, Cinnamon and Xfce are in the package | Any click, in any file manager. The AppImage has no such menu |
+
 ## Functions, Android app in the emulator and command
 
 | Case | Result |
@@ -155,7 +181,11 @@ More steps for the phone, if you have the time, are in the [contract](APP_CONTRA
 
 **3. The desktop app**
 
-1. Drop files onto the window. Right-click a file, "Send with Punch".
+1. Drop files onto the window. Right-click a file and a folder, "Send with Punch". On a Mac it is under "Services" or "Quick Actions".
 2. Let the other device open a terminal, and put another program in full screen. Is the sign still there? And on a second monitor?
 3. Click every entry of the tray menu.
-4. On a Mac and on Linux, if you have one: send a file, pair, and open a terminal.
+4. Scan the code of the computer with the phone.
+5. Copy some text, open the page of the other device, and send the clipboard. Does the other device ask first? Then turn on the shortcut for it.
+6. Open a port of the other device, give it a name under "Ports", and open it from there the next day.
+7. On the page of a device, let its pictures come without asking. Send a picture, then a folder with a `.exe` in it. Does Punch ask about the folder?
+8. On a Mac and on Linux, if you have one: send a file, pair, and open a terminal.

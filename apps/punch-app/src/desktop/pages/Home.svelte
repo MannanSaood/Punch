@@ -50,7 +50,8 @@
   {/each}
 </div>
 
-{#if desk.punch.picked.length || arrived.length}
+<svelte:window onfocus={() => desk.loadDesktop()} />
+{#if desk.punch.picked.length || arrived.length || desk.desktop?.newer}
   <ul class="pills">
     {#if desk.punch.picked.length}
       <li>
@@ -71,6 +72,13 @@
         <Icon name="receive" />
         <span class="grow">{unasked} more came without a question</span>
         <button onclick={() => desk.go('history')}>History</button>
+      </li>
+    {/if}
+    {#if desk.desktop?.newer}
+      <li>
+        <Icon name="down" />
+        <span class="grow">Punch {desk.desktop.newer} is there</span>
+        <button onclick={() => desk.update()}>Look at it</button>
       </li>
     {/if}
   </ul>

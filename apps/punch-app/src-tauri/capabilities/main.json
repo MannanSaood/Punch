@@ -63,6 +63,7 @@
     "allow-stop-terminals",
     "allow-this-device",
     "allow-unpick",
+    "allow-update",
     "allow-use-port",
     "allow-watched"
   ]

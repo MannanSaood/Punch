@@ -2,7 +2,7 @@
 //! and checks that itself, although the capabilities already say so: one
 //! mistake in a JSON file must not be enough to approve something.
 
-use crate::pages::{self, Desktop, Page, Sign};
+use crate::pages::{self, Desktop, Page, Sign, Updated};
 use punch_app::*;
 use punch_core::devices::{DeviceInfo, Permission};
 use serde::Serialize;
@@ -454,6 +454,13 @@ pub async fn desktop(webview: Webview, handle: AppHandle) -> Result<Desktop> {
 pub async fn set_autostart(webview: Webview, on: bool) -> Result<()> {
     only(Page::Main, &webview)?;
     pages::set_autostart(on)
+}
+
+/// Looks for a new version, and asks before it installs one.
+#[tauri::command]
+pub async fn update(webview: Webview, handle: AppHandle, app: App<'_>) -> Result<Updated> {
+    only(Page::Main, &webview)?;
+    pages::update(&handle, &app).await
 }
 
 #[tauri::command]

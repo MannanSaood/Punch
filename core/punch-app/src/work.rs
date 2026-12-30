@@ -651,6 +651,15 @@ impl App {
         Ok(yes)
     }
 
+    /// Ask whether this app may be replaced by `version`. The app itself does it.
+    pub async fn ask_update(&self, version: &str) -> Result<bool> {
+        let ask = Ask::Update {
+            version: version.into(),
+            busy: self.is_busy(),
+        };
+        Ok(self.ask_here(None, ask).await?.is_some())
+    }
+
     /// Ask whether paired devices may reach this phone while the app is not
     /// open. The app itself does it, and remembers it.
     pub async fn ask_stay_reachable(&self) -> Result<bool> {

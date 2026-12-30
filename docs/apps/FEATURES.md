@@ -14,7 +14,7 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 
 | ID | Feature | When | In the core |
 |---|---|---|---|
-| S0 | **Direct connection first**, with the relay only as a last resort | v1, before everything else | Partly: Iroh tries, but Punch does not wait, explain or test it. See [CONNECTIVITY.md](CONNECTIVITY.md) |
+| S0 | **Direct connection first**, with the relay only as a last resort | v1, before everything else | Built: it waits, keeps looking, guesses ports and explains. **Not measured between real networks yet.** See [CONNECTIVITY.md](CONNECTIVITY.md) |
 | S1 | Send one file with a code | v1 | Exists |
 | S2 | See name, size, risk and file fingerprint before accepting | v1 | Exists in the library; the sidecar asks before it knows them |
 | S3 | Progress and cancel | v1 | Exists |
@@ -47,7 +47,7 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 | DT7 | Pick a running local service to share | v1 | Shows program and port; nothing is shared by listing it |
 | DT8 | Host a shell, with live monitor and kill shortcut | v1 | After Track A. Off by default |
 | DT9 | Open a shell on another desktop | v1 | After Track A |
-| DT10 | Signed automatic updates | v1 | Needs a signing key that is backed up |
+| DT10 | Signed updates | v1 | Built, and off until the owner has made a key and backed it up. Punch asks before it installs one, and never looks by itself unless that is switched on |
 | DT11 | History shared with the CLI | v1 | Same files in `~/.punch/logs` |
 | DT12 | Clipboard shortcut | v1 | Off at first, for one device |
 
