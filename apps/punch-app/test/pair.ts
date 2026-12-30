@@ -368,6 +368,7 @@ async function main() {
   step('removing a device ends it for both')
   await desk.go('Devices')
   await desk.press('Laptop')
+  await desk.press('More about this device')
   await desk.press('Remove device')
   await desk.asked(/^Remove Laptop/, 'Remove device')
   await desk.see('No paired devices yet')

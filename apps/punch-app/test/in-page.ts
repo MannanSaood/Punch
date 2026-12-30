@@ -6,7 +6,7 @@ export function helpers() {
       it.getAttribute('aria-labelledby')?.split(' ').map((id) => document.getElementById(id)?.textContent).join(' ') ??
       ((it as HTMLInputElement).labels?.[0]?.textContent || it.textContent) ?? '').trim().replace(/\s+/g, ' ')
   const press = (text: string) => {
-    const all = [...document.querySelectorAll<HTMLElement>('button, label, input')].filter(shown)
+    const all = [...document.querySelectorAll<HTMLElement>('button, label, input, summary')].filter(shown)
     const it = all.find((one) => name(one) === text) ?? all.find((one) => name(one).startsWith(text))
     if (!it) throw new Error(`no control "${text}" in: ${all.map(name).join(' | ')}`)
     it.focus()
