@@ -16,6 +16,7 @@ On 29 December 2026 the owner chose **"No stops"**: the recommended security des
 | A4: reimplementation, core and frame for the apps | **Went ahead without the owner's review** ("No stops") | 30 December 2026 |
 | B1: Android mockup | **Approved**: M1 | 29 December 2026 |
 | C1: desktop mockup | **Approved**: D1, sidebar | 29 December 2026 |
+| C2: desktop app | **Went ahead without the owner's review** ("No stops") | 30 December 2026 |
 | Final test run | Not started | |
 
 - Forking may start once this file is on `main`.
@@ -29,7 +30,7 @@ On 29 December 2026 the owner chose **"No stops"**: the recommended security des
 | N: direct connections | `feat/direct-first` | `core/`, `server/` until it is merged, `CONNECTIVITY.md` | Merged on 29 December 2026 ([pull request](https://github.com/MannanSaood/Punch/pull/13)). The real network tests (N4) are open |
 | A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | Done: A1 to A3 ([pull request](https://github.com/MannanSaood/Punch/pull/14)), A4 ([pull request](https://github.com/MannanSaood/Punch/pull/15)) |
 | B: Android | `feat/android` | `docs/apps/mockups/mobile/`, then `apps/punch-app/src/mobile` and Android files | B1 approved (M1). B2 can start |
-| C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 approved (D1). C2 can start |
+| C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 approved (D1). C2 is built ([shared parts](https://github.com/MannanSaood/Punch/pull/32), [app](https://github.com/MannanSaood/Punch/pull/33)). Signing and updates wait for the owner: [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md) |
 
 After A4, `apps/punch-app/src/shared` and `core/` change only through small separate pull requests.
 
@@ -137,10 +138,42 @@ For other tracks:
 
 ### Track C
 
-**29 December 2026, C1.** Three clickable mockups are in [mockups/desktop](mockups/desktop/README.md): D1 sidebar, D2 three panes, D3 compact. **The owner approved D1 on 29 December 2026.** C2 has not started; it needs A4.
+**29 December 2026, C1.** Three clickable mockups are in [mockups/desktop](mockups/desktop/README.md): D1 sidebar, D2 three panes, D3 compact. **The owner approved D1 on 29 December 2026.** C2 is below.
 
 - Suggested, not decided: show running sessions and past activity on each device's page (from D2), and a `Ctrl+K` input as a Later feature (from D3).
 - Tested in Chrome on Windows: every screen in normal and small windows, with 200% text, by keyboard alone and with reduced motion.
 - Not tested: a screen reader, real macOS or Linux, the app's web views, and other people using them.
 - For Track A: the mockups show four permissions (files, ports, chat, terminal), 10 and 60 minute limits, four verification words, and an unlock on the phone before a terminal request. All are examples until the security design decides.
 - Needs work in `core`: one Receive box for every kind of code, and "Keep both" when a name exists.
+
+**30 December 2026, C2.** The desktop app is built from D1. The owner has not reviewed it ("No stops"). It keeps the three differences of Track A.
+
+What is there besides the screens: the question window, the sign while somebody controls this computer and Punch is not in front, a message when another program has Ctrl+Alt+K, the tray menu, starting with the system (off at first), "Send with Punch" in the menu of files on Windows, and unsigned installers as artifacts of the job `Unsigned installer`.
+
+**Tested on Windows, in the real app.** `test/pair.ts` lets two debug builds on one PC use everything with each other, through their own pages: pairing and comparing the words, permissions, two files to a device, a code, declining, closing a question, chat, a shared port, a terminal, watching it, the sign (also closed, and hidden by another program), stopping with the sign and with the shortcut, another program that has the shortcut, taking a permission away, starting with the system on and off, clearing the history and removing a device. It also runs in CI.
+
+**Tested in Chrome with a pretended Rust.** `npm run screens` opens every screen in up to four sizes, also at 480 by 400 and with 200% text: contrast, sizes of buttons, names for screen readers, nothing cut off, everything reachable with Tab and the focus visible, and whole tasks with the keyboard alone.
+
+**Tested in CI only.** That it builds, passes its unit tests, installs, starts and can be removed on Windows, macOS and Linux.
+
+**Only read, not tried:**
+
+- The tray menu. Its words are unit tested. Nobody has clicked it in a test.
+- The sign on other virtual desktops of Windows, over full screen apps on macOS, and on Wayland.
+- The dialogs for files and folders, and dropping files onto the window. The tests hand files over with `--send`.
+
+**Not tested:** a screen reader, any use on a real Mac or Linux desktop, several screens, two computers on two networks, and the phone with this app.
+
+A reviewer who did not write the code tried to break the question window, the tray and the sign. No way was found to approve something without a person, to send an answer to the wrong question, or to make Stop fail. There were 3 medium and 7 low problems. Fixed: the sign was not checked once it existed, so it could stay behind or be hidden; a burst of work after hours without a terminal; questions that stayed open after lost events; clicks lost in the tray menu; two crashes at the start.
+
+**Remaining risks**
+
+- On Wayland, no program can keep a window above others or have a shortcut from the background. The sign is in the task bar there, and the settings say so. The main window and the tray menu can still stop everything.
+- A terminal that `punch listen` of the command line gives shows in that command, but not in the app: no sign and no shortcut. Stopping all terminals in the app ends it too.
+- On macOS, the lock that allows only one Punch is a file in `/tmp`. Another account on the same Mac could keep Punch from starting.
+- On macOS, Cmd+Q ends Punch without asking, also while something runs.
+- Whoever controls the terminal can do what the account can, also close Punch. The terminal ends with it.
+
+**Found by the tests with the real app, in shared code, and fixed** ([pull request](https://github.com/MannanSaood/Punch/pull/31)): no terminal opened in a real build, because xterm does not expect a frozen `Object.prototype`; and the first message of each chat was missing on both sides.
+
+For Track B: `src/shared/Bench.svelte` is used only by the mobile page now. Delete it when that is replaced.
