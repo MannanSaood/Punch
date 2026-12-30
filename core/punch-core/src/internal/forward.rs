@@ -1057,27 +1057,32 @@ mod tests {
                 }
             }
         });
-        let mut buffer = [0; 2048];
+        // The tests of `guess.rs` knock on many ports of this computer.
+        async fn answer(socket: &UdpSocket, port: u16) -> Vec<u8> {
+            let mut buffer = [0; 2048];
+            loop {
+                if let Ok((count, from)) = socket.recv_from(&mut buffer).await {
+                    if from == (Ipv4Addr::LOCALHOST, port).into() {
+                        return buffer[..count].to_vec();
+                    }
+                }
+            }
+        }
         for size in [1, 1000] {
             client.send_to(&vec![8; size], to).await.unwrap();
-            let (count, _) = within(client.recv_from(&mut buffer)).await.unwrap();
-            assert_eq!(&buffer[..count], &vec![8; size]);
+            let answer = within(answer(&client, forwarding.port)).await;
+            assert_eq!(answer, vec![8; size]);
         }
 
         // Another local program neither gets the replies nor takes over.
         let other = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         other.send_to(b"other", to).await.unwrap();
-        let reply = async {
-            // The tests of `guess.rs` knock on many ports of this computer.
-            while !matches!(other.recv_from(&mut buffer).await, Ok((_, from)) if from == to.into())
-            {
-            }
-        };
+        let reply = answer(&other, forwarding.port);
         let nothing = tokio::time::timeout(Duration::from_millis(200), reply).await;
         assert!(nothing.is_err());
         client.send_to(b"still mine", to).await.unwrap();
-        let (count, _) = within(client.recv_from(&mut buffer)).await.unwrap();
-        assert_eq!(&buffer[..count], b"still mine");
+        let answer = within(answer(&client, forwarding.port)).await;
+        assert_eq!(answer, b"still mine");
     }
 
     #[tokio::test]

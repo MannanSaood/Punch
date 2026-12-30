@@ -18,7 +18,7 @@ On 29 December 2026 the owner chose **"No stops"**: the recommended security des
 | B2: Android app | **Went ahead without the owner's review** ("No stops") | 30 December 2026 |
 | C1: desktop mockup | **Approved**: D1, sidebar | 29 December 2026 |
 | C2: desktop app | **Went ahead without the owner's review** ("No stops") | 30 December 2026 |
-| Final test run | Not started | |
+| Final test run | **Not finished**: passed on one computer and in an emulator. Real devices and networks are open, see the [report](TEST_REPORT.md) | |
 
 - Forking may start once this file is on `main`.
 - **A2** needs A1, and the code of track N merged (P13).

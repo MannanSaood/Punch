@@ -133,6 +133,7 @@ async fn a_forwarded_port_works_twice_and_is_recorded() {
 
     within(async {
         let context = OperationContext::default();
+        let mut heard = context.subscribe();
         let host = ForwardHost::open(&url, port, ForwardProtocol::Both, 2, context)
             .await
             .unwrap();
@@ -200,7 +201,12 @@ async fn a_forwarded_port_works_twice_and_is_recorded() {
             context.cancellation_token().cancel();
             running.await.unwrap().unwrap();
         }
-        hosting.await.unwrap().unwrap();
+        let hosted = tokio::time::timeout(Duration::from_secs(20), hosting).await;
+        let Ok(hosted) = hosted else {
+            let heard: Vec<_> = std::iter::from_fn(|| heard.try_recv().ok()).collect();
+            panic!("the host goes on after both guests left: {heard:#?}");
+        };
+        hosted.unwrap().unwrap();
 
         let entries = log("forward.json");
         for role in ["exposer", "connector"] {
