@@ -35,7 +35,12 @@ export default defineConfig({
   plugins: [svelte(), xterm],
   // Or `npm run dev` would use it without the change.
   optimizeDeps: { exclude: ['@xterm/xterm'] },
-  resolve: { alias: { '#main': at(android ? 'src/mobile/Main.svelte' : 'src/desktop/Main.svelte') } },
+  resolve: {
+    alias: {
+      '#main': at(android ? 'src/mobile/Main.svelte' : 'src/desktop/Main.svelte'),
+      '#terminal': at('src/shared/Terminal.svelte'),
+    },
+  },
   clearScreen: false,
   envPrefix: ['VITE_', 'TAURI_ENV_PLATFORM'],
   // Tauri looks here. On a phone, it sets the address of this computer.

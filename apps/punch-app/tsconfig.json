@@ -11,7 +11,7 @@
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "paths": { "#main": ["./src/desktop/Main.svelte"] }
+    "paths": { "#main": ["./src/desktop/Main.svelte"], "#terminal": ["./src/shared/Terminal.svelte"] }
   },
   "include": ["src", "vite.config.ts"]
 }

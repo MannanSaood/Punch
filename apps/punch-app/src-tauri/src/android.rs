@@ -298,6 +298,12 @@ pub async fn share_code(handle: &AppHandle, code: &str) -> Result<()> {
     parts(handle).1.call("shareText", with).await
 }
 
+/// Everything that was copied. `commands.rs` lets only a code through.
+pub async fn clipboard(handle: &AppHandle) -> String {
+    let copied: Result<Value<String>> = parts(handle).1.call("clipboard", ()).await;
+    copied.map(|it| it.value).unwrap_or_default()
+}
+
 pub async fn is_metered(handle: &AppHandle) -> bool {
     let metered: Result<Value<bool>> = parts(handle).1.call("isMetered", ()).await;
     metered.is_ok_and(|it| it.value)

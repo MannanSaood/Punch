@@ -123,6 +123,22 @@ impl Question {
         self.sheet_on(crate::work::hosting_here().0)
     }
 
+    /// The same while using the network costs money. Only here does anybody know
+    /// how large the files are.
+    pub fn sheet_on_mobile_data(&self) -> Sheet {
+        let mut sheet = self.sheet();
+        if let Ask::Files { files, .. } = &self.ask {
+            let total = files.iter().map(|it| it.size).sum();
+            let text = format!(
+                "This phone is on mobile data, or on Wi-Fi with a limit. This uses up to {}, and \
+                 your provider may charge for it.",
+                size(total)
+            );
+            sheet.lines.insert(0, text);
+        }
+        sheet
+    }
+
     fn sheet_on(&self, can_host: bool) -> Sheet {
         let who = match &self.peer {
             Some(peer) => visible(&peer.name),
@@ -471,6 +487,19 @@ mod tests {
         assert!(!reply(true, &[]).unwrap().yes);
         assert!(!reply(false, &[0]).unwrap().yes);
         assert!(reply(true, &[2]).is_err());
+    }
+
+    #[test]
+    fn mobile_data_is_mentioned_for_files_only() {
+        let files = question(Ask::Files {
+            files: vec![FileInfo::new("a.iso", 42_000_000, None)],
+            folder: "Downloads".into(),
+            existing: vec![],
+        });
+        assert!(files.sheet_on_mobile_data().lines[0].contains("up to 42.0 MB"));
+        assert!(!files.sheet().lines[0].contains("mobile data"));
+        let chat = question(Ask::Chat);
+        assert_eq!(chat.sheet_on_mobile_data(), chat.sheet());
     }
 
     #[test]
