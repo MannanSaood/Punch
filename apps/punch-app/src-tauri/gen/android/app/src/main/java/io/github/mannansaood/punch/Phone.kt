@@ -98,6 +98,7 @@ object Phone {
   private fun answer(what: String, args: JSONObject): Any? = when (what) {
     "folders" -> JSONObject().put("home", context.noBackupFilesDir.path)
     "deliver" -> files.deliver(args.getString("path"))
+    "openInside" -> files.openInside(args.getString("tree"), args.getString("id"))
     "loadSecret" -> vault.load()
     "saveSecret" -> vault.save(args.getString("value"))
     "deleteSecret" -> vault.delete()

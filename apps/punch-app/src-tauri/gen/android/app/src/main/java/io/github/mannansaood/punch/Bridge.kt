@@ -102,6 +102,17 @@ class Bridge(first: Activity) : Plugin(first) {
     open(invoke, chosen)
   }
 
+  /** Android does not let anybody choose all of Downloads, or of the storage. */
+  @Command
+  fun chooseFolder(invoke: Invoke) =
+    startActivityForResult(invoke, Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), "folderChosen")
+
+  @ActivityCallback
+  fun folderChosen(invoke: Invoke, result: ActivityResult) {
+    val tree = result.data?.data.takeIf { result.resultCode == Activity.RESULT_OK }
+    background(invoke) { JSObject().apply { put("folder", tree?.let(files::list) ?: JSONObject.NULL) } }
+  }
+
   private fun open(invoke: Invoke, chosen: List<Uri>) = background(invoke) {
     val opened = JSONArray()
     chosen.take(Files.MOST).forEach { opened.put(files.open(it)) }
