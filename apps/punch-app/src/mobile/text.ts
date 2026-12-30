@@ -263,6 +263,13 @@ export const say = {
   ports: {
     title: 'Ports',
     offered: 'Offered to this phone',
+    saved: 'Saved',
+    often: 'Open it often?',
+    oftenNote: (name: string) => `Give it a name, and one tap opens it. ${name} still decides each time.`,
+    name: 'Name',
+    example: 'Jellyfin',
+    kept: (name: string) => `Saved as ${name}, under Ports.`,
+    forget: 'Remove from saved',
     none: 'Nothing now. On the computer, open Ports and share one with this phone.',
     which: 'Share a port of this phone',
     for: 'With',

@@ -77,6 +77,8 @@ export type Session = {
   since: string
   ended: string | null
 }
+/** A port of a paired device that a person kept, with a name of their own. */
+export type SavedPort = { id: string; device: string; port: number; protocol: Protocol; name: string; local_port: number | null }
 export type Message = { mine: boolean; text: string; time: string }
 
 /** Open questions, only to say that there is one. Pages cannot answer them. */
@@ -145,10 +147,11 @@ export type Settings = {
   keep_running: boolean
   folder: string | null
   clipboard_to: string | null
+  saved_ports: SavedPort[]
   /** Where received files go now. */
   saved_in: string
 }
-export type Change = Partial<Omit<Settings, 'folder' | 'clipboard_to' | 'saved_in'>>
+export type Change = Partial<Omit<Settings, 'folder' | 'clipboard_to' | 'saved_ports' | 'saved_in'>>
 export type Past = {
   kind: Kind
   /** Empty if a code was used. */

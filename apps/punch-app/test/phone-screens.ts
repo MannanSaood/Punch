@@ -37,6 +37,8 @@ const over = (it: string) => `{ sessions: [session({ ${it} })] }`
 const at = (name: string, screen: object = { at: name }): Scene => ({ name, screen })
 const s = (name: string, it: string): Scene => ({ name, screen: { at: 'session', id: 's' }, make: over(it) })
 const PICKED = `[{ id: '1', file: file('Holiday photos from the summer in the mountains.zip', 48200000) }, { id: '2', file: file('setup.exe', 1200000, 'high') }]`
+const SAVED = `[{ id: '3000-pc', device: 'pc', port: 3000, protocol: 'tcp', name: 'Jellyfin', local_port: 3000 }]`
+const USED = `kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }, streams: 1, bytes: 1_400_000`
 const scenes: Scene[] = [
   { name: 'first', make: '{ answers: { devices: [], history: [] } }' },
   { name: 'home', make: over('') },
@@ -45,6 +47,8 @@ const scenes: Scene[] = [
   ...['chat', 'terminal', 'ports'].map((it) => ({ ...at(`${it}-none`, { at: it }), make: '{ answers: { devices: [] } }' })),
   { ...at('chats-open', { at: 'chat' }), make: over(`kind: 'chat', files: [], progress: null`) },
   { ...at('ports-open', { at: 'ports' }), make: over(`kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }`) },
+  { ...at('ports-saved', { at: 'ports' }), make: `{ saved: ${SAVED} }` },
+  { ...at('port-saved', { at: 'session', id: 's' }), make: `{ saved: ${SAVED}, sessions: [session({ ${USED} })] }` },
   { ...at('terminals-strict', { at: 'terminal' }), make: `{ answers: { look: { permissions: [], ports: [] } } }` },
   { ...at('send-files', { at: 'send' }), make: `{ picked: ${PICKED} }` },
   { ...at('send-folder', { at: 'send' }), make: `{ picked: [{ id: 'f', file: { ...file('Summer in the mountains', 2_400_000_000), folder: { files: 312, folders: 14, risky: [], left_out: 2 } } }] }` },
@@ -222,7 +226,7 @@ const examine = `(() => {
     if (!shown(it) || it.closest('.xterm')) continue
     const at = it.getBoundingClientRect()
     if (at.height < 47.5 || at.width < 47.5) wrong.push('too small to tap: ' + name(it) + ' ' + Math.round(at.width) + 'x' + Math.round(at.height))
-    if (!(it.getAttribute('aria-label') || it.innerText.trim())) wrong.push('has no name: ' + it.outerHTML.slice(0, 90))
+    if (!(it.getAttribute('aria-label') || it.textContent.trim())) wrong.push('has no name: ' + it.outerHTML.slice(0, 90))
     if (at.right > innerWidth + 1 || at.left < -1) wrong.push('beside the screen: ' + name(it))
     if (!it.closest('.scroll, .mid') && (at.bottom > innerHeight + 1 || at.top < -1)) wrong.push('out of reach: ' + name(it))
   }
@@ -478,6 +482,28 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.tap('Share with a code')
     await sleep(100)
     assert.equal((await tab.calls('share_port'))[0].share.protocol, 'udp')
+  },
+  async 'a port that is opened often gets a name, and loses it again'(tab) {
+    await tab.show({ name: 'keep', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ ${USED} })] }` })
+    await tab.until('the port', `!!document.querySelector('.stack summary')`)
+    await tab.run(`[...document.querySelectorAll('summary')].find((it) => it.innerText === 'Open it often?').click()`)
+    await tab.says('Studio PC still decides each time')
+    await tab.type('details input', 'Jellyfin')
+    await tab.tap('Save')
+    await tab.says('Saved as Jellyfin')
+    assert.deepEqual(await tab.calls('save_port'), [{ id: 's', name: 'Jellyfin' }])
+    await tab.tap('Remove from saved')
+    await tab.says('Open it often?')
+    assert.deepEqual(await tab.calls('forget_port'), [{ id: '3000-pc' }])
+    await tab.show({ name: 'saved', screen: { at: 'ports' }, make: `{ saved: ${SAVED} }` })
+    await tab.says('Jellyfin')
+    // It is offered as well, but once is enough.
+    assert(!(await tab.run('document.body.innerText')).includes('Web server'))
+    await tab.tap('Jellyfin')
+    await sleep(100)
+    assert.deepEqual(await tab.calls('open_saved'), [{ id: '3000-pc' }])
+    await tab.show({ name: 'gone', screen: { at: 'ports' }, make: `{ saved: ${SAVED}, answers: { devices: [] } }` })
+    assert(!(await tab.run('document.body.innerText')).includes('Jellyfin'), 'its device is not paired any more')
   },
   async 'the shapes at home can be turned, and only a tap opens something'(tab) {
     await tab.show({ name: 'turn' })

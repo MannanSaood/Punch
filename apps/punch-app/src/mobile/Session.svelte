@@ -13,6 +13,7 @@
   import Connection from './Connection.svelte'
   import { edges } from './edges.svelte.ts'
   import Icon from './Icon.svelte'
+  import Kept from './Kept.svelte'
   import More from './More.svelte'
   import { nav } from './nav.svelte.ts'
   import Problem from './Problem.svelte'
@@ -264,6 +265,7 @@
           <p class="n t2">{say.ports.connections(session.streams)}</p>
           {#if session.bytes}<p class="n t2">{say.ports.passed(size(session.bytes))}</p>{/if}
         </div>
+        {#if session.peer}<Kept {session} />{/if}
         <More title={say.ports.who}><p>{say.ports.openNote}</p></More>
       </div>
     </div>
@@ -311,6 +313,7 @@
         <Wall {...drawing(session)} />
         {#if over}<Problem title={over.what[0]} text={over.what[1]} />{:else}<p>{session.kind === 'chat' ? say.chat.ended : say.ports.closedNote}</p>{/if}
         {#if files || session.port}<p class="name">{subject(session)}</p>{/if}
+        {#if session.kind === 'use_port' && session.peer}<Kept {session} />{/if}
         {#if session.can_relay && session.kind !== 'terminal'}
           <button class="btn s" onclick={relay}>{say.relay.once}</button>
           <p class="n t2">{say.relay.note}</p>
