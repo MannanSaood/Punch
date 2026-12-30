@@ -164,7 +164,13 @@ What is there besides the screens: the question window, the sign while somebody 
 
 **Not tested:** a screen reader, any use on a real Mac or Linux desktop, several screens, two computers on two networks, and the phone with this app.
 
-A reviewer who did not write the code tried to break the question window, the tray and the sign. No way was found to approve something without a person, to send an answer to the wrong question, or to make Stop fail. There were 3 medium and 7 low problems. Fixed: the sign was not checked once it existed, so it could stay behind or be hidden; a burst of work after hours without a terminal; questions that stayed open after lost events; clicks lost in the tray menu; two crashes at the start.
+A reviewer who did not write the code tried to break the question window, the tray and the sign. No way was found to approve something without a person, to send an answer to the wrong question, or to make Stop fail. They reported 3 medium and 7 low problems, all about other things. Of the medium ones, all about the sign:
+
+- It was not checked once it existed, so another program could hide it. Fixed and tested. The same fix covers other virtual desktops, which nobody has tried.
+- On macOS, Cmd+H and full screen apps could hide it. Fixed, but nobody has tried it on a Mac.
+- On Wayland it cannot stay above other windows. That cannot be fixed, see the risks.
+
+Also fixed: a burst of work after hours without a terminal; questions that stayed open after lost events; clicks lost in the tray menu; two crashes at the start. The other low ones are among the risks.
 
 **Remaining risks**
 
@@ -172,7 +178,7 @@ A reviewer who did not write the code tried to break the question window, the tr
 - A terminal that `punch listen` of the command line gives shows in that command, but not in the app: no sign and no shortcut. Stopping all terminals in the app ends it too.
 - On macOS, the lock that allows only one Punch is a file in `/tmp`. Another account on the same Mac could keep Punch from starting.
 - On macOS, Cmd+Q ends Punch without asking, also while something runs.
-- Whoever controls the terminal can do what the account can, also close Punch. The terminal ends with it.
+- Whoever controls the terminal can do what the account can, also close Punch and its sign.
 
 **Found by the tests with the real app, in shared code, and fixed** ([pull request](https://github.com/MannanSaood/Punch/pull/31)): no terminal opened in a real build, because xterm does not expect a frozen `Object.prototype`; and the first message of each chat was missing on both sides.
 
