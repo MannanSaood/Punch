@@ -312,14 +312,16 @@ export async function phone(tools: Tools, camera: boolean) {
 
   await part('a question in large text keeps its buttons', async () => {
     mkdirSync(join(work, 'risk'))
-    writeFileSync(join(work, 'risk', 'setup.exe'), randomBytes(5000))
-    const risky = command('one', 'send', join(work, 'risk', 'setup.exe'))
+    // The fonts of Punch do not have the other scripts, but Android has.
+    const name = 'Фото 写真 फ़ोटो setup.exe'
+    writeFileSync(join(work, 'risk', name), randomBytes(5000))
+    const risky = command('one', 'send', join(work, 'risk', name))
     await press('Receive')
     await title('Receive')
     await typeCode(await code(risky))
     await press('Continue')
     await title('Punch asks you')
-    await until('the dialog', () => screen().includes('setup.exe'))
+    await until('the dialog', () => screen().includes(name))
     shot('phone-large-question')
     shell('input', 'swipe', '500', '1900', '500', '500', '200')
     await tap('Decline')

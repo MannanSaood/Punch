@@ -244,6 +244,8 @@ jobs:
           (cd core && cargo build --locked -p punch-app --example clipboard --target-dir ../apps/punch-app/src-tauri/target)
           (cd server && go build -o ../punch-server ./cmd)
           apk=$(find apps/punch-app/src-tauri/gen/android/app/build/outputs/apk -name '*x86_64*.apk')
+          # The fonts may only be passed on together with their licences.
+          for font in PunchSans PunchCode; do unzip -p "$apk" "assets/licenses/$font-OFL.txt" | grep -q 'OPEN FONT LICENSE'; done
           .github/scripts/test-app-android.sh "$apk" apps/punch-app/src-tauri/target/debug/punch \
             punch-server "$PWD/screenshots"
 

@@ -349,7 +349,7 @@
   .about .large { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
   .even { font-variant-numeric: tabular-nums; }
   .details { width: 100%; text-align: left; }
-  .pct small { font: 600 .4em/1 var(--sans); color: var(--text-2); margin-left: .1em; }
+  .pct small { font: 600 .4em/1 var(--sans); color: var(--text-2); }
   /* Large text needs the room more. */
   :global(.big) .way { --wide: min(56cqw, 22dvh); gap: 20px; }
   @media (max-height: 480px) and (orientation: landscape) {

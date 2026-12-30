@@ -108,7 +108,7 @@ Both on one computer with Windows. The person's part, such as every click on a q
 | The tile switches it on and off, and asks before the first time | Passed |
 | Text for the clipboard, both ways: refused without the permission, asks with it, also 512 KB, and nothing of it in the log or the history | Passed. The other side was a small program with the same core, not the desktop app |
 | Pictures without a question: off at first, asks, two arrive while the app is closed, one notification for both that a tap removes, a PDF still asks, and off again | Passed. On mobile data, or when the phone leaves the Wi-Fi meanwhile: **not tested** on a phone, only the shared part |
-| Use a relay for one session | **Not tested** with a real relay. Only the pages, with a pretended Rust |
+| Use a relay for one session | Passed in the emulator, through one of the public relays, while the computer let no UDP in: a port, a file with a code, and a terminal. "Direct only" refused each of them first. For the port, a no changed nothing, and the yes counted only once. Between two real networks: **not tested** |
 | Android replaces the window because its colours change | Passed |
 | A computer cannot open a terminal on the phone | Not tried from outside. The code that starts a terminal is left out of the build for phones, and pairing on a phone does not offer it |
 

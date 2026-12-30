@@ -12,7 +12,7 @@ import android.os.Build
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
-import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
 import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.MotionEvent
@@ -49,6 +49,9 @@ class Question(
   private var dialog: Dialog? = null
   private var open = true
   private val large = activity.resources.configuration.fontScale >= 1.3f
+  // Android has the letters that these do not have.
+  private val plain = activity.resources.getFont(R.font.punch_sans)
+  private val bold = activity.resources.getFont(R.font.punch_sans_bold)
 
   fun show() {
     if (activity.isFinishing || activity.isDestroyed) return decline()
@@ -125,18 +128,18 @@ class Question(
   private fun content(yes: Button): View {
     val list = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
     list.setPadding(dp(20), dp(24), dp(20), dp(16))
-    val title = text(sheet.getString("title"), 21f, BOLD)
+    val title = text(sheet.getString("title"), 21f, bold)
     title.isAccessibilityHeading = true
     // Not a button: whoever is typing must not answer this with a space.
     title.isFocusableInTouchMode = true
     title.defaultFocusHighlightEnabled = false
     list.addView(title)
     if (!sheet.isNull("warning")) {
-      val warning = text(sheet.getString("warning"), 16f, BOLD)
+      val warning = text(sheet.getString("warning"), 16f, bold)
       warning.setTextColor(activity.getColor(R.color.warn))
       list.addView(box(warning, R.color.careful))
     }
-    val code = activity.resources.getFont(R.font.courier_prime_bold)
+    val code = activity.resources.getFont(R.font.punch_code_bold)
     for (word in strings("words")) {
       // Large, but in one piece on every screen.
       val size = if (large) 20f else 28f
@@ -147,14 +150,14 @@ class Question(
     for (index in 0 until choices.length()) {
       val it = choices.getJSONObject(index)
       if (single) {
-        list.addView(box(text("", 16f, PLAIN).apply { text = words(it) }, R.color.raised))
+        list.addView(box(text("", 16f, plain).apply { text = words(it) }, R.color.raised))
       } else {
         val tick = choice(it)
         boxes.add(tick)
         list.addView(box(tick, R.color.raised))
       }
     }
-    for (line in strings("lines")) list.addView(text(line, 16f, PLAIN))
+    for (line in strings("lines")) list.addView(text(line, 16f, plain))
     details(list)
     list.addView(buttons(yes))
     title.post { title.requestFocus() }
@@ -168,7 +171,7 @@ class Question(
   private fun details(list: LinearLayout) {
     val lines = strings("details")
     if (lines.isEmpty()) return
-    val more = text(lines.joinToString("\n\n"), 14f, PLAIN)
+    val more = text(lines.joinToString("\n\n"), 14f, plain)
     more.setTextColor(activity.getColor(R.color.second))
     more.visibility = View.GONE
     val open = button(activity.getString(R.string.details), false) {}
@@ -222,7 +225,7 @@ class Question(
     text = name
     textSize = 15f
     isAllCaps = false
-    typeface = BOLD
+    typeface = bold
     stateListAnimator = null
     minHeight = dp(56)
     minimumHeight = dp(56)
@@ -245,7 +248,7 @@ class Question(
   private fun words(it: JSONObject): CharSequence {
     val name = it.getString("text")
     val shown = SpannableStringBuilder(name).append("\n").append(it.getString("detail"))
-    shown.setSpan(StyleSpan(Typeface.BOLD), 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    shown.setSpan(TypefaceSpan(bold), 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     if (it.getBoolean("careful")) {
       val warn = ForegroundColorSpan(activity.getColor(R.color.warn))
       shown.setSpan(warn, 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -257,7 +260,7 @@ class Question(
     MaterialCheckBox(ContextThemeWrapper(activity, R.style.Question)).apply {
       text = words(it)
       textSize = 16f
-      typeface = PLAIN
+      typeface = plain
       setTextColor(activity.getColor(R.color.text))
       isChecked = it.getBoolean("chosen")
       minHeight = dp(48)
@@ -280,8 +283,6 @@ class Question(
 
   companion object {
     private const val PAUSE = 700L
-    private val PLAIN: Typeface = Typeface.SANS_SERIF
-    private val BOLD: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     val GONE: JSObject get() = JSObject().put("gone", true)
   }
 }

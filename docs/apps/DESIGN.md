@@ -51,6 +51,7 @@ The apps are dark only in v1. They must still work with the system's high-contra
 
 - **Why these.** The first design used Cinzel, Roman capitals that few people liked, together with Courier Prime and the font of the system. The owner asked for a better one on 30 December 2026. The round ends of Punch Sans fit the waves of the shapes, and all systems now look and measure the same.
 - **Where they come from.** Punch Sans is Google Sans Flex with round ends, and Punch Code is Google Sans Code. Both are reduced to what the apps use, 95 KB together. Their licence (OFL 1.1) allows that, and reserves no name. "Google Sans" is a trademark, so the changed files have names of their own. `src/shared/fonts/build.py` makes them again. The licences are installed with the apps.
+- **In the windows of Android.** Punch's own questions and the camera have the same fonts, as one file for each weight (281 KB together). What Android draws itself keeps the font of the phone: its permissions, unlocking, notifications and the tile.
 - Both cover Latin letters only. Names, chat and terminal text in other scripts come from the fonts of the system.
 - Numbers that change, such as progress, all have the same width.
 - Codes and whatever a machine reads are always in Punch Code. It tells `0` and `O`, and `1`, `l` and `I` apart.
