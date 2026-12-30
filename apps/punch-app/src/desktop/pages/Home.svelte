@@ -46,7 +46,8 @@
   {/each}
 </div>
 
-{#if desk.punch.picked.length || arrived.length}
+<svelte:window onfocus={() => desk.loadDesktop()} />
+{#if desk.punch.picked.length || arrived.length || desk.desktop?.newer}
   <ul class="pills">
     {#if desk.punch.picked.length}
       <li>
@@ -62,6 +63,13 @@
         <button onclick={() => desk.run(() => showSaved(it.id, 0))}>Show in folder</button>
       </li>
     {/each}
+    {#if desk.desktop?.newer}
+      <li>
+        <Icon name="down" />
+        <span class="grow">Punch {desk.desktop.newer} is there</span>
+        <button onclick={() => desk.update()}>Look at it</button>
+      </li>
+    {/if}
   </ul>
 {/if}
 

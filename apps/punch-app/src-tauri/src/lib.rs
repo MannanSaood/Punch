@@ -105,6 +105,7 @@ pub fn run() {
             commands::this_device,
             commands::unpick,
             commands::use_port,
+            commands::update,
             commands::watched,
         ]);
     let app = pages::plugins(tauri::Builder::default())

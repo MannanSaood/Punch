@@ -137,6 +137,13 @@ export class Desk {
     this.desktop = await api.desktop().catch(() => this.desktop)
   }
 
+  async update() {
+    const it = await this.run(api.update)
+    if (it?.is === 'newest') this.tell('This is the newest Punch.')
+    if (it?.is === 'by_hand') this.tell(`Punch ${it.version} is there. Get it where you got this one.`)
+    await this.loadDesktop()
+  }
+
   async loadPast() {
     this.past = (await this.run(api.history)) ?? this.past ?? []
   }

@@ -126,7 +126,14 @@ export type Desktop = {
   autostart: boolean
   /** The shortcut that stops every terminal of this computer. */
   shortcut: Shortcut
+  updates: Updates
+  /** A version that was found, and is not installed. */
+  newer: string | null
 }
+/** `off`: this Punch has no key to check them with. `by_hand`: something else installed it. */
+export type Updates = 'off' | 'by_hand' | 'works'
+/** How looking for one ended, if Punch still runs. */
+export type Updated = { is: 'newest' | 'kept' } | { is: 'by_hand'; version: string }
 /** `taken`: another program has it. `unsupported`: this desktop has none. */
 export type Shortcut = 'works' | 'taken' | 'unsupported'
 export type Service = { port: number; protocol: Protocol; name: string; program: string }
@@ -138,6 +145,7 @@ export type Settings = {
   keep_history: boolean
   warn_mobile_data: boolean
   keep_running: boolean
+  look_for_updates: boolean
   folder: string | null
   /** Where received files go now. */
   saved_in: string

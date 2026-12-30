@@ -26,6 +26,8 @@ pub struct Settings {
     pub warn_mobile_data: bool,
     /// Closing the window keeps Punch running. For the desktop app.
     pub keep_running: bool,
+    /// Look for a new version now and then, and only say so. For the desktop app.
+    pub look_for_updates: bool,
     /// Where received files go. Only a native dialog sets it.
     pub folder: Option<PathBuf>,
 }
@@ -40,6 +42,7 @@ impl Default for Settings {
             keep_history: true,
             warn_mobile_data: true,
             keep_running: true,
+            look_for_updates: false,
             folder: None,
         }
     }
@@ -56,6 +59,7 @@ pub struct Change {
     pub keep_history: Option<bool>,
     pub warn_mobile_data: Option<bool>,
     pub keep_running: Option<bool>,
+    pub look_for_updates: Option<bool>,
 }
 
 impl Settings {
@@ -125,6 +129,7 @@ impl Settings {
         new.keep_history = change.keep_history.unwrap_or(new.keep_history);
         new.warn_mobile_data = change.warn_mobile_data.unwrap_or(new.warn_mobile_data);
         new.keep_running = change.keep_running.unwrap_or(new.keep_running);
+        new.look_for_updates = change.look_for_updates.unwrap_or(new.look_for_updates);
         Ok(new)
     }
 }

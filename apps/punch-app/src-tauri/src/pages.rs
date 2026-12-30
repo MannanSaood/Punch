@@ -44,6 +44,34 @@ pub struct Desktop {
     pub tray: bool,
     pub autostart: bool,
     pub shortcut: Shortcut,
+    pub updates: Updates,
+    /// A version that was found, and is not installed.
+    pub newer: Option<String>,
+}
+
+/// Whether this Punch can replace itself by a new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(target_os = "android", allow(dead_code))]
+pub enum Updates {
+    /// It has no key to check them with, so it does not even look.
+    Off,
+    /// It can look, but something else installed it.
+    ByHand,
+    Works,
+}
+
+/// How looking for an update ended, if Punch still runs.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "is")]
+#[cfg_attr(target_os = "android", allow(dead_code))]
+pub enum Updated {
+    Newest,
+    /// The person does not want it now.
+    Kept,
+    ByHand {
+        version: String,
+    },
 }
 
 /// What the system has at the top of the screen, in pixels of the page.
@@ -92,6 +120,10 @@ mod no_desktop {
     }
 
     pub fn set_autostart(_: bool) -> Result<()> {
+        not_here()
+    }
+
+    pub async fn update(_: &AppHandle, _: &App) -> Result<Updated> {
         not_here()
     }
 

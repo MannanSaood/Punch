@@ -7,6 +7,7 @@ mod seen;
 mod service;
 mod sign;
 mod tray;
+mod updates;
 
 use crate::pages::{self, Desktop, Shortcut, Sign, Terminals, MAIN};
 use punch_app::*;
@@ -50,6 +51,7 @@ pub fn plugins(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(shortcut.build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(on_window_event)
 }
 
@@ -63,6 +65,7 @@ pub fn options(_: &tauri::App) -> anyhow::Result<Options> {
 
 pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
     handle.manage(Keys(Mutex::new(Shortcut::Works)));
+    handle.manage(updates::Newer::default());
     // Some Linux desktops have no place for it.
     let tray = tray::build(handle);
     let tray = tray.inspect_err(|error| tracing::warn!("no tray icon: {error}"));
@@ -86,6 +89,7 @@ pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
     service::offer(handle);
 
     let (handle, app) = (handle.clone(), app(handle));
+    tauri::async_runtime::spawn(updates::watch(handle.clone(), app.clone()));
     tauri::async_runtime::spawn(watch(handle, app, tray.ok()));
     Ok(())
 }
@@ -357,8 +361,12 @@ pub fn desktop(handle: &AppHandle) -> Result<Desktop> {
         tray: tray::is_sure(handle),
         autostart: autostart::is_on(),
         shortcut: shortcut(handle),
+        updates: updates::state(handle),
+        newer: updates::newer(handle),
     })
 }
+
+pub use updates::update;
 
 pub fn set_autostart(on: bool) -> Result<()> {
     autostart::set(on).map_err(pages::other)
