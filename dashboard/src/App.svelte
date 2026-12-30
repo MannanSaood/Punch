@@ -113,10 +113,9 @@
   .logo-block { flex-shrink: 0; }
 
   .logotype {
-    font-family: 'Cinzel', serif;
-    font-weight: 900;
+    font-weight: 800;
     font-size: clamp(40px, 6vw, 72px);
-    letter-spacing: 0.28em;
+    letter-spacing: -0.01em;
     line-height: 1;
     color: #f0ece4;
     position: relative;
@@ -133,7 +132,7 @@
 
   .logo-sub {
     font-size: 9px;
-    letter-spacing: 0.25em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
     color: rgba(240,236,228,0.3);
     margin-top: 6px;
@@ -154,9 +153,8 @@
     border: none;
     border-bottom: 2px solid transparent;
     color: rgba(240,236,228,0.35);
-    font-family: 'Cinzel', serif;
     font-size: 9px;
-    letter-spacing: 0.3em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
     padding: 10px 20px 10px;
     cursor: crosshair;
@@ -203,7 +201,7 @@
     justify-content: flex-end;
     gap: 6px;
     font-size: 9px;
-    letter-spacing: 0.25em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
     color: rgba(240,236,228,0.3);
   }
@@ -225,7 +223,7 @@
   .updated {
     font-size: 9px;
     color: rgba(240,236,228,0.25);
-    letter-spacing: 0.15em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
   }
 
@@ -263,7 +261,7 @@
     align-items: center;
     font-size: 10px;
     color: rgba(240,236,228,0.25);
-    letter-spacing: 0.12em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
     z-index: 100;
   }

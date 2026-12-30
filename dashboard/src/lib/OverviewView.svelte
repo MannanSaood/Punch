@@ -95,9 +95,9 @@
       {#each recentActivity as item, i}
         <div class="activity-row" style="animation-delay:{i*15}ms">
           <span class="activity-icon mono">{activityIcon(item.type)}</span>
-          <span class="activity-time mono dim">{fmtTime(item.time)}</span>
+          <span class="activity-time dim">{fmtTime(item.time)}</span>
           <span class="activity-label">{item.label}</span>
-          <span class="activity-sub mono dim">{item.sub}</span>
+          <span class="activity-sub dim">{item.sub}</span>
         </div>
       {/each}
     </div>
@@ -148,21 +148,21 @@
   .stat-card.is-active { background: rgba(240,236,228,0.03); }
 
   .stat-label {
-    font-family:'Cinzel',serif; font-size:9px;
-    letter-spacing:0.3em; text-transform:uppercase;
+    font-size:9px;
+    letter-spacing:0.06em; text-transform:uppercase;
     color:rgba(240,236,228,0.35); margin-bottom:10px;
     display:flex; align-items:center; gap:8px;
   }
 
   .stat-value {
-    font-family:'Cinzel',serif; font-weight:900;
+    font-weight:800;
     font-size:clamp(28px,4vw,48px); line-height:1;
     color:#f0ece4; margin-bottom:6px;
   }
 
   .stat-breakdown {
     font-size:10px; color:#f0ece4;
-    letter-spacing:0.08em; text-transform:uppercase;
+    letter-spacing:0.06em; text-transform:uppercase;
     display:flex; gap:6px; align-items:center;
   }
   .stat-breakdown.dim { color:rgba(240,236,228,0.35); }
@@ -181,10 +181,10 @@
     padding-bottom:10px; border-bottom:1px solid #f0ece4; margin-top:40px;
   }
   .section-title {
-    font-family:'Cinzel',serif; font-weight:600; font-size:11px;
-    letter-spacing:0.35em; text-transform:uppercase;
+    font-weight:600; font-size:11px;
+    letter-spacing:0.06em; text-transform:uppercase;
   }
-  .section-count { font-size:10px; color:rgba(240,236,228,0.35); letter-spacing:0.15em; text-transform:uppercase; }
+  .section-count { font-size:10px; color:rgba(240,236,228,0.35); letter-spacing:0.06em; text-transform:uppercase; }
 
   .active-now {
     display:flex; flex-wrap:wrap; gap:8px; padding-top:12px;
@@ -222,5 +222,5 @@
     animation:fadeUp 0.2s ease both;
     overflow:hidden;
   }
-  .event-type { text-transform:uppercase; letter-spacing:0.08em; font-size:10px; }
+  .event-type { text-transform:uppercase; letter-spacing:0.06em; font-size:10px; }
 </style>

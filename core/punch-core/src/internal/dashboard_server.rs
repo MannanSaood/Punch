@@ -131,10 +131,10 @@ async fn serve_asset(uri: Uri) -> impl IntoResponse {
                 None => {
                     // Fallback just in case something went terribly wrong
                     Html(r#"<!DOCTYPE html>
-<html style="background:#080808;color:#f0ece4;font-family:'Courier New',monospace;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
+<html style="background:#080808;color:#f0ece4;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
 <body style="text-align:center">
   <div>
-    <div style="font-family:serif;font-size:48px;font-weight:900;letter-spacing:0.3em;margin-bottom:24px">PUNCH</div>
+    <div style="font-size:48px;font-weight:800;margin-bottom:24px">PUNCH</div>
     <div style="font-size:12px;letter-spacing:0.2em;opacity:0.5;margin-bottom:32px;text-transform:uppercase">Dashboard completely missing</div>
   </div>
 </body></html>"#.to_string()).into_response()

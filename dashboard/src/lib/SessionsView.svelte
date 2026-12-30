@@ -35,7 +35,7 @@
         <tbody>
           {#each sorted as s, i}
             <tr style="animation-delay: {i * 20}ms">
-              <td class="mono dim">{fmtTime(s.started_at)}</td>
+              <td class="dim">{fmtTime(s.started_at)}</td>
               <td>
                 <Badge
                   type={s.connection_type?.toLowerCase() === 'direct' ? 'direct' : 'relay'}
@@ -43,8 +43,8 @@
                 />
               </td>
               <td class="dim">{fmtDuration(s.started_at, s.ended_at)}</td>
-              <td class="mono">{fmtBytes(s.bytes_sent)}</td>
-              <td class="mono">{fmtBytes(s.bytes_received)}</td>
+              <td>{fmtBytes(s.bytes_sent)}</td>
+              <td>{fmtBytes(s.bytes_received)}</td>
             </tr>
           {/each}
         </tbody>
@@ -55,5 +55,5 @@
 
 <style>
   @import './table.css';
-  .view-sub { font-size: 10px; color: rgba(240,236,228,0.35); letter-spacing: 0.12em; text-transform: uppercase; margin-top: 4px; }
+  .view-sub { font-size: 10px; color: rgba(240,236,228,0.35); letter-spacing: 0.06em; text-transform: uppercase; margin-top: 4px; }
 </style>

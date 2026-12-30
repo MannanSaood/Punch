@@ -50,13 +50,13 @@
         <tbody>
           {#each sorted as t, i}
             <tr style="animation-delay:{i*20}ms">
-              <td class="mono dim">{fmtTime(t.timestamp)}</td>
+              <td class="dim">{fmtTime(t.timestamp)}</td>
               <td class="filename">{t.filename || '—'}</td>
-              <td class="mono dim">{fmtBytes(t.size_bytes)}</td>
+              <td class="dim">{fmtBytes(t.size_bytes)}</td>
               <td><Badge type={riskType(t.risk_level)} label={t.risk_level || 'LOW'} /></td>
               <td><Badge type={t.decision || 'rejected'} label={t.decision?.toUpperCase() || '—'} /></td>
               <td class="mono dim fp">{t.fingerprint || '—'}</td>
-              <td class="dim dest">{t.dest_path || '—'}</td>
+              <td class="mono dim dest">{t.dest_path || '—'}</td>
             </tr>
           {/each}
         </tbody>
@@ -68,14 +68,14 @@
 <style>
   @import './table.css';
 
-  .view-sub { font-size:10px; color:rgba(240,236,228,0.35); letter-spacing:0.12em; text-transform:uppercase; margin-top:4px; }
+  .view-sub { font-size:10px; color:rgba(240,236,228,0.35); letter-spacing:0.06em; text-transform:uppercase; margin-top:4px; }
 
   .counts {
     display: flex;
     gap: 8px;
     align-items: center;
     font-size: 10px;
-    letter-spacing: 0.12em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
   }
   .count-accept { color: #f0ece4; }
@@ -87,7 +87,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: 'Courier Prime', monospace;
   }
 
   .fp, .dest {

@@ -21,7 +21,7 @@ const SOURCES: [&str; 6] = [
 const MISSING_PAGE: &str = "<!DOCTYPE html>
 <html lang=\"en\">
 <head><meta charset=\"UTF-8\"><title>PUNCH</title></head>
-<body>
+<body style=\"font-family:system-ui,sans-serif\">
 <h1>This copy of Punch was built without its dashboard</h1>
 <p>Install Node.js, run <code>npm ci</code> in the <code>dashboard</code> folder, then build Punch again.</p>
 </body>

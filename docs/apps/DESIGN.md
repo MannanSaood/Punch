@@ -2,7 +2,7 @@
 
 **Status: approved on 29 December 2026, made livelier on 30 December 2026.** Both apps follow these rules.
 
-The look comes from `dashboard/src/app.css`: near-black, warm white and Roman capitals. The first version of the apps also took its thin lines, square corners and typewriter text, and felt like an old website. The owner asked for something modern and a little playful that keeps the philosophy: few things, one colour, honest words. **Legibility wins over every effect.**
+The look comes from `dashboard/src/app.css`: near-black and warm white, with Roman capitals then. The first version of the apps also took its thin lines, square corners and typewriter text, and felt like an old website. The owner asked for something modern and a little playful that keeps the philosophy: few things, one colour, honest words. **Legibility wins over every effect.**
 
 ## Principles
 
@@ -54,7 +54,7 @@ The apps are dark only in v1. They must still work with the system's high-contra
 - Both cover Latin letters only. Names, chat and terminal text in other scripts come from the fonts of the system.
 - Numbers that change, such as progress, all have the same width.
 - Codes and whatever a machine reads are always in Punch Code. It tells `0` and `O`, and `1`, `l` and `I` apart.
-- The dashboard and the website still name Cinzel. The owner decides about them.
+- The dashboard has the same fonts and serves them itself. Before, it only named its fonts, so most people saw others. The website still names Cinzel.
 - Text follows the system font size, and screens still work at 200%.
 
 ## Shapes and motion
