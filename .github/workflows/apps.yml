@@ -3,10 +3,10 @@ name: Apps
 on:
   push:
     branches: [main]
-    paths: ['apps/**', 'core/**', 'server/**', '.github/workflows/apps.yml', '.github/scripts/test-app-android.sh']
+    paths: ['apps/**', 'core/**', 'server/**', '.github/workflows/apps.yml', '.github/scripts/**']
   pull_request:
     branches: [main]
-    paths: ['apps/**', 'core/**', 'server/**', '.github/workflows/apps.yml', '.github/scripts/test-app-android.sh']
+    paths: ['apps/**', 'core/**', 'server/**', '.github/workflows/apps.yml', '.github/scripts/**']
 
 permissions:
   contents: read
@@ -63,6 +63,12 @@ jobs:
           npm run check
           npm run build
 
+      # Every screen with a pretended Rust: sizes, contrast, keyboard, large text.
+      - name: Look at every screen of the desktop app
+        if: runner.os == 'Linux'
+        working-directory: apps/punch-app
+        run: npm run screens
+
       - name: Check formatting
         if: runner.os == 'Linux'
         working-directory: apps/punch-app/src-tauri
@@ -93,6 +99,67 @@ jobs:
           cd apps/punch-app
           bin=src-tauri/target/debug
           node test/drive.ts --app "$bin/punch-app.exe" --punch "$bin/punch.exe" --server ws://127.0.0.1:18470
+          pwsh ../../.github/scripts/as-normal-user.ps1 node test/pair.ts --app "$bin/punch-app.exe" --server ws://127.0.0.1:18470 --shots "$RUNNER_TEMP/shots"
+
+      - name: Keep the pictures
+        if: runner.os == 'Windows' && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-pictures
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # For trying it out. Nothing here is signed or published: that needs
+  # certificates, see docs/apps/DESKTOP_RELEASE.md.
+  installers:
+    name: Unsigned installer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, bundles: nsis }
+          - { os: macos-latest, bundles: dmg }
+          # An older one, because programs do not start on systems with an older
+          # C library than where they were built.
+          - { os: ubuntu-22.04, bundles: 'deb,appimage' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Install the system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+            file patchelf xdg-utils xvfb dbus-x11
+
+      - name: Build the installer
+        working-directory: apps/punch-app
+        env:
+          # The tool for AppImages is one itself, and runners cannot mount them.
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          npm ci
+          npx tauri build --bundles ${{ matrix.bundles }} -- --locked
+
+      - name: Install it, start it, and remove it again
+        run: .github/scripts/test-app-installer.sh apps/punch-app/src-tauri/target/release/bundle
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: punch-app-unsigned-${{ runner.os }}
+          path: installers
+          if-no-files-found: error
+          retention-days: 30
 
   android:
     name: Android app

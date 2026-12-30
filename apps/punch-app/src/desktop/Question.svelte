@@ -4,6 +4,9 @@
   import { onMount } from 'svelte'
   import { problem, question } from '../shared/api.ts'
   import type { Sheet } from '../shared/types.ts'
+  import './desktop.css'
+  import './scale.ts'
+  import { sentence } from './words.ts'
 
   let sheet = $state<Sheet>()
   let chosen = $state<boolean[]>([])
@@ -56,44 +59,60 @@
 <svelte:window onkeydown={key} onfocus={front} onblur={behind} />
 
 {#if sheet}
-  <main aria-labelledby="title">
-    <h1 id="title" class="name" tabindex="-1" bind:this={title}>{sheet.title}</h1>
-    {#if sheet.warning}<p class="box warn">{sheet.warning}</p>{/if}
-    {#if sheet.words.length}
-      <ol class="words">
-        {#each sheet.words as word}<li>{word}</li>{/each}
-      </ol>
-    {/if}
-    {#each sheet.choices as choice, index}
-      <label class="choice">
-        <input type="checkbox" bind:checked={chosen[index]} />
-        <span>
-          <b class={["name", { warn: choice.careful }]}>{choice.text}</b>
-          <span class="detail note">{choice.detail}</span>
-        </span>
-      </label>
-    {/each}
-    {#each sheet.lines as line}<p class="name">{line}</p>{/each}
-    {#if error}<p role="alert">{error}</p>{/if}
-    <div class="answers">
-      <button class={{ main: sheet.careful }} onclick={() => answer(false)}>{sheet.no}</button>
-      <button
-        aria-disabled={!ready}
-        class={sheet.careful ? 'warn' : 'main'}
-        onclick={() => ready && answer(true)}>{sheet.yes}</button>
-    </div>
-  </main>
+  <div class="sheet">
+    <main aria-labelledby="title" class={{ careful: sheet.careful }}>
+      <h1 id="title" class="name" tabindex="-1" bind:this={title}>{sheet.title}</h1>
+      {#if sheet.warning}<p class="box warned"><b class="warn">{sheet.warning}</b></p>{/if}
+      {#if sheet.words.length}
+        <ol class="words">
+          {#each sheet.words as word, index (index)}<li>{word}</li>{/each}
+        </ol>
+      {/if}
+      {#if sheet.choices.length}
+        <div class="rows">
+          {#each sheet.choices as choice, index (index)}
+            <label class="choice">
+              <input type="checkbox" bind:checked={chosen[index]} />
+              <span>
+                <b class={['name', { warn: choice.careful }]}>{choice.text}</b>
+                <span class="detail note">{choice.detail}</span>
+              </span>
+            </label>
+          {/each}
+        </div>
+      {/if}
+      {#each sheet.lines as line, index (index)}<p class="name line">{line}</p>{/each}
+      {#if error}<p role="alert">{sentence(error)}</p>{/if}
+      <div class="buttons">
+        <button class={{ main: sheet.careful }} onclick={() => answer(false)}>{sheet.no}</button>
+        <button
+          aria-disabled={!ready}
+          class={sheet.careful ? 'warn' : 'main'}
+          onclick={() => ready && answer(true)}>{sheet.yes}</button>
+      </div>
+    </main>
+  </div>
 {:else if error}
-  <p role="alert">{error}</p>
+  <p class="sheet" role="alert">{sentence(error)}</p>
 {/if}
 
 <style>
-  h1:focus { outline: none; }
-  main { display: flex; flex-direction: column; gap: 1rem; padding: 1.5rem; }
-  .words { display: grid; gap: 0.5rem; padding-left: 2.5rem; font-size: 1.5rem; font-weight: 700; }
-  .choice { display: flex; gap: 0.75rem; align-items: start; }
-  .choice input { min-height: 1.25rem; width: 1.25rem; flex: none; }
+  /* Calm and plain: nothing here moves, and nothing is behind the text. */
+  .sheet { height: 100%; overflow: auto; padding: 1.5rem; }
+  main { display: grid; gap: 1rem; align-content: start; }
+  h1 { font: 700 1.25rem/1.35 var(--mono); }
+  .words { display: grid; gap: 0.5rem; padding-left: 2.5rem; font-size: 1.5rem; font-weight: 700; list-style: decimal; }
+  .words li::marker { font-size: 0.9375rem; font-weight: 400; color: var(--text-2); }
+  .choice { display: flex; gap: 0.75rem; align-items: start; padding: 0.625rem 0.25rem; border-bottom: 1px solid var(--line); }
+  .choice:hover { background: var(--surface); }
+  .choice:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: -2px; }
+  .choice input { min-height: 1.25rem; width: 1.25rem; height: 1.25rem; flex: none; accent-color: var(--text); }
+  .choice input:focus-visible { outline: 0; }
+  .choice > span { min-width: 0; }
   .detail { display: block; white-space: pre-line; overflow-wrap: anywhere; }
-  .box { border: 1px solid var(--warn); padding: 0.75rem; }
-  .answers { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+  .line { white-space: pre-line; }
+  .buttons { margin-top: 0.5rem; }
+  .buttons button { min-height: 2.75rem; min-width: 7rem; }
+  /* The dashed look says why nothing happens yet, and takes no room. */
+  .buttons button[aria-disabled='true'] { border-style: dashed; }
 </style>
