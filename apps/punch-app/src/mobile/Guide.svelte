@@ -34,7 +34,7 @@
 
 <style>
   .scene { width: 100%; padding: 12px 0; }
-  .typed { font-size: calc(1.5rem * min(var(--s), 1.3) / var(--s)); letter-spacing: .04em; white-space: nowrap; }
+  .typed { font-size: calc(1.5rem * min(var(--s), 1.3) / var(--s)); white-space: nowrap; }
   .steps { display: flex; gap: 8px; }
   .steps i { width: 8px; height: 8px; border-radius: 4px; background: var(--control); transition: width .5s var(--spring), background .2s; }
   .steps .on { width: 28px; background: var(--text); }
