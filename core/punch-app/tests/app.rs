@@ -355,7 +355,9 @@ async fn paired_devices_send_chat_and_share_ports() {
         assert_eq!(view.ports[0].name, "My site");
         let shared = view.ports[0].clone();
         let using = phone.app.use_port(&there, shared, None).await.unwrap();
-        let open = phone.running(&using).await.port.unwrap();
+        // The connection may be there a moment before the port is.
+        let is_open = |it: &Session| it.port.as_ref().is_some_and(|it| it.local_port.is_some());
+        let open = phone.session(&using, is_open).await.port.unwrap();
         let local = ("127.0.0.1", open.local_port.unwrap());
         let mut stream = tokio::net::TcpStream::connect(local).await.unwrap();
         let mut seen = [0; 6];

@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "check": "svelte-check --fail-on-warnings",
-    "test": "node --test --experimental-strip-types src/shared/*.test.ts",
+    "test": "node --test --experimental-strip-types src/shared/*.test.ts src/desktop/*.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {

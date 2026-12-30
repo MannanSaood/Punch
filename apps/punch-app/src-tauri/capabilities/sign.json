@@ -1,0 +1,17 @@
+{
+  "identifier": "sign",
+  "description": "The small window that shows while somebody controls this computer. All it can do is stop them, or bring the main window to the front.",
+  "platforms": [
+    "windows",
+    "macOS",
+    "linux"
+  ],
+  "windows": [
+    "sign"
+  ],
+  "permissions": [
+    "allow-sign-open",
+    "allow-sign-read",
+    "allow-sign-stop"
+  ]
+}

@@ -8,7 +8,10 @@ const at = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 const android = process.env.TAURI_ENV_PLATFORM === 'android'
 const pages: Record<string, string> = { main: at('index.html'), terminal: at('terminal.html') }
 // Android asks with native dialogs instead.
-if (!android) pages.question = at('question.html')
+if (!android) {
+  pages.question = at('question.html')
+  pages.sign = at('sign.html')
+}
 
 // The app freezes `Object.prototype` (`freezePrototype`), so that no script can
 // change what all objects do. After that, `it.toString = ...` throws, and xterm

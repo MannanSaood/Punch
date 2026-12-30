@@ -8,6 +8,7 @@ pub use crate::android::*;
 pub use crate::desktop::*;
 
 use punch_app::{App, Code, Error, Peer, Result};
+use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -21,8 +22,71 @@ const TERMINAL_PAGE: &str = "/terminal.html";
 pub enum Page {
     Main,
     Question,
+    Sign,
     Terminal,
 }
+
+/// Whether the shortcut that stops every terminal of this computer works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(target_os = "android", allow(dead_code))]
+pub enum Shortcut {
+    Works,
+    /// By another program.
+    Taken,
+    Unsupported,
+}
+
+/// What belongs to the computer and not to Punch.
+#[derive(Serialize)]
+pub struct Desktop {
+    /// Whether the window goes to the tray when it closes.
+    pub tray: bool,
+    pub autostart: bool,
+    pub shortcut: Shortcut,
+}
+
+/// Who controls this computer now.
+#[derive(Serialize)]
+pub struct Sign {
+    pub controls: Vec<Control>,
+    pub shortcut: Shortcut,
+}
+
+#[derive(Serialize)]
+pub struct Control {
+    pub name: String,
+    pub since: String,
+}
+
+/// Android has none of this, and no page there asks for it.
+#[cfg(target_os = "android")]
+mod no_desktop {
+    use super::*;
+    use tauri::AppHandle;
+
+    fn not_here<T>() -> Result<T> {
+        Err(Error::new(Code::Other, "this is only for computers"))
+    }
+
+    pub fn desktop(_: &AppHandle) -> Result<Desktop> {
+        not_here()
+    }
+
+    pub fn set_autostart(_: bool) -> Result<()> {
+        not_here()
+    }
+
+    pub fn sign_read(_: &AppHandle, _: f64) -> Result<Sign> {
+        not_here()
+    }
+
+    pub fn sign_open(_: &AppHandle) -> Result<()> {
+        not_here()
+    }
+}
+#[cfg(target_os = "android")]
+pub use no_desktop::*;
 
 impl Page {
     #[cfg(not(target_os = "android"))]
@@ -43,6 +107,7 @@ impl Page {
     pub fn for_command(name: &str) -> Self {
         match name {
             "question" | "answer" => Self::Question,
+            name if name.starts_with("sign_") => Self::Sign,
             name if name.starts_with("terminal_") => Self::Terminal,
             _ => Self::Main,
         }
@@ -56,12 +121,14 @@ impl Page {
         let page = match url.path() {
             "/" | "/index.html" => Self::Main,
             "/question.html" => Self::Question,
+            "/sign.html" => Self::Sign,
             TERMINAL_PAGE => Self::Terminal,
             _ => return None,
         };
         let fits = match page {
             Self::Main => label == MAIN,
             Self::Question => label.starts_with("question-"),
+            Self::Sign => label == "sign",
             Self::Terminal if cfg!(target_os = "android") => label == MAIN,
             Self::Terminal => label.starts_with("terminal-"),
         };
@@ -309,7 +376,11 @@ mod tests {
             at("terminal-7", &format!("{own}/terminal.html")),
             Some(Page::Terminal)
         );
+        assert_eq!(at("sign", &format!("{own}/sign.html")), Some(Page::Sign));
         for (label, url) in [
+            ("main", format!("{own}/sign.html")),
+            ("sign", format!("{own}/question.html")),
+            ("sign", format!("{own}/")),
             ("main", format!("{own}/question.html")),
             ("main", format!("{own}/terminal.html")),
             ("terminal-7", format!("{own}/question.html")),
