@@ -154,6 +154,7 @@ struct Hello {
 pub fn fuzz_introductions(data: &[u8]) {
     if let Ok(text) = std::str::from_utf8(data) {
         let _ = PairingCode::parse(text);
+        let _ = PairingCode::from_qr(text);
     }
     if let Ok(message) = serde_json::from_slice::<serde_json::Value>(data) {
         let _ = same_version::<Hello>(message.clone());

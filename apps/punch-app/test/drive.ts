@@ -236,7 +236,8 @@ async function answer(yes: string) {
   await page.refused('terminal_start', { ticket: '', columns: 80, rows: 24, channel: 0 })
   // The window may be behind others on a test computer.
   await page.run(`window.dispatchEvent(new Event('focus'))`)
-  assert.equal(await page.run(`document.activeElement?.tagName`), 'H1')
+  // The title is there once Rust has told what the question is.
+  await until('the title with the focus', async () => (await page.run(`document.activeElement?.tagName`)) === 'H1')
   await until('the button', () =>
     page.run(`(() => {
       const button = [...document.querySelectorAll('button')].find((it) => it.textContent === ${JSON.stringify(yes)})

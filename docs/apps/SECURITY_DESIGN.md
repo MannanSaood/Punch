@@ -261,6 +261,7 @@ v1 does not confine the shell and does not claim to.
 - **Typing approves nothing.** The button for yes never has the focus when a question opens.
 - **The warning comes first**, right after who asks, and risky files are listed before the others. A long list cannot push them off the screen.
 - On Android 12 and later, other apps cannot cover a question. Before that, no tap counts while another app covers any part of it.
+- **A QR code only saves typing.** It holds `PUNCH:` and the code: no server, relay, link or name. Whatever a camera finds goes to Rust, which refuses everything else, so a page never sees other text. After that, every question and the comparison of the words are the same as for a typed code.
 - **Less protection needs a question as well:** another server or relay, allowing relays again, and longer limits for terminals.
 - Files that another app shares with Punch are only taken by their content address, never by a path, which could point into Punch's own folder.
 - **The local HTTP API gets none of this.** It cannot pair, approve, change permissions, or open or host a terminal. A program with its token is not a person.
@@ -304,6 +305,7 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Script in the main page can share a port with a code, send files that are already picked, and write in open chats | These have no second question. The page loads nothing from outside and runs no added script, which is what has to stop it |
 | On Android, the key of the device passes through the app's Java memory as text when it is loaded and saved, where it cannot be wiped | The bridge between Rust and Kotlin only carries text |
 | The server can follow a device by its names, and a network can see that Punch is used | See [Finding a paired device](#finding-a-paired-device). Your own server avoids the first |
+| Somebody shows a QR code of their own and talks a person into scanning it | It leads to the same questions as a code that was typed. Whoever scans it still has to say yes, and to compare the words when pairing |
 | People tap "They match" without comparing | Making one side pick the right words from three would help. It changes the approved mockups, so it is a suggestion for the owner |
 | Nobody independent has audited this. The review was done by an AI reviewer | An audit costs money and time. Worth it before promising security to others |
 
