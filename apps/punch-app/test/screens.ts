@@ -180,7 +180,7 @@ async function enter(browser: Browser, scene: Scene, text = 100) {
   const script = `Object.freeze(Object.prototype);(${install})(${JSON.stringify(all)});(${helpers})();localStorage.setItem('punch-text-size', ${text});localStorage.removeItem('punch-guide');
     window.go = (id) => { const it = world.overview.sessions.find((one) => one.id === id); emit({ type: 'session', session: { ...it, state: { is: 'calling' } } }); return new Promise((done) => setTimeout(() => { press('Sending'); emit({ type: 'session', session: it }); done() }, 50)) }`
   await browser.open(`${address}/${scene.page ?? 'index'}.html`, script)
-  await browser.until(scene.page ? 'document.querySelector("h1, [role=alert]")' : 'document.getElementById("title") && window.world')
+  await browser.until(scene.page ? 'document.querySelector("h1, [role=alert], [role=status]")' : 'document.getElementById("title") && window.world')
   await settle(browser)
   for (const step of scene.open ?? []) {
     await browser.run(step)
@@ -348,6 +348,16 @@ const tasks: Task[] = [
     await browser.run('press("Use the relay once")')
     await browser.until('calls.some(([it]) => it === "relay_once")')
     assert.deepEqual((await calls(browser)).find(([it]) => it === 'relay_once')![1], { id: 's1' })
+  }],
+  ['a terminal uses the relay once, in a page of its own', () => {}, async (browser) => {
+    const set = (all: World) => {
+      all.answers.terminal_relay = 'terminal.html?next'
+      show({ kind: 'terminal', peer: laptop, state: { is: 'failed', error: { code: 'no_direct_path', message: 'no direct way' } }, can_relay: true })(all)
+    }
+    await enter(browser, { name: 'terminal-relay', page: 'terminal', set })
+    await browser.until('document.body.innerText.includes("no direct way")')
+    await browser.run('press("Use the relay once")')
+    await browser.until('location.search === "?next" && document.body.innerText.includes("work-laptop")')
   }],
   ['receive with a code', (all) => { all.answers.open_code = 's1' }, async (browser) => {
     await browser.key('Ctrl+3')
