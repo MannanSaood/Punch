@@ -161,6 +161,7 @@ export const sign = {
 }
 
 let typed: Promise<unknown> = Promise.resolve()
+
 /** Only for the page of a terminal. */
 export const terminal = {
   // Shows Rust that this is the page that was opened for this terminal.
