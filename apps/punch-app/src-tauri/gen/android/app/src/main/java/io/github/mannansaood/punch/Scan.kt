@@ -55,9 +55,10 @@ class Scan(val activity: MainActivity, private val done: (String?) -> Unit) {
   private val dialog = Dialog(activity, R.style.Scan)
   private val work = Executors.newSingleThreadExecutor()
   private val view = PreviewView(activity)
-  private val bold = activity.resources.getFont(R.font.punch_sans_bold)
+  private val plain = activity.resources.getFont(R.font.punch)
+  private val bold = Typeface.create(plain, 600, false)
   private val title = text(22f, bold, R.color.text)
-  private val note = text(16f, activity.resources.getFont(R.font.punch_sans), R.color.second)
+  private val note = text(16f, plain, R.color.second)
   private val main = button(R.color.text, R.color.background)
   private var provider: ProcessCameraProvider? = null
   private var camera: Camera? = null

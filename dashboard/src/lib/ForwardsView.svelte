@@ -24,19 +24,19 @@
       <div class="active-cards">
         {#each activeForwards as f}
           <div class="active-card">
-            <div class="active-port">{f.port}</div>
+            <div class="active-port mono">{f.port}</div>
             <div class="active-meta">
               <div class="active-row">
                 <Badge type="active" label="live" />
-                <span class="mono">{f.protocol || 'TCP'}</span>
+                <span>{f.protocol || 'TCP'}</span>
               </div>
               <div class="active-row dim">
                 <span>Started</span>
-                <span class="mono">{fmtTime(f.started_at)}</span>
+                <span>{fmtTime(f.started_at)}</span>
               </div>
               <div class="active-row dim">
                 <span>Streams</span>
-                <span class="mono">{f.stream_count ?? 0} active</span>
+                <span>{f.stream_count ?? 0} active</span>
               </div>
               <div class="active-row dim">
                 <span>Fingerprint</span>
@@ -73,13 +73,13 @@
         <tbody>
           {#each sorted as f, i}
             <tr style="animation-delay:{i*20}ms">
-              <td class="mono dim">{fmtTime(f.timestamp)}</td>
-              <td class="mono">{f.role || '—'}</td>
+              <td class="dim">{fmtTime(f.timestamp)}</td>
+              <td>{f.role || '—'}</td>
               <td class="mono port">{f.port || '—'}</td>
               <td>{f.protocol || 'TCP'}</td>
               <td><Badge type={f.token_type?.toLowerCase().replace('-','') || 'tno'} label={f.token_type || 'T-No'} /></td>
               <td class="dim">{fmtDuration(f.timestamp, f.ended_at)}</td>
-              <td class="mono">{fmtBytes(f.bytes_forwarded)}</td>
+              <td>{fmtBytes(f.bytes_forwarded)}</td>
               <td class="mono dim fp">{f.fingerprint || '—'}</td>
             </tr>
           {/each}
@@ -92,14 +92,13 @@
 <style>
   @import './table.css';
 
-  .view-sub { font-size:10px; color:rgba(240,236,228,0.35); letter-spacing:0.12em; text-transform:uppercase; margin-top:4px; }
+  .view-sub { font-size:10px; color:rgba(240,236,228,0.35); letter-spacing:0.06em; text-transform:uppercase; margin-top:4px; }
 
   .active-section { margin-top: 24px; margin-bottom: 32px; }
 
   .active-label {
-    font-family: 'Cinzel', serif;
     font-size: 9px;
-    letter-spacing: 0.3em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
     color: #f0ece4;
     margin-bottom: 12px;
@@ -124,11 +123,9 @@
   }
 
   .active-port {
-    font-family: 'Cinzel', serif;
     font-size: 32px;
-    font-weight: 900;
+    font-weight: 700;
     color: #f0ece4;
-    letter-spacing: 0.1em;
     flex-shrink: 0;
     padding-top: 2px;
   }
@@ -140,7 +137,7 @@
     justify-content: space-between;
     align-items: center;
     font-size: 10px;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
     gap: 8px;
   }
@@ -148,9 +145,8 @@
   .active-row.dim span:last-child { color: #f0ece4; }
 
   .section-label {
-    font-family: 'Cinzel', serif;
     font-size: 9px;
-    letter-spacing: 0.3em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
     color: rgba(240,236,228,0.35);
     margin-top: 8px;

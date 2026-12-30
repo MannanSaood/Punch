@@ -69,5 +69,5 @@
   .load :global(.icon) { width: 2rem; height: 2rem; }
   .quiet { justify-self: center; background: none; color: var(--text-2); }
   .quiet:hover { color: var(--text); }
-  .total { font: 800 min(3rem, 9vw)/1.1 var(--display); }
+  .total { font: 800 min(2.25rem, 9vw)/1.1 var(--display); }
 </style>

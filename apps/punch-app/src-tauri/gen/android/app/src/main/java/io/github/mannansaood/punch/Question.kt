@@ -12,7 +12,7 @@ import android.os.Build
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
-import android.text.style.TypefaceSpan
+import android.text.style.StyleSpan
 import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.MotionEvent
@@ -50,8 +50,8 @@ class Question(
   private var open = true
   private val large = activity.resources.configuration.fontScale >= 1.3f
   // Android has the letters that these do not have.
-  private val plain = activity.resources.getFont(R.font.punch_sans)
-  private val bold = activity.resources.getFont(R.font.punch_sans_bold)
+  private val plain = activity.resources.getFont(R.font.punch)
+  private val bold = Typeface.create(plain, 600, false)
 
   fun show() {
     if (activity.isFinishing || activity.isDestroyed) return decline()
@@ -248,7 +248,7 @@ class Question(
   private fun words(it: JSONObject): CharSequence {
     val name = it.getString("text")
     val shown = SpannableStringBuilder(name).append("\n").append(it.getString("detail"))
-    shown.setSpan(TypefaceSpan(bold), 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    shown.setSpan(StyleSpan(Typeface.BOLD), 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     if (it.getBoolean("careful")) {
       val warn = ForegroundColorSpan(activity.getColor(R.color.warn))
       shown.setSpan(warn, 0, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)

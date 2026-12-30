@@ -11,9 +11,8 @@
 <style>
   .badge {
     display: inline-block;
-    font-family: 'Cinzel', serif;
     font-size: 8px;
-    letter-spacing: 0.25em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
     padding: 3px 8px 2px;
     border: 1px solid currentColor;
