@@ -14,6 +14,7 @@
 - `core/fuzz` is a crate of its own with its own lock file, so that releases contain nothing of it. Run it on Linux with `cargo fuzz run messages` or `cargo fuzz run screen` in `core`; CI does so for two minutes each.
 - `apps/punch-app/src-tauri` is a crate of its own with its own lock file as well, because the libraries for windows are large. **When something changes in `core/Cargo.toml`, run `cargo check` there too.**
 - On Android, do not call Iroh's `install_android_jni_context`. The window library already does the same, and a second time ends the app. Check this after updating Iroh or Tauri.
+- The app uses the clipboard through `arboard` (MIT or Apache-2.0), without its support for pictures. On Linux with X11 or Wayland, copied text is gone when the app ends.
 - `patchbay` and Iroh's relay server are only for the NAT lab (`--features nat-lab`). No release contains them.
 
 Dependabot proposes updates once a month. The *Known vulnerabilities* workflow checks every week. Advisories that do not affect Punch are listed with the reason in `core/.cargo/audit.toml`.

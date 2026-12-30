@@ -51,7 +51,7 @@ export function drawing(session: Session): { how: How; mine: Form; theirs: Form;
     case 'question': return { how: 'offer', ...forms }
     case 'trying': return { how: 'knock', ...forms }
     case 'running': {
-      const flow = session.kind === 'send' ? 'out' : session.kind === 'receive' ? 'in' : session.streams ? 'both' : undefined
+      const flow = session.kind === 'send' || session.kind === 'send_clipboard' ? 'out' : session.kind === 'receive' || session.kind === 'receive_clipboard' ? 'in' : session.streams ? 'both' : undefined
       return { how: session.connection === 'relay' ? 'relay' : 'direct', flow, ...forms }
     }
     case 'code':
@@ -94,6 +94,9 @@ export function subject(session: Session): string {
       return say.terminal
     case 'pair':
       return say.pair.title
+    case 'send_clipboard':
+    case 'receive_clipboard':
+      return say.clipboard
     case 'open':
       return say.receive.checking
   }

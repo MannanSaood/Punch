@@ -15,7 +15,7 @@ use punch_core::devices::SecretStore;
 use punch_core::folder::{Folder, FolderFile};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -139,6 +139,9 @@ fn options() -> anyhow::Result<Options> {
         unlock: Some(Arc::new(Finger)),
         deliver: Some(Arc::new(|path: &Path| {
             phone::call("deliver", json!({ "path": path }))
+        })),
+        clipboard: Some(Arc::new(|text: &str| {
+            phone::call("putText", BTreeMap::from([("text", text)]))
         })),
         delivered_to: Some("Downloads/Punch".into()),
     })
@@ -647,6 +650,13 @@ pub async fn choose_whole_folder(handle: &AppHandle) -> Result<Vec<Picked>> {
     });
     let folder = Folder::new(listed.name, files.collect(), listed.empty, listed.left_out)?;
     Ok(vec![app.pick_folder(folder)?])
+}
+
+pub async fn send_clipboard(handle: &AppHandle, device: &str) -> Result<String> {
+    // Android refuses this while no window of Punch is in front.
+    let (app, bridge) = parts(handle);
+    let copied: Value<String> = bridge.call("copied", ()).await?;
+    app.send_clipboard(device, copied.value).await
 }
 
 /// Received files always go to Downloads/Punch, where other apps find them.

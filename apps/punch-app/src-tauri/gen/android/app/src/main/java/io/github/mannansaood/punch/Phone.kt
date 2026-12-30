@@ -1,10 +1,13 @@
 package io.github.mannansaood.punch
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
@@ -100,6 +103,14 @@ object Phone {
     "folders" -> JSONObject().put("home", context.noBackupFilesDir.path)
     "deliver" -> files.deliver(args.getString("path"))
     "openInside" -> files.openInside(args.getString("tree"), args.getString("id"))
+    // From a paired device, after a yes. It could be a password, so Android does
+    // not show it, and keyboards should not keep it.
+    "putText" -> {
+      val clip = ClipData.newPlainText("Punch", args.getString("text"))
+      clip.description.extras =
+        PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+      context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+    }
     "loadSecret" -> vault.load()
     "saveSecret" -> vault.save(args.getString("value"))
     "deleteSecret" -> vault.delete()

@@ -7,6 +7,8 @@
     "ask_unattended",
     "change_settings",
     "chat",
+    "send_clipboard",
+    "set_clipboard_key",
     "check_network",
     "choose_files",
     "choose_folder",

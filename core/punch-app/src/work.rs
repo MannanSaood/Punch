@@ -5,6 +5,7 @@ use crate::history::Past;
 use crate::model::*;
 use crate::{lock, number, Again, App, Chosen, Code, Error, Inner, Result};
 use punch_core::chat::ChatHost;
+use punch_core::devices::clipboard::{ClipboardRequest, Text};
 use punch_core::devices::pair::{Introduction, PairingHost};
 use punch_core::devices::reach::{Caller, ChatRequest, FilesRequest, Incoming, Reachable};
 use punch_core::devices::terminal::{End, TerminalInput};
@@ -393,6 +394,28 @@ impl App {
             .ok_or_else(Error::unknown)
     }
 
+    /// Send text to the clipboard of a paired device. **Not for pages:** the
+    /// text comes from the clipboard here, after a person asked for that.
+    pub async fn send_clipboard(&self, device: &str, copied: String) -> Result<String> {
+        let text = Text::new(copied)?;
+        let peer = Peer::from(&self.device(device).await?);
+        // Keys repeat while somebody holds them.
+        let same = |it: &crate::Entry| {
+            let it = &it.session;
+            it.kind == Kind::SendClipboard && !it.state.is_over() && it.peer.as_ref() == Some(&peer)
+        };
+        if self.list().sessions.values().any(same) {
+            let message = "the clipboard is on its way there already";
+            return Err(Error::new(Code::Busy, message));
+        }
+        let device = peer.id.clone();
+        Ok(
+            self.begin(Kind::SendClipboard, Some(peer), move |run| async move {
+                run.caller().await?.send_text(&device, &text).await
+            }),
+        )
+    }
+
     /// Show a code that pairs another device with this one.
     pub fn pair(&self) -> String {
         self.begin(Kind::Pair, None, move |run| async move {
@@ -677,6 +700,11 @@ impl App {
             Incoming::Chat(request) => {
                 self.begin(Kind::Chat, peer, move |run| run.join_chat(request));
             }
+            Incoming::Clipboard(request) => {
+                self.begin(Kind::ReceiveClipboard, peer, move |run| {
+                    run.take_text(request)
+                });
+            }
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Incoming::Terminal(request) => {
                 let context = self.context().with_watcher(watcher(&self.0));
@@ -881,7 +909,14 @@ impl App {
         let relays = self.settings().relay != "disabled";
         let last = self.with_entry(id, |entry| {
             let mut last = entry.session.clone();
-            let transfer = matches!(last.kind, Kind::Send | Kind::Receive | Kind::Pair);
+            let transfer = matches!(
+                last.kind,
+                Kind::Send
+                    | Kind::Receive
+                    | Kind::Pair
+                    | Kind::SendClipboard
+                    | Kind::ReceiveClipboard
+            );
             last.state = match result {
                 Ok(()) if stopped && !transfer => State::Stopped,
                 Ok(()) => State::Done,
@@ -1109,6 +1144,32 @@ impl Run {
         self.state(State::Running);
         let chatting = request.accept(log, reader, tokio::io::sink(), &self.context);
         chatting.await.map(drop)
+    }
+
+    async fn take_text(self, request: ClipboardRequest) -> anyhow::Result<()> {
+        let Some(put) = self.app.0.options.clipboard.clone() else {
+            request.decline().await;
+            let message = "Punch cannot use the clipboard of this device.";
+            return Err(Error::new(Code::Other, message).into());
+        };
+        let about = request.about();
+        let ask = Ask::Clipboard {
+            bytes: about.bytes,
+            lines: about.lines,
+        };
+        match self.ask(ask, THEIR_QUESTION, request.gone()).await {
+            Answered::Yes(_) => {}
+            answered => {
+                request.decline().await;
+                return Err(refusal(&answered));
+            }
+        }
+        self.met();
+        self.state(State::Running);
+        let take = |text: Text| async move {
+            tokio::task::spawn_blocking(move || put(text.reveal())).await?
+        };
+        request.accept(take, &self.context).await
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

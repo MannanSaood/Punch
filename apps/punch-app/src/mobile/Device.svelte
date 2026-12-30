@@ -24,7 +24,7 @@
 
   const near = $derived(looks.near(id))
   // A phone never lets anybody open a terminal on it, so that is not a choice.
-  const mine: [Permission, IconName][] = [['files', 'file'], ['ports', 'port'], ['chat', 'chat']]
+  const mine: [Permission, IconName][] = [['files', 'file'], ['clipboard', 'clipboard'], ['ports', 'port'], ['chat', 'chat']]
 
   // What runs with it now, and what it offers besides.
   const open = $derived(active().filter((it) => it.peer?.id === id && (it.kind === 'use_port' || it.kind === 'share_port')))
@@ -59,9 +59,10 @@
           <p class="name large">{name}</p>
           <p class="n t2" role="status">{looks.reach(id)}</p>
         </div>
-        <div class="does">
+        <div class={['does', { four: computer }]}>
           <button onclick={() => nav.go({ at: 'send', to: id })}><Icon name="up" />{say.device.send}</button>
           <button onclick={() => start(() => api.chat({ with: 'device', id }), 'list')}><Icon name="chat" />{say.device.chat}</button>
+          <button aria-label={say.device.clipboardLabel} onclick={() => start(() => api.sendClipboard(id), 'list')}><Icon name="clipboard" />{say.clipboard}</button>
           {#if computer}
             <button disabled={!allowed} aria-describedby={allowed ? undefined : 'no-terminal'} onclick={() => run(() => api.openTerminal(id))}><Icon name={allowed ? 'terminal' : 'lock'} />{say.device.terminal}</button>
           {/if}
@@ -98,6 +99,7 @@
 </Step>
 
 <style>
+  .four button { flex-basis: 40%; }
   .who { display: grid; justify-items: center; gap: 4px; text-align: center; }
   .who :global(.shape) { margin-bottom: 10px; }
 </style>

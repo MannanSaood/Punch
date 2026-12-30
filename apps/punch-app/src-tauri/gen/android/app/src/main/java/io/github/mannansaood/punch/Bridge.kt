@@ -22,6 +22,7 @@ import app.tauri.plugin.Plugin
 import app.tauri.plugin.PluginManager
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.Executors
 
 /**
@@ -248,11 +249,22 @@ class Bridge(first: Activity) : Plugin(first) {
   /** Rust only passes it on if it is a code. */
   @Command
   fun clipboard(invoke: Invoke) =
+    answer(invoke) { value(copiedText()?.take(100)?.toString().orEmpty()) }
+
+  /** All of it, for a paired device. The page never gets it. */
+  @Command
+  fun copied(invoke: Invoke) =
     answer(invoke) {
-      val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
-      val first = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
-      value(first?.text?.take(100)?.toString().orEmpty())
+      val text = copiedText()
+      if (text != null && text.length > MOST_TEXT) throw IOException("this text is too long; send it as a file")
+      value(text?.toString().orEmpty())
     }
+
+  /** Only text. What an address stands for would have to be read from its app. */
+  private fun copiedText(): CharSequence? {
+    val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
+    return clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text
+  }
 
   private var scan: Scan? = null
 
@@ -285,6 +297,9 @@ class Bridge(first: Activity) : Plugin(first) {
   }
 
   companion object {
+    /** More than the core takes, so that it can say so. */
+    private const val MOST_TEXT = 1 shl 21
+
     /** There is none before the first window. */
     var now: Bridge? = null
       private set

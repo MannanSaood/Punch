@@ -41,6 +41,7 @@
   const name = $derived(who(session))
   const files = $derived(session.kind === 'send' || session.kind === 'receive')
   const receives = $derived(session.kind === 'receive')
+  const text = $derived(session.kind === 'send_clipboard' || session.kind === 'receive_clipboard')
   const total = $derived(session.files.reduce((sum, it) => sum + it.size, 0))
   const risky = $derived(session.files.some((it) => it.risk === 'high' || it.disguised))
 
@@ -87,16 +88,16 @@
   const over = $derived.by((): { title: string; what: [string, string] } | undefined => {
     if (!isOver(session) || phase.is === 'done') return undefined
     const title =
-      session.kind === 'send' ? say.transfer.notSent
-      : session.kind === 'receive' ? say.transfer.notReceived
+      session.kind === 'send' || session.kind === 'send_clipboard' ? say.transfer.notSent
+      : receives || session.kind === 'receive_clipboard' ? say.transfer.notReceived
       : session.kind === 'pair' ? say.pair.failed
       : session.kind === 'share_port' || session.kind === 'use_port' ? say.ports.closed
       : subject(session)
     if (phase.is === 'failed') return { title, what: words(phase.error) }
     if (phase.is === 'stopped') return { title, what: [say.transfer.stopped, files ? say.transfer.stoppedNote : ''] }
     if (session.kind === 'pair') return { title, what: [say.pair.declined, ''] }
-    if (receives) return { title, what: [say.transfer.declinedHere, say.transfer.declinedHereNote] }
-    return { title, what: [say.transfer.declinedThere, session.kind === 'send' ? say.transfer.declinedNote : ''] }
+    if (receives || session.kind === 'receive_clipboard') return { title, what: [say.transfer.declinedHere, say.transfer.declinedHereNote] }
+    return { title, what: [say.transfer.declinedThere, files || text ? say.transfer.declinedNote : ''] }
   })
   // Punch keeps the files only for this case.
   const again = $derived(session.kind === 'send' && phase.is === 'failed' && session.peer !== null)
@@ -275,8 +276,19 @@
   </Step>
 {:else if phase.is === 'running'}
   <Step title={subject(session)}>
-    <Wait title={subject(session)} text={say.wait.startingNote} />
+    <Wait title={subject(session)} text={say.wait.startingNote} scene={text ? drawing(session) : undefined} />
     {#snippet foot()}<button class="btn" onclick={() => stopAndLeave(session.id)}>{say.stop}</button>{/snippet}
+  </Step>
+{:else if phase.is === 'done' && text}
+  <Step title={session.kind === 'send_clipboard' ? say.pasted.sent : say.pasted.received}>
+    <div class="scroll">
+      <div class="center stack">
+        <Tick size={7} />
+        <p class="large">{session.kind === 'send_clipboard' ? say.pasted.sentNote(name) : say.pasted.receivedNote}</p>
+        <p class="t2">{say.pasted.kept}</p>
+      </div>
+    </div>
+    {#snippet foot()}<button class="btn p" onclick={() => finish(session.id)}>{say.finished}</button>{/snippet}
   </Step>
 {:else if phase.is === 'done' && session.kind === 'pair'}
   <Step title={say.pair.done} two>

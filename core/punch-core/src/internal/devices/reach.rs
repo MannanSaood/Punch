@@ -5,6 +5,7 @@
 //! exchange addresses. On the direct connection both prove who they are, and
 //! only then the caller says what it wants.
 
+use super::clipboard::{About, ClipboardRequest};
 use super::pair::{check_proof, export, prove, Role};
 use super::unlock::{self, UnlockKey};
 use super::{wire, Device, DeviceInfo, Devices, Need, Pass, Permission};
@@ -68,6 +69,11 @@ pub(crate) enum Request {
         columns: u16,
         rows: u16,
     },
+    /// The text follows once a person there said yes.
+    Clipboard {
+        bytes: u32,
+        lines: u32,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -91,6 +97,8 @@ pub(crate) enum Reply {
     Busy,
     Declined,
     Accepted,
+    /// All of it arrived and was taken.
+    Received,
     View {
         view: View,
     },
@@ -303,6 +311,7 @@ impl Shares {
 pub enum Incoming {
     Files(FilesRequest),
     Chat(ChatRequest),
+    Clipboard(ClipboardRequest),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Terminal(super::shell::TerminalRequest),
 }
@@ -312,6 +321,7 @@ impl Incoming {
         match self {
             Self::Files(request) => &request.asked,
             Self::Chat(request) => &request.asked,
+            Self::Clipboard(request) => &request.asked,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Self::Terminal(request) => request.asked(),
         }
@@ -728,6 +738,7 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
         Request::Port { .. } => Some(Permission::Ports),
         Request::Chat => Some(Permission::Chat),
         Request::Terminal { .. } => Some(Permission::Terminal),
+        Request::Clipboard { .. } => Some(Permission::Clipboard),
     };
     let needs: Vec<_> = permission.map(Need::Permission).into_iter().collect();
     desk.devices.refresh().await;
@@ -773,6 +784,14 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
         Request::Chat => {
             ask(&desk, session, Permission::Chat, |asked| {
                 Incoming::Chat(ChatRequest { asked })
+            })
+            .await;
+        }
+        Request::Clipboard { bytes, lines } => {
+            let about = About { bytes, lines };
+            anyhow::ensure!(about.is_possible(), UNEXPECTED);
+            ask(&desk, session, Permission::Clipboard, |asked| {
+                Incoming::Clipboard(ClipboardRequest { asked, about })
             })
             .await;
         }
