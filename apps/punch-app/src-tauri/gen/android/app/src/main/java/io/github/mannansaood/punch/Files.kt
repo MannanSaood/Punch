@@ -2,6 +2,8 @@ package io.github.mannansaood.punch
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.database.Cursor
 import android.net.Uri
 import android.os.Environment
 import android.os.ParcelFileDescriptor
@@ -44,16 +46,20 @@ class Files(private val context: Context) {
     return last.ifBlank { "file" }
   }
 
-  private fun descriptor(uri: Uri): ParcelFileDescriptor {
-    val direct = try {
+  /** Nothing if it is a stream, and not a file. */
+  private fun direct(uri: Uri): ParcelFileDescriptor? {
+    val opened = try {
       resolver.openFileDescriptor(uri, "r")
     } catch (_: IOException) {
       null // A part of a larger file, for example.
     }
-    if (direct != null) {
-      if (OsConstants.S_ISREG(Os.fstat(direct.fileDescriptor).st_mode)) return direct
-      direct.close()
-    }
+    if (opened == null || OsConstants.S_ISREG(Os.fstat(opened.fileDescriptor).st_mode)) return opened
+    opened.close()
+    return null
+  }
+
+  private fun descriptor(uri: Uri): ParcelFileDescriptor {
+    direct(uri)?.let { return it }
     // Sending needs the size, and to read it twice. This one is a stream, so it
     // takes a copy, which is gone as soon as it is closed.
     val copy = File(context.cacheDir, "sending-${UUID.randomUUID()}")
@@ -74,6 +80,13 @@ class Files(private val context: Context) {
    * Rust checks every path.
    */
   fun list(tree: Uri): JSObject {
+    try {
+      // Without this, the folder is closed together with the window, also while
+      // it is being sent.
+      resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    } catch (_: SecurityException) {
+      // Not every app offers that.
+    }
     val files = JSONArray()
     val empty = JSONArray()
     var leftOut = 0
@@ -85,12 +98,11 @@ class Files(private val context: Context) {
     while (rest.isNotEmpty()) {
       val (folder, inside) = rest.removeLast()
       var anything = false
-      val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder)
-      val all = resolver.query(children, COLUMNS, null, null, null)
-        ?: throw IOException("the folder cannot be read")
-      all.use {
+      children(DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder)).use {
         while (it.moveToNext()) {
-          if (++seen > MOST_INSIDE) throw IOException("there is too much in this folder; pack it into an archive first")
+          if (++seen > MOST_INSIDE || inside.length > LONGEST) {
+            throw IOException("there is too much in this folder; pack it into an archive first")
+          }
           val id = it.getString(0)
           val name = it.getString(1)
           val isFolder = it.getString(2) == Document.MIME_TYPE_DIR
@@ -116,9 +128,36 @@ class Files(private val context: Context) {
     }
   }
 
-  /** One file of such a folder. Whoever gets it has to close it. */
-  fun openInside(tree: String, id: String): Int =
-    descriptor(DocumentsContract.buildDocumentUriUsingTree(Uri.parse(tree), id)).detachFd()
+  /** Some apps answer at once with what they have, and load the rest. */
+  private fun children(of: Uri): Cursor {
+    repeat(60) {
+      val all = resolver.query(of, COLUMNS, null, null, null)
+      val about = all?.extras
+      if (all == null || about?.getString(DocumentsContract.EXTRA_ERROR) != null) {
+        all?.close()
+        throw IOException("the folder cannot be read")
+      }
+      if (about?.getBoolean(DocumentsContract.EXTRA_LOADING) != true) return all
+      all.close()
+      Thread.sleep(500)
+    }
+    throw IOException("the folder is still loading; try again later")
+  }
+
+  /**
+   * One file of such a folder. Whoever gets it has to close it. It is opened many
+   * times, so there are no copies of streams.
+   */
+  fun openInside(tree: String, id: String): Int {
+    val file = direct(DocumentsContract.buildDocumentUriUsingTree(Uri.parse(tree), id))
+    return file?.detachFd()
+      ?: throw IOException("a file in it cannot be opened; copy the folder to this phone first")
+  }
+
+  /** Folders that were chosen before the app started again. */
+  fun forget() = resolver.persistedUriPermissions.forEach {
+    resolver.releasePersistableUriPermission(it.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+  }
 
   /** Copies a received folder. It gets its name only when it is complete. */
   @Synchronized
@@ -126,9 +165,10 @@ class Files(private val context: Context) {
     @Suppress("DEPRECATION") // Apps may still use this path, and only for what they made.
     val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
     val place = File(downloads, "Punch")
-    val work = File(place, ".arriving")
-    // Android ended the app while it copied.
-    work.deleteRecursively()
+    // Android may have ended the app while it copied. The name is always another
+    // one: what an earlier installation left there cannot be deleted.
+    place.listFiles { it -> it.name.startsWith(ARRIVING) }?.forEach { it.deleteRecursively() }
+    val work = File(place, "$ARRIVING${UUID.randomUUID()}")
     try {
       if (!work.mkdirs()) throw IOException("Downloads cannot be used")
       val copied = File(work, source.name)
@@ -136,13 +176,23 @@ class Files(private val context: Context) {
         val target = File(copied, it.toRelativeString(source))
         when {
           it.isDirectory -> if (!target.mkdir()) throw IOException("Downloads is full")
-          else -> it.inputStream().use { from -> target.outputStream().use { to -> from.copyTo(to) } }
+          else -> it.inputStream().use { from ->
+            target.outputStream().use { to ->
+              from.copyTo(to)
+              // Not after each of thousands of small ones.
+              if (it.length() >= 1 shl 20) to.fd.sync()
+            }
+          }
         }
       }
       val names = sequenceOf(source.name) + generateSequence(2) { it + 1 }.map { "${source.name} ($it)" }
       val target = names.map { File(place, it) }.first { !it.exists() }
       if (!copied.renameTo(target)) throw IOException("the folder cannot be moved to Downloads")
-      source.deleteRecursively()
+      // First another name, which Rust knows. If the app ends now, a half deleted
+      // folder must not look like one that has arrived.
+      val gone = File(source.parentFile, "${UUID.randomUUID()}.punch_done")
+      val rest = if (source.renameTo(gone)) gone else source
+      rest.deleteRecursively()
       return target.name
     } finally {
       work.deleteRecursively()
@@ -181,8 +231,12 @@ class Files(private val context: Context) {
     /** One more than the core takes, so that it can say so. */
     const val MOST = 201
 
-    /** The same for a whole folder. */
-    private const val MOST_INSIDE = 10_001
+    /** The core has the exact limits. This is only so that it ends. */
+    private const val MOST_INSIDE = 25_000
+    private const val LONGEST = 2_000
+
+    /** Folders on their way to Downloads. */
+    private const val ARRIVING = ".arriving-"
     private val COLUMNS = arrayOf(
       Document.COLUMN_DOCUMENT_ID,
       Document.COLUMN_DISPLAY_NAME,

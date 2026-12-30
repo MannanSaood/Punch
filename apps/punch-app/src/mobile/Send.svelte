@@ -16,6 +16,7 @@
   $effect(() => looks.watch(() => [], false))
 
   let choosing = $state(false)
+  let gone = false
   const files = $derived(punch.picked)
   const folders = $derived(files.some((it) => it.file.folder))
   const total = $derived(files.reduce((sum, it) => sum + it.file.size, 0))
@@ -24,7 +25,10 @@
     run(async () => {
       choosing = true
       try {
-        punch.picked.push(...(await from()))
+        const chosen = await from()
+        if (!gone) punch.picked.push(...chosen)
+        // Reading a folder takes a while, and this may be for somebody else now.
+        else for (const it of chosen) await api.unpick(it.id)
       } finally {
         choosing = false
       }
@@ -39,6 +43,7 @@
   // Leaving without sending forgets the files, also with the back gesture, or
   // they would go to whoever is chosen next. What was sent is not in there.
   onDestroy(() => {
+    gone = true
     for (const it of punch.picked) void api.unpick(it.id)
     punch.picked = []
   })

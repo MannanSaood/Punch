@@ -938,24 +938,31 @@ impl App {
     }
 
     /// Files that arrived earlier and could not be taken to their place.
-    pub(crate) async fn deliver_rest(&self) {
-        let Some(deliver) = &self.0.options.deliver else {
+    pub(crate) fn deliver_rest(&self) {
+        let Some(deliver) = self.0.options.deliver.clone() else {
             return;
         };
         let Ok(folder) = std::fs::read_dir(self.folder()) else {
             return;
         };
-        let work = |path: &PathBuf| {
+        let has = |path: &Path, start: &str| {
             let ending = path.extension().and_then(|it| it.to_str());
-            ending.is_some_and(|it| it.starts_with("punch_"))
+            ending.is_some_and(|it| it.starts_with(start))
         };
-        let files = folder.flatten().map(|it| it.path());
-        let files: Vec<_> = files.filter(|it| !work(it)).collect();
-        for path in files {
-            if let Err(error) = deliver_one(deliver, path).await {
-                tracing::warn!("a received file could not be saved: {error}");
+        let all = folder.flatten().map(|it| it.path());
+        let (own, files): (Vec<_>, Vec<_>) = all.partition(|it| has(it, "punch_"));
+        // A large folder takes a while, and nothing else has to wait for it.
+        tokio::spawn(async move {
+            // Folders that were delivered, but not completely deleted.
+            for path in own.into_iter().filter(|it| has(it, "punch_done")) {
+                let _ = tokio::fs::remove_dir_all(path).await;
             }
-        }
+            for path in files {
+                if let Err(error) = deliver_one(&deliver, path).await {
+                    tracing::warn!("a received file could not be saved: {error}");
+                }
+            }
+        });
     }
 }
 

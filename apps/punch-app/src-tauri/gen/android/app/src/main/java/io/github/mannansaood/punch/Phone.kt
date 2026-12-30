@@ -69,6 +69,7 @@ object Phone {
   private fun prepare(by: Context) {
     if (::context.isInitialized) return
     context = by.applicationContext
+    files.forget()
     ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
       override fun onStart(owner: LifecycleOwner) = happened("visible")
 

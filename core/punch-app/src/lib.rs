@@ -215,7 +215,7 @@ impl App {
     pub async fn start(&self) -> Result<()> {
         // Later, files could be there that are only just arriving.
         if !self.0.started.swap(true, Ordering::SeqCst) {
-            self.deliver_rest().await;
+            self.deliver_rest();
         }
         let known = match &self.0.options.home {
             Some(home) => home.join("devices.json").exists(),
