@@ -72,12 +72,25 @@ class Notices(private val context: Context) {
   fun nothing(): Notification =
     Notification.Builder(context, RUNS).setSmallIcon(R.drawable.notice).build()
 
+  /** Questions that ended. The call to show one may come after that. */
+  private val over = HashSet<String>()
+
+  @Synchronized
   fun ask(id: String, notice: JSONObject) {
+    if (id in over) return
     val builder = builder(ASKS, notice).setCategory(Notification.CATEGORY_CALL)
     manager.notify(id, QUESTION, builder.setAutoCancel(true).build())
   }
 
-  fun forget(id: String) = manager.cancel(id, QUESTION)
+  @Synchronized
+  fun forget(id: String) {
+    over.add(id)
+    manager.cancel(id, QUESTION)
+  }
+
+  /** From before this process. */
+  fun forgetAll() = manager.activeNotifications.filter { it.id == QUESTION }
+    .forEach { manager.cancel(it.tag, it.id) }
 
   private fun builder(channel: String, notice: JSONObject): Notification.Builder {
     // What a locked phone shows has no names.

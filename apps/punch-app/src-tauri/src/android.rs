@@ -68,6 +68,8 @@ static WINDOW: LazyLock<watch::Sender<Option<Bridge>>> = LazyLock::new(|| watch:
 static VISIBLE: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(false));
 /// Whether to stay reachable without a window. `Phone.kt` keeps it.
 static REACH: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(false));
+/// Changes when Android ended the service, although Punch still wants it.
+static ENDED: LazyLock<watch::Sender<()>> = LazyLock::new(|| watch::Sender::new(()));
 
 fn lock<T>(it: &Mutex<T>) -> MutexGuard<'_, T> {
     it.lock().unwrap_or_else(PoisonError::into_inner)
@@ -82,6 +84,8 @@ pub fn core() -> anyhow::Result<App> {
     }
     let app = App::new(options()?)?;
     REACH.send_replace(phone::call("reach", ())?);
+    // Questions of a process that Android ended. Nobody can answer them now.
+    phone::call::<()>("forgetAll", ())?;
     let threads = phone::threads();
     threads.spawn(ask_all(app.clone(), app.subscribe()));
     threads.spawn(keep(app.clone(), app.subscribe()));
@@ -105,6 +109,8 @@ async fn start(app: &App) {
     if let Err(error) = app.start().await {
         tracing::warn!("paired devices cannot reach this one: {error}");
     }
+    // It takes a while, and somebody may have turned it off meanwhile.
+    pause(app);
 }
 
 /// Unless there is a reason to be reachable now.
@@ -221,7 +227,7 @@ pub fn heard(handle: &AppHandle, event: RunEvent) {
         tracing::error!("the app cannot be opened again: {error:#}");
         // An empty window helps nobody. The app starts again from the beginning.
         let app = parts(handle).0;
-        tauri::async_runtime::spawn(async move { leave(&app).await });
+        tauri::async_runtime::spawn(async move { leave(&app, true).await });
     }
 }
 
@@ -298,10 +304,9 @@ async fn ask_all(app: App, mut events: broadcast::Receiver<Event>) {
         };
         for question in new {
             let id = question.id.clone();
-            if !asked.contains_key(&id) {
-                let task = tokio::spawn(ask(app.clone(), question));
-                asked.insert(id, task.abort_handle());
-            }
+            asked
+                .entry(id)
+                .or_insert_with(|| tokio::spawn(ask(app.clone(), question)).abort_handle());
         }
     }
 }
@@ -327,18 +332,20 @@ async fn ask(app: App, question: Question) {
         #[serde(default)]
         chosen: Vec<usize>,
     }
-    let warn = app.settings().warn_mobile_data;
-    let sheet = match warn && metered().await {
-        true => question.sheet_on_mobile_data(),
-        false => question.sheet(),
+    let with = async || {
+        let warn = app.settings().warn_mobile_data;
+        let sheet = match warn && metered().await {
+            true => question.sheet_on_mobile_data(),
+            false => question.sheet(),
+        };
+        json!({ "id": question.id, "sheet": sheet, "notice": sheet.notice() })
     };
     // While the app is not visible, a notification says that there is a
     // question. It can only open the app, and never answer.
-    let with = json!({ "id": question.id, "sheet": sheet, "notice": sheet.notice() });
     let mut window = WINDOW.subscribe();
     let closed = window.borrow().is_none();
     if closed {
-        if let Err(error) = phone::ask::<()>("notice", &with).await {
+        if let Err(error) = phone::ask::<()>("notice", with().await).await {
             tracing::warn!("nobody hears about a question: {error}");
         }
     }
@@ -347,7 +354,8 @@ async fn ask(app: App, question: Question) {
         Err(_) => return,
     };
     let Some(bridge) = bridge else { return };
-    let said: Result<Said> = bridge.call("ask", with).await;
+    // Only now, because the phone may be on another network than before.
+    let said: Result<Said> = bridge.call("ask", with().await).await;
     let answer = match said {
         Ok(Said { gone: true, .. }) => return,
         Ok(Said { yes, chosen, .. }) => question.answer(&Reply { yes, chosen }),
@@ -375,7 +383,7 @@ enum Shown {
 /// As long as something runs, or somebody wants to stay reachable, Android lets
 /// the app go on without its window, and shows a notification about it.
 async fn keep(app: App, mut events: broadcast::Receiver<Event>) {
-    let mut reach = REACH.subscribe();
+    let (mut reach, mut ended) = (REACH.subscribe(), ENDED.subscribe());
     let mut shown = Some(Shown::Nothing);
     loop {
         let wanted = *reach.borrow_and_update();
@@ -405,11 +413,16 @@ async fn keep(app: App, mut events: broadcast::Receiver<Event>) {
             // Often enough for a person, and Android ignores more than that.
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        tokio::select! {
-            it = events.recv() => if let Err(RecvError::Closed) = it {
-                return;
-            },
-            _ = reach.changed() => {}
+        loop {
+            tokio::select! {
+                it = events.recv() => match it {
+                    Err(RecvError::Closed) => return,
+                    _ => break,
+                },
+                _ = reach.changed() => break,
+                // Not at once: Android had a reason, and could do it again.
+                _ = ended.changed() => shown = None,
+            }
         }
     }
 }
@@ -449,7 +462,7 @@ async fn live(app: App) {
             // Somebody threw the window away, so nothing that they started may
             // go on without them. Paired devices may still call.
             "gone" if reach => app.stop_all().await,
-            "gone" => leave(&app).await,
+            "gone" => leave(&app, false).await,
             // The switch, the notification or the tile
             "reach" => {
                 let on = phone::ask("reach", ()).await.unwrap_or(false);
@@ -459,6 +472,7 @@ async fn live(app: App) {
                     false => pause(&app),
                 }
             }
+            "ended" => ENDED.send_replace(()),
             // The tile, before anybody agreed to it
             "ask" => {
                 let app = app.clone();
@@ -490,8 +504,10 @@ pub async fn open_battery() -> Result<()> {
     phone::ask("openBattery", ()).await
 }
 
-/// Nothing may go on, so the process ends once the other side knows.
-async fn leave(app: &App) {
+/// Nothing may go on, so the process ends once the other side knows. Not if
+/// somebody wants to stay reachable by then, unless it is `broken`: then it
+/// starts again.
+async fn leave(app: &App, broken: bool) {
     app.pause();
     app.stop_all().await;
     let ended = async {
@@ -502,7 +518,7 @@ async fn leave(app: &App) {
     let _ = tokio::time::timeout(Duration::from_secs(3), ended).await;
     // Starts the app again if somebody opened it in the meantime. The service
     // and its notification end together with the process.
-    let left: Result<()> = phone::ask("leave", ()).await;
+    let left: Result<()> = phone::ask("leave", json!({ "broken": broken })).await;
     if left.is_err() {
         // `std::process::exit` cleans up what other threads still use, and then
         // Android reports a crash.

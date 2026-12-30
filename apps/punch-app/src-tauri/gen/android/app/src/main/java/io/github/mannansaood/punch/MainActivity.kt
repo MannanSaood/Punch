@@ -28,11 +28,11 @@ class MainActivity : TauriActivity() {
   private var toTop = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
-    Phone.opened(this)
     val dark = SystemBarStyle.dark(Color.TRANSPARENT)
     enableEdgeToEdge(dark, dark)
     hideFromRecents()
     stayOnBack()
+    Phone.opened(this)
     super.onCreate(savedInstanceState)
     // What was shared once does not come again with a window that comes back.
     if (savedInstanceState == null) Bridge.now?.opened(intent)

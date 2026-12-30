@@ -139,8 +139,9 @@ fn begin(
     if !alone {
         if *owner == Owner::Us {
             // tao ends the process if somebody else has set it, and sets it to
-            // the same within the start of this activity. A connection that is
-            // made in between does not find the DNS servers of the system.
+            // the same within the start of this activity. What asks for the
+            // network in between uses public DNS servers, and does not learn the
+            // names of the interfaces. `MainActivity.kt` keeps that moment short.
             // SAFETY: it was set above.
             unsafe { ndk_context::release_android_context() };
         }

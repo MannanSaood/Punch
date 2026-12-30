@@ -19,13 +19,17 @@ import java.io.IOException
 class Keeper : Service() {
   override fun onBind(intent: Intent?) = null
 
+  /** The last start that came here. */
+  private var last = 0
+
   override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
+    last = id
     when (intent?.action) {
       STOP -> Phone.happened("stop")
       OFF -> Reach.set(this, false)
       else -> return keepOn()
     }
-    if (running == null) stopSelf()
+    if (running == null) stopSelf(id)
     return if (waits()) START_STICKY else START_NOT_STICKY
   }
 
@@ -45,7 +49,7 @@ class Keeper : Service() {
       if (!isTooLate(error)) throw error
       wanted = null
       if (reach) notices.lost()
-      stopSelf()
+      stopSelf(last)
       return START_NOT_STICKY
     }
     running = this
@@ -76,13 +80,20 @@ class Keeper : Service() {
   private fun end() {
     running = null
     stopForeground(STOP_FOREGROUND_REMOVE)
-    stopSelf()
+    // Not if another start is on its way: Android ends an app that promised to
+    // go on and does not. That start sees by itself that nothing is wanted.
+    stopSelf(last)
   }
 
   override fun onDestroy() {
     lock?.release()
     lock = null
-    if (running === this) running = null
+    if (running !== this) return
+    // Android did this, and not `end`.
+    running = null
+    wanted = null
+    Phone.happened("ended")
+    ReachTile.seen?.show()
   }
 
   companion object {

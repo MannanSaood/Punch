@@ -193,19 +193,19 @@ While a mocked page is enough, `npm run screens` looks at every desktop screen i
 - **Throwing the app away** from the list of recent apps ends everything, and tells the other side. With staying reachable, only the app itself stays, so that paired devices can still ask.
 - **If Android removes the window** while the app is in the background ("Don't keep activities" in the developer settings does that), Punch ends as if it was thrown away. It opens empty the next time.
 - **Going back** from the first screen only leaves the app. What runs goes on.
-- **Without the permission for notifications**, all of it still works, but the phone does not show that something runs. Punch asks for it once, when the first thing starts.
+- **Without the permission for notifications**, what runs goes on, but the phone does not show it. Nobody sees a question that comes while the app is closed, so it ends as a no after 5 minutes. Punch asks for it once, when the first thing starts.
 
 ### Staying reachable
 
 Off at first. Paired devices then reach the phone while Punch is closed, and after a restart of the phone or an update of the app.
 
 - **Turning it on** opens a native question (`Ask::StayReachable` in `sheet.rs`) that says what it costs: more battery, and the server learns when the phone is online. Turning it off works at once: in the settings, with the tile, or with the button in the notification.
-- **The notification** is permanent, and says whether the phone is connected. Its words are in `strings.xml`, because Android wants to see them before Rust runs.
+- **The notification** stays as long as it is on, and says whether the phone is connected. From Android 14 on, a person can swipe it away; staying reachable goes on, and the settings and the tile still show it. Its words are in `strings.xml`, because Android wants to see them before Rust runs.
 - **There is one process and one app in it**, with or without a window. The service starts Rust, and a window joins it later. That is why `android.rs` keeps everything that has to go on outside the window.
 - **A question** without a window is a notification. A tap opens the app with the question. Nobody answers in 5 minutes: no.
 - **The phone may sleep.** Punch does not keep it awake just to be reachable. How fast a call comes through while the phone lies still depends on Android and the phone. If Android limits the battery use of Punch, the settings say so and open the list where that can be changed.
 - **The tile** in the quick settings shows whether it is on. Turning it on needs an unlocked phone, and the first time the question in the app. If Android does not let the service start from there, the app opens.
-- **If Android refuses to start it** after a restart, a notification says that Punch is not reachable. After "Force stop" in the settings of Android, nothing starts until somebody opens the app.
+- **If Android refuses to start it** after a restart, a notification says that Punch is not reachable. After "Force stop" in the settings of Android, nothing starts until somebody opens the app, or maybe the quick settings with the tile.
 
 ## Limits that remain
 

@@ -311,7 +311,7 @@ There is one version of the paired protocol. It is part of the name of the proto
 | The server can follow a device by its names, and a network can see that Punch is used | See [Finding a paired device](#finding-a-paired-device). Your own server avoids the first |
 | A phone that stays reachable can be called at any time, also at night and when nobody looks at it. The server sees when it is online, day and night | It is what the setting is for. It is off at first, the question says so, and limits against flooding stay the same |
 | While the app is closed, code of the app that reads from the network runs for much longer | Only paired devices get past the first message. The code is the same as while the app is open |
-| Whoever holds an unlocked phone can turn staying reachable on with the tile, without the question, once somebody agreed to it before | It gives nobody any access, and a permanent notification shows it |
+| Whoever holds an unlocked phone can turn staying reachable on with the tile, without the question, once somebody agreed to it before | It gives nobody any access, and a notification, the settings and the tile show it |
 | Somebody shows a QR code of their own and talks a person into scanning it | It leads to the same questions as a code that was typed. Whoever scans it still has to say yes, and to compare the words when pairing |
 | People tap "They match" without comparing | Making one side pick the right words from three would help. It changes the approved mockups, so it is a suggestion for the owner |
 | Nobody independent has audited this. The review was done by an AI reviewer | An audit costs money and time. Worth it before promising security to others |

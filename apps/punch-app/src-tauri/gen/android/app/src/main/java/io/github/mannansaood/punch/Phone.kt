@@ -46,7 +46,7 @@ object Phone {
   @JvmStatic
   external fun happened(what: String)
 
-  /** On the main thread, before the activity does anything. */
+  /** On the main thread, right before Tauri hears about the activity. */
   fun opened(by: MainActivity) {
     prepare(by)
     activity = by
@@ -107,17 +107,22 @@ object Phone {
     // Questions that no window shows yet
     "notice" -> notices.ask(args.getString("id"), args.getJSONObject("notice"))
     "forget" -> notices.forget(args.getString("id"))
+    "forgetAll" -> notices.forgetAll()
     // Going on without the window
     "keep" -> onMain {
       activity?.let { if (isVisible()) notices.request(it) }
       Keeper.keep(context, notices, args)
     }
+    // Rust may have decided this right before somebody used the switch or the
+    // tile. It hears about that next.
     "wait" -> onMain {
       activity?.let { if (isVisible()) notices.request(it) }
-      Keeper.wait(context, notices, args.getBoolean("online"))
+      if (Reach.isOn(context)) Keeper.wait(context, notices, args.getBoolean("online"))
     }
-    "rest" -> onMain { Keeper.rest() }
-    "leave" -> onMain { leave() }
+    "rest" -> onMain {
+      if (Reach.isOn(context)) Keeper.wait(context, notices, false) else Keeper.rest()
+    }
+    "leave" -> onMain { leave(args.getBoolean("broken")) }
     // Staying reachable
     "reach" -> Reach.isOn(context)
     "setReach" -> onMain { Reach.set(context, args.getBoolean("on")) }
@@ -141,11 +146,15 @@ object Phone {
   }
 
   /**
-   * Nothing runs any more, and nobody wants to stay reachable. So the process
-   * ends, and starts again if somebody opened the app in the meantime.
+   * Nothing runs any more. So the process ends, and starts again if somebody
+   * opened the app in the meantime. If somebody wants to stay reachable, also
+   * since a moment ago, it only ends if it is broken, and Android starts the
+   * service again.
    */
-  private fun leave() {
-    Keeper.rest()
+  private fun leave(broken: Boolean) {
+    val reach = Reach.isOn(context)
+    if (reach && !broken) return
+    if (!reach) Keeper.rest()
     if (isVisible()) context.startActivity(Notices.restart(context))
     Process.killProcess(Process.myPid())
   }
