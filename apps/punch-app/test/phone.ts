@@ -583,8 +583,9 @@ export async function phone(tools: Tools) {
     const { port } = web.address() as AddressInfo
     try {
       const allowing = command('pc', 'devices', 'allow', phone, 'ports')
-      await says(allowing, '(yes/no):')
-      await type(allowing, 'yes')
+      // It asks nothing if the phone may do that already.
+      await until('an answer', () => allowing.ended !== undefined || allowing.said.includes('(yes/no):'))
+      if (allowing.ended === undefined) await type(allowing, 'yes')
       await until('the end of the command', () => allowing.ended === 0)
       host = command('pc', 'listen', '--dest', work, '--share', `${port}=${phone}`)
       await says(host, 'Ready.')
@@ -785,6 +786,9 @@ export async function phone(tools: Tools) {
     shell('am', 'force-stop', PACKAGE)
     // As if nobody ever agreed.
     shell('run-as', PACKAGE, 'rm', '-f', 'shared_prefs/reach.xml')
+    // Android ignores a tap on a tile that nobody sees.
+    shell('cmd', 'statusbar', 'expand-settings')
+    await sleep(4000)
     shell('cmd', 'statusbar', 'click-tile', TILE)
     await until('the question', () => screen().includes('while Punch is closed'))
     assert.equal(service(), false)
@@ -796,6 +800,11 @@ export async function phone(tools: Tools) {
   })
 
   await part('after a restart of the phone, it is reachable again', async () => {
+    if (!(await reach())) {
+      void page.invoke('set_reach', { on: true }).catch(() => {})
+      await answer('Stay reachable')
+      await until('the service', service)
+    }
     page.close()
     // A restart empties it.
     shell('logcat', '-d', '-f', '/sdcard/Download/before.txt')

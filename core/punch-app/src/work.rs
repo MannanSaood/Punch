@@ -18,13 +18,15 @@ use punch_core::{
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::{broadcast, mpsc, watch, Semaphore};
 
 /// As long as the core lets a caller wait.
 const THEIR_QUESTION: Duration = Duration::from_secs(5 * 60);
+/// How long a yes to a relay waits for the page of the next terminal.
+const NEXT_TERMINAL: Duration = Duration::from_secs(30);
 /// How long a session may take to end politely before it is cut off.
 const GOODBYE: Duration = Duration::from_secs(4);
 /// What the host can still look at when it opens the page of a terminal later.
@@ -109,7 +111,8 @@ impl App {
     /// Ask whether a session that found no direct way may use a relay, and then
     /// start the same again. The setting stays as it is, and so does everything
     /// else. Nothing if the person said no. For a terminal this is the same
-    /// session, and the next terminal to that device may use a relay.
+    /// session, and the next terminal to that device may use a relay, if it opens
+    /// right away.
     pub async fn relay_once(&self, id: &str) -> Result<Option<String>> {
         let device = self.with_entry(id, |it| (it.session.can_relay, it.session.peer.clone()));
         let Some((true, peer)) = device else {
@@ -142,7 +145,9 @@ impl App {
             }
             Again::Chat(with) => self.chat_with(context, &with).await?,
             Again::Terminal => {
-                self.with_entry(id, |it| it.relay_next = true);
+                self.with_entry(id, |it| {
+                    it.relay_next = Some(Instant::now() + NEXT_TERMINAL)
+                });
                 id.to_string()
             }
         };
@@ -153,14 +158,15 @@ impl App {
     fn take_relay(&self, device: &str) -> bool {
         let mut list = self.list();
         let allowed = list.sessions.values_mut().find(|it| {
-            it.relay_next
+            it.relay_next.is_some()
                 && it
                     .session
                     .peer
                     .as_ref()
                     .is_some_and(|peer| peer.id == device)
         });
-        allowed.is_some_and(|it| std::mem::take(&mut it.relay_next))
+        let until = allowed.and_then(|it| it.relay_next.take());
+        until.is_some_and(|it| Instant::now() < it)
     }
 
     fn send_these(

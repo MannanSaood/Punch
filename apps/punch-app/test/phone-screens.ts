@@ -74,6 +74,7 @@ const scenes: Scene[] = [
   s('stopped', `state: { is: 'stopped' }`),
   s('port-shared', `kind: 'share_port', files: [], progress: null, port: { port: 8080, protocol: 'tcp', name: '', local_port: null }, streams: 2, bytes: 48_200_000`),
   s('port-used', `kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }, streams: 1, bytes: 1_400_000`),
+  s('port-udp', `kind: 'use_port', files: [], progress: null, port: { port: 27015, protocol: 'udp', name: '', local_port: 27015 }, streams: 0`),
   s('port-closed', `kind: 'use_port', files: [], state: { is: 'done' }, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }`),
   s('paired', `kind: 'pair', files: [], state: { is: 'done' }`),
   { name: 'chat', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'chat', files: [], progress: null })], answers: { messages: [{ mine: false, text: 'Is the file there?', time: '2026-06-15T10:00:00Z' }, { mine: true, text: 'Yes. https://example.org/a/very/long/address/that/does/not/fit/into/one/line', time: '2026-06-15T10:01:00Z' }] } }` },
@@ -457,6 +458,12 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.tap('Share with a code')
     await sleep(100)
     assert.deepEqual(await tab.calls('share_port'), [{ share: { port: 3000, protocol: 'tcp', to: { with: 'code' } } }])
+    await tab.show({ name: 'game', screen: { at: 'ports' } })
+    await tab.run(`document.querySelector('input[value=udp]').click()`)
+    await tab.says('need UDP')
+    await tab.tap('Share with a code')
+    await sleep(100)
+    assert.equal((await tab.calls('share_port'))[0].share.protocol, 'udp')
   },
   async 'the shapes at home can be turned, and only a tap opens something'(tab) {
     await tab.show({ name: 'turn' })

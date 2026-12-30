@@ -269,7 +269,10 @@ export const say = {
     browser: 'Open in browser',
     closed: 'Port closed',
     closedNote: 'It cannot be used any more.',
-    port: (port: number) => `Port ${port}`,
+    kinds: { tcp: 'TCP', udp: 'UDP', both: 'Both' },
+    kind: 'Kind of connection',
+    kindNote: 'Websites and most programs use TCP. Some games and calls need UDP.',
+    port: (port: number, kind: 'tcp' | 'udp' | 'both') => `Port ${port}${{ tcp: '', udp: ', UDP', both: ', TCP and UDP' }[kind]}`,
   },
 
   chat: {

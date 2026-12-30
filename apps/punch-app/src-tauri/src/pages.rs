@@ -294,6 +294,19 @@ impl Terminals {
 
     /// The address of the page that may start it.
     pub fn expect(&self, label: &str, device: Peer) -> String {
+        Self::put(&mut self.all(), label, device)
+    }
+
+    /// The same, if the page with this ticket is still there.
+    pub fn expect_again(&self, label: &str, ticket: &str, device: Peer) -> Result<String> {
+        let mut all = self.all();
+        if all.get(label).is_none_or(|it| it.ticket != ticket) {
+            return Err(gone());
+        }
+        Ok(Self::put(&mut all, label, device))
+    }
+
+    fn put(all: &mut HashMap<String, Terminal>, label: &str, device: Peer) -> String {
         let ticket = uuid::Uuid::new_v4().to_string();
         // Not after a `#`: then a script that is at this address already could
         // stay, because nothing would be loaded.
@@ -304,7 +317,7 @@ impl Terminals {
             started: false,
             session: None,
         };
-        self.all().insert(label.into(), terminal);
+        all.insert(label.into(), terminal);
         page
     }
 
@@ -391,7 +404,10 @@ mod tests {
         assert_eq!(terminals.session("main", ticket).unwrap(), "7");
         assert!(terminals.session("main", "guess").is_err());
         // The next page starts from the beginning.
-        terminals.expect("main", device);
+        assert!(terminals
+            .expect_again("main", "guess", device.clone())
+            .is_err());
+        assert!(terminals.expect_again("main", ticket, device).is_ok());
         assert!(terminals.session("main", ticket).is_err());
         assert!(!terminals.opened("main", ticket, "8"));
     }

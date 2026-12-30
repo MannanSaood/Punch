@@ -2,7 +2,7 @@
   // What other devices offer to this phone, and one port of this phone for them.
   import * as api from '../shared/api.ts'
   import { visible } from '../shared/format.ts'
-  import type { Target } from '../shared/types.ts'
+  import type { Protocol, Target } from '../shared/types.ts'
   import { active, punch, start, subject, who } from './app.svelte.ts'
   import { Looks } from './look.svelte.ts'
   import { nav } from './nav.svelte.ts'
@@ -18,18 +18,20 @@
     punch.devices.flatMap((device) =>
       (looks.of[device.id]?.ports ?? [])
         // One that is open already is in the list above.
-        .filter((port) => !open.some((it) => it.kind === 'use_port' && it.peer?.id === device.id && it.port?.port === port.port))
+        .filter((port) => !open.some((it) => it.kind === 'use_port' && it.peer?.id === device.id && it.port?.port === port.port && it.port.protocol === port.protocol))
         .map((port) => ({ device, port })),
     ),
   )
   const looking = $derived(punch.devices.some((it) => looks.of[it.id] === undefined))
 
   let typed = $state('8080')
+  let protocol = $state<Protocol>('tcp')
+  const kinds = Object.entries(say.ports.kinds) as [Protocol, string][]
   const port = $derived(/^\d{1,5}$/.test(typed) ? Number(typed) : 0)
   const good = $derived(port >= 1 && port <= 65535)
   // Others may not use ports of this phone at all until that is turned on.
   const able = $derived(punch.devices.filter((it) => it.permissions.includes('ports')))
-  const share = (to: Target) => start(() => api.sharePort({ port, protocol: 'tcp', to }))
+  const share = (to: Target) => start(() => api.sharePort({ port, protocol, to }))
 </script>
 
 <Step title={say.ports.title}>
@@ -48,8 +50,8 @@
           <h2 class="lab">{say.ports.offered}</h2>
           {#each offers as { device, port } (`${device.id} ${port.port} ${port.protocol}`)}
             <Row
-              icon="port" title={visible(port.name) || say.ports.port(port.port)}
-              note={port.name ? `${visible(device.name)}, ${port.port}` : visible(device.name)}
+              icon="port" title={visible(port.name) || say.ports.port(port.port, port.protocol)}
+              note={port.name ? `${visible(device.name)}, ${say.ports.port(port.port, port.protocol)}` : visible(device.name)}
               onclick={() => start(() => api.usePort(device.id, $state.snapshot(port)), 'list')} />
           {:else}
             <p class="n t2 none" role="status">{looking ? say.devices.looking : say.ports.none}</p>
@@ -61,6 +63,12 @@
         <div class="panel stack near">
           <input class="field" inputmode="numeric" maxlength="5" autocomplete="off" bind:value={typed} aria-label={say.ports.field} aria-invalid={!good} />
           {#if !good}<p role="alert">{say.ports.range}</p>{/if}
+          <div class="one-of" role="radiogroup" aria-label={say.ports.kind}>
+            {#each kinds as [kind, name] (kind)}
+              <label><input type="radio" name="kind" aria-label={name} value={kind} bind:group={protocol} /><span>{name}</span></label>
+            {/each}
+          </div>
+          {#if protocol !== 'tcp'}<p class="n t2">{say.ports.kindNote}</p>{/if}
           <p class="n t2">{say.ports.codeNote}</p>
         </div>
       </section>
@@ -81,4 +89,12 @@
 
 <style>
   .none { padding: 0 4px; }
+  .one-of { display: flex; flex-wrap: wrap; gap: 3px; }
+  label { flex: 1 1 72px; position: relative; display: grid; }
+  input[type='radio'] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+  label span { min-height: 48px; padding: 8px 12px; display: grid; place-items: center; background: var(--raised); border-radius: 8px; font-weight: 600; transition: border-radius .5s var(--spring), background .15s, color .15s; }
+  label:first-child span { border-top-left-radius: 24px; border-bottom-left-radius: 24px; }
+  label:last-child span { border-top-right-radius: 24px; border-bottom-right-radius: 24px; }
+  :checked + span { background: var(--text); color: var(--bg); border-radius: 24px; }
+  :focus-visible + span { outline: 2px solid var(--text); outline-offset: 2px; }
 </style>
