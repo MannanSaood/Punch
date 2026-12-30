@@ -5,12 +5,15 @@
   import { problem, question } from '../shared/api.ts'
   import type { Sheet } from '../shared/types.ts'
   import './desktop.css'
+  import More from './More.svelte'
   import './scale.ts'
   import { sentence } from './words.ts'
 
   let sheet = $state<Sheet>()
   let chosen = $state<boolean[]>([])
   let error = $state('')
+  // With only one, "yes" is about that one. There is nothing to choose.
+  const single = $derived(sheet?.choices.length === 1 && sheet.choices[0]!.chosen)
   // Whoever was about to click something else must not accept this. So the
   // time starts again whenever this window gets in front of another one.
   let ready = $state(false)
@@ -71,17 +74,21 @@
       {#if sheet.choices.length}
         <div class="rows">
           {#each sheet.choices as choice, index (index)}
-            <label class="choice">
-              <input type="checkbox" bind:checked={chosen[index]} />
+            {#snippet about()}
               <span>
                 <b class={['name', { warn: choice.careful }]}>{choice.text}</b>
                 <span class="detail note">{choice.detail}</span>
               </span>
-            </label>
+            {/snippet}
+            {#if single}<p class="choice">{@render about()}</p>
+            {:else}<label class="choice"><input type="checkbox" bind:checked={chosen[index]} />{@render about()}</label>{/if}
           {/each}
         </div>
       {/if}
       {#each sheet.lines as line, index (index)}<p class="name line">{line}</p>{/each}
+      {#if sheet.details.length}
+        <More>{#each sheet.details as line, index (index)}<p class="name line note">{line}</p>{/each}</More>
+      {/if}
       {#if error}<p role="alert">{sentence(error)}</p>{/if}
       <div class="buttons">
         <button class={{ main: sheet.careful }} onclick={() => answer(false)}>{sheet.no}</button>
@@ -100,19 +107,23 @@
   /* Calm and plain: nothing here moves, and nothing is behind the text. */
   .sheet { height: 100%; overflow: auto; padding: 1.5rem; }
   main { display: grid; gap: 1rem; align-content: start; }
-  h1 { font: 700 1.25rem/1.35 var(--mono); }
-  .words { display: grid; gap: 0.5rem; padding-left: 2.5rem; font-size: 1.5rem; font-weight: 700; list-style: decimal; }
-  .words li::marker { font-size: 0.9375rem; font-weight: 400; color: var(--text-2); }
-  .choice { display: flex; gap: 0.75rem; align-items: start; padding: 0.625rem 0.25rem; border-bottom: 1px solid var(--line); }
-  .choice:hover { background: var(--surface); }
-  .choice:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: -2px; }
-  .choice input { min-height: 1.25rem; width: 1.25rem; height: 1.25rem; flex: none; accent-color: var(--text); }
+  h1 { font: 700 1.375rem/1.3 var(--sans); letter-spacing: 0; }
+  .words { display: grid; gap: 0.1875rem; counter-reset: word; border-radius: 1.25rem; overflow: clip; }
+  .words li { counter-increment: word; padding: 0.625rem 1.125rem; border-radius: 0.375rem; background: var(--card); font: 700 1.5rem/1.3 var(--mono); }
+  .words li::before { content: counter(word); display: inline-block; width: 2rem; font: 400 0.9375rem var(--sans); color: var(--text-2); }
+  .choice { display: flex; gap: 0.875rem; align-items: start; padding: 0.75rem 1.125rem; border-radius: 0.375rem; background: var(--card); }
+  label.choice:hover { background: var(--raised); }
+  .choice:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: -3px; }
+  .choice input { min-height: 1.25rem; width: 1.25rem; height: 1.25rem; margin-top: 0.0625rem; flex: none; accent-color: var(--text); }
   .choice input:focus-visible { outline: 0; }
   .choice > span { min-width: 0; }
   .detail { display: block; white-space: pre-line; overflow-wrap: anywhere; }
-  .line { white-space: pre-line; }
-  .buttons { margin-top: 0.5rem; }
-  .buttons button { min-height: 2.75rem; min-width: 7rem; }
-  /* The dashed look says why nothing happens yet, and takes no room. */
-  .buttons button[aria-disabled='true'] { border-style: dashed; }
+  .line { white-space: pre-line; font-weight: 400; }
+  .buttons { margin-top: 0.25rem; }
+  .buttons button { flex: 1 1 9rem; min-height: 3rem; border-radius: 1.5rem; }
+  .buttons button.warn { background: rgba(232, 176, 75, 0.12); }
+  /* This says why nothing happens yet, and takes no room. */
+  .buttons button[aria-disabled='true'] { background: none; border: 1px dashed var(--control); }
+  /* Nothing here moves. */
+  .sheet, .sheet :global(*), .sheet :global(*::before), .sheet :global(*::after) { animation: none !important; transition: none !important; }
 </style>

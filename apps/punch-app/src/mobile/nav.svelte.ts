@@ -7,7 +7,7 @@ export type Tab = 'home' | 'devices' | 'history' | 'settings'
 export type Screen =
   | { at: Tab }
   | { at: 'send'; to?: string }
-  | { at: 'receive' | 'pair' | 'terminals' | 'ports' | 'share-port' | 'chats' | 'network' }
+  | { at: 'receive' | 'chat' | 'terminal' | 'ports' | 'pair' | 'network' | 'guide' }
   | { at: 'session' | 'device'; id: string }
   | { at: 'edit'; what: 'name' | 'server' | 'relay' }
 
@@ -21,6 +21,8 @@ class Nav {
   #entry = $state<Entry>({ screen: { at: 'home' }, depth: 0 })
   /** Changes with every step, also between two screens of the same kind. */
   step = $state(0)
+  /** Deeper, back, or to a place next to it. */
+  way = $state<'in' | 'out' | 'side'>('side')
 
   get now(): Screen {
     return this.#entry.screen
@@ -41,6 +43,9 @@ class Nav {
   }
 
   #show(entry: Entry) {
+    const deeper = entry.depth - this.#entry.depth
+    const tabs = this.isTab && TABS.includes(entry.screen.at)
+    this.way = tabs || !deeper ? 'side' : deeper > 0 ? 'in' : 'out'
     this.#entry = entry
     this.step++
     // Whoever cannot see the screen hears its title.

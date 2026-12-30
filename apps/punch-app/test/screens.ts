@@ -60,6 +60,7 @@ const web: T.Port = { port: 3000, protocol: 'tcp', name: 'Web', local_port: null
 const scenes: Scene[] = [
   { name: 'home' },
   { name: 'home-first', set: (all) => { all.history = []; all.devices = [] } },
+  { name: 'guide', set: (all) => { all.history = []; all.devices = [] }, open: ['press("See how it works")', 'press("Push the wall")'] },
   { name: 'home-offline', set: (all) => { all.overview.online = false } },
   { name: 'home-arrived', set: one({ kind: 'receive', files: [invoice], saved: ['invoice.pdf'], state: { is: 'done' } }) },
   { name: 'home-picked', set: (all) => { all.overview.picked = [{ id: 'f1', file: trick }] } },
@@ -116,6 +117,8 @@ const scenes: Scene[] = [
   { name: 'question-terminal', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'work-laptop wants to control this computer', warning: 'Full access. This account can become Administrator, so the device could control everything on this computer.', lines: ['It ends after 10 minutes without use, or 60 minutes in total. You can stop it at any time.'], yes: 'Allow this session', careful: true } } },
   { name: 'question-words', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'Compare these words', words: ['anchor', 'violet', 'harbor', 'copper'], lines: ['Both devices must show the same words in the same order.'], yes: 'They are the same', no: 'They are different', careful: true } } },
   { name: 'question-choices', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: `What may ${'M'.repeat(60)} do here?`, choices: [{ text: 'Files', detail: 'You accept each time.', chosen: true, careful: false }, { text: 'Terminal', detail: 'Full access to your account.\nYou are asked every time.', chosen: false, careful: true }], yes: 'Allow' } } },
+  { name: 'question-file', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'Pixel sends you a file', lines: [], choices: [{ text: 'invoice.pdf', detail: '2.4 MB\nNo known risk. Open it only if you expected it.', chosen: true, careful: false }], details: ['Saved in: C:\\Users\\Sam\\Downloads', 'File fingerprint: 3f9a 77c1 0b2e d418', 'Closing this, or not answering in time, means no.'] } } },
+  { name: 'question-risk', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'The person who gave you this code sends you 2 files', lines: [], warning: 'High risk. Accept only if you know the sender and expected this.', careful: true, choices: [{ text: 'invoice\ufffdfdp.exe', detail: '2.4 MB\nThe name has hidden characters, shown as \ufffd\nHigh risk. A program or script. It can run code on your system.', chosen: true, careful: true }, { text: 'photo.jpg', detail: '2.4 MB\nNo known risk. Open it only if you expected it.', chosen: true, careful: false }], details: ['Saved in: C:\\Users\\Sam\\Downloads', 'invoice\ufffdfdp.exe\n3f9a 77c1 0b2e d418'] } }, open: ['document.querySelector("summary").click()'] },
   { name: 'question-gone', page: 'question', set: (all) => { all.answers.question = { code: 'too_late', message: 'this question is over' } } },
   { name: 'sign', page: 'sign' },
   { name: 'sign-taken', page: 'sign', set: (all) => { all.sign.shortcut = 'taken'; all.sign.controls.push({ name: 'x'.repeat(64), since: hosted.since }) } },
@@ -131,7 +134,7 @@ async function enter(browser: Browser, scene: Scene, text = 100) {
   const all = world()
   scene.set?.(all)
   // Tauri freezes it too (`freezePrototype`), and not every package expects that.
-  const script = `Object.freeze(Object.prototype);(${install})(${JSON.stringify(all)});(${helpers})();localStorage.setItem('punch-text-size', ${text});
+  const script = `Object.freeze(Object.prototype);(${install})(${JSON.stringify(all)});(${helpers})();localStorage.setItem('punch-text-size', ${text});localStorage.removeItem('punch-guide');
     window.go = (id) => { const it = world.overview.sessions.find((one) => one.id === id); emit({ type: 'session', session: { ...it, state: { is: 'calling' } } }); return new Promise((done) => setTimeout(() => { press('Sending'); emit({ type: 'session', session: it }); done() }, 50)) }`
   await browser.open(`${address}/${scene.page ?? 'index'}.html`, script)
   await browser.until(scene.page ? 'document.querySelector("h1, [role=alert]")' : 'document.getElementById("title") && window.world')
@@ -161,6 +164,7 @@ async function look(browser: Browser, scene: Scene) {
     const where = `${scene.name} ${width}x${height} ${text}%`
     try {
       await browser.size(width, height)
+      await browser.still(true)
       await enter(browser, scene, text)
       const alone = scene.name === 'question-gone'
       const wrong: string[] = (await browser.run(`check(${JSON.stringify(scene.page ?? 'index')})`))
@@ -200,7 +204,7 @@ async function walk(browser: Browser): Promise<string[]> {
       const it = document.activeElement
       if (it === document.body || it.closest('.xterm')) return ''
       left.delete(it.type === 'radio' ? it.name : it)
-      const near = it.closest('label.row, .choice') ?? it
+      const near = it.closest('label.row, label.tile, .choice') ?? it
       const box = near.getBoundingClientRect()
       const seen = box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth
       const style = getComputedStyle(near)
@@ -256,6 +260,32 @@ const tasks: Task[] = [
     await browser.until('calls.some(([it]) => it === "open_code")')
     assert.deepEqual((await calls(browser))[0], ['open_code', { code: '7421-K7M-Q2X' }])
   }],
+  ['the shapes at home can be turned, and only a click opens something', (all) => { all.answers.choose_files = [] }, async (browser) => {
+    const mouse = (type: string, x: number, y: number) =>
+      browser.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
+    const box = await browser.run('(() => { const it = document.querySelector(".one").getBoundingClientRect(); return { x: it.x + it.width / 2, y: it.y + it.height / 2, far: it.width * 0.4 } })()')
+    const turn = () => browser.run('document.querySelector(".one path").getAttribute("transform")')
+    await mouse('mousePressed', box.x + box.far, box.y)
+    const before = await turn()
+    for (let step = 1; step <= 10; step += 1) await mouse('mouseMoved', box.x + Math.cos(step * 0.15) * box.far, box.y + Math.sin(step * 0.15) * box.far)
+    await mouse('mouseReleased', box.x + Math.cos(1.5) * box.far, box.y + Math.sin(1.5) * box.far)
+    assert.notEqual(await turn(), before)
+    assert(!(await calls(browser)).some(([it]) => it === 'choose_files'))
+    await browser.run('new Promise((done) => setTimeout(done, 60))')
+    await mouse('mousePressed', box.x, box.y)
+    await mouse('mouseReleased', box.x, box.y)
+    await browser.until('calls.some(([it]) => it === "choose_files")')
+  }],
+  ['files leave in drops', (all) => { all.answers.open_code = 's1'; one({ files: [invoice], peer: pixel, connection: 'direct', progress: { done: 0, total: 2_400_000 } })(all) }, async (browser) => {
+    await browser.run('press("Receive")')
+    const at = '+document.querySelector("[role=progressbar]").ariaValueNow'
+    for (const part of [0.2, 0.45, 0.6]) {
+      await browser.run(`emit({ type: 'session', session: { ...world.overview.sessions[0], progress: { done: ${part * 2_400_000}, total: 2400000 } } })`)
+      await browser.until(`${at} === ${Math.floor(part * 100)}`)
+    }
+    // More than the shape itself: a drop is on its way.
+    await browser.until('(document.querySelector(".sheet-of-drops path").getAttribute("d").match(/M/g) ?? []).length > 1')
+  }],
   ['a wrong code keeps the focus in the field', (all) => { all.answers.open_code = { code: 'invalid_code', message: 'a code looks like 1234-ABC-DEF' } }, async (browser) => {
     await browser.key('Ctrl+e')
     await browser.until('document.activeElement.id === "code"')
@@ -269,11 +299,11 @@ const tasks: Task[] = [
     await tabTo(browser, 'Pixel')
     await browser.key('Enter')
     await browser.until(title('Pixel'))
-    await tabTo(browser, 'Can open ports')
+    await tabTo(browser, 'Open ports')
     await browser.key(' ')
     await browser.until('calls.some(([it]) => it === "ask_permissions")')
     assert.equal(await browser.run('document.activeElement.getAttribute("aria-checked")'), 'false')
-    await browser.run('press("Can start a chat")')
+    await browser.run('press("Start a chat")')
     await browser.until('calls.some(([it]) => it === "deny")')
     const said = (await calls(browser)).filter(([it]) => it !== 'look')
     assert.deepEqual(said, [['ask_permissions', { device: 'd1', wanted: ['ports'] }], ['deny', { device: 'd1', permission: 'chat' }]])
@@ -305,6 +335,22 @@ const tasks: Task[] = [
       seen.add(await browser.run('document.activeElement.closest("[data-part]").className.split(" ")[0]'))
     }
     assert.deepEqual([...seen].sort(), ['active', 'nav', 'page'])
+  }],
+  ['the guide can be done with the keyboard, and is offered once', (all) => { all.history = []; all.devices = [] }, async (browser) => {
+    await tabTo(browser, 'See how it works')
+    await browser.key('Enter')
+    await browser.until(title('How it works'))
+    for (const act of ['Push the wall', 'Type the code', 'Knock together', 'Let it in', 'Bring them together']) {
+      await tabTo(browser, act)
+      await browser.key('Enter')
+      const on = act === 'Bring them together' ? 'Finished' : 'Continue'
+      await browser.until(`[...document.querySelectorAll('button')].some((it) => it.textContent === '${on}')`)
+      await tabTo(browser, on)
+      await browser.key('Enter')
+    }
+    await browser.until(title('Home'))
+    assert(!(await browser.run('document.body.innerText')).includes('See how it works'))
+    assert.deepEqual((await calls(browser)).filter(([it]) => it !== 'look'), [])
   }],
   ['larger text is kept', () => {}, async (browser) => {
     await browser.key('Ctrl++')
@@ -354,6 +400,13 @@ const tasks: Task[] = [
     await browser.key('Escape')
     assert.deepEqual(await calls(browser), [['answer', { reply: { yes: false, chosen: [] } }]])
   }, 'question'],
+  ['one file has nothing to tick', (all) => { all.sheet.choices = [{ text: 'a.pdf', detail: '1 KB', chosen: true, careful: false }]; all.sheet.details = ['Saved in: Downloads'] }, async (browser) => {
+    assert(!(await browser.run('!!document.querySelector("input")')))
+    await tabTo(browser, 'Accept')
+    await browser.until('document.activeElement.ariaDisabled === "false"')
+    await browser.key('Enter')
+    assert.deepEqual(await calls(browser), [['answer', { reply: { yes: true, chosen: [0] } }]])
+  }, 'question'],
   ['the sign stops everybody', () => {}, async (browser) => {
     await browser.until('document.querySelector(".who p")')
     await tabTo(browser, 'Stop')
@@ -365,8 +418,11 @@ const tasks: Task[] = [
 async function perform(browser: Browser, [name, set, work, page]: Task) {
   try {
     await browser.size(1120, 740)
+    // With everything that moves, which is what most people see.
+    await browser.still(false)
     await enter(browser, { name, set, page })
     await work(browser)
+    if (args.shots) writeFileSync(join(args.shots, `task-${name.replaceAll(' ', '-')}.png`), await browser.picture())
     assert.deepEqual(browser.problems, [])
     checks += 1
   } catch (error) {

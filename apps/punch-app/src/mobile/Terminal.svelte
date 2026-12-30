@@ -9,6 +9,7 @@
   import { problem, terminal } from '../shared/api.ts'
   import { bytes, connection, isOver, visible } from '../shared/format.ts'
   import type { Session } from '../shared/types.ts'
+  import Wall from '../shared/alive/Wall.svelte'
   import Icon from './Icon.svelte'
   import { changed, combined, isReply, KEYS, tapped, type Held, type Key } from './keys.ts'
   import Problem from './Problem.svelte'
@@ -199,8 +200,8 @@
       <div class="top root"><h2 class="h">{wait[0]}</h2></div>
       <div class="scroll">
         <div class="center stack">
-          <div class="bar indet" role="progressbar" aria-label={wait[0]}><i></i></div>
-          <p role="status">{wait[1]}</p>
+          <div style="width:100%" role="progressbar" aria-label={wait[0]}><Wall how={session?.state.is === 'asking' ? 'ask' : 'look'} mine="circle" theirs="square" /></div>
+          <p class="t2" role="status">{wait[1]}</p>
         </div>
       </div>
       <div class="foot"><button class="btn" onclick={close}>{say.shell.cancel}</button></div>
@@ -224,15 +225,15 @@
 </main>
 
 <style>
-  .live { display: flex; align-items: center; gap: 10px; border: 1px solid var(--warn); color: var(--warn); margin: 8px 12px; padding: 4px 4px 4px 12px; flex: none; }
+  .live { display: flex; align-items: center; gap: 10px; background: var(--card); color: var(--warn); border-radius: 26px; margin: 8px 12px; padding: 4px 4px 4px 16px; flex: none; }
   /* Large text goes to the terminal first. */
   .live p, .live .btn { font-size: calc(.9375rem * min(var(--s), 1.4) / var(--s)); }
   .live .g { flex: 1; min-width: 0; }
-  .pulse { width: 10px; height: 10px; background: var(--warn); flex: none; animation: pulse 1.6s ease-in-out infinite; }
+  .pulse { width: 10px; height: 10px; border-radius: 5px; background: var(--warn); flex: none; animation: pulse 1.6s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
   .screen { flex: 1; min-height: 0; overflow: hidden; padding: 4px 8px; background: #000; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
-  .keys { flex: none; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--control); }
-  .keys button { min-height: 48px; border: 0 solid var(--line); border-width: 0 1px 1px 0; text-align: center; font-size: calc(.875rem * min(var(--s), 1.05) / var(--s)); font-weight: 700; touch-action: manipulation; }
+  .keys { flex: none; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; padding: 4px 3px 6px; }
+  .keys button { min-height: 48px; border-radius: 12px; background: var(--card); text-align: center; font-size: calc(.875rem * min(var(--s), 1.05) / var(--s)); font-weight: 700; touch-action: manipulation; }
   .keys button :global(svg) { margin: auto; }
   .keys button[aria-pressed='true'], .keys button:active { background: var(--text); color: var(--bg); }
   .cover { position: absolute; inset: 0; background: var(--bg); display: flex; flex-direction: column; z-index: 3; }

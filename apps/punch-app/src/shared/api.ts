@@ -42,6 +42,9 @@ export const openPort = (id: string) => invoke<void>('open_port', { id })
 /** The code that was copied, on Android. Throws if there is none, because a page
  * gets nothing else from the clipboard. */
 export const pasteCode = () => invoke<string>('paste_code')
+/** Where the top of the screen is, and lets the main page draw up to it. The
+ * page has to keep its content below `top`. */
+export const edges = () => invoke<T.Edges>('edges')
 export const isMetered = () => invoke<boolean>('is_metered')
 /** Call it from a click. */
 export async function copy(text: string) {

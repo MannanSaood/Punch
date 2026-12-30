@@ -253,7 +253,7 @@ export async function phone(tools: Tools) {
     await title('Paired')
     await press('Open this device')
     await title('Device')
-    await press('Can send files')
+    await press('May send files')
     await tap('Save')
     device = await until('the permission', async () => {
       const [it] = await page.invoke('devices')

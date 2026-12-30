@@ -101,6 +101,11 @@ export class Browser {
     })
   }
 
+  /** As if the person asked the system for less movement, or not. */
+  async still(on: boolean) {
+    await this.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: on ? 'reduce' : 'no-preference' }] })
+  }
+
   /** Opens a page, with a script that runs before all others. */
   async open(address: string, script: string) {
     if (this.#script) await this.call('Page.removeScriptToEvaluateOnNewDocument', { identifier: this.#script })

@@ -1,9 +1,11 @@
 <script lang="ts">
   import * as api from '../shared/api.ts'
   import { isOver, size, visible } from '../shared/format.ts'
+  import Shape from '../shared/alive/Shape.svelte'
   import type { Past } from '../shared/types.ts'
   import { punch, run } from './app.svelte.ts'
   import { nav } from './nav.svelte.ts'
+  import Icon, { type IconName } from './Icon.svelte'
   import Step from './Step.svelte'
   import { say } from './text.ts'
 
@@ -64,6 +66,7 @@
     return `${from(say.history.withName)}, ${lasted(it)}`
   }
 
+  const icons: Partial<Record<Past['kind'], IconName>> = { send: 'up', receive: 'down', share_port: 'port', use_port: 'port', chat: 'chat', pair: 'devices', terminal: 'terminal', hosted_terminal: 'terminal' }
   const end = (it: Past) =>
     [
       time.format(new Date(it.ended)),
@@ -80,14 +83,15 @@
 <Step title={say.history.title}>
   <div class="scroll">
     {#if past && !past.length}
-      <div class="center"><p>{say.history.empty}</p></div>
+      <div class="center stack"><Shape is="flower" look="soft" size={7} alive><Icon name="history" size={40} weight={1.2} /></Shape><p class="t2">{say.history.empty}</p></div>
     {:else if past}
       {#each groups as group (group.day)}
         <section>
-          <h2 class="lab" style="padding:16px 0 4px">{group.day}</h2>
+          <h2 class="lab" style="padding-top:18px">{group.day}</h2>
           <ul>
             {#each group.past as it}
               <li class="item">
+                <span class="ic"><Icon name={icons[it.kind] ?? 'file'} size={20} /></span>
                 <div class="g">
                   <p class="name">{title(it)}</p>
                   <p class="n t2">{what(it)}</p>
@@ -98,11 +102,7 @@
           </ul>
         </section>
       {/each}
-      <button class="btn s" style="margin-top:20px" onclick={clear}>{say.history.clear}</button>
+      <button class="btn quiet" style="margin-top:20px" onclick={clear}>{say.history.clear}</button>
     {/if}
   </div>
 </Step>
-
-<style>
-  ul { list-style: none; }
-</style>

@@ -36,17 +36,29 @@
 <Step title={say.settings.title}>
   <div class="scroll">
     {#if now}
-      <Row plain title={say.settings.name} note={visible(name)} onclick={() => nav.go({ at: 'edit', what: 'name' })} />
-      <div class="item"><div class="g"><p>{say.settings.folder}</p><p class="n t2">{now.saved_in}</p></div></div>
-      <Row plain title={say.settings.server} note={visible(now.server)} onclick={() => nav.go({ at: 'edit', what: 'server' })} />
-      <Row plain title={say.settings.relay} note={relay(now.relay)} onclick={() => nav.go({ at: 'edit', what: 'relay' })} />
-      <Switch {busy} title={say.settings.direct} note={say.settings.directNote} on={now.direct_only} change={(direct_only) => change({ direct_only })} />
-      <Switch {busy} title={say.settings.data} note={say.settings.dataNote} on={now.warn_mobile_data} change={(warn_mobile_data) => change({ warn_mobile_data })} />
-      <Switch {busy} title={say.settings.keep} note={say.settings.keepNote} on={now.keep_history} change={(keep_history) => change({ keep_history })} />
-      {#if now.keep_history}
-        <Switch {busy} title={say.settings.chats} note={say.settings.chatsNote} on={now.chat_log} change={(chat_log) => change({ chat_log })} />
-      {/if}
-      <Row icon="net" plain title={say.settings.network} note={say.settings.networkNote} onclick={() => nav.go({ at: 'network' })} />
+      <div class="stack">
+        <section>
+          <h2 class="lab">{say.settings.phone}</h2>
+          <Row icon="phone" title={say.settings.name} note={visible(name)} onclick={() => nav.go({ at: 'edit', what: 'name' })} />
+          <Row icon="file" title={say.settings.folder} note={now.saved_in} />
+          <Row icon="play" title={say.guide.open} onclick={() => nav.go({ at: 'guide' })} />
+        </section>
+        <section>
+          <h2 class="lab">{say.settings.connection}</h2>
+          <Switch {busy} title={say.settings.direct} note={say.settings.directNote} on={now.direct_only} change={(direct_only) => change({ direct_only })} />
+          <Switch {busy} title={say.settings.data} note={say.settings.dataNote} on={now.warn_mobile_data} change={(warn_mobile_data) => change({ warn_mobile_data })} />
+          <Row icon="net" title={say.settings.network} onclick={() => nav.go({ at: 'network' })} />
+          <Row title={say.settings.server} note={visible(now.server)} onclick={() => nav.go({ at: 'edit', what: 'server' })} />
+          <Row title={say.settings.relay} note={relay(now.relay)} onclick={() => nav.go({ at: 'edit', what: 'relay' })} />
+        </section>
+        <section>
+          <h2 class="lab">{say.settings.privacy}</h2>
+          <Switch {busy} title={say.settings.keep} note={say.settings.keepNote} on={now.keep_history} change={(keep_history) => change({ keep_history })} />
+          {#if now.keep_history}
+            <Switch {busy} title={say.settings.chats} note={say.settings.chatsNote} on={now.chat_log} change={(chat_log) => change({ chat_log })} />
+          {/if}
+        </section>
+      </div>
     {/if}
   </div>
 </Step>

@@ -47,6 +47,7 @@ pub fn run() {
             commands::devices,
             commands::dismiss,
             commands::history,
+            commands::edges,
             commands::is_metered,
             commands::listen,
             commands::look,

@@ -35,9 +35,9 @@ impl RiskLevel {
 
     pub fn description(&self) -> &'static str {
         match self {
-            RiskLevel::High => "Executable or script — can run code on your system",
+            RiskLevel::High => "A program or script. It can run code on your system",
             RiskLevel::Medium => "Could contain programs or scripts",
-            RiskLevel::Low => "No known risk — open it only if you expected it",
+            RiskLevel::Low => "No known risk. Open it only if you expected it",
         }
     }
 }

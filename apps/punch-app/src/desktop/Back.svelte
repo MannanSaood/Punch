@@ -1,7 +1,18 @@
 <script lang="ts">
+  // The way back, and next to it what this page is.
   import { useDesk, type Page } from './desk.svelte.ts'
-  let { to, children }: { to: Page; children: import('svelte').Snippet } = $props()
+  import Icon from './Icon.svelte'
+  /** `label` is where it leads. */
+  let { to, label, title }: { to: Page; label: string; title?: string } = $props()
   const desk = useDesk()
 </script>
 
-<div><button class="link" onclick={() => desk.go(to)}>{@render children()}</button></div>
+<div class="way">
+  <button class="square" aria-label="Back to {label}" title="{label} (Esc)" onclick={() => desk.go(to)}><Icon name="back" /></button>
+  {#if title}<h1 id="title" tabindex="-1">{title}</h1>{/if}
+</div>
+
+<style>
+  .way { display: flex; align-items: center; gap: 0.5rem; margin-left: -0.625rem; }
+  button { flex: none; color: var(--text-2); }
+</style>

@@ -20,5 +20,5 @@
   <button
     class="switch" role="switch" aria-checked={on} {disabled}
     aria-labelledby="{id}-label" aria-describedby={children ? `${id}-note` : undefined}
-    onclick={() => change(!on)}><i></i><span>{on ? 'On' : 'Off'}</span></button>
+    onclick={() => change(!on)}><i></i></button>
 </div>

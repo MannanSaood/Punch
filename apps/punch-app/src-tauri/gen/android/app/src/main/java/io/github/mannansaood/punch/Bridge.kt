@@ -314,6 +314,14 @@ class Bridge(first: Activity) : Plugin(first) {
       value(first?.text?.take(100)?.toString().orEmpty())
     }
 
+  /** Says what is at the top of the screen, and whether the page draws there too. */
+  @Command
+  fun edges(invoke: Invoke) {
+    val all = invoke.getArgs().getBoolean("all")
+    val main = activity() as MainActivity
+    main.runOnUiThread { answer(invoke) { main.edges(all) } }
+  }
+
   @Command
   fun isMetered(invoke: Invoke) =
     answer(invoke) {

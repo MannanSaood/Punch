@@ -46,6 +46,24 @@ pub struct Desktop {
     pub shortcut: Shortcut,
 }
 
+/// What the system has at the top of the screen, in pixels of the page.
+#[derive(Default, Serialize)]
+#[cfg_attr(target_os = "android", derive(serde::Deserialize))]
+pub struct Edges {
+    /// Where the status bar ends.
+    pub top: f64,
+    pub hole: Option<Hole>,
+}
+
+/// The camera in the screen, by its middle.
+#[derive(Serialize)]
+#[cfg_attr(target_os = "android", derive(serde::Deserialize))]
+pub struct Hole {
+    pub x: f64,
+    pub y: f64,
+    pub size: f64,
+}
+
 /// Who controls this computer now.
 #[derive(Serialize)]
 pub struct Sign {

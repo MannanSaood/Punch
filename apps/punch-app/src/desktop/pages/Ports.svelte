@@ -3,7 +3,9 @@
   import { askPermissions, problem, services, sharePort, usePort } from '../../shared/api.ts'
   import { visible } from '../../shared/format.ts'
   import type { Protocol, Service } from '../../shared/types.ts'
+  import Back from '../Back.svelte'
   import { useDesk } from '../desk.svelte.ts'
+  import DeviceShape from '../DeviceShape.svelte'
   import Name from '../Name.svelte'
   import Recipients from '../Recipients.svelte'
   import { portName, protocols, sentence, trouble } from '../words.ts'
@@ -66,11 +68,9 @@
 </script>
 
 <svelte:window onfocus={look} />
-<h1 id="title" tabindex="-1">Share a port</h1>
-<p class="lead">
-  Let another device use one program that runs on this computer. This list is only for you: nothing is shared until you
-  say so.
-</p>
+<Back to="home" label="Home" title="Share a port" />
+<div class="spread">
+<div class="stack">
 <div class="stack tight">
   {#if !found}
     <p role="status">Looking for running programs</p>
@@ -85,7 +85,7 @@
           <label class="row">
             <input type="radio" name="service" value={it.port} bind:group={picked} onchange={() => (typed = '')} />
             <span class="grow"><span>{visible(it.name || it.program)}</span>{#if it.name}<span class="note name">{visible(it.program)}</span>{/if}</span>
-            <b>{it.port}</b>
+            <b class="machine">{it.port}</b>
           </label>
         {/each}
       </div>
@@ -108,48 +108,59 @@
   </div>
   {#if wrong}<p id="port-wrong" role="alert">{wrong}</p>{/if}
 </div>
-<Recipients label="Who can use it?" note="One device, once" bind:to />
+<Recipients label="Who can use it?" bind:to />
 {#if blocked && device}
   <div class="box stack tight" role="alert">
     <p><Name text={device.name} /> may not use ports of this computer yet.</p>
     <div><button onclick={allow}>Change what it may do</button></div>
   </div>
 {/if}
-<div><button class="main" onclick={share}>Share this port</button></div>
+<div><button class="main large" onclick={share}>Share this port</button></div>
+</div>
 
-<section class="stack tight others">
+<section class="stack others">
   <h2 class="title">Ports of other devices</h2>
   {#if !desk.punch.devices.length}
-    <p class="lead">Pair a device to use what it shares, or enter a code on Home.</p>
+    <p class="lead">Pair a device to use what it shares.</p>
   {:else if !near.length}
     <p class="lead">None of your devices can be reached now.</p>
   {/if}
   {#each near as it (it.id)}
     {const view = $derived(desk.views[it.id])}
-    <h3><Name text={it.name} /></h3>
-    {#if !view}
-      <p class="note">Asking the device</p>
-    {:else if 'ports' in view}
-      {#if view.ports.length}
-        <ul class="rows">
-          {#each view.ports as port (`${port.port} ${port.protocol}`)}
-            <li class="row">
-              <span class="grow"><span class="name">{portName(port)}</span><span class="note">{protocols[port.protocol]}</span></span>
-              <button aria-label="Open port {portName(port)}" onclick={() => desk.begin(() => usePort(it.id, port))}>Open</button>
-            </li>
-          {/each}
-        </ul>
-      {:else}
-        <p class="note">It shares nothing with this computer now.</p>
-      {/if}
-    {:else}
-      <p class="note">{view.code === 'other' ? sentence(view.message) : `${trouble(view)}.`}</p>
+    <!-- Only what can be used, or what is wrong. -->
+    {#if view && (!('ports' in view) || view.ports.length)}
+      <div class="one">
+        <DeviceShape device={it} size={4.5} />
+        <div class="stack tight">
+          <h3><Name text={it.name} /></h3>
+          {#if 'ports' in view}
+            <ul class="rows">
+              {#each view.ports as port (`${port.port} ${port.protocol}`)}
+                <li class="row">
+                  <span class="grow name">{portName(port)}</span>
+                  <button aria-label="Open port {portName(port)}" onclick={() => desk.begin(() => usePort(it.id, port))}>Open</button>
+                </li>
+              {/each}
+            </ul>
+          {:else}<p class="note">{view.code === 'other' ? sentence(view.message) : `${trouble(view)}.`}</p>{/if}
+        </div>
+      </div>
     {/if}
   {/each}
+  {#if near.length && near.every((it) => { const view = desk.views[it.id]; return view && 'ports' in view && !view.ports.length })}
+    <p class="lead">They share nothing with this computer now.</p>
+  {/if}
 </section>
+</div>
 
 <style>
   .port { width: 6rem; }
   .services { max-height: 16rem; overflow: auto; }
-  .others { padding-top: 1.25rem; border-top: 1px solid var(--line); }
+  .services .row { width: 100%; margin-inline: 0; }
+  .others { padding-top: 0.75rem; gap: 2rem; }
+  .one { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1.25rem; align-items: center; }
+  @container app (max-width: 34rem) { .one { grid-template-columns: minmax(0, 1fr); } }
+  h3 { font-size: 1.0625rem; color: var(--text); }
+  .spread { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+  @container app (max-width: 52rem) { .spread { grid-template-columns: minmax(0, 1fr); } }
 </style>

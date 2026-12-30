@@ -1,42 +1,36 @@
 <script lang="ts">
-  // The logo as a live drawing: two devices, and the wall between them.
+  // Where a connection stands, as the wall between two devices.
+  import Drops from '../shared/alive/Drops.svelte'
+  import Tick from '../shared/alive/Tick.svelte'
+  import Wall from '../shared/alive/Wall.svelte'
   import { connection } from '../shared/format.ts'
   import type { Session } from '../shared/types.ts'
+  import { drawing } from './draw.ts'
   import { useDesk } from './desk.svelte.ts'
-  import Name from './Name.svelte'
 
   let { session }: { session: Session } = $props()
   const desk = useDesk()
-  const word = $derived(connection(session))
-  const how = $derived(session.state.is === 'trying' ? 'trying' : session.connection)
+  const now = $derived(session.state.is)
+  const how = $derived(now === 'trying' ? 'trying' : now === 'running' ? session.connection : null)
+  const files = $derived((session.kind === 'send' || session.kind === 'receive') && (now === 'running' || now === 'done'))
+  const percent = $derived(session.progress?.total ? Math.floor((session.progress.done / session.progress.total) * 100) : 0)
+  /** A small file is there before anybody sees it leave. */
+  const justNow = $derived(!!session.ended && Date.now() - Date.parse(session.ended) < 2500)
   const why = {
-    direct: "Nothing in between. Each device can see the other's IP address.",
+    direct: "Nothing in between. Each device sees the other's IP address.",
     trying: 'Nothing is sent yet. Punch gives this a few seconds first.',
     relay: 'There is no direct way yet. Punch keeps looking for one.',
   }
 </script>
 
-{#if how}
-  <div class="path" role="group" aria-label="Connection">
-    <Name text={desk.here?.name ?? 'This computer'} />
-    <svg viewBox="0 0 256 80" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true">
-      <circle cx="9" cy="44" r="7" fill="currentColor" stroke="none" />
-      <circle cx="247" cy="44" r="7" fill="currentColor" stroke="none" />
-      {#if how === 'direct'}
-        <path d="M122 4h12v24a18 18 0 0 0-12 0zM122 80h12V60a18 18 0 0 1-12 0z" fill="currentColor" stroke="none" />
-        <path d="M9 44h238" stroke-width="4" />
-      {:else if how === 'relay'}
-        <path d="M122 26h12v54h-12z" fill="currentColor" stroke="none" />
-        <path d="M9 44C50 44 70 12 118 12h20c48 0 68 32 109 32" />
-      {:else}
-        <path d="M122 4h12v76h-12z" fill="currentColor" stroke="none" />
-        <path d="M9 44h104M247 44H143" stroke-dasharray="10 7" />
-      {/if}
-    </svg>
-    {#if session.peer}<Name text={session.peer.name} />{:else}<span>Other device</span>{/if}
-    <span class="caption">{word}</span>
-    <span class="why note">{why[how]}
-      {#if how === 'relay'}<button class="link note" onclick={() => desk.go('network')}>Check this network</button>{/if}
-    </span>
-  </div>
-{/if}
+<div class="scene" role="group" aria-label="Connection">
+  {#if files}<Drops value={now === 'done' ? 100 : percent} label="Progress" way={session.kind === 'send' ? 'out' : 'in'} over={now === 'done'} from={now === 'done' && justNow ? 0 : undefined} />
+  {:else if now === 'done' && session.kind === 'pair'}<Tick size={15} />
+  {:else}
+    <Wall {...drawing(session, desk.here)} />
+  {/if}
+  {#if how}
+    <span class="tag" title={why[how]}><i class={{ on: how === 'direct' }}></i>{connection(session)}</span>
+    {#if how === 'relay'}<span class="note">{why.relay}</span><button class="link note" onclick={() => desk.go('network')}>Check this network</button>{/if}
+  {/if}
+</div>

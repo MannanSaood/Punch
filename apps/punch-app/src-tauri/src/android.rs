@@ -128,6 +128,14 @@ pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
                 return;
             }
             let page = Page::at(MAIN, load.url());
+            // Only the main page knows how to stay clear of the status bar.
+            if page != Some(Page::Main) {
+                let bridge = window.state::<Bridge>().inner().clone();
+                tauri::async_runtime::spawn(async move {
+                    let _: Result<pages::Edges> =
+                        bridge.call("edges", json!({ "all": false })).await;
+                });
+            }
             let secret = window.state::<Showing>().load(page);
             // What the main page hears is not for the page of a terminal.
             window.state::<Listening>().next();
@@ -415,6 +423,12 @@ pub async fn share_code(handle: &AppHandle, code: &str) -> Result<()> {
 pub async fn clipboard(handle: &AppHandle) -> String {
     let copied: Result<Value<String>> = parts(handle).1.call("clipboard", ()).await;
     copied.map(|it| it.value).unwrap_or_default()
+}
+
+/// The main page asks for this, and keeps its content below the status bar then.
+pub async fn edges(handle: &AppHandle) -> pages::Edges {
+    let edges = parts(handle).1.call("edges", json!({ "all": true })).await;
+    edges.unwrap_or_default()
 }
 
 pub async fn is_metered(handle: &AppHandle) -> bool {

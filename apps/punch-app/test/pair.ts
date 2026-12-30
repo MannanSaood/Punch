@@ -108,6 +108,8 @@ class Side {
     })
   press = (text: string) => until(`${text} at ${this.name}`, () => this.main.run(`press(${JSON.stringify(text)}); true`), 15_000)
   async go(section: string) {
+    // These are on Home, and not at the side.
+    if (['Chat', 'Ports', 'Terminal'].includes(section)) await this.press('Home')
     await this.press(section)
   }
 
@@ -335,7 +337,7 @@ async function main() {
   step('turning a permission off needs no question, and counts at once')
   await desk.go('Devices')
   await desk.press('Laptop')
-  await desk.press('Can ask to open a terminal')
+  await desk.press('Open a terminal here')
   await until('it is off', () => desk.main.run('[...document.querySelectorAll(".switch")].at(3).ariaChecked === "false"'))
   await laptop.main.run('dispatchEvent(new Event("focus"))')
   await laptop.see('Does not allow this')
@@ -366,6 +368,7 @@ async function main() {
   step('removing a device ends it for both')
   await desk.go('Devices')
   await desk.press('Laptop')
+  await desk.press('More about this device')
   await desk.press('Remove device')
   await desk.asked(/^Remove Laptop/, 'Remove device')
   await desk.see('No paired devices yet')

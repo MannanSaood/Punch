@@ -67,6 +67,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `copy(text)` | Copies. Call it from a click |
 | `shareCode(session)` | Android only: the share menu with the code |
 | `pasteCode()` | Android only: the code that was copied. It throws if the clipboard holds anything else, which the page never sees |
+| `edges()` | Android: how high the status bar is and where the camera in the screen is. The main page draws behind both from then on. All zero on the desktop |
 | `isMetered()` | Whether the network costs money now. Always `false` on the desktop |
 
 ## States of a session

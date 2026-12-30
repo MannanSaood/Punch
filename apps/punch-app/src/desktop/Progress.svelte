@@ -30,12 +30,11 @@
 </script>
 
 <div class="stack tight">
-  <progress aria-label="Progress" max="100" value={percent}></progress>
+  <p class="percent">{percent}<small>%</small></p>
   {#if progress}
-    <p>{percent}%, {size(progress.done)} of {size(progress.total)}
-      {#if speed && progress.done < progress.total}
-        <span class="note">{size(speed)} a second, {left((progress.total - progress.done) / speed)}</span>
-      {/if}
-    </p>
+    <p class="note">{[
+      `${size(progress.done)} of ${size(progress.total)}`,
+      ...(speed && progress.done < progress.total ? [`${size(speed)} a second`, left((progress.total - progress.done) / speed)] : []),
+    ].join(', ')}</p>
   {/if}
 </div>

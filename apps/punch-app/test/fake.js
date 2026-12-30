@@ -25,7 +25,7 @@
     this_device: { name: 'Pixel 6', hosting: false, can_host: false, administrator: false, idle_minutes: 15, max_minutes: 120 },
     history: [past(), past({ kind: 'receive', device: '', connection: 'relay', files: [{ name: 'a.iso', size: 4e9 }, { name: 'b', size: 2 }] }), past({ kind: 'terminal', files: [], began: day(1, '08:00'), ended: day(1, '09:10') }), past({ kind: 'use_port', port: 3000, files: [], ended: day(5, '10:00'), outcome: 'failed' })],
     check_network: { outlook: 'mixed', advice: ['Turn on UPnP in the settings of your router.'], found: { online: true, ipv4: true, ipv6: false, nat: 'hard', port_mapping: 'unavailable', vpn: true } },
-    choose_files: [], messages: [], is_metered: false, paste_code: '7421-K7M-Q2X', open_code: 's', send: 's', pair: 's', chat: 's', share_port: 's', use_port: 's',
+    choose_files: [], messages: [], is_metered: false, edges: { top: 0, hole: null }, paste_code: '7421-K7M-Q2X', open_code: 's', send: 's', pair: 's', chat: 's', share_port: 's', use_port: 's',
     ask_permissions: true, change_settings: true, ask_remove: true, ask_clear_history: true,
     terminal_start: { id: 'pc', name: 'Studio PC' },
   }

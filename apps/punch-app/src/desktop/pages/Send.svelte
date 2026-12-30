@@ -1,5 +1,8 @@
 <script lang="ts">
   import { send, unpick } from '../../shared/api.ts'
+  import { size } from '../../shared/format.ts'
+  import Back from '../Back.svelte'
+  import Cog from '../Cog.svelte'
   import { useDesk } from '../desk.svelte.ts'
   import FileRow from '../FileRow.svelte'
   import Icon from '../Icon.svelte'
@@ -8,6 +11,9 @@
   const desk = useDesk()
   const { punch } = desk
   const device = $derived(desk.device(desk.to))
+  const total = $derived(punch.picked.reduce((sum, it) => sum + it.file.size, 0))
+  // More files make it larger, up to a point.
+  const large = $derived(Math.min(15 + punch.picked.length, 19))
 
   async function remove(id: string) {
     await desk.run(() => unpick(id))
@@ -31,15 +37,34 @@
   }
 </script>
 
-<h1 id="title" tabindex="-1">Send files</h1>
-<div class="stack tight">
-  <ul class="rows" aria-label="Files to send">
-    {#each punch.picked as it (it.id)}<FileRow file={it.file} remove={() => remove(it.id)} />{:else}<li class="row">No file chosen yet.</li>{/each}
-  </ul>
-  <div><button onclick={() => desk.pick()}><Icon name="plus" />Add files</button></div>
+<Back to="home" label="Home" title="Send files" />
+<div class="spread fill">
+  <div class="stack">
+    <button class="load" aria-label="Add files" title="Add files" onclick={() => desk.pick()}>
+      <Cog size={large} look={punch.picked.length ? 'light' : 'dark'}>
+        {#if punch.picked.length}<span class="total">{size(total)}</span>{/if}
+        <Icon name="plus" />
+      </Cog>
+    </button>
+    {#if punch.picked.length}
+      <ul class="rows" aria-label="Files to send">
+        {#each punch.picked as it (it.id)}<FileRow file={it.file} remove={() => remove(it.id)} />{/each}
+      </ul>
+    {/if}
+  </div>
+  <div class="stack">
+    <Recipients label="Who gets them?" bind:to={desk.to} />
+    <div class="buttons">
+      <button class="main large" disabled={!punch.picked.length} onclick={start}>{device ? 'Send' : 'Make a code'}</button>
+      <button class="large" onclick={cancel}>Cancel</button>
+    </div>
+  </div>
 </div>
-<Recipients label="Who gets them?" note="Makes a code that works once" bind:to={desk.to} />
-<div class="buttons">
-  <button class="main" disabled={!punch.picked.length} onclick={start}>{device ? 'Send' : 'Make a code'}</button>
-  <button onclick={cancel}>Cancel</button>
-</div>
+
+<style>
+  .load { justify-self: center; padding: 0; background: none; border-radius: 50%; font: 400 1rem/1.4 var(--sans); }
+  .load:hover { background: none; }
+  .load :global(.disc) { gap: 0.75rem; }
+  .load :global(.icon) { width: 2rem; height: 2rem; }
+  .total { font: 800 min(3rem, 9vw)/1.1 var(--display); }
+</style>

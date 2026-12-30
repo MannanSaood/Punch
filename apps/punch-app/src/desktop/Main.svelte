@@ -1,15 +1,17 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { visible } from '../shared/format.ts'
   import type { Kind } from '../shared/types.ts'
   import { Desk, keys, KILL, provide, type Page } from './desk.svelte.ts'
   import './desktop.css'
+  import Cog from './Cog.svelte'
   import Icon from './Icon.svelte'
   import type { IconName } from './icons.ts'
   import Name from './Name.svelte'
   import Chat from './pages/Chat.svelte'
   import Device from './pages/Device.svelte'
   import Devices from './pages/Devices.svelte'
+  import Guide from './pages/Guide.svelte'
   import History from './pages/History.svelte'
   import Home from './pages/Home.svelte'
   import Network from './pages/Network.svelte'
@@ -29,10 +31,11 @@
   let now = $state(Date.now())
 
   const nav: [Page, string, IconName][] = [
-    ['home', 'Home', 'home'], ['devices', 'Devices', 'devices'], ['ports', 'Ports', 'port'],
-    ['terminal', 'Terminal', 'terminal'], ['chat', 'Chat', 'chat'], ['history', 'History', 'history'],
+    ['home', 'Home', 'home'], ['devices', 'Devices', 'devices'], ['history', 'History', 'history'],
     ['settings', 'Settings', 'settings'],
   ]
+  /** With Ctrl and a number. */
+  const quick: Page[] = ['home', 'devices', 'ports', 'terminal', 'chat', 'history', 'settings']
   const icon: Record<Kind, IconName> = {
     open: 'code', send: 'send', receive: 'receive', share_port: 'port', use_port: 'port', chat: 'chat',
     terminal: 'terminal', hosted_terminal: 'terminal', pair: 'devices',
@@ -61,6 +64,13 @@
   }
 
   $effect(() => desk.follow())
+
+  /** What runs somewhere else. The open page shows its own. */
+  const elsewhere = $derived.by(() => {
+    const { page, id } = desk.place
+    const other = page === 'chat' ? (desk.device() ?? punch.devices[0])?.id : undefined
+    return desk.active.filter((it) => it.id !== id && it.id !== hosted && !(other && it.kind === 'chat' && it.peer?.id === other))
+  })
 
   // A session that ends takes its buttons with it, and maybe the focus.
   $effect(() => {
@@ -100,6 +110,23 @@
     return () => clearInterval(timer)
   })
 
+  // The mark at the side rolls to the page that is open.
+  let bar = $state<HTMLElement>()
+  let mark = $state<{ top: number }>()
+  $effect(() => {
+    if (!bar) return
+    void desk.section
+    const place = () => {
+      const it = bar!.querySelector<HTMLElement>('[aria-current]')
+      mark = it ? { top: it.offsetTop } : undefined
+    }
+    void tick().then(place)
+    // Larger text makes the buttons higher.
+    const sizes = new ResizeObserver(place)
+    for (const it of bar.querySelectorAll('button')) sizes.observe(it)
+    return () => sizes.disconnect()
+  })
+
   function parts() {
     return [...document.querySelectorAll<HTMLElement>('[data-part]')]
   }
@@ -113,9 +140,7 @@
   }
 
   function back() {
-    const { page } = desk.place
-    if (page === 'send') return desk.go('home')
-    if (page !== desk.section) desk.go(desk.section)
+    if (desk.above !== desk.place.page) desk.go(desk.above)
   }
 
   function key(event: KeyboardEvent) {
@@ -132,8 +157,8 @@
     }
     if (event.key === 'Escape') return back()
     if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return
-    const page = nav[Number(event.key) - 1]
-    if (page) desk.go(page[0])
+    const page = quick[Number(event.key) - 1]
+    if (page) desk.go(page)
     else if (event.key === ',') desk.go('settings')
     else if (event.key === 'o') void desk.pick('')
     else if (event.key === 'e') desk.enterCode()
@@ -181,19 +206,22 @@
   {/if}
 
   <div class="body">
-    <nav class="nav" aria-label="Main" data-part>
-      {#each nav as [page, text, name], index (page)}
-        {#if page === 'history'}<hr />{/if}
-        <button aria-current={desk.section === page ? 'page' : undefined} title="{text} ({keys(String(index + 1))})" onclick={() => desk.go(page)}>
-          <Icon {name} /><span>{text}</span>
-        </button>
-      {/each}
+    <nav class="nav" aria-label="Main" data-part bind:this={bar}>
+      <div class="items">
+        {#if mark}<span class="here" style:transform="translateY({mark.top}px)"><Cog size={3.5} look="light" roll={mark.top} /></span>{/if}
+        {#each nav as [page, text, name] (page)}
+          <button aria-current={desk.section === page ? 'page' : undefined} title="{text} ({keys(String(quick.indexOf(page) + 1))})" onclick={() => desk.go(page)}>
+            <Icon {name} /><span class="sr">{text}</span>
+          </button>
+        {/each}
+      </div>
     </nav>
     <main class="page" id="page" data-part>
       {#key desk.place.page === 'chat' ? 'chat' : `${desk.place.page} ${desk.place.id ?? ''}`}
-        <div class={{ stack: desk.place.page !== 'home' }}>
+        <div class={desk.place.page === 'home' ? 'home' : 'stack'}>
           {#if desk.place.page === 'home'}<Home />
           {:else if desk.place.page === 'send'}<Send />
+          {:else if desk.place.page === 'guide'}<Guide />
           {:else if desk.place.page === 'session'}
             {const session = $derived(desk.session())}
             {#if session}<SessionPage {session} />
@@ -222,33 +250,33 @@
     </main>
   </div>
 
-  {#if desk.active.length}
+  {#if elsewhere.length}
     <section class="active" aria-label="Active now" data-part>
-      <h2>Active now</h2>
-      <ul class="rows">
-        {#each desk.active as it (it.id)}
-          <li class="row">
+      <h2 class="sr">Active now</h2>
+      <ul class="pills">
+        {#each elsewhere as it (it.id)}
+          <li>
             <Icon name={icon[it.kind]} />
             <div class="grow">
               {#if it.kind === 'terminal'}<span>{title(it)}</span>
               {:else}
                 <button class={['link', { warn: it.kind === 'hosted_terminal' }]} onclick={() => (it.kind === 'hosted_terminal' && it.id === hosted ? desk.go('watch') : desk.go('session', it.id))}>{title(it)}</button>
               {/if}
-              <span class="note">{#if it.peer && it.state.is !== 'calling'}<Name text={it.peer.name} />{', '}{/if}{status(it)}</span>
             </div>
             {#if it.progress && it.progress.total}<span class="note">{Math.floor((it.progress.done / it.progress.total) * 100)}%</span>{/if}
-            <button aria-label="Stop: {title(it)}" onclick={() => desk.stop(it)}>Stop</button>
+            <button class="square" aria-label="Stop: {title(it)}" title="{status(it)}. Stop it" onclick={() => desk.stop(it)}><Icon name="close" /></button>
           </li>
         {/each}
       </ul>
     </section>
   {/if}
 </div>
-{#if punch.dragging}
-  <div class="drop"><Icon name="send" /><p class="big">Drop to send</p><p>You choose who gets it next. Nothing is sent yet.</p></div>
+{#if punch.dragging && desk.place.page !== 'home'}
+  <div class="drop"><Cog size={26} look="light"><Icon name="up" /><p class="big">Drop to send</p><p>Nothing is sent yet.</p></Cog></div>
 {/if}
 {#if desk.toast}<p class="toast">{desk.toast}</p>{/if}
 
 <style>
-  .big { font: 700 1.5rem var(--display); }
+  .big { font: 800 2.25rem/1.2 var(--display); }
+  .drop :global(.icon) { width: 4rem; height: 4rem; }
 </style>

@@ -1,7 +1,8 @@
 <script lang="ts">
   import * as api from '../shared/api.ts'
   import type { NetworkCheck } from '../shared/types.ts'
-  import { run } from './app.svelte.ts'
+  import Wall from '../shared/alive/Wall.svelte'
+  import { here, run } from './app.svelte.ts'
   import Icon from './Icon.svelte'
   import Step from './Step.svelte'
   import { say } from './text.ts'
@@ -43,18 +44,17 @@
     <div class="scroll">
       {#if result}
         <div class="stack">
-          <p class="b">{say.network[result.outlook]}</p>
-          {#if result.outlook !== 'good'}<p class="t2">{say.network.relay}</p>{/if}
+          <div>
+            <Wall how={result.outlook === 'good' ? 'direct' : result.outlook === 'unknown' ? 'alone' : 'relay'} mine={here.form} />
+            <p class="b mid-text" style="margin-top:12px">{say.network[result.outlook]}</p>
+          </div>
           <div>
             {#each rows as [name, text, good] (name)}
-              <div class="item"><Icon name={good ? 'ok' : 'x'} /><div class="g"><p class="b">{name}</p><p class="t2">{text}</p></div></div>
+              <div class="item"><span class={['ic', { good }]}><Icon name={good ? 'ok' : 'x'} size={18} /></span><div class="g"><p class="b">{name}</p><p class="n t2">{text}</p></div></div>
             {/each}
           </div>
           {#if result.advice.length}
-            <div class="note">
-              <p class="b" style="color:var(--text)">{say.network.can}</p>
-              {#each result.advice as it}<p>{it}</p>{/each}
-            </div>
+            <section><h2 class="lab">{say.network.can}</h2>{#each result.advice as it}<p class="item">{it}</p>{/each}</section>
           {/if}
         </div>
       {/if}
@@ -62,3 +62,7 @@
   {/if}
   {#snippet foot()}<button class="btn" disabled={busy} onclick={check}>{say.network.again}</button>{/snippet}
 </Step>
+
+<style>
+  .good { background: var(--text); color: var(--bg); }
+</style>

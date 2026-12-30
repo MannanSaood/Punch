@@ -1,14 +1,20 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import * as api from '../shared/api.ts'
+  import Shape from '../shared/alive/Shape.svelte'
   import { size, visible } from '../shared/format.ts'
+  import type { Target } from '../shared/types.ts'
   import { deviceName, punch, run, sendPicked } from './app.svelte.ts'
   import Icon from './Icon.svelte'
+  import { Looks } from './look.svelte.ts'
   import Row from './Row.svelte'
   import Step from './Step.svelte'
   import { say } from './text.ts'
 
   let { to }: { to?: string } = $props()
+  const looks = new Looks()
+  $effect(() => looks.watch(() => [], false))
+
   let choosing = $state(false)
   const files = $derived(punch.picked)
   const total = $derived(files.reduce((sum, it) => sum + it.file.size, 0))
@@ -39,34 +45,32 @@
 
 <Step title={files.length ? say.send.many(files.length) : say.send.title}>
   <div class="scroll">
-    <div class="stack">
-      {#if choosing}
-        <p role="status">{say.send.reading}</p>
-      {:else if !files.length}
-        <p>{say.send.empty}</p>
+    <div class={['stack', { center: !files.length }]}>
+      {#if !files.length}
+        <Shape is="cookie" turns={choosing ? ['cookie', 'gem', 'sun', 'pill'] : undefined} size={7} look={choosing ? 'full' : 'soft'} alive><Icon name="file" size={40} weight={1.2} /></Shape>
+        <p class="t2" role={choosing ? 'status' : undefined}>{choosing ? say.send.reading : say.send.empty}</p>
       {:else}
         <div>
           {#each files as it (it.id)}
             <div class="item">
-              <Icon name="file" />
+              <span class="ic"><Icon name="file" size={20} /></span>
               <div class="g">
                 <p class="name">{visible(it.file.name)}</p>
                 <p class="n t2">{size(it.file.size)}</p>
               </div>
-              <button class="ib" aria-label={say.send.remove(visible(it.file.name))} onclick={() => remove(it.id)}><Icon name="x" size={20} /></button>
+              <button class="ib" aria-label={say.send.remove(visible(it.file.name))} onclick={() => remove(it.id)}><Icon name="x" size={18} /></button>
             </div>
           {/each}
+          <button class="item" onclick={choose}><span class="ic"><Icon name="plus" size={20} /></span><span class="g b">{say.send.add}</span>{#if files.length > 1}<span class="n t2">{size(total)}</span>{/if}</button>
         </div>
-        {#if files.length > 1}<p class="t2">{say.send.total(size(total))}</p>{/if}
-        <button class="btn s" onclick={choose}><Icon name="plus" size={20} />{say.send.add}</button>
-        {#if !to && punch.devices.length}
+      {/if}
+      {#if !to && files.length && punch.devices.length}
+        <section>
           <h2 class="lab">{say.send.to}</h2>
-          <div>
-            {#each punch.devices as it (it.id)}
-              <Row icon={it.platform === 'android' ? 'phone' : 'devices'} title={visible(it.name)} onclick={() => sendPicked({ with: 'device', id: it.id })} />
-            {/each}
-          </div>
-        {/if}
+          {#each punch.devices as it (it.id)}
+            <Row device={it} near={looks.near(it.id)} title={visible(it.name)} note={looks.reach(it.id)} onclick={() => sendPicked({ with: 'device', id: it.id })} />
+          {/each}
+        </section>
       {/if}
     </div>
   </div>

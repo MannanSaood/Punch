@@ -2,8 +2,12 @@
   import { onMount } from 'svelte'
   import { checkNetwork, copy } from '../../shared/api.ts'
   import type { NetworkCheck } from '../../shared/types.ts'
+  import { formOf } from '../../shared/alive/body.ts'
+  import Shape from '../../shared/alive/Shape.svelte'
+  import Wall from '../../shared/alive/Wall.svelte'
   import Back from '../Back.svelte'
   import { useDesk } from '../desk.svelte.ts'
+  import More from '../More.svelte'
 
   const desk = useDesk()
   let result = $state<NetworkCheck>()
@@ -50,28 +54,37 @@
   )
 </script>
 
-<Back to="settings">Settings</Back>
-<h1 id="title" tabindex="-1">Network check</h1>
-{#if running}
-  <p role="status">Testing UDP, IPv6 and your router. This takes a few seconds.</p>
-{:else}
+<Back to="settings" label="Settings" />
+<div class="spread fill">
   {#if result}
-    <p class="lead"><b>{outlook[result.outlook]}</b></p>
-    <dl>{#each rows as [name, value] (name)}<dt>{name}</dt><dd>{value}</dd>{/each}</dl>
-    {#if result.advice.length}
-      <section class="stack tight">
-        <h2>What helps</h2>
-        <ul class="advice">{#each result.advice as line (line)}<li>{line}</li>{/each}</ul>
-      </section>
-    {/if}
+    <div class="scene"><Wall how={result.outlook === 'good' ? 'direct' : result.outlook === 'unknown' ? 'alone' : 'relay'} mine={desk.here ? formOf(desk.here.name) : 'circle'} /></div>
+  {:else}
+    <div class="scene"><Shape turns={['cookie', 'pill', 'clover', 'gem', 'sun', 'triangle']} size={16} /></div>
   {/if}
-  <div class="buttons">
-    <button class="main" onclick={check}>Check again</button>
-    {#if result}<button onclick={() => desk.run(async () => { await copy(text); desk.tell('Result copied.') })}>Copy result</button>{/if}
+  <div class="stack">
+    <h1 id="title" tabindex="-1">Network check</h1>
+    {#if running}
+      <p class="lead" role="status">Testing UDP, IPv6 and your router. This takes a few seconds.</p>
+    {:else}
+      {#if result}
+        <p class="says"><b>{outlook[result.outlook]}</b></p>
+        {#if result.advice.length}
+          <section class="stack tight">
+            <h2>What helps</h2>
+            <ul class="advice">{#each result.advice as line (line)}<li>{line}</li>{/each}</ul>
+          </section>
+        {/if}
+        <More title="What was tested"><dl>{#each rows as [name, value] (name)}<dt>{name}</dt><dd>{value}</dd>{/each}</dl></More>
+      {/if}
+      <div class="buttons">
+        <button class="main large" onclick={check}>Check again</button>
+        {#if result}<button class="large" onclick={() => desk.run(async () => { await copy(text); desk.tell('Result copied.') })}>Copy result</button>{/if}
+      </div>
+    {/if}
   </div>
-{/if}
+</div>
 
 <style>
+  .says { font-size: 1.1875rem; line-height: 1.4; }
   .advice { display: grid; gap: 0.75rem; }
-  .advice li { border-left: 2px solid var(--control); padding-left: 0.75rem; }
 </style>

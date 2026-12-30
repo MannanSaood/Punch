@@ -2,11 +2,15 @@
   import { openTerminal } from '../../shared/api.ts'
   import { visible } from '../../shared/format.ts'
   import type { Device } from '../../shared/types.ts'
+  import Back from '../Back.svelte'
+  import Cog from '../Cog.svelte'
   import { useDesk } from '../desk.svelte.ts'
+  import DeviceShape from '../DeviceShape.svelte'
   import Icon from '../Icon.svelte'
   import { isPhone, trouble } from '../words.ts'
 
   const desk = useDesk()
+  const size = $derived(desk.punch.devices.length < 5 ? 11.5 : 8)
   const near = $derived(desk.punch.devices.filter((it) => !isPhone(it.platform) && desk.reachable?.includes(it.id)))
   // Somebody may have changed it there, so also after everything that ended.
   const look = () => near.forEach((it) => void desk.look(it.id))
@@ -27,39 +31,40 @@
 </script>
 
 <svelte:window onfocus={look} />
-<h1 id="title" tabindex="-1">Open a terminal</h1>
-<p class="lead">
-  Choose a computer that allows it. The person there approves every session. It opens in a window of its own.
-</p>
+<Back to="home" label="Home" title="Open a terminal" />
 {#if desk.punch.devices.length}
-  <ul class="rows">
+  <ul class="tiles fill" style:--least="{size + 2}rem">
     {#each desk.punch.devices as device (device.id)}
       {const [allowed, text] = $derived(about(device))}
-      <li class="row">
-        <Icon name={isPhone(device.platform) ? 'phone' : 'computer'} />
-        <span class="grow"><span class={['name', { faint: !allowed }]}>{visible(device.name)}</span><span class="note">{text}</span></span>
+      <li class="tile">
         {#if allowed}
-          <button class="main" aria-label="Ask {visible(device.name)} for a terminal" onclick={() => desk.run(() => openTerminal(device.id))}>Ask</button>
+          <button class="tile" aria-label="Ask {visible(device.name)} for a terminal" onclick={() => desk.run(() => openTerminal(device.id))}>
+            <DeviceShape {device} {size} icon="terminal" />
+            <span class="name">{visible(device.name)}</span>
+            <span class="ask">Ask</span>
+          </button>
+        {:else}
+          <DeviceShape {device} {size} dim />
+          <span class="name faint">{visible(device.name)}</span><span class="note">{text}</span>
         {/if}
       </li>
     {/each}
   </ul>
 {:else}
-  <p class="lead">Terminals only work between paired devices.</p>
-  <div><button class="main" onclick={() => desk.go('pair')}>Pair a device</button></div>
+  <ul class="tiles fill">
+    <li><button class="tile" onclick={() => desk.go('pair')}><Cog size={18}><Icon name="plus" /></Cog><b>Pair a device</b><span class="note">Terminals only work between paired devices</span></button></li>
+  </ul>
 {/if}
 
-<section class="stack tight">
-  <h2>This computer</h2>
-  {#if desk.hosted}
-    <p>Somebody controls it now.</p>
-    <div><button onclick={() => desk.go('watch')}>Watch</button></div>
-  {:else if desk.here}
-    <p class="lead">
-      {desk.here.hosting
-        ? 'Paired devices that you allowed may ask for a terminal here. You are asked every time.'
-        : 'Nobody can ask for a terminal here.'}
-      <button class="link" onclick={() => desk.go('settings')}>Change this in the settings</button>
-    </p>
-  {/if}
-</section>
+<div class="here">
+  {#if desk.hosted}<button class="warn" onclick={() => desk.go('watch')}>Somebody controls this computer. Watch</button>
+  {:else if desk.here}<button class="link note" onclick={() => desk.go('settings')}>{desk.here.hosting ? 'Who may open a terminal here' : 'Nobody may open a terminal here'}</button>{/if}
+</div>
+
+<style>
+  .tiles { align-content: center; }
+  li.tile { padding: 0; }
+  li.tile > :global(.shape) { margin-top: 0.75rem; }
+  .ask { margin-top: 0.75rem; padding: 0.5rem 1.5rem; border-radius: 1.25rem; background: var(--text); color: var(--bg); font-weight: 600; }
+  .here { text-align: center; }
+</style>

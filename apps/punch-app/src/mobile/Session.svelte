@@ -2,11 +2,17 @@
   // One session, in whatever state it is. Questions about it are never here:
   // they are dialogs of the system, which no script can answer.
   import * as api from '../shared/api.ts'
+  import Drops from '../shared/alive/Drops.svelte'
+  import Tick from '../shared/alive/Tick.svelte'
+  import Wall from '../shared/alive/Wall.svelte'
+  import Wave from '../shared/alive/Wave.svelte'
   import { isOver, size, visible } from '../shared/format.ts'
   import type { Session } from '../shared/types.ts'
-  import { finish, mind, punch, run, start, stopAndLeave, subject, ui, who, words } from './app.svelte.ts'
+  import { drawing, finish, mind, punch, run, start, stopAndLeave, subject, ui, who, words } from './app.svelte.ts'
   import Connection from './Connection.svelte'
+  import { edges } from './edges.svelte.ts'
   import Icon from './Icon.svelte'
+  import More from './More.svelte'
   import { nav } from './nav.svelte.ts'
   import Problem from './Problem.svelte'
   import { Rate } from './rate.svelte.ts'
@@ -44,6 +50,10 @@
   const percent = $derived(
     session.progress?.total ? Math.floor((session.progress.done / session.progress.total) * 100) : 0,
   )
+
+  const arrived = $derived(files && phase.is === 'done')
+  /** A small file is there before anybody sees it leave. */
+  const justNow = $derived(arrived && !!session.ended && Date.now() - Date.parse(session.ended) < 2500)
 
   const waiting = $derived.by((): [string, string] | undefined => {
     switch (phase.is) {
@@ -100,23 +110,28 @@
 
 {#snippet fingerprints()}
   {#if session.files.some((it) => it.fingerprint)}
-    <div>
-      <p class="n t2">{say.code.fingerprint}</p>
-      {#each session.files as it}
-        {#if session.files.length > 1}<p class="n name">{visible(it.name)}</p>{/if}
+    <p class="b">{say.code.fingerprint}</p>
+    {#each session.files as it}
+      <div>
+        {#if session.files.length > 1}<p class="name">{visible(it.name)}</p>{/if}
         <p class="fp">{it.fingerprint}</p>
-      {/each}
-      <p class="n t2">{say.code.fingerprintNote}</p>
-    </div>
+      </div>
+    {/each}
+    <p>{say.code.fingerprintNote}</p>
   {/if}
+{/snippet}
+{#snippet theCode()}
+  <div class="ticket">
+    <p class="code"><span class="sr">{spelled}</span><span aria-hidden="true">{#each code as letter, index}<i style:--n={index}>{letter}</i>{/each}</span></p>
+  </div>
 {/snippet}
 
 {#if session.kind === 'chat' && (phase.is === 'running' || (isOver(session) && punch.messages[session.id]?.length))}
   <Talk {session} />
 {:else if waiting}
   <Step title={waiting[0]}>
-    <Wait title={waiting[0]} text={waiting[1]}>
-      {#if phase.is === 'trying'}<p class="t2">{onlyDirect ? say.wait.tryingOnly : say.wait.tryingRelay}</p>{/if}
+    <Wait title={waiting[0]} text={waiting[1]} scene={phase.is === 'preparing' ? undefined : drawing(session)}>
+      {#if phase.is === 'trying'}<p class="n t3">{onlyDirect ? say.wait.tryingOnly : say.wait.tryingRelay}</p>{/if}
       {#if session.kind === 'send' && phase.is === 'preparing'}<p class="name">{subject(session)}</p>{/if}
     </Wait>
     {#snippet foot()}<button class="btn" onclick={() => stopAndLeave(session.id)}>{say.cancel}</button>{/snippet}
@@ -125,61 +140,100 @@
   <Step title={say.code.title} two>
     <div class="scroll">
       <div class="stack">
-        <p class="b" style="overflow-wrap:anywhere">{codeFor}{files ? `, ${size(total)}` : ''}</p>
-        <p class="code"><span class="sr">{spelled}</span><span aria-hidden="true">{code}</span></p>
-        <p>{session.kind === 'pair' ? say.code.howPair : say.code.how}</p>
-        <p class="t2">{say.code.once}</p>
-        {@render fingerprints()}
-        <p class="row" role="status"><span class="dot"></span><span>{say.code.waiting}</span></p>
+        <div>
+          {@render theCode()}
+          <p class="mid-text" style="margin-top:12px">{session.kind === 'pair' ? say.code.howPair : say.code.how}</p>
+        </div>
+        <div>
+          <Wall {...drawing(session)} />
+          <p class="n t2 mid-text" role="status" style="margin-top:6px">{say.code.waiting}</p>
+        </div>
+        <More title={`${codeFor}${files ? `, ${size(total)}` : ''}`}>
+          <p>{say.code.once}</p>
+          {@render fingerprints()}
+        </More>
       </div>
     </div>
     {#snippet foot()}
-      <button class="btn" onclick={copy}><Icon name="copy" size={20} />{copied ? say.code.copied : say.code.copy}</button>
+      <button class="btn" onclick={copy}><Icon name={copied ? 'ok' : 'copy'} size={20} />{copied ? say.code.copied : say.code.copy}</button>
       <button class="btn p" onclick={() => run(() => api.shareCode(session.id))}><Icon name="share" size={20} />{say.code.share}</button>
-      <button class="btn full" onclick={() => stopAndLeave(session.id)}>{say.code.cancel}</button>
+      <button class="btn quiet full" onclick={() => stopAndLeave(session.id)}>{say.code.cancel}</button>
     {/snippet}
   </Step>
 {:else if phase.is === 'lost'}
   <Step title={say.lost.title}>
     <div class="scroll">
       <div class="stack">
-        <div class="bar"><i style:width={`${percent}%`}></i></div>
-        <Problem title={progress ? say.lost.saved(size(progress.done), size(progress.total)) : say.lost.title} text={say.lost.note} />
-        <p class="code"><span class="sr">{spelled}</span><span aria-hidden="true">{code}</span></p>
-        <p class="name">{subject(session)}</p>
-        <p class="row" role="status"><span class="dot"></span><span>{say.code.waiting}</span></p>
+        <div>
+          {@render theCode()}
+          <p class="mid-text" style="margin-top:12px">{say.lost.note}</p>
+        </div>
+        <div>
+          <Wave value={percent} label={subject(session)} moves={false} />
+          <p class="n t2" style="margin-top:8px">{progress ? say.lost.saved(size(progress.done), size(progress.total)) : subject(session)}</p>
+        </div>
+        <div>
+          <Wall {...drawing(session)} />
+          <p class="n t2 mid-text" role="status" style="margin-top:6px">{say.code.waiting}</p>
+        </div>
       </div>
     </div>
     {#snippet foot()}<button class="btn" onclick={() => stopAndLeave(session.id)}>{say.lost.discard}</button>{/snippet}
   </Step>
-{:else if phase.is === 'running' && files}
-  <Step title={receives ? say.transfer.receiving : say.transfer.sending}>
+{:else if files && (phase.is === 'running' || phase.is === 'done')}
+  <!-- One screen, so that the last drops still arrive when it is over. -->
+  <Step title={receives ? (arrived ? say.transfer.received : say.transfer.receiving) : arrived ? say.transfer.sent : say.transfer.sending} two={receives && arrived}>
     <div class="scroll">
-      <div class="stack">
-        <p class="pct" aria-hidden="true">{percent}%</p>
-        <div class="bar" role="progressbar" aria-label={subject(session)} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><i style:width={`${percent}%`}></i></div>
-        <div>
-          <p class="name">{subject(session)}</p>
-          {#if progress}
-            <p class="t2">{say.transfer.done(size(progress.done), size(progress.total))}{rate.now ? `, ${say.transfer.rate(size(rate.now))}` : ''}</p>
-            {#if rate.left(progress)}<p class="t2">{say.transfer.seconds(rate.left(progress))}</p>{/if}
+      <div class="stack way">
+        <Drops value={arrived ? 100 : percent} label={subject(session)} way={receives ? 'in' : 'out'} over={arrived} from={justNow ? 0 : undefined} hole={edges.hole} />
+        <div class="about">
+          {#if !arrived}<p class="pct" aria-hidden="true">{percent}<small>%</small></p>{/if}
+          <p class="name large">{subject(session)}</p>
+          {#if arrived && receives && risky}<p class="w b">{say.transfer.careful}</p>{/if}
+          {#if arrived}<p class="t2">{size(total)}</p>
+          {:else if progress}
+            <!-- Always two lines, or everything above would jump. -->
+            <p class="n t2 even">{say.transfer.done(size(progress.done), size(progress.total))}<br />{[rate.now ? say.transfer.rate(size(rate.now)) : '', rate.left(progress) ? say.transfer.seconds(rate.left(progress)) : ''].filter(Boolean).join(', ') || '\u00a0'}</p>
+          {/if}
+          {#if session.connection}
+            <p class="tag" role="status"><span class={['dot', { on: session.connection === 'direct' }]}></span>{say.transfer.how(session.connection === 'direct' ? say.connection.direct : say.connection.relay, name, receives)}</p>
+          {/if}
+          {#if !arrived && session.connection === 'relay'}
+            <p class="n t2">{say.connection.relayNote}</p>
+            <button class="btn s" onclick={() => nav.go({ at: 'network' })}>{say.connection.check}</button>
+          {/if}
+          {#if arrived && receives}
+            <p class="n t2">{say.transfer.savedIn(place)}</p>
+          {/if}
+          {#if arrived && session.files.some((it) => it.fingerprint)}
+            <div class="details">
+              <More title={say.details}>
+                {#each session.saved as it}
+                  {#if !session.files.some((file) => file.name === it)}<p style="overflow-wrap:anywhere">{say.transfer.kept(visible(it))}</p>{/if}
+                {/each}
+                {@render fingerprints()}
+              </More>
+            </div>
           {/if}
         </div>
-        <Connection {session} />
-        <p class="t2">{receives ? say.transfer.from(name) : say.transfer.to(name)}</p>
-        <p class="n t2">{say.transfer.leave}</p>
       </div>
     </div>
-    {#snippet foot()}<button class="btn" onclick={() => stopAndLeave(session.id)}>{say.transfer.cancel}</button>{/snippet}
+    {#snippet foot()}
+      {#if arrived}
+        {#if receives}<button class="btn" onclick={() => run(() => api.showSaved(session.id, 0))}>{say.transfer.show}</button>{/if}
+        <button class="btn p" onclick={() => finish(session.id)}>{say.finished}</button>
+      {:else}<button class="btn" onclick={() => stopAndLeave(session.id)}>{say.transfer.cancel}</button>{/if}
+    {/snippet}
   </Step>
 {:else if phase.is === 'running' && session.kind === 'share_port'}
   <Step title={say.ports.shared}>
     <div class="scroll">
       <div class="stack">
-        <p class="name large">{subject(session)}</p>
-        <p>{session.peer ? say.ports.openTo(name) : say.ports.openToCode}</p>
         <Connection {session} />
-        <p class="t2">{say.ports.connections(session.streams)}</p>
+        <div class="panel">
+          <p class="name large">{subject(session)}</p>
+          <p class="n t2">{say.ports.connections(session.streams)}</p>
+        </div>
       </div>
     </div>
     {#snippet foot()}<button class="btn" onclick={() => stopAndLeave(session.id)}>{say.stop}</button>{/snippet}
@@ -188,12 +242,13 @@
   <Step title={say.ports.open} two>
     <div class="scroll">
       <div class="stack">
-        {#if session.port?.local_port}<p class="name large chosen">localhost:{session.port.local_port}</p>{/if}
-        <p class="name">{subject(session)}</p>
-        <p>{say.ports.on(name)}</p>
         <Connection {session} />
-        <p>{say.ports.openNote}</p>
-        <p class="t2">{say.ports.connections(session.streams)}</p>
+        <div class="panel">
+          <p class="name">{subject(session)}</p>
+          {#if session.port?.local_port}<p class="machine chosen">localhost:{session.port.local_port}</p>{/if}
+          <p class="n t2">{say.ports.connections(session.streams)}</p>
+        </div>
+        <More title={say.ports.who}><p>{say.ports.openNote}</p></More>
       </div>
     </div>
     {#snippet foot()}
@@ -206,37 +261,13 @@
     <Wait title={subject(session)} text={say.wait.startingNote} />
     {#snippet foot()}<button class="btn" onclick={() => stopAndLeave(session.id)}>{say.stop}</button>{/snippet}
   </Step>
-{:else if phase.is === 'done' && files}
-  <Step title={receives ? say.transfer.received : say.transfer.sent} two={receives}>
-    <div class="scroll">
-      <div class="center stack">
-        <Icon name="ok" size={72} weight={1} />
-        <div>
-          <p class="name large">{subject(session)}</p>
-          <p class="t2">{size(total)}{session.connection ? `, ${session.connection === 'direct' ? say.history.direct : say.history.relay}` : ''}</p>
-        </div>
-        {#if receives}
-          <p>{say.transfer.savedIn(place)}</p>
-          {#each session.saved as it}
-            {#if !session.files.some((file) => file.name === it)}<p class="n t2" style="overflow-wrap:anywhere">{say.transfer.kept(visible(it))}</p>{/if}
-          {/each}
-        {/if}
-        {@render fingerprints()}
-        {#if receives && risky}<p class="note warn"><b class="w">{say.transfer.careful}</b> {say.transfer.carefulNote}</p>{/if}
-      </div>
-    </div>
-    {#snippet foot()}
-      {#if receives}<button class="btn" onclick={() => run(() => api.showSaved(session.id, 0))}>{say.transfer.show}</button>{/if}
-      <button class="btn p" onclick={() => finish(session.id)}>{say.finished}</button>
-    {/snippet}
-  </Step>
 {:else if phase.is === 'done' && session.kind === 'pair'}
   <Step title={say.pair.done} two>
     <div class="scroll">
       <div class="center stack">
-        <Icon name="ok" size={72} weight={1} />
+        <Tick size={7} />
         <p class="name large">{name}</p>
-        <p>{say.pair.doneNote(name)}</p>
+        <p class="t2">{say.pair.doneNote}</p>
       </div>
     </div>
     {#snippet foot()}
@@ -248,6 +279,7 @@
   <Step title={over?.title ?? (session.kind === 'chat' ? say.chat.title : say.ports.closed)} two={again || lost}>
     <div class="scroll">
       <div class="stack">
+        <Wall {...drawing(session)} />
         {#if over}<Problem title={over.what[0]} text={over.what[1]} />{:else}<p>{session.kind === 'chat' ? say.chat.ended : say.ports.closedNote}</p>{/if}
         {#if files || session.port}<p class="name">{subject(session)}</p>{/if}
       </div>
@@ -259,3 +291,23 @@
     {/snippet}
   </Step>
 {/if}
+
+<style>
+  .ticket { margin-inline: -4px; padding: 18px 4px; border-radius: 28px; background: var(--card); text-align: center; overflow: hidden; }
+  .ticket i { font-style: normal; display: inline-block; animation: drop .55s calc(var(--n) * 28ms) var(--spring) backwards; }
+  @keyframes drop { from { transform: translateY(-.7em) scale(.7); opacity: 0; } }
+  .way { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100%; gap: 28px; }
+  .way > :global(*) { margin: 0; }
+  .way { --wide: min(68cqw, 34dvh, 300px); }
+  .about { width: 100%; display: grid; justify-items: center; gap: 10px; text-align: center; }
+  .about .large { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+  .even { font-variant-numeric: tabular-nums; }
+  .details { width: 100%; text-align: left; }
+  .pct small { font: 600 .4em/1 var(--sans); color: var(--text-2); margin-left: .1em; }
+  /* Large text needs the room more. */
+  :global(.big) .way { --wide: min(56cqw, 22dvh); gap: 20px; }
+  @media (max-height: 480px) and (orientation: landscape) {
+    .way { flex-direction: row; gap: 32px; --wide: 46dvh; }
+    .way .about { width: auto; flex: 1; justify-items: start; text-align: left; }
+  }
+</style>

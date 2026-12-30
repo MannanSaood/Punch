@@ -2,6 +2,9 @@
 <!-- From docs/apps/DESIGN.md -->
 <resources>
     <color name="background">#080808</color>
+    <color name="card">#141413</color>
+    <color name="raised">#201F1D</color>
+    <color name="careful">#2A2214</color>
     <color name="text">#F0ECE4</color>
     <color name="second">#B3F0ECE4</color>
     <color name="warn">#E8B04B</color>

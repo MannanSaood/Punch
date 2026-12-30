@@ -1,9 +1,13 @@
 <script lang="ts">
   import { chat } from '../../shared/api.ts'
   import { isOver, visible } from '../../shared/format.ts'
+  import { formOf } from '../../shared/alive/body.ts'
+  import Shape from '../../shared/alive/Shape.svelte'
+  import Back from '../Back.svelte'
   import Conversation from '../Conversation.svelte'
   import { useDesk } from '../desk.svelte.ts'
-  import { status, who } from '../words.ts'
+  import Icon from '../Icon.svelte'
+  import { isPhone, status, who } from '../words.ts'
 
   const desk = useDesk()
   const chats = $derived(desk.punch.sessions.filter((it) => it.kind === 'chat').toReversed())
@@ -15,45 +19,72 @@
   const talking = $derived(session && ['running', 'trying'].includes(session.state.is))
 </script>
 
-<h1 id="title" tabindex="-1">Chat</h1>
-{#if device}
-  <div class="tabs" role="group" aria-label="Chat with">
-    {#each desk.punch.devices as it (it.id)}
-      <button class="name" aria-pressed={it.id === device.id} onclick={() => desk.go('chat', it.id, false)}>{visible(it.name)}</button>
+<Back to="home" label="Home" title="Chat" />
+<div class="spread fill">
+  <div class="stack top">
+    <ul class="people" aria-label="Chat with">
+      {#each desk.punch.devices as it (it.id)}
+        <li>
+          <button aria-pressed={it.id === device?.id} onclick={() => desk.go('chat', it.id, false)}>
+            <Shape is={formOf(it.name)} look={it.id === device?.id ? 'full' : 'soft'} size={5} alive={it.id === device?.id}><Icon name={isPhone(it.platform) ? 'phone' : 'computer'} /></Shape>
+            <span class="name">{visible(it.name)}</span>
+          </button>
+        </li>
+      {/each}
+      <li>
+        <button onclick={() => desk.begin(() => chat({ with: 'code' }))}>
+          <Shape is="circle" look="soft" size={5}><Icon name="code" /></Shape>Someone with a code
+        </button>
+      </li>
+    </ul>
+    {#each open.filter((it) => !it.peer) as it (it.id)}
+      <div><button class="link" onclick={() => desk.go('session', it.id)}>Chat with {who(it, 'someone with a code')}</button> <span class="note">{status(it)}</span></div>
     {/each}
   </div>
+
   {#if session && (talking || isOver(session))}
-    <Conversation {session} />
-  {:else if session}
-    <p>{status(session)}</p>
-    <div><button onclick={() => desk.stop(session)}>Cancel</button></div>
-  {/if}
-  {#if !session || isOver(session)}
-    {#if own[0] && own[0] !== session}<p>{status(own[0])}</p>{/if}
-    <p class="lead">
-      {session ? 'This chat is over.' : own[0] ? '' : 'No messages yet.'} The other person has to accept a chat. Messages are gone when you
-      quit Punch.
-    </p>
-    <div>
-      <button class="main" onclick={() => desk.run(() => chat({ with: 'device', id: device.id }))}>
-        {session ? 'Start again' : 'Start a chat'}
-      </button>
+    <div class="stack talk">
+      <Conversation {session} />
+      {#if device && isOver(session)}{@render begin()}{/if}
+    </div>
+  {:else}
+    <div class="scene">
+      {#if session}
+        <Shape turns={['cookie', 'pill', 'clover', 'gem']} each={1} size={15}><Icon name="chat" /></Shape>
+        <p>{status(session)}</p>
+        <button class="large" onclick={() => desk.stop(session)}>Cancel</button>
+      {:else if device}
+        <Shape is={formOf(device.name)} look="soft" size={15} alive><Icon name="chat" /></Shape>
+        {@render begin()}
+      {:else}
+        <Shape is="cookie" look="soft" size={15} alive><Icon name="chat" /></Shape>
+        <p class="lead">Chat with a paired device, or with one person who gets a code.</p>
+        <button class="main large" onclick={() => desk.go('pair')}>Pair a device</button>
+      {/if}
     </div>
   {/if}
-{:else}
-  <p class="lead">Chat with a paired device, or with one person who gets a code.</p>
-  <div><button class="main" onclick={() => desk.go('pair')}>Pair a device</button></div>
-{/if}
+</div>
 
-<section class="stack tight">
-  <h2>With somebody else</h2>
-  <p class="note">Makes a code for one person. To join a chat, enter their code on Home.</p>
-  <div><button onclick={() => desk.begin(() => chat({ with: 'code' }))}>Make a code</button></div>
-  {#if open.some((it) => !it.peer)}
-    <ul class="rows">
-      {#each open.filter((it) => !it.peer) as it (it.id)}
-        <li class="row"><span class="grow"><button class="link" onclick={() => desk.go('session', it.id)}>Chat with {who(it, 'someone with a code')}</button><span class="note">{status(it)}</span></span></li>
-      {/each}
-    </ul>
-  {/if}
-</section>
+{#snippet begin()}
+  {#if own[0] && own[0] !== session}<p>{status(own[0])}</p>{/if}
+  <p class="lead">
+    {session ? 'This chat is over.' : ''} Messages are gone when you quit Punch.
+  </p>
+  <div>
+    <button class="main large" onclick={() => device && desk.run(() => chat({ with: 'device', id: device.id }))}>
+      {session ? 'Start again' : 'Start a chat'}
+    </button>
+  </div>
+{/snippet}
+
+<style>
+  .spread { grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr); }
+  @container app (max-width: 52rem) { .spread { grid-template-columns: minmax(0, 1fr); } }
+  .top { gap: 2rem; }
+  .people { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-left: -0.5rem; }
+  .people button { display: grid; justify-items: center; gap: 0.375rem; width: 7rem; padding: 0.5rem 0.25rem; background: none; color: var(--text-2); border-radius: 1.5rem; }
+  .people button:hover, .people [aria-pressed='true'] { color: var(--text); }
+  .people .name { max-width: 100%; }
+  .talk { align-self: stretch; }
+  .scene { gap: 1rem; }
+</style>

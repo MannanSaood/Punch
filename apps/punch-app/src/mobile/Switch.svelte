@@ -1,14 +1,13 @@
 <script lang="ts">
-  import { say } from './text.ts'
+  import Icon, { type IconName } from './Icon.svelte'
 
   // It shows what is true, and not what was tapped: some changes ask first.
-  type Props = { on: boolean; title: string; note?: string; busy?: boolean; change: (on: boolean) => void }
-  let { on, title, note, busy = false, change }: Props = $props()
+  type Props = { on: boolean; title: string; note?: string; icon?: IconName; label?: string; busy?: boolean; change: (on: boolean) => void }
+  let { on, title, note, icon, label = title, busy = false, change }: Props = $props()
 </script>
 
 <div class="item">
-  <div class="g"><p>{title}</p>{#if note}<p class="n t2">{note}</p>{/if}</div>
-  <button class="sw" role="switch" aria-checked={on} aria-label={title} disabled={busy} onclick={() => change(!on)}>
-    <span class="n">{on ? say.on : say.off}</span><span class="k"></span>
-  </button>
+  {#if icon}<span class="ic"><Icon name={icon} size={20} /></span>{/if}
+  <div class="g"><p class="b">{title}</p>{#if note}<p class="n t2">{note}</p>{/if}</div>
+  <button class="sw" role="switch" aria-checked={on} aria-label={label} disabled={busy} onclick={() => change(!on)}><span class="k"></span></button>
 </div>

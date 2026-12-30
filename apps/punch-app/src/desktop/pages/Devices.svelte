@@ -1,34 +1,38 @@
 <script lang="ts">
   import { visible } from '../../shared/format.ts'
+  import Cog from '../Cog.svelte'
   import { useDesk } from '../desk.svelte.ts'
+  import DeviceShape from '../DeviceShape.svelte'
   import Icon from '../Icon.svelte'
-  import { isPhone, system } from '../words.ts'
 
   const desk = useDesk()
-  const allowed = (count: number) => (count ? `${count} of 4 allowed` : 'Nothing allowed')
+  const all = $derived(desk.punch.devices)
+  // The fewer there are, the larger they can be.
+  const size = $derived(all.length < 4 ? 11.5 : all.length < 9 ? 9 : 7)
   const near = (id: string) =>
-    desk.reachable ? (desk.reachable.includes(id) ? ', reachable now' : ', not reachable now') : ''
+    desk.reachable && !desk.reachable.includes(id) ? 'Not reachable now' : ''
 </script>
 
 <h1 id="title" tabindex="-1">Devices</h1>
-{#if desk.punch.devices.length}
-  <p class="lead">Paired devices find each other without a code, while Punch is open on both.</p>
-  <ul class="rows">
-    {#each desk.punch.devices as device (device.id)}
-      <li>
-        <button class="row" onclick={() => desk.go('device', device.id)}>
-          <Icon name={isPhone(device.platform) ? 'phone' : 'computer'} />
-          <span class="grow">
-            <span class="name">{visible(device.name)}</span>
-            <span class="note">{system(device.platform)}{near(device.id)}</span>
-          </span>
-          <span class="note">{allowed(device.permissions.length)}</span>
-          <Icon name="next" />
-        </button>
-      </li>
-    {/each}
-  </ul>
-{:else}
-  <p class="lead">No paired devices yet. Pair one to send without a code.</p>
-{/if}
-<div><button class="main" onclick={() => desk.go('pair')}>Pair a device</button></div>
+{#if !all.length}<p class="lead">No paired devices yet. Pair one to send without a code.</p>{/if}
+<ul class="tiles fill" style:--least="{size + 1.5}rem">
+  {#each all as device (device.id)}
+    <li>
+      <button class="tile" onclick={() => desk.go('device', device.id)}>
+        <DeviceShape {device} {size} />
+        <span class="name">{visible(device.name)}</span>
+        <span class="note">{near(device.id)}</span>
+      </button>
+    </li>
+  {/each}
+  <li>
+    <button class="tile" onclick={() => desk.go('pair')}>
+      <Cog size={all.length ? size : 18}><Icon name="plus" /></Cog>
+      <b>Pair a device</b>
+    </button>
+  </li>
+</ul>
+
+<style>
+  .tiles { align-content: center; }
+</style>

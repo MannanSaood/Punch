@@ -1,7 +1,9 @@
 <script lang="ts">
   import * as api from '../shared/api.ts'
+  import Shape from '../shared/alive/Shape.svelte'
   import { visible } from '../shared/format.ts'
   import { punch, run } from './app.svelte.ts'
+  import Icon from './Icon.svelte'
   import { Looks } from './look.svelte.ts'
   import { nav } from './nav.svelte.ts'
   import Row from './Row.svelte'
@@ -18,20 +20,27 @@
     const view = looks.of[id]
     if (view === undefined) return say.devices.looking
     if (view === null) return say.devices.away
-    return view.permissions.includes('terminal') ? say.terminals.asks : say.terminals.denied(name)
+    return allowed(id) ? say.devices.reachable : say.device.noTerminal(name)
   }
 </script>
 
-<Step title={say.terminals.title}>
+<Step title={say.terminal}>
   <div class="scroll">
     {#if computers.length}
-      <p class="t2" style="margin-bottom:8px">{say.terminals.text}</p>
-      {#each computers as it (it.id)}
-        <Row icon={allowed(it.id) ? 'devices' : 'lock'} title={visible(it.name)} note={note(it.id, visible(it.name))} onclick={allowed(it.id) ? () => run(() => api.openTerminal(it.id)) : undefined} />
-      {/each}
+      <div class="stack">
+        <section>
+          <h2 class="lab">{say.shell.where}</h2>
+          {#each computers as it (it.id)}
+            <Row device={it} near={looks.near(it.id)} title={visible(it.name)} note={note(it.id, visible(it.name))} onclick={allowed(it.id) ? () => run(() => api.openTerminal(it.id)) : undefined} />
+          {/each}
+        </section>
+      </div>
     {:else}
-      <div class="center"><p>{say.terminals.empty}</p></div>
+      <div class="center stack">
+        <Shape is="square" look="soft" size={7} alive><Icon name="terminal" size={40} weight={1.2} /></Shape>
+        <p class="t2">{say.shell.none}</p>
+      </div>
     {/if}
   </div>
-  {#snippet foot()}<button class="btn" onclick={() => nav.go({ at: 'pair' })}>{say.terminals.pair}</button>{/snippet}
+  {#snippet foot()}{#if !computers.length}<button class="btn p" onclick={() => nav.go({ at: 'pair' })}>{say.devices.pair}</button>{/if}{/snippet}
 </Step>

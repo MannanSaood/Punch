@@ -3,4 +3,4 @@
   import { say } from './text.ts'
 </script>
 
-<CodeEntry title={say.receive.title} text={say.receive.text} note={say.receive.note} />
+<CodeEntry title={say.receive.title} text={say.receive.text} />

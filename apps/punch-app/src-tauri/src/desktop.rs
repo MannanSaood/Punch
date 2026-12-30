@@ -476,6 +476,11 @@ pub async fn share_code(_: &AppHandle, _: &str) -> Result<()> {
     Err(Error::new(Code::Other, "there is no share menu here"))
 }
 
+/// A window has a bar of its own, and no camera in it.
+pub async fn edges(_: &AppHandle) -> pages::Edges {
+    pages::Edges::default()
+}
+
 /// Whether using the network now may cost the person money.
 pub async fn is_metered(_: &AppHandle) -> bool {
     false

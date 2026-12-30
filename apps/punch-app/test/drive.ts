@@ -158,16 +158,35 @@ function command(home: string, ...rest: string[]) {
 
 // ─── Android ───
 
+type Box = [left: number, top: number, right: number, bottom: number]
+const place = (nodes: string[], text: string) =>
+  nodes
+    .find((it) => new RegExp(`(text|content-desc)="${text}"`, 'i').test(it) && it.includes('enabled="true"'))
+    ?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1).map(Number) as Box | undefined
+const touch = ([left, top, right, bottom]: Box) =>
+  adb('shell', 'input', 'tap', String((left + right) / 2), String((top + bottom) / 2))
+
+let waited = false
+/** What is on the screen of Android now. */
+function nodes(): string[] {
+  adb('shell', 'uiautomator', 'dump', '/sdcard/window.xml')
+  const all: string[] = adb('shell', 'cat', '/sdcard/window.xml').match(/<node[^>]*>/g) ?? []
+  // A slow emulator needs longer than Android allows for the first start of an
+  // app, and then a dialog of Android covers it. Once is fine. Twice is a fault
+  // of the app: the dialog stays, and the test fails.
+  const slow = all.find((it) => /text="[^"]*isn(.|&[^;]+;)t responding"/.test(it))
+  const wait = slow && place(all, 'Wait')
+  if (!slow) return all
+  if (waited || !wait) throw new Error(`Android says: ${slow.match(/text="([^"]*)"/)![1]}`)
+  waited = true
+  console.log('  Android said that something is not responding, and was told to wait')
+  touch(wait)
+  return []
+}
+
 /** Taps something that Android shows, like a finger. */
 async function tap(text: string) {
-  const at = await until(`the button ${text}`, () => {
-    adb('shell', 'uiautomator', 'dump', '/sdcard/window.xml')
-    const nodes = adb('shell', 'cat', '/sdcard/window.xml').match(/<node[^>]*>/g) ?? []
-    const node = nodes.find((it) => new RegExp(`(text|content-desc)="${text}"`, 'i').test(it) && it.includes('enabled="true"'))
-    return node?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1).map(Number)
-  })
-  const [left, top, right, bottom] = at as [number, number, number, number]
-  adb('shell', 'input', 'tap', String((left + right) / 2), String((top + bottom) / 2))
+  touch(await until(`the button ${text}`, () => place(nodes(), text)))
 }
 
 function shot(name: string) {
@@ -206,10 +225,7 @@ async function open(byIcon = true) {
 /** Answers the open question the way a person does. */
 async function answer(yes: string) {
   if (args.adb) {
-    await until('the dialog', () => {
-      adb('shell', 'uiautomator', 'dump', '/sdcard/window.xml')
-      return adb('shell', 'cat', '/sdcard/window.xml').toLowerCase().includes(yes.toLowerCase())
-    })
+    await until('the dialog', () => nodes().join().toLowerCase().includes(yes.toLowerCase()))
     shot('question')
     await tap(yes)
     return

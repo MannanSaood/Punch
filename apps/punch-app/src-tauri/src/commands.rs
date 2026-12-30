@@ -135,6 +135,14 @@ pub async fn paste_code(webview: Webview, handle: AppHandle) -> Result<String> {
     Ok(code.reveal().to_string())
 }
 
+/// What the system has at the top of the screen. From then on, the main page
+/// also draws behind it.
+#[tauri::command]
+pub async fn edges(webview: Webview, handle: AppHandle) -> Result<pages::Edges> {
+    only(Page::Main, &webview)?;
+    Ok(pages::edges(&handle).await)
+}
+
 /// Whether using the network now may cost the person money.
 #[tauri::command]
 pub async fn is_metered(webview: Webview, handle: AppHandle) -> Result<bool> {
