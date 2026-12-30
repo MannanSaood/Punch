@@ -945,16 +945,19 @@ impl App {
         let Ok(folder) = std::fs::read_dir(self.folder()) else {
             return;
         };
-        let has = |path: &Path, start: &str| {
-            let ending = path.extension().and_then(|it| it.to_str());
-            ending.is_some_and(|it| it.starts_with(start))
+        // Nothing can arrive with one of these endings.
+        let has = |path: &Path, endings: &[&str]| {
+            let its = path.extension().and_then(|it| it.to_str());
+            its.is_some_and(|it| endings.contains(&it))
         };
+        const DONE: &str = "punch_done";
+        let own = [DONE, "punch_partial", "punch_state", "punch_tmp"];
         let all = folder.flatten().map(|it| it.path());
-        let (own, files): (Vec<_>, Vec<_>) = all.partition(|it| has(it, "punch_"));
+        let (own, files): (Vec<_>, Vec<_>) = all.partition(|it| has(it, &own));
         // A large folder takes a while, and nothing else has to wait for it.
         tokio::spawn(async move {
             // Folders that were delivered, but not completely deleted.
-            for path in own.into_iter().filter(|it| has(it, "punch_done")) {
+            for path in own.into_iter().filter(|it| has(it, &[DONE])) {
                 let _ = tokio::fs::remove_dir_all(path).await;
             }
             for path in files {
