@@ -118,8 +118,8 @@ impl FolderList {
             .iter()
             .try_fold(0u64, |sum, it| sum.checked_add(it.size));
         // The person was told the names of the riskiest files, so there must be
-        // none that is riskier than those. Another version may know more risks,
-        // and put files that are equal here in another order.
+        // none that is riskier than those. Raise `VERSION` in `peer.rs` when the
+        // lists of risks change, or two versions disagree about honest folders.
         let paths: HashSet<_> = list.files.iter().map(|it| it.path.as_str()).collect();
         let own = list.describe();
         let risks = |it: &FolderMeta| {
@@ -203,6 +203,10 @@ fn check_paths<'a>(
         check_folder_name(name)?;
         let same = *folders.entry(folded(path)).or_insert(path) == path;
         anyhow::ensure!(same, "two folders differ only in upper and lower case");
+        anyhow::ensure!(
+            folders.len() <= MAX_INNER_FOLDERS,
+            "it has more than {MAX_INNER_FOLDERS} folders inside"
+        );
         Ok(())
     };
     let shape = |path: &str| {
@@ -225,10 +229,6 @@ fn check_paths<'a>(
         shape(path)?;
         parents(path).chain([path]).try_for_each(&mut enter)?;
     }
-    anyhow::ensure!(
-        folders.len() <= MAX_INNER_FOLDERS,
-        "it has more than {MAX_INNER_FOLDERS} folders inside"
-    );
     anyhow::ensure!(
         !names.iter().any(|it| folders.contains_key(it)),
         "a file and a folder have the same name"
@@ -425,12 +425,20 @@ pub(crate) fn remove_leftovers(work: &Path, keep: &HashSet<PathBuf>) -> anyhow::
     while let Some(folder) = rest.pop() {
         for entry in std::fs::read_dir(&folder)? {
             let place = entry?.path();
-            let about = std::fs::symlink_metadata(&place)?;
+            // The last save of a transfer that was stopped may still run.
+            let gone = |it: &std::io::Error| it.kind() == std::io::ErrorKind::NotFound;
+            let about = match std::fs::symlink_metadata(&place) {
+                Err(error) if gone(&error) => continue,
+                about => about?,
+            };
             let name = place.file_name().unwrap_or_default().to_string_lossy();
             if is_real_folder(&about) {
                 rest.push(place);
             } else if is_punchs_own(&name) && !keep.contains(&place) {
-                std::fs::remove_file(&place)?;
+                match std::fs::remove_file(&place) {
+                    Err(error) if gone(&error) => {}
+                    removed => removed?,
+                }
             }
         }
     }

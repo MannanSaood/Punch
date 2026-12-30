@@ -683,45 +683,71 @@ struct ServedItem {
 /// Changes when somebody replaces a file or writes to it: its volume and number,
 /// its size and when it was changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stamp(u64, u64, u64, std::time::SystemTime);
+struct Stamp {
+    place: (u64, u64),
+    size: u64,
+    changed: std::time::SystemTime,
+    /// Of anything about it. Programs cannot set this one.
+    #[cfg(unix)]
+    touched: (i64, i64),
+}
 
 impl Stamp {
     fn of(file: &std::fs::File) -> std::io::Result<Self> {
         let about = file.metadata()?;
         #[cfg(unix)]
-        let (volume, number) = {
-            use std::os::unix::fs::MetadataExt;
-            (about.dev(), about.ino())
-        };
-        #[cfg(windows)]
-        let (volume, number) = {
-            let about = information(file)?;
-            let high = u64::from(about.nFileIndexHigh) << 32;
-            let volume = about.dwVolumeSerialNumber.into();
-            (volume, high | u64::from(about.nFileIndexLow))
-        };
-        Ok(Self(volume, number, about.len(), about.modified()?))
+        use std::os::unix::fs::MetadataExt;
+        Ok(Self {
+            place: place_of(file)?,
+            size: about.len(),
+            changed: about.modified()?,
+            #[cfg(unix)]
+            touched: (about.ctime(), about.ctime_nsec()),
+        })
     }
 }
 
-/// Whether this is still what was offered. Files in a folder are opened again
-/// for every request, so they are also read again if they look different.
-async fn is_intact(
-    seen: &Mutex<Option<Stamp>>,
-    file: &std::fs::File,
-    size: u64,
-    checksum: &str,
-) -> anyhow::Result<bool> {
-    let mut seen = seen.lock().await;
-    let now = Stamp::of(file)?;
-    if *seen == Some(now) {
-        return Ok(true);
+/// The volume and the number of a file, which no other file has.
+fn place_of(file: &std::fs::File) -> std::io::Result<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let about = file.metadata()?;
+        Ok((about.dev(), about.ino()))
     }
-    let intact = file.metadata()?.len() == size
-        && checksum_range_handle(file, 0, size).await? == checksum
-        && Stamp::of(file)? == now;
-    *seen = intact.then_some(now);
-    Ok(intact)
+    #[cfg(windows)]
+    {
+        let about = information(file)?;
+        let high = u64::from(about.nFileIndexHigh) << 32;
+        let volume = about.dwVolumeSerialNumber.into();
+        Ok((volume, high | u64::from(about.nFileIndexLow)))
+    }
+}
+
+/// An open file to send, and what was offered.
+struct Served<'a> {
+    file: Arc<std::fs::File>,
+    name: &'a str,
+    size: u64,
+    checksum: &'a str,
+    seen: &'a Mutex<Option<Stamp>>,
+}
+
+impl Served<'_> {
+    /// Whether this is still what was offered. It is read again if it looks
+    /// different from the last time.
+    async fn is_intact(&self) -> anyhow::Result<bool> {
+        let mut seen = self.seen.lock().await;
+        let now = Stamp::of(&self.file)?;
+        if *seen == Some(now) {
+            return Ok(true);
+        }
+        let intact = now.size == self.size
+            && checksum_range_handle(&self.file, 0, self.size).await? == self.checksum
+            && Stamp::of(&self.file)? == now;
+        *seen = intact.then_some(now);
+        Ok(intact)
+    }
 }
 
 impl ServedItem {
@@ -855,14 +881,17 @@ async fn serve_stream(
     let Some(file) = file else {
         return Ok(StreamEnd::Changed(name.clone()));
     };
-    let intact = is_intact(&item.intact[number], &file, size, checksum);
-    if !matches!(intact.await, Ok(true)) {
-        return Ok(StreamEnd::Changed(name.clone()));
-    }
+    let source = Served {
+        file,
+        name,
+        size,
+        checksum,
+        seen: &item.intact[number],
+    };
     serve_chunk_stream(
         send,
         recv,
-        (file, size),
+        source,
         serving.progress.add(ProgressTracker::new(0)),
         &serving.total_bar,
         &serving.bytes_sent,
@@ -873,11 +902,16 @@ async fn serve_stream(
 async fn serve_chunk_stream(
     mut send: iroh::endpoint::SendStream,
     mut recv: iroh::endpoint::RecvStream,
-    (source, file_size): (Arc<std::fs::File>, u64),
+    served: Served<'_>,
     pb: ProgressTracker,
     total_bar: &ProgressTracker,
     bytes_sent: &AtomicU64,
 ) -> anyhow::Result<StreamEnd> {
+    let (source, file_size) = (Arc::clone(&served.file), served.size);
+    let changed = || Ok(StreamEnd::Changed(served.name.to_string()));
+    if !matches!(served.is_intact().await, Ok(true)) {
+        return changed();
+    }
     let chunk_size = chunk_size_for(file_size);
 
     loop {
@@ -894,6 +928,10 @@ async fn serve_chunk_stream(
         }
         let resume_offset = pb.cancellable(async { Ok(recv.read_u64().await?) }).await?;
 
+        // The other device decides how long it waits before it asks.
+        if !matches!(served.is_intact().await, Ok(true)) {
+            return changed();
+        }
         let chunk_count = file_size.div_ceil(chunk_size).max(1);
         anyhow::ensure!(chunk_index < chunk_count, "invalid chunk index");
         let chunk_start = chunk_index
@@ -937,6 +975,10 @@ async fn serve_chunk_stream(
             buf[..n].copy_from_slice(&data);
             if n == 0 {
                 break;
+            }
+            // Somebody may write into it while it is sent.
+            if !matches!(served.is_intact().await, Ok(true)) {
+                return changed();
             }
             hasher.update(&buf[..n]);
             pb.cancellable(async {
@@ -1088,7 +1130,7 @@ fn work_file(folder: &Path, meta: &TransferMeta, sender: &[u8]) -> PathBuf {
     hash.update(sender);
     hash.update(meta.file_checksum.to_ascii_lowercase());
     hash.update(&meta.filename);
-    let hash = data_encoding::HEXLOWER.encode(&hash.finalize()[..8]);
+    let hash = data_encoding::HEXLOWER.encode(&hash.finalize()[..16]);
     // The longest names would leave no room for the rest.
     let mut end = meta.filename.len().min(150);
     while !meta.filename.is_char_boundary(end) {
@@ -2298,9 +2340,15 @@ async fn open_work_file(path: &Path) -> anyhow::Result<tokio::fs::File> {
             // Some file systems have no locks. The name is still its own.
             Ok(()) | Err(std::fs::TryLockError::Error(_)) => {}
         }
+        // Somebody who had it may have finished just now. Then it is gone, or
+        // the name belongs to a new file.
+        let named = open_regular_no_follow(path, true, false, false).await;
+        let Ok(named) = named else { continue };
+        if place_of(&named.into_std().await)? != place_of(&file)? {
+            continue;
+        }
         match names_of(&file)? {
-            // Somebody finished with it just now. Some systems always say 0.
-            0 if tokio::fs::symlink_metadata(path).await.is_err() => continue,
+            // Some systems do not count.
             0 | 1 => return Ok(tokio::fs::File::from_std(file)),
             _ => {}
         }
@@ -3061,6 +3109,41 @@ mod metadata_tests {
             std::fs::remove_file(source.join("notes.txt")).unwrap();
             std::fs::write(source.join("notes.txt"), b"diary").unwrap();
             assert!(ask().await.is_err());
+        };
+        let (served, ()) = tokio::join!(serve_files(&offered, &sending, &context), asking);
+        assert!(served.unwrap_err().to_string().contains("notes.txt"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn nothing_written_later_is_sent_on_a_stream_that_stays_open() {
+        let root = std::env::temp_dir().join(format!("punch-open-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let place = root.join("notes.txt");
+        std::fs::write(&place, b"notes").unwrap();
+        let offered = outgoing(&place).await.unwrap();
+        let (_host, sending, _guest, receiving) = connected(Purpose::File).await;
+        let context = OperationContext::default();
+        let asking = async {
+            let (mut send, mut recv) = receiving.open_bi().await.unwrap();
+            send.write_u32(0).await.unwrap();
+            for expected in [Some(b"notes"), None] {
+                send.write_u64(0).await.unwrap();
+                send.write_u64(0).await.unwrap();
+                let mut content = [0; 5 + 4 + 64];
+                let read = recv.read_exact(&mut content).await;
+                match expected {
+                    Some(notes) => assert_eq!(&content[..5], notes),
+                    None => assert!(read.is_err() && !content.starts_with(b"diary")),
+                }
+                let _ = send.write_u8(1).await;
+                // In place, and as long as before.
+                let mut file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&place)
+                    .unwrap();
+                std::io::Write::write_all(&mut file, b"diary").unwrap();
+            }
         };
         let (served, ()) = tokio::join!(serve_files(&offered, &sending, &context), asking);
         assert!(served.unwrap_err().to_string().contains("notes.txt"));

@@ -951,7 +951,7 @@ impl Run {
     /// Files offered by a paired device.
     async fn fetch(self, request: FilesRequest) -> anyhow::Result<()> {
         if !self.can_keep(request.files()) {
-            request.decline().await?;
+            request.turn_away().await?;
             return Err(no_folders());
         }
         let folder = self.app.folder();

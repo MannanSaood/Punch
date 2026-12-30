@@ -1033,6 +1033,14 @@ impl FilesRequest {
         result
     }
 
+    /// This device cannot take them. No person refused, so the other device may
+    /// ask again at once.
+    pub async fn turn_away(self) -> anyhow::Result<()> {
+        let recorded = self.record(&[], "").await;
+        self.asked.session.answer(Reply::Declined).await;
+        recorded
+    }
+
     pub async fn decline(self) -> anyhow::Result<()> {
         let recorded = match self.asked.is_over() {
             true => Ok(()),
