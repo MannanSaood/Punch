@@ -133,6 +133,13 @@ async fn a_forwarded_port_works_twice_and_is_recorded() {
 
     within(async {
         let context = OperationContext::default();
+        let mut heard = context.subscribe();
+        tokio::spawn(async move {
+            let began = std::time::Instant::now();
+            while let Ok(event) = heard.recv().await {
+                eprintln!("{:>6} ms HOST {event:?}", began.elapsed().as_millis());
+            }
+        });
         let host = ForwardHost::open(&url, port, ForwardProtocol::Both, 2, context)
             .await
             .unwrap();
@@ -199,6 +206,7 @@ async fn a_forwarded_port_works_twice_and_is_recorded() {
 
             context.cancellation_token().cancel();
             running.await.unwrap().unwrap();
+            eprintln!("guest is over");
         }
         hosting.await.unwrap().unwrap();
 

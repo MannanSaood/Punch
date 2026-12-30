@@ -1,0 +1,52 @@
+name: Temporary diagnosis
+on:
+  push:
+    branches: ['diag/**']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  loop:
+    name: Loop (${{ matrix.os }}, ${{ matrix.copy }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        copy: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('core/Cargo.lock', 'core/rust-toolchain.toml') }}
+      - name: Build
+        working-directory: core
+        run: |
+          cargo test --locked -p punch-app --test app --no-run 2>&1 | tee ../app.txt
+          cargo test --locked -p punch-core --test paired_sessions --no-run 2>&1 | tee ../core.txt
+      - name: Loop
+        run: |
+          pick() { sed -nE 's/.*Executable.*\((.*)\).*/\1/p' "$1" | tr '\\' '/' | tail -1; }
+          app="$PWD/core/$(pick app.txt)"; core="$PWD/core/$(pick core.txt)"
+          mkdir -p logs; good=0; bad=0; end=$((SECONDS + 720)); n=0
+          while [ $SECONDS -lt $end ]; do
+            n=$((n + 1))
+            (cd core/punch-app && timeout 110 "$app" --nocapture > "../../logs/app-$n.log" 2>&1; echo $? > "../../logs/app-$n.rc") &
+            (cd core/punch-core && timeout 60 "$core" --nocapture > "../../logs/core-$n.log" 2>&1; echo $? > "../../logs/core-$n.rc") &
+            wait
+            for kind in app core; do
+              if [ "$(cat logs/$kind-$n.rc)" = 0 ]; then good=$((good + 1)); else
+                bad=$((bad + 1)); echo "=== BAD $kind $n"; grep -E " ms |panicked|FAILED|guest is over|assert|timed" -A1 "logs/$kind-$n.log" | cut -c1-400 | tail -80
+              fi
+            done
+          done
+          echo "RESULT good $good bad $bad"

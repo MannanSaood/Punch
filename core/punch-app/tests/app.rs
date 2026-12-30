@@ -417,6 +417,24 @@ async fn a_port_with_a_code_is_asked_about() {
             uses: 2,
         };
         let sharing = host.app.share_port(share).await.unwrap();
+        let (watched, watching) = (host.app.clone(), guest.app.clone());
+        tokio::spawn(async move {
+            let began = std::time::Instant::now();
+            let mut last = String::new();
+            loop {
+                let say = |app: &App| {
+                    let all = app.overview();
+                    let states: Vec<_> = all.sessions.iter().map(|it| format!("{:?}", it.state)).collect();
+                    format!("{} asked {}", states.join(" | "), all.questions.len())
+                };
+                let now = format!("HOST {} GUEST {}", say(&watched), say(&watching));
+                if now != last {
+                    eprintln!("{:>6} ms {now}", began.elapsed().as_millis());
+                    last = now;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
         let code = host.code(&sharing).await;
         for _ in 0..2 {
             let using = guest.app.open_code(&code).unwrap();
