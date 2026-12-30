@@ -188,6 +188,8 @@ While a mocked page is enough, `npm run screens` looks at every desktop screen i
 - **Paired devices reach the phone** while the app is visible or something runs, and for 10 seconds after that.
 - **A question** that comes meanwhile is a notification of its own. A tap opens the app with the question. Nothing in a notification can answer it, and no answer means no.
 - **Throwing the app away** from the list of recent apps ends everything, and tells the other side.
+- **If Android removes the window** while the app is in the background ("Don't keep activities" in the developer settings does that), Punch ends as if it was thrown away. It opens empty the next time.
+- **Going back** from the first screen only leaves the app. What runs goes on.
 - **Without the permission for notifications**, all of it still works, but the phone does not show that something runs. Punch asks for it once, when the first thing starts.
 
 ## Limits that remain

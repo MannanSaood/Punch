@@ -278,7 +278,10 @@ export async function phone(tools: Tools) {
     // One for the locked phone, and one with the names.
     const versions = asked.match(/android\.title=/g)?.length ?? 0
     assert(versions > 1 || /public(Notification|Version)/.test(asked), asked)
+    // Android shows it at once, and not among the silent ones.
+    assert.match(asked, /importance=4/)
     shell('cmd', 'statusbar', 'expand-notifications')
+    await until('the words in the list', () => screen().includes('sends you a file'))
     await sleep(1500)
     shot('phone-asked')
     assert.equal((await session((it) => it.kind === 'receive' && it.state.is === 'question'))?.saved.length, 0)
