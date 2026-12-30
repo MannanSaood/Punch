@@ -43,7 +43,7 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 | DT3 | Everything works from the keyboard | v1 | |
 | DT4 | Tray icon | v1 | An extra, never the only way; some Linux desktops hide it |
 | DT5 | Start at login | v1 | Off until switched on |
-| DT6 | "Send with Punch" on right-click | v1 | Windows in v1, macOS and Linux later (P3) |
+| DT6 | "Send with Punch" on right-click | v1 | Files and folders. On Linux with the `.deb`, not with an AppImage |
 | DT7 | Pick a running local service to share | v1 | Shows program and port; nothing is shared by listing it |
 | DT8 | Host a shell, with live monitor and kill shortcut | v1 | After Track A. Off by default |
 | DT9 | Open a shell on another desktop | v1 | After Track A |

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Punch
+Icon=punch-app
+TryExec=punch-app
+Exec=punch-app --send %F
