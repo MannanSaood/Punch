@@ -4443,7 +4443,7 @@ name = "punch-gui"
 version = "0.10.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
+ "base64 0.23.1",
  "dirs 7.0.0",
  "libc",
  "objc2-app-kit",
