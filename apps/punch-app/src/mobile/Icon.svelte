@@ -16,6 +16,7 @@
     port: 'M8 4v5M16 4v5M5 9h14v4a7 7 0 0 1-14 0zM12 20v2',
     chat: 'M4 5h16v11H10l-5 4v-4H4z',
     file: 'M6 3h8l4 4v14H6zM14 3v4h4',
+    folder: 'M3 6h6l2 2.5h10V19H3z',
     copy: 'M8 8h12v12H8zM16 8V4H4v12h4',
     share: 'M12 15V4M7 9l5-5 5 5M5 13v7h14v-7',
     scan: 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 9h6v6H9z',

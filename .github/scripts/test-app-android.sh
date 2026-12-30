@@ -53,9 +53,13 @@ drive() {
     node test/drive.ts --adb --punch "$punch" --server ws://127.0.0.1:18470 --shots "$shots" "$@"
 }
 drive --camera || worked=false
-adb logcat -d > "$shots/logcat.txt" || true
+{
+    # From before the test restarted the phone, if it came that far.
+    adb shell cat /sdcard/Download/before.txt 2> /dev/null || true
+    adb logcat -d || true
+} > "$shots/logcat.txt"
 if ! $worked; then
-    adb logcat -d | grep -E "RustStdoutStderr|Tauri/|AndroidRuntime|DEBUG  |chromium|(ActivityManager|ActivityTaskManager|ForegroundService).*mannansaood" \
+    grep -E "RustStdoutStderr|Tauri/|AndroidRuntime|DEBUG  |chromium|(ActivityManager|ActivityTaskManager|ForegroundService).*mannansaood" "$shots/logcat.txt" \
         | cut -c1-400 | tail -200
     exit 1
 fi

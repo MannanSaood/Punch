@@ -67,12 +67,10 @@ pub struct Options {
     pub key_store: Option<Arc<dyn SecretStore>>,
     /// A key that needs a finger, face or the screen lock for each use.
     pub unlock: Option<Arc<dyn UnlockKey>>,
-    /// Takes every file that has arrived to where the person finds it, and
+    /// Takes every file and whole folder that has arrived to where the person finds it, and
     /// tells its name there. For systems where Punch cannot write to that
     /// place itself. May block.
     pub deliver: Option<Deliver>,
-    /// `deliver` cannot take a whole folder, so offers with one are declined.
-    pub only_files: bool,
     /// What to call that place, for example "Downloads/Punch".
     pub delivered_to: Option<String>,
 }
@@ -148,10 +146,25 @@ struct Entry {
     code: Option<String>,
     /// How many devices can use the code.
     uses: u32,
+    /// How to start the same again with a relay, if there is no direct way.
+    again: Option<Again>,
+    /// For a terminal: until when the next one to this device may use a relay.
+    relay_next: Option<Instant>,
     /// What is being sent, to try again.
     sources: Vec<(FileInfo, Chosen)>,
     /// Files that are complete.
     arrived: Vec<PathBuf>,
+}
+
+/// What a person started, to start it again.
+enum Again {
+    /// With [`Entry::sources`].
+    Files,
+    Code(String),
+    Port(String, SharedPort, Option<u16>),
+    Chat(Target),
+    /// The page of the terminal starts it.
+    Terminal,
 }
 
 struct Open {
@@ -202,7 +215,7 @@ impl App {
     pub async fn start(&self) -> Result<()> {
         // Later, files could be there that are only just arriving.
         if !self.0.started.swap(true, Ordering::SeqCst) {
-            self.deliver_rest().await;
+            self.deliver_rest();
         }
         let known = match &self.0.options.home {
             Some(home) => home.join("devices.json").exists(),
@@ -659,7 +672,13 @@ impl App {
         }
     }
 
-    fn add(&self, kind: Kind, peer: Option<Peer>, context: OperationContext) -> String {
+    fn add(
+        &self,
+        kind: Kind,
+        peer: Option<Peer>,
+        context: OperationContext,
+        again: Option<Again>,
+    ) -> String {
         let number = self.0.numbers.fetch_add(1, Ordering::Relaxed);
         let session = Session {
             id: number.to_string(),
@@ -672,6 +691,8 @@ impl App {
             saved: vec![],
             port: None,
             streams: 0,
+            bytes: 0,
+            can_relay: false,
             end: None,
             since: chrono::Utc::now(),
             ended: None,
@@ -688,6 +709,8 @@ impl App {
             met: false,
             code: None,
             uses: 1,
+            again,
+            relay_next: None,
             sources: vec![],
             arrived: vec![],
         };

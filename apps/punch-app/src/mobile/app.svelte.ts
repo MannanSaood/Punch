@@ -84,7 +84,7 @@ export function subject(session: Session): string {
     case 'share_port':
     case 'use_port': {
       if (!session.port) return say.ports.title
-      const number = say.ports.port(session.port.port)
+      const number = say.ports.port(session.port.port, session.port.protocol)
       return session.port.name ? `${number}, ${visible(session.port.name)}` : number
     }
     case 'chat':

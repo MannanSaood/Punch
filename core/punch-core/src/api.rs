@@ -159,6 +159,12 @@ pub enum SessionEvent {
     ForwardStream {
         count: u32,
     },
+    /// About once a second while a port is used: how many connections are open,
+    /// and how much went through both ways since the last time.
+    ForwardTraffic {
+        streams: u32,
+        bytes: u64,
+    },
     /// A paired device got a terminal of this computer.
     TerminalOpened {
         id: String,

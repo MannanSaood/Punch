@@ -154,6 +154,29 @@ pub async fn scan_code(webview: Webview, handle: AppHandle) -> Result<Option<Str
     Ok(Some(code.reveal().to_string()))
 }
 
+/// Android: whether paired devices reach this phone while the app is not open.
+#[tauri::command]
+pub async fn reach(webview: Webview) -> Result<pages::Reach> {
+    only(Page::Main, &webview)?;
+    pages::reach().await
+}
+
+/// Turning it on opens a question. Says what is true afterwards.
+#[tauri::command]
+pub async fn set_reach(webview: Webview, app: App<'_>, on: bool) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    let on = on && app.ask_stay_reachable().await?;
+    pages::set_reach(on).await?;
+    Ok(on)
+}
+
+/// Android: the list of apps that may use the battery freely.
+#[tauri::command]
+pub async fn open_battery(webview: Webview) -> Result<()> {
+    only(Page::Main, &webview)?;
+    pages::open_battery().await
+}
+
 /// What the system has at the top of the screen. From then on, the main page
 /// also draws behind it.
 #[tauri::command]
@@ -185,6 +208,18 @@ pub async fn send(
 pub async fn retry(webview: Webview, app: App<'_>, id: String) -> Result<String> {
     only(Page::Main, &webview)?;
     app.retry(&id).await
+}
+
+/// Asks whether a session that found no direct way may use a relay, and starts
+/// it again then. Nothing if the person said no.
+#[tauri::command]
+pub async fn relay_once(webview: Webview, app: App<'_>, id: String) -> Result<Option<String>> {
+    only(Page::Main, &webview)?;
+    // The page of a terminal asks for that, because only it can start another.
+    if app.session(&id)?.kind == Kind::Terminal {
+        return Err(pages::other("open the terminal again instead"));
+    }
+    app.relay_once(&id).await
 }
 
 // Commands that start something are async, so that they run where Tokio does.
@@ -572,6 +607,27 @@ pub fn terminal_shown(
     only(Page::Terminal, &webview)?;
     app.shown(&terminals.session(webview.label(), &ticket)?, bytes);
     Ok(())
+}
+
+/// The same as [`relay_once`] for this terminal. Tells the page that has to take
+/// the place of this one, because each page starts only one terminal.
+#[tauri::command]
+pub async fn terminal_relay(
+    webview: Webview,
+    app: App<'_>,
+    terminals: State<'_, pages::Terminals>,
+    ticket: String,
+) -> Result<Option<String>> {
+    only(Page::Terminal, &webview)?;
+    let session = terminals.session(webview.label(), &ticket)?;
+    let device = app.session(&session)?.peer;
+    let device = device.ok_or_else(|| pages::other("this terminal has no device"))?;
+    if app.relay_once(&session).await?.is_none() {
+        return Ok(None);
+    }
+    // The question may have been open for a while.
+    let page = terminals.expect_again(webview.label(), &ticket, device);
+    page.map(Some)
 }
 
 /// Ends the terminal, closes its page, and goes back to the main one.

@@ -1,0 +1,163 @@
+package io.github.mannansaood.punch
+
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.Process
+import android.provider.Settings
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import org.json.JSONObject
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
+
+/**
+ * What only the system can do, for `phone.rs`, with and without a window. No page
+ * can call any of this: only Rust knows it, and Tauri does not. What needs a
+ * window is in `Bridge.kt`.
+ */
+object Phone {
+  private lateinit var context: Context
+  private val main = Handler(Looper.getMainLooper())
+  private val files by lazy { Files(context) }
+  private val vault by lazy { Vault(context) }
+  private val unlock by lazy { Unlock() }
+  private val notices by lazy { Notices(context) }
+
+  /** The window, if there is one. */
+  private var activity: MainActivity? = null
+
+  init {
+    System.loadLibrary("punch_gui")
+  }
+
+  // ─── To Rust ───
+
+  /** Before anything else, and again before each activity starts. */
+  @JvmStatic
+  private external fun begin(context: Context, alone: Boolean)
+
+  /** Rust hears about it once it runs. */
+  @JvmStatic
+  external fun happened(what: String)
+
+  /** On the main thread, right before Tauri hears about the activity. */
+  fun opened(by: MainActivity) {
+    prepare(by)
+    activity = by
+    begin(context, false)
+  }
+
+  /** The window is gone, and not only turned to its side. */
+  fun closed(by: MainActivity) {
+    if (activity !== by) return
+    activity = null
+    happened("gone")
+  }
+
+  /** Rust starts without a window, unless it runs already. */
+  fun alone(by: Context) {
+    prepare(by)
+    begin(context, true)
+  }
+
+  private fun prepare(by: Context) {
+    if (::context.isInitialized) return
+    context = by.applicationContext
+    files.forget()
+    ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+      override fun onStart(owner: LifecycleOwner) = happened("visible")
+
+      override fun onStop(owner: LifecycleOwner) = happened("hidden")
+    })
+  }
+
+  fun isVisible() =
+    ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+  // ─── From Rust ───
+
+  /** Rust calls this from any thread but the main one. */
+  @JvmStatic
+  fun call(what: String, with: String): String {
+    val said = JSONObject()
+    try {
+      val args = if (with == "null") JSONObject() else JSONObject(with)
+      val value = answer(what, args)
+      said.put("value", if (value == null || value is Unit) JSONObject.NULL else value)
+    } catch (error: Exception) {
+      said.put("error", error.message ?: error.javaClass.simpleName)
+    }
+    return said.toString()
+  }
+
+  private fun answer(what: String, args: JSONObject): Any? = when (what) {
+    "folders" -> JSONObject().put("home", context.noBackupFilesDir.path)
+    "deliver" -> files.deliver(args.getString("path"))
+    "openInside" -> files.openInside(args.getString("tree"), args.getString("id"))
+    "loadSecret" -> vault.load()
+    "saveSecret" -> vault.save(args.getString("value"))
+    "deleteSecret" -> vault.delete()
+    "unlockKey" -> unlock.publicKey(context)
+    "isMetered" ->
+      context.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
+    // Questions that no window shows yet
+    "notice" -> notices.ask(args.getString("id"), args.getJSONObject("notice"))
+    "forget" -> notices.forget(args.getString("id"))
+    "forgetAll" -> notices.forgetAll()
+    // Going on without the window
+    "keep" -> onMain {
+      activity?.let { if (isVisible()) notices.request(it) }
+      Keeper.keep(context, notices, args)
+    }
+    // Rust may have decided this right before somebody used the switch or the
+    // tile. It hears about that next.
+    "wait" -> onMain {
+      activity?.let { if (isVisible()) notices.request(it) }
+      if (Reach.isOn(context)) Keeper.wait(context, notices, args.getBoolean("online"))
+    }
+    "rest" -> onMain {
+      if (Reach.isOn(context)) Keeper.wait(context, notices, false) else Keeper.rest()
+    }
+    "leave" -> onMain { leave(args.getBoolean("broken")) }
+    // Staying reachable
+    "reach" -> Reach.isOn(context)
+    "setReach" -> onMain { Reach.set(context, args.getBoolean("on")) }
+    "limited" -> !context.getSystemService(PowerManager::class.java)
+      .isIgnoringBatteryOptimizations(context.packageName)
+    "openBattery" -> onMain {
+      val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+      activity?.startActivity(list) ?: throw IllegalStateException("there is no window")
+    }
+    else -> throw IllegalArgumentException("$what is unknown")
+  }
+
+  private fun <T> onMain(block: () -> T): T {
+    val task = FutureTask(block)
+    main.post(task)
+    try {
+      return task.get()
+    } catch (error: ExecutionException) {
+      throw error.cause as? Exception ?: error
+    }
+  }
+
+  /**
+   * Nothing runs any more. So the process ends, and starts again if somebody
+   * opened the app in the meantime. If somebody wants to stay reachable, also
+   * since a moment ago, it only ends if it is broken, and Android starts the
+   * service again.
+   */
+  private fun leave(broken: Boolean) {
+    val reach = Reach.isOn(context)
+    if (reach && !broken) return
+    if (!reach) Keeper.rest()
+    if (isVisible()) context.startActivity(Notices.restart(context))
+    Process.killProcess(Process.myPid())
+  }
+}
