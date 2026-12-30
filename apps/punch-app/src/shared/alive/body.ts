@@ -119,3 +119,16 @@ export class Body {
 }
 
 const goalless = (now: Float64Array, goal: Float64Array, index: number) => now[index]! - goal[index]!
+
+/** The outline of a round thing with soft waves, around 0. `size` is its
+ * outermost point, and one wave points along the x axis. */
+export function waves(count: number, size: number, high: number): string {
+  const steps = count * 20
+  let line = ''
+  for (let step = 0; step < steps; step += 1) {
+    const at = (step / steps) * FULL
+    const far = size - high + high * Math.cos(count * at)
+    line += `${step ? 'L' : 'M'}${(far * Math.cos(at)).toFixed(2)} ${(far * Math.sin(at)).toFixed(2)}`
+  }
+  return `${line}Z`
+}

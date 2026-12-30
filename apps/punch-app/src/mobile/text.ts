@@ -33,9 +33,7 @@ export const say = {
 
   home: {
     send: 'Send',
-    sendNote: 'Files of any size',
     receive: 'Receive',
-    receiveNote: 'With a code',
     chat: 'Chat',
     terminal: 'Terminal',
     ports: 'Ports',
@@ -49,7 +47,7 @@ export const say = {
   send: {
     title: 'Send',
     many: (count: number) => (count === 1 ? 'Send 1 file' : `Send ${count} files`),
-    empty: 'The other side sees names and sizes first, and has to accept.',
+    empty: 'Files of any size. The other side sees names and sizes first, and has to accept.',
     choose: 'Choose files',
     add: 'Add files',
     remove: (name: string) => `Remove ${name}`,

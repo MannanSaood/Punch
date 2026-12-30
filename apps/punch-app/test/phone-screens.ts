@@ -391,6 +391,27 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await sleep(100)
     assert.deepEqual(await tab.calls('share_port'), [{ share: { port: 3000, protocol: 'tcp', to: { with: 'code' } } }])
   },
+  async 'the shapes at home can be turned, and only a tap opens something'(tab) {
+    await tab.show({ name: 'turn' })
+    await sleep(1200)
+    const { x, y } = await tab.run(`(() => { const it = document.querySelector('.send').getBoundingClientRect(); return { x: it.x + it.width / 2, y: it.y + it.height / 2 } })()`)
+    const touch = (type: string, x: number, y: number) => tab.do('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
+    const turned = () => tab.run(`[...document.querySelectorAll('.start path')].filter((it) => it.hasAttribute('transform')).map((it) => Number(it.getAttribute('transform').slice(7, -1)))`)
+    const before = await turned()
+    await touch('mousePressed', x + 70, y)
+    for (let step = 1; step <= 10; step += 1) await touch('mouseMoved', x + 70 * Math.cos(step / 8), y + 70 * Math.sin(step / 8))
+    await sleep(60)
+    const after = await turned()
+    await touch('mouseReleased', x + 70 * Math.cos(1.25), y + 70 * Math.sin(1.25))
+    // The other one turns as far, in the other direction.
+    assert(after[0] - before[0] > 45, `${before} ${after}`)
+    assert(Math.abs(after[0] - before[0] + after[1] - before[1]) < 1, `${before} ${after}`)
+    await sleep(200)
+    await tab.title('Punch')
+    await touch('mousePressed', x, y)
+    await touch('mouseReleased', x, y)
+    await tab.title('Send')
+  },
   async 'a device shows what works with it'(tab) {
     await tab.show({ name: 'device', screen: { at: 'device', id: 'pc' } })
     await tab.says('Web server')

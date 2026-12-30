@@ -127,26 +127,6 @@ main details > div { padding: 0 18px 18px; animation: arrive .35s var(--glide) b
 
 /* start */
 .mid { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow: auto; padding: 4px 16px 10px; }
-/* One block of five, close together: round outside, almost square inside. */
-.board { flex: 1 0 auto; display: grid; grid-template-rows: minmax(140px, 1fr) minmax(92px, .55fr) minmax(96px, .5fr); gap: 4px; border-radius: 36px; overflow: clip; }
-.trio { display: flex; gap: 4px; min-width: 0; }
-main .half { position: relative; display: flex; flex-direction: column; justify-content: flex-end; padding: 16px 20px; border-radius: 10px; background: var(--card); width: 100%; min-width: 0; overflow: hidden; transition: border-radius .6s var(--spring), flex-grow .6s var(--spring), background .2s; }
-main .half:focus-visible { outline-offset: -5px; border-radius: 32px; }
-.half .big1 { font: 800 calc(13cqw / var(--z))/1.05 var(--display); letter-spacing: .01em; overflow-wrap: anywhere; }
-.half.get .big1 { font-size: calc(9.5cqw / var(--z)); }
-.trio .big1 { font-size: calc(4.5cqw / var(--z)); font-weight: 700; letter-spacing: .02em; }
-.half .spot { position: absolute; right: 16px; top: 16px; transition: transform .6s var(--spring); }
-main .trio .half { flex: 1 1 0; padding: 14px 16px; }
-/* The longest word. */
-main .trio .terminal { flex-grow: 1.35; }
-.trio .spot { right: 12px; top: 12px; }
-main .half:active { background: var(--raised); border-radius: 40px; transition-duration: .14s; }
-main .trio .half:active { flex-grow: 1.7; border-radius: 28px; }
-main .half.send:active .spot { transform: translateY(-10px); }
-main .half.get:active .spot { transform: translateY(10px); }
-main .trio .half:active .spot { transform: scale(1.12); }
-main .half:disabled { color: var(--text-3); }
-.half:disabled .spot { opacity: .35; }
 .now { flex: none; position: relative; border-radius: 26px; background: var(--raised); padding: 8px 8px 8px 12px; display: flex; align-items: center; gap: 12px; overflow: hidden; }
 main .now button.g { min-height: 48px; }
 .now .how-far { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--text); border-radius: 2px; transition: width .4s linear; }
@@ -171,13 +151,6 @@ main .tabs [aria-current] { color: var(--text); }
 
 /* large text: one column, and switches below their text */
 .big .foot.two > * { flex-basis: 100%; }
-.big .board { grid-template-rows: auto; }
-.big main .half.send { min-height: 180px; padding-top: 96px; }
-.big main .half.get { padding-right: 80px; }
-.big .trio { flex-direction: column; }
-.big main .trio .half { flex: none; min-height: 64px; justify-content: center; padding-right: 72px; }
-.big .trio .big1 { font-size: calc(8cqw / var(--z)); }
-.big .trio .spot { top: 50%; translate: 0 -50%; }
 .big .now, .big .item:has(.sw) { flex-wrap: wrap; }
 .big .now .g { flex: 1 0 70%; }
 .big .now .btn, .big .item:has(.sw) .sw { margin-left: auto; }
@@ -191,10 +164,6 @@ main .tabs [aria-current] { color: var(--text); }
 @media (max-height: 480px) and (orientation: landscape) {
   .top, .top.root { min-height: 52px; padding-block: 2px; }
   main .root .h { font-size: calc(1.375rem * min(var(--s), 1.5) / var(--s)); }
-  .board { grid-template: minmax(112px, 1fr) minmax(64px, .5fr) / 1.4fr 1fr; }
-  .trio { grid-column: 1 / -1; }
-  .half .big1, .half.get .big1 { font-size: calc(5cqw / var(--z)); }
-  .trio .big1 { font-size: calc(2.4cqw / var(--z)); }
   .foot { padding-block: 6px 8px; }
   .tabs { margin-bottom: 6px; padding-block: 0; }
   .tabs .here { top: 3px; }
@@ -209,10 +178,9 @@ main .tabs [aria-current] { color: var(--text); }
 @media (prefers-reduced-motion: reduce) {
   .fx { display: none; }
   main *, main *::before, main *::after, .sheet, .sheet > .in { animation: none !important; transition: none !important; }
-  main .half:active .spot { transform: none !important; }
 }
 @media (prefers-contrast: more), (forced-colors: active) {
   :root { --text-2: #f0ece4; --text-3: #f0ece4; --control: #f0ece4; }
   .fx { display: none; }
-  main .item, main .btn, main .field, .half, .does button, .tabs, .panel, .err, .now, main details { border: 1px solid var(--text); }
+  main .item, main .btn, main .field, .does button, .tabs, .panel, .err, .now, main details { border: 1px solid var(--text); }
 }
