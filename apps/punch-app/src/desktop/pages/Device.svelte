@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    askPermissions, askRemove, askUnattended, chat, deny, denyUnattended, openTerminal, sendClipboard, setClipboardKey,
+    askPermissions, askRemove, askUnaskedFiles, askUnattended, chat, deny, denyUnaskedFiles, denyUnattended, openTerminal, sendClipboard, setClipboardKey,
   } from '../../shared/api.ts'
   import type { Device, Permission } from '../../shared/types.ts'
   import Back from '../Back.svelte'
@@ -26,7 +26,7 @@
 
   const alone = $derived(!!device.unattended_until && new Date(device.unattended_until) > new Date())
   const permissions: [Permission, string, string][] = $derived([
-    ['files', 'Send files to this computer', 'Asks you every time'],
+    ['files', 'Send files to this computer', device.unasked_files ? 'Asks you, except for pictures and the like' : 'Asks you every time'],
     ['clipboard', 'Send you text to paste', 'Asks you every time. It never reads your clipboard'],
     ['ports', 'Open ports that you share', 'Only those that you choose'],
     ['chat', 'Start a chat', 'Asks you every time'],
@@ -52,6 +52,11 @@
   async function shortcut(on: boolean) {
     await desk.run(() => setClipboardKey(on ? device.id : null))
     await desk.loadDesktop()
+  }
+
+  async function unasked(on: boolean) {
+    await desk.run<unknown>(() => (on ? askUnaskedFiles(device.id) : denyUnaskedFiles(device.id)))
+    await desk.run(() => desk.punch.loadDevices())
   }
 
   async function remove() {
@@ -121,6 +126,11 @@
     {:else if desk.reachable?.includes(device.id)}Asking the device
     {:else}What you may do there is not known while it is not reachable.{/if}
   </p>
+  {#if device.permissions.includes('files')}
+    <div class="rows"><Switch label="Save its pictures and the like without asking" on={device.unasked_files} change={unasked}>
+      Pictures, sound, video and plain text, up to 1 GB a day. Everything else still asks.
+    </Switch></div>
+  {/if}
   {#if desk.desktop}
     <div class="rows"><Switch label="Send my clipboard here with {PASTE}" on={pastes} change={shortcut}>
       {#if pastes && desk.desktop.clipboard_shortcut === 'taken'}<b class="warn">This does not work now.</b> Another program uses {PASTE}.

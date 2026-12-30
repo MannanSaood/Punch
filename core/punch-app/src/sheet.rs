@@ -461,6 +461,37 @@ impl Question {
                 sheet.no = "Keep as it is".into();
                 sheet.careful = true;
             }
+            Ask::UnaskedFiles { bytes_a_day } => {
+                sheet.title = format!("Save pictures and the like from {who} without asking?");
+                sheet.lines = vec![
+                    format!(
+                        "Only pictures, sound, video and plain text, up to {} a day. Everything \
+                         else still asks.",
+                        size(*bytes_a_day)
+                    ),
+                    "Whoever uses that device can then put such files here at any time. A picture \
+                     can attack the program that opens it, if that has a flaw."
+                        .into(),
+                ];
+                sheet.yes = "Do not ask".into();
+                sheet.no = "Keep asking".into();
+                sheet.careful = true;
+            }
+            Ask::RelayOnce => {
+                sheet.title = match &self.peer {
+                    Some(_) => format!("Use a relay with {who} this one time?"),
+                    None => "Use a relay this one time?".into(),
+                };
+                sheet.lines = vec![
+                    "You allow only direct connections, and there was no direct way.".into(),
+                    "A relay learns how much you send and when, but not what. The setting stays \
+                     as it is."
+                        .into(),
+                ];
+                sheet.yes = "Use it once".into();
+                sheet.no = "Do not use it".into();
+                sheet.careful = true;
+            }
             Ask::Limits {
                 idle_minutes,
                 max_minutes,
@@ -499,18 +530,6 @@ impl Question {
                 ];
                 sheet.yes = "Stay reachable".into();
                 sheet.no = "Only while open".into();
-                sheet.careful = true;
-            }
-            Ask::RelayOnce => {
-                sheet.title = "Use a relay this once?".into();
-                sheet.lines = vec![
-                    "There is no direct way to the other device now. Only this one try may go \
-                     through a relay. \"Direct only\" stays on for everything else."
-                        .into(),
-                    "A relay learns how much you send and when, but not what.".into(),
-                ];
-                sheet.yes = "Use a relay once".into();
-                sheet.no = "Stay direct only".into();
                 sheet.careful = true;
             }
         }
@@ -674,7 +693,7 @@ mod tests {
     fn a_relay_for_once_says_what_it_learns_and_what_stays() {
         let sheet = question(Ask::RelayOnce).sheet();
         let all = sheet.lines.join(" ");
-        assert!(sheet.careful && all.contains("learns how much") && all.contains("stays on"));
+        assert!(sheet.careful && all.contains("learns how much") && all.contains("stays as it is"));
     }
 
     #[test]

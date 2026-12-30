@@ -48,6 +48,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `openCode(code)` | Any code: files, a port, a chat or pairing. The session tells what it became |
 | `sharePort({port, protocol, name, to, uses})` | Shares a port with a code, or offers it to a device |
 | `usePort(device, port, localPort)` | Opens a port that a paired device shares |
+| `savePort(session, name)`, `openSaved(id)`, `forgetPort(id)` | Keeps the port that a `use_port` session with a paired device uses, under a name. The list is in `settings().saved_ports`. Opening one is the same as `usePort`: the other device decides again. If it is open already, the number of that session comes back |
 | `openPort(session)` | Opens that port in the browser |
 | `chat(to)`, `say(session, text)`, `messages(session)` | Chat. Kept in memory only |
 | `sendClipboard(device)` | Sends the text on the clipboard here to the clipboard there. Call it from a click: on computers it is refused while no window of Punch is in front. Rust reads the clipboard, so the page never gets the text. The session has the kind `send_clipboard`, and `receive_clipboard` on the other side, which is only reached if `Options.clipboard` can put text there. **Android has neither yet**: `clipboard` in `Options` and `send_clipboard` in `android.rs` are still to be built, with a call of the bridge that does not cut the text and marks it as sensitive. Until then `thisDevice().can_paste` is `false`: do not offer the permission |
@@ -61,8 +62,8 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `desktop()`, `setAutostart(on)` | Computers only: whether there is a tray, starting with the system, and whether Ctrl+Alt+K works, is taken, or cannot work. The same for the clipboard: `clipboard_to` is the device, `clipboard_shortcut` whether Ctrl+Alt+Shift+V works |
 | `watched()` | What a controlled computer showed last. New text comes as the event `watched` |
 | `devices()`, `online()`, `look(device)` | The list, who is reachable now, and what this device may do there |
-| `askPermissions`, `askUnattended`, `askHosting`, `askRemove`, `askClearHistory` | Open a question. They return `false` if nothing was changed |
-| `deny(device, permission)`, `denyUnattended(device)`, `stopHosting()` | Taking something away needs no question |
+| `askPermissions`, `askUnattended`, `askUnaskedFiles(device)`, `askHosting`, `askRemove`, `askClearHistory` | Open a question. They return `false` if nothing was changed |
+| `deny(device, permission)`, `denyUnattended(device)`, `denyUnaskedFiles(device)`, `stopHosting()` | Taking something away needs no question |
 | `thisDevice()`, `setName(name)`, `setTerminalLimits(idle, max)` | This device. Longer limits open a question |
 | `services()` | Programs that run here and their ports, for "Share a port". Takes up to a second |
 | `history()`, `checkNetwork()` | The lists for these screens. The check takes several seconds |
@@ -131,8 +132,8 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | Terminal: Choose a computer | `devices()` and `look()`: computers whose `permissions` contain `terminal` |
 | Unlock | The system asks, with the name of the computer. Comes by itself after `openTerminal` |
 | Waiting for approval, Terminal, Stopped by the computer | `terminal.html`. The extra keys are in `keys.ts`. Android uses its own page, `src/mobile/Terminal.svelte` |
-| Ports, Port open | `look()` for each reachable device, `usePort`, `openPort`. `bytes` is how much went through |
-| Share a port, Port shared | `sharePort`, `streams` is the number of connections, and `bytes` how much went through both ways, about once a second. With a paired device it counts all of its connections since the port was shared |
+| Ports, Port open | `look()` for each reachable device, `usePort`, `openPort`. `traffic` is how much went through |
+| Share a port, Port shared | `sharePort`, `streams` is the number of connections, and `traffic` how much went through both ways, about once a second. With a paired device it counts all of its connections since the port was shared |
 | Chat, Chat: other side left | `chat`, `say`, `Punch.messages`; over means the other side left |
 | History, No history | `history()`. Load it again when a session ends |
 | Settings | `settings`, `changeSettings`, `setName`, and `reach`, `setReach`, `openBattery` for [staying reachable](#staying-reachable). The folder is always Downloads/Punch, so "Save files in" is only a text |

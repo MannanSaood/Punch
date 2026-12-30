@@ -43,11 +43,11 @@ pub enum ForwardProtocol {
 }
 
 impl ForwardProtocol {
-    fn tcp(self) -> bool {
+    pub fn tcp(self) -> bool {
         self != Self::Udp
     }
 
-    fn udp(self) -> bool {
+    pub fn udp(self) -> bool {
         self != Self::Tcp
     }
 }

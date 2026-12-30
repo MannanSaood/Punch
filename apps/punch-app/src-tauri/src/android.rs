@@ -15,7 +15,7 @@ use punch_core::devices::SecretStore;
 use punch_core::folder::{Folder, FolderFile};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -90,6 +90,7 @@ pub fn core() -> anyhow::Result<App> {
     let threads = phone::threads();
     threads.spawn(ask_all(app.clone(), app.subscribe()));
     threads.spawn(keep(app.clone(), app.subscribe()));
+    threads.spawn(tell(app.clone(), app.subscribe()));
     threads.spawn(live(app.clone()));
     *core = Some(app.clone());
     Ok(app)
@@ -140,11 +141,15 @@ fn options() -> anyhow::Result<Options> {
         deliver: Some(Arc::new(|path: &Path| {
             phone::call("deliver", json!({ "path": path }))
         })),
-        clipboard: Some(Arc::new(|text: &str, is_wanted: &dyn Fn() -> bool| {
-            match is_wanted() {
+        clipboard: Some(Arc::new(
+            |text: &str, is_wanted: &dyn Fn() -> bool| match is_wanted() {
                 true => phone::call("putText", BTreeMap::from([("text", text)])),
                 false => Ok(()),
-            }
+            },
+        )),
+        metered: Some(Arc::new(|| {
+            // Rather one question too many.
+            phone::call("isMetered", ()).unwrap_or(true)
         })),
         delivered_to: Some("Downloads/Punch".into()),
     })
@@ -314,6 +319,30 @@ async fn ask_all(app: App, mut events: broadcast::Receiver<Event>) {
             asked
                 .entry(id)
                 .or_insert_with(|| tokio::spawn(ask(app.clone(), question)).abort_handle());
+        }
+    }
+}
+
+/// Say which files came without a question. That is all that a person hears
+/// about them while the app is closed.
+async fn tell(app: App, mut events: broadcast::Receiver<Event>) {
+    let mut told = HashSet::new();
+    loop {
+        let sessions = match events.recv().await {
+            Ok(Event::Session { session }) => vec![session],
+            Ok(_) => continue,
+            Err(RecvError::Lagged(_)) => app.overview().sessions,
+            Err(RecvError::Closed) => return,
+        };
+        for session in sessions {
+            let Some(notice) = session.arrived() else {
+                continue;
+            };
+            if told.insert(session.id) {
+                if let Err(error) = phone::ask::<()>("arrived", notice).await {
+                    tracing::warn!("nobody hears about files that arrived: {error}");
+                }
+            }
         }
     }
 }

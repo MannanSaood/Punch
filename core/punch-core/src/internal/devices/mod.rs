@@ -158,6 +158,9 @@ pub(crate) struct Device {
     paired_at: DateTime<Utc>,
     grants: Grants,
     unattended: Option<Unattended>,
+    /// Pictures and the like are saved without asking. Missing in older lists.
+    #[serde(default)]
+    unasked: Option<Mark>,
 }
 
 impl Device {
@@ -220,6 +223,7 @@ impl List {
             || self.devices.iter().any(|device| {
                 device.id == mark
                     || device.unattended().is_some_and(|it| it.mark == mark)
+                    || device.unasked.as_deref() == Some(mark)
                     || Permission::ALL
                         .iter()
                         .any(|it| device.grants.of(*it).as_deref() == Some(mark))
@@ -242,6 +246,7 @@ impl List {
         }
         self.devices.retain(|device| !refused.contains(&device.id));
         for device in &mut self.devices {
+            refuse(&mut device.unasked);
             for permission in Permission::ALL {
                 refuse(device.grants.of_mut(permission));
             }
@@ -277,6 +282,10 @@ pub struct DeviceInfo {
     pub has_unlock: bool,
     /// Until when it may open a terminal here without anyone being asked.
     pub unattended_until: Option<DateTime<Utc>>,
+    /// Whether it may send pictures, sound, video and plain text without anyone
+    /// being asked.
+    #[serde(default)]
+    pub unasked_files: bool,
 }
 
 impl From<&Device> for DeviceInfo {
@@ -292,6 +301,7 @@ impl From<&Device> for DeviceInfo {
                 .collect(),
             has_unlock: device.unlock.is_some(),
             unattended_until: device.unattended().map(|it| it.until),
+            unasked_files: device.unasked.is_some(),
         }
     }
 }
@@ -661,7 +671,11 @@ impl Devices {
     /// Take a permission away and end what runs because of it.
     pub async fn deny(&self, id: &str, permission: Permission) -> anyhow::Result<()> {
         let marks: Vec<_> = match self.device(id) {
-            Ok(device) => device.grants.of(permission).clone().into_iter().collect(),
+            Ok(device) => {
+                let unasked = device.unasked.filter(|_| permission == Permission::Files);
+                let grant = device.grants.of(permission).clone();
+                grant.into_iter().chain(unasked).collect()
+            }
             Err(_) => vec![],
         };
         self.refuse(marks);
@@ -671,6 +685,36 @@ impl Devices {
             if permission == Permission::Terminal {
                 device.unattended = None;
             }
+            if permission == Permission::Files {
+                device.unasked = None;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Let a device send pictures, sound, video and plain text without anyone
+    /// here being asked. How much is up to the program that receives them.
+    pub async fn allow_unasked_files(&self, id: &str) -> anyhow::Result<()> {
+        self.change(|list| {
+            let device = list.device(id)?;
+            anyhow::ensure!(
+                device.grants.files.is_some(),
+                "allow {} to send files first",
+                device.name
+            );
+            device.unasked.get_or_insert_with(mark);
+            Ok(())
+        })
+        .await
+    }
+
+    /// Ask again. Ends what arrives because of it.
+    pub async fn deny_unasked_files(&self, id: &str) -> anyhow::Result<()> {
+        let marks = self.device(id).ok().and_then(|device| device.unasked);
+        self.refuse(marks);
+        self.change(|list| {
+            list.device(id)?.unasked = None;
             Ok(())
         })
         .await
@@ -763,6 +807,7 @@ impl Devices {
                 paired_at: Utc::now(),
                 grants: Grants::default(),
                 unattended: None,
+                unasked: None,
             };
             let info = DeviceInfo::from(&device);
             list.devices.push(device);
@@ -791,6 +836,7 @@ impl Devices {
                         marks.push(list.hosting.clone()?);
                         marks.push(list.terminals.clone());
                     }
+                    Need::UnaskedFiles => marks.push(device.unasked.clone()?),
                     Need::Unattended => marks.push(device.unattended()?.mark.clone()),
                 }
             }
@@ -809,6 +855,7 @@ pub(crate) enum Need {
     Permission(Permission),
     Hosting,
     Unattended,
+    UnaskedFiles,
 }
 
 pub(crate) struct Changes(watch::Receiver<Snapshot>);

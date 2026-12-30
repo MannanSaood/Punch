@@ -292,7 +292,7 @@ impl App {
             loop {
                 let now = used.borrow_and_update().get(&share.id).copied();
                 let now = now.unwrap_or_default();
-                run.update(|it| (it.streams, it.bytes) = (now.calls, now.bytes));
+                run.update(|it| (it.streams, it.traffic) = (now.calls, now.bytes));
                 if now.calls > 0 {
                     run.met();
                 }
@@ -613,6 +613,24 @@ impl App {
         Ok(yes)
     }
 
+    /// Ask whether a device may send pictures, sound, video and plain text
+    /// without a question for each of them.
+    pub async fn ask_unasked_files(&self, device: &str) -> Result<bool> {
+        let device = self.device(device).await?;
+        if !device.permissions.contains(&Permission::Files) {
+            let message = "Allow this device to send files first.";
+            return Err(Error::new(Code::NeedsPermission, message));
+        }
+        let bytes_a_day = crate::unasked::BYTES_A_DAY;
+        let ask = Ask::UnaskedFiles { bytes_a_day };
+        let yes = self.ask_here(Some(&device), ask).await?.is_some();
+        if yes {
+            let devices = self.devices().await?;
+            devices.allow_unasked_files(&device.id).await?;
+        }
+        Ok(yes)
+    }
+
     /// Ask whether to remove a device. Pairing again is the only way back.
     pub async fn ask_remove(&self, device: &str) -> Result<bool> {
         let device = self.device(device).await?;
@@ -859,7 +877,7 @@ impl App {
             SessionEvent::ForwardStream { count } => self.update(id, |it| it.streams = count),
             SessionEvent::ForwardTraffic { streams, bytes } => self.update(id, |it| {
                 it.streams = streams;
-                it.bytes += bytes;
+                it.traffic += bytes;
             }),
             SessionEvent::PeerMessage { direction, text } => {
                 let message = Message {
@@ -1110,11 +1128,40 @@ impl Run {
         Ok(())
     }
 
+    /// Whether a person allowed this device to send such files without a question,
+    /// and it did not send too much yet.
+    async fn is_unasked(&self, request: &mut FilesRequest) -> bool {
+        let device = request.device();
+        if !device.unasked_files || !request.is_plain() {
+            return false;
+        }
+        if let Some(metered) = self.app.0.options.metered.clone() {
+            let metered = tokio::task::spawn_blocking(move || metered()).await;
+            if metered.unwrap_or(true) {
+                return false;
+            }
+        }
+        if !request.needs_no_answer().await {
+            return false;
+        }
+        let files = request.files().iter();
+        let count = |it: &TransferMeta| it.folder.as_ref().map_or(1, |it| it.files.into());
+        let (bytes, files) = files.fold((0u64, 0u64), |(bytes, files), it| {
+            (bytes.saturating_add(it.total_size), files + count(it))
+        });
+        lock(&self.app.0.unasked).take(&device.id, bytes, files, Instant::now())
+    }
+
     /// Files offered by a paired device.
-    async fn fetch(self, request: FilesRequest) -> anyhow::Result<()> {
+    async fn fetch(self, mut request: FilesRequest) -> anyhow::Result<()> {
         let folder = self.app.folder();
-        let ask = self.files_question(request.files(), &folder);
-        let answered = self.ask(ask, THEIR_QUESTION, request.gone()).await;
+        let answered = if self.is_unasked(&mut request).await {
+            self.update(|it| it.unasked = true);
+            Answered::Yes(Answer::default())
+        } else {
+            let ask = self.files_question(request.files(), &folder);
+            self.ask(ask, THEIR_QUESTION, request.gone()).await
+        };
         self.met();
         let chosen = match answered {
             Answered::Yes(answer) => chosen(answer, request.files().len()),

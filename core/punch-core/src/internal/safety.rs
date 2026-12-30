@@ -357,6 +357,34 @@ pub fn classify_path(path: &str) -> RiskLevel {
     folders.max().unwrap_or(RiskLevel::Low).max(own)
 }
 
+/// Pictures, sound, video and plain text: what a device may send without anybody
+/// being asked, if a person allowed that. This names what is allowed, so a type
+/// that nobody thought of still asks. Nothing that a program could follow a link
+/// in or start something with, such as playlists or documents.
+const PLAIN_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "avif", "tif", "tiff", "mp3",
+    "m4a", "aac", "ogg", "oga", "opus", "flac", "wav", "mp4", "m4v", "mov", "webm", "mkv", "avi",
+    "3gp", "txt",
+];
+
+/// Whether a file, with `/` between the parts of its path, is one of those and
+/// has nothing strange in its name.
+pub fn is_plain(path: &str) -> bool {
+    let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let extension = Path::new(name).extension().and_then(|it| it.to_str());
+    let extension = extension.map(str::to_lowercase).unwrap_or_default();
+    (folders.is_empty() || folders.split('/').all(is_plain_folder))
+        && classify_path(path) == RiskLevel::Low
+        && !name.starts_with('.')
+        && !name.chars().any(is_hidden)
+        && PLAIN_EXTENSIONS.contains(&extension.as_str())
+}
+
+/// Windows takes a folder with a `{number}` in its name for something else.
+pub fn is_plain_folder(name: &str) -> bool {
+    classify_folder(name) == RiskLevel::Low && !name.chars().any(|it| it == '{' || is_hidden(it))
+}
+
 /// Generate a short session fingerprint for verbal verification.
 /// Both sides see the same fingerprint — derived from file checksum.
 pub fn session_fingerprint(checksum: &str) -> String {

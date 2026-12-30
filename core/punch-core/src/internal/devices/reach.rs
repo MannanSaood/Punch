@@ -778,7 +778,11 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
         Request::Files { files } => {
             let files = check_offer(files)?;
             ask(&desk, session, Permission::Files, |asked| {
-                Incoming::Files(FilesRequest { asked, files })
+                Incoming::Files(FilesRequest {
+                    asked,
+                    files,
+                    unasked: false,
+                })
             })
             .await;
         }
@@ -1055,6 +1059,8 @@ impl Asked {
 pub struct FilesRequest {
     asked: Asked,
     files: Vec<TransferMeta>,
+    /// Nobody will be asked.
+    unasked: bool,
 }
 
 impl FilesRequest {
@@ -1071,6 +1077,19 @@ impl FilesRequest {
         self.asked.gone().await;
     }
 
+    /// Whether they are only pictures, sound, video and plain text.
+    pub fn is_plain(&self) -> bool {
+        self.files.iter().all(TransferMeta::is_plain)
+    }
+
+    /// Whether this device may send them without anybody being asked. If so, the
+    /// session ends when that is turned off.
+    pub async fn needs_no_answer(&mut self) -> bool {
+        let needs = [Need::UnaskedFiles];
+        self.unasked = self.is_plain() && self.asked.session.also_needs(&needs).await;
+        self.unasked
+    }
+
     /// Fetch the chosen files. Progress is reported to `context`.
     pub async fn accept(
         self,
@@ -1080,7 +1099,9 @@ impl FilesRequest {
         context: &OperationContext,
     ) -> anyhow::Result<Vec<PathBuf>> {
         let wanted = Wanted::new(&self.files, chosen, folder, conflict)?;
-        let wanted = wanted.sent_by(&self.asked.session.device.key);
+        let wanted = wanted
+            .sent_by(&self.asked.session.device.key)
+            .unasked(self.unasked);
         self.record(chosen, &folder.to_string_lossy()).await?;
         tokio::fs::create_dir_all(folder).await?;
         let session = self.asked.accept().await?;

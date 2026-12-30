@@ -263,6 +263,16 @@ v1 does not confine the shell and does not claim to.
 - **On Android**, a folder is copied from the private folder of the app to `Downloads/Punch` under another name first, and gets its own only when it is complete. For a folder to send, the list comes from the app that keeps it, so its paths are checked like those from another device. Files that are no real ones stay out and are counted, and a folder that is still loading is refused. The app keeps the permission to read the folder until it starts the next time, so that sending goes on without a window. Android itself does not let anybody choose all of Downloads or of the storage.
 - Permissions and times are not sent, so nothing arrives as executable.
 
+### Files without a question
+
+- Off at first, for each device. A person turns it on in a question that Rust opens, and off with one click. Taking away the permission for files, or removing the device, ends it as well. If that happens while such files arrive, they stop.
+- **A list of what may come, not of what may not:** pictures, sound, video and plain text, by their ending. A type that nobody thought of still asks, and so do documents, web pages, archives, playlists and files without an ending. So does a hidden file, and a name with characters that nobody can see.
+- One other file in an offer is enough for a question about all of it. **In a folder every file counts**, and every name of a folder. The offer names the files that need a question first. The whole list is checked before anything is created, so an offer that lies about it saves nothing.
+- At most 1 GB and 1,000 files a day for each device. After that Punch asks again. The amount is counted from the offer and kept in memory, so it starts again with the app.
+- On a phone, Punch asks while the network costs money.
+- They go into the usual folder, never replace anything and are never opened by Punch. Home and the history say that nobody was asked, and the log of transfers has them like all others.
+- `punch listen` still asks about every file.
+
 ### Clipboard
 
 - **Only a person sends it**: with a button, or with a shortcut that is off at first and goes to the one device that was chosen for it, in a question that Rust opens. Removing that device turns it off. If it was removed with the command, the next press does. Nothing watches the clipboard, and nothing is sent when it changes. The button only works while a window of Punch is in front, and Rust reads the clipboard itself, so the main page never sees the text.
@@ -293,6 +303,7 @@ v1 does not confine the shell and does not claim to.
 - **Staying reachable is a decision of its own (Android).** It is off until a person agrees to a native question that names the cost. It changes only when the phone can be called, never who may call or what they may do: the list of devices, their permissions and every question stay. Without a window, a question is a notification that can only open the app, and no answer means no. Neither the notification nor the tile can answer anything. Everybody can turn it off, also on a locked phone. Turning it on needs an unlocked phone. The receiver for the restart is closed to other apps, and only Android itself can bind the tile.
 - **Rust calls Android without Tauri for this.** A page cannot reach that way, because it is no command and no plugin.
 - **Less protection needs a question as well:** another server or relay, allowing relays again, and longer limits for terminals. **A relay for one session** has a question of its own. The yes counts once, and only for the same thing again: the same files to the same device, the same code, port, chat or terminal. A page cannot use it for anything else, and "Direct only" stays on.
+- **A saved port is only a name.** It holds the device, the number and the name, and gives no access. Opening it asks the other device like the first time, so a permission that was taken away stays away. Only a port that a session with a paired device uses can be saved, so a page cannot make one up.
 - Files that another app shares with Punch are only taken by their content address, never by a path, which could point into Punch's own folder.
 - **The local HTTP API gets none of this.** It cannot pair, approve, change permissions, or open or host a terminal. A program with its token is not a person.
 
@@ -344,6 +355,7 @@ There is one version of the paired protocol. It is part of the name of the proto
 | A risky file with a harmless ending is not noticed, also inside a folder | Punch goes by names and never looks inside files |
 | A program that changes a file, keeps its length and sets back its time of change is not noticed on Windows. The same goes for writing through memory, as databases do, and for disks that keep the time only to two seconds | Reading the whole file again for every request would make large ones far too slow. The receiver notices, and does not keep the file |
 | Empty folders do not count for the risk | Nothing in them can start |
+| Whoever has a device that may send pictures without a question can put some here at any time, and one can attack the program that shows it, also when only a preview is made | The question says so. It is off at first, and only a few kinds of files get through. Keep the system up to date |
 | Text that was accepted for the clipboard can be a harmful command | The question says how many lines it is, and warns. Punch cannot know what somebody pastes where |
 | Other programs of the same user can read the clipboard, and some keep what was on it | That is how clipboards work. Punch only asks them not to |
 | On Android, the text also passes through memory that Punch cannot wipe, until the system reuses it | Texts of Java cannot be overwritten. Other apps cannot read that memory |

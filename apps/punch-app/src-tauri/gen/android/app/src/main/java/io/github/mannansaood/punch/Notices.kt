@@ -88,6 +88,10 @@ class Notices(private val context: Context) {
     manager.cancel(id, QUESTION)
   }
 
+  /** Files that nobody was asked about. A new one takes the place of the last. */
+  fun arrived(notice: JSONObject) =
+    manager.notify(ARRIVED, builder(RUNS, notice).setAutoCancel(true).build())
+
   /** From before this process. */
   fun forgetAll() = manager.activeNotifications.filter { it.id == QUESTION }
     .forEach { manager.cancel(it.tag, it.id) }
@@ -135,6 +139,7 @@ class Notices(private val context: Context) {
     const val RUNNING = 1
     private const val QUESTION = 2
     private const val LOST = 3
+    private const val ARRIVED = 4
     private const val RUNS = "running"
     private const val ASKS = "questions"
 

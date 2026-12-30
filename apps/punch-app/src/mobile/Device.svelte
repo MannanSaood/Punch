@@ -34,11 +34,13 @@
 
   // Turning something on opens a question. Turning it off works at once.
   let busy = $state(false)
-  const change = (permission: Permission, on: boolean) =>
+  const change = (permission: Permission, on: boolean) => set(() => (on ? api.askPermissions(id, [permission]) : api.deny(id, permission)))
+  const unasked = (on: boolean) => set(() => (on ? api.askUnaskedFiles(id) : api.denyUnaskedFiles(id)))
+  const set = (work: () => Promise<unknown>) =>
     run(async () => {
       busy = true
       try {
-        await (on ? api.askPermissions(id, [permission]) : api.deny(id, permission))
+        await work()
         await punch.loadDevices()
       } finally {
         busy = false
@@ -85,7 +87,10 @@
           <h2 class="lab">{say.device.here}</h2>
           {#each mine as [permission, icon] (permission)}
             {const on = $derived(device.permissions.includes(permission))}
-            <Switch {icon} title={say.device.may[permission]} label={say.device.mayLabel[permission]} note={on ? say.device.how[permission] : say.off} {on} {busy} change={(on) => change(permission, on)} />
+            <Switch {icon} title={say.device.may[permission]} label={say.device.mayLabel[permission]} note={!on ? say.off : permission === 'files' && device.unasked_files ? say.device.howUnasked : say.device.how[permission]} {on} {busy} change={(on) => change(permission, on)} />
+            {#if permission === 'files' && on}
+              <Switch icon="image" title={say.device.unasked} note={device.unasked_files ? say.device.unaskedNote : say.off} on={device.unasked_files} {busy} change={unasked} />
+            {/if}
           {/each}
         </section>
         <More title={say.device.more}>

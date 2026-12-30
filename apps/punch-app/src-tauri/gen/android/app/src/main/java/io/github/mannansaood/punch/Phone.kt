@@ -133,6 +133,7 @@ object Phone {
     "notice" -> notices.ask(args.getString("id"), args.getJSONObject("notice"))
     "forget" -> notices.forget(args.getString("id"))
     "forgetAll" -> notices.forgetAll()
+    "arrived" -> notices.arrived(args)
     // Going on without the window
     "keep" -> onMain {
       activity?.let { if (isVisible()) notices.request(it) }

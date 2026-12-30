@@ -14,16 +14,18 @@ mod error;
 mod history;
 mod model;
 mod notice;
+mod ports;
 mod services;
 mod settings;
 mod sheet;
+mod unasked;
 mod work;
 
 pub use error::{Code, Error, Result};
 pub use history::{Outcome, Past, PastFile};
 pub use model::*;
 pub use notice::Notice;
-pub use settings::{Change, Settings, DEFAULT_SERVER};
+pub use settings::{Change, SavedPort, Settings, DEFAULT_SERVER};
 pub use sheet::{size, Choice, Reply, Sheet};
 pub use work::{Screen, SharePort};
 
@@ -74,6 +76,9 @@ pub struct Options {
     /// Puts text on the clipboard. Without it, nobody can send any here. May
     /// block. It must not keep the text anywhere else.
     pub clipboard: Option<Clipboard>,
+    /// Whether using the network costs money now. Then files are only taken after
+    /// a question. May block.
+    pub metered: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     /// What to call that place, for example "Downloads/Punch".
     pub delivered_to: Option<String>,
 }
@@ -105,6 +110,8 @@ struct Inner {
     turn: AtomicU64,
     /// What a terminal of this computer showed last.
     watched: Mutex<work::Watched>,
+    /// What each device sent without anybody being asked.
+    unasked: Mutex<unasked::Allowance>,
 }
 
 #[derive(Default)]
@@ -213,6 +220,7 @@ impl App {
             started: AtomicBool::new(false),
             turn: AtomicU64::new(0),
             watched: Mutex::default(),
+            unasked: Mutex::default(),
         })))
     }
 
@@ -447,16 +455,6 @@ impl App {
         Ok(true)
     }
 
-    /// Settings that are about a device which is not paired any more.
-    async fn forget_device(&self, device: &str) -> Result<()> {
-        let _one = self.0.changing.lock().await;
-        let mut settings = self.settings();
-        match settings.clipboard_to.take_if(|it| it == device) {
-            Some(_) => self.save(settings).await,
-            None => Ok(()),
-        }
-    }
-
     // ─── Settings ───────────────────────────────────────────────────────────
 
     pub fn settings(&self) -> Settings {
@@ -548,6 +546,11 @@ impl App {
     /// Taking something away needs no question, and works at once.
     pub async fn deny(&self, device: &str, permission: Permission) -> Result<()> {
         Ok(self.devices().await?.deny(device, permission).await?)
+    }
+
+    /// Ask about every file of that device again.
+    pub async fn deny_unasked_files(&self, device: &str) -> Result<()> {
+        Ok(self.devices().await?.deny_unasked_files(device).await?)
     }
 
     pub async fn deny_unattended(&self, device: &str) -> Result<()> {
@@ -725,11 +728,12 @@ impl App {
             saved: vec![],
             port: None,
             streams: 0,
-            bytes: 0,
-            can_relay: false,
+            traffic: 0,
             end: None,
             since: chrono::Utc::now(),
             ended: None,
+            can_relay: false,
+            unasked: false,
         };
         let entry = Entry {
             session: session.clone(),

@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { askPermissions, problem, services, sharePort, usePort } from '../../shared/api.ts'
+  import { askPermissions, forgetPort, openSaved, problem, services, settings, sharePort, usePort } from '../../shared/api.ts'
   import { visible } from '../../shared/format.ts'
-  import type { Protocol, Service } from '../../shared/types.ts'
+  import type { Protocol, SavedPort, Service } from '../../shared/types.ts'
   import Back from '../Back.svelte'
   import { useDesk } from '../desk.svelte.ts'
   import DeviceShape from '../DeviceShape.svelte'
+  import Icon from '../Icon.svelte'
   import Name from '../Name.svelte'
   import Recipients from '../Recipients.svelte'
   import { portName, protocols, sentence, trouble } from '../words.ts'
@@ -25,6 +26,15 @@
     found = (await desk.run(services)) ?? []
   }
   onMount(find)
+
+  let saved = $state<SavedPort[]>([])
+  const load = async () => (saved = (await desk.run(settings))?.saved_ports ?? [])
+  onMount(load)
+  async function forget(it: SavedPort) {
+    await desk.run(() => forgetPort(it.id))
+    await load()
+    desk.say(`${visible(it.name)} is not saved any more`)
+  }
 
   const device = $derived(desk.device(to))
   const near = $derived(desk.punch.devices.filter((it) => desk.reachable?.includes(it.id)))
@@ -120,6 +130,21 @@
 
 <section class="stack others">
   <h2 class="title">Ports of other devices</h2>
+  {#if saved.length}
+    <ul class="rows">
+      {#each saved as it (it.id)}
+        {const of = $derived(desk.device(it.device))}
+        <li class="row">
+          <div class="grow">
+            <span class="name">{visible(it.name)}</span>
+            <span class="note name">{of ? visible(of.name) : 'Not paired any more'}</span>
+          </div>
+          {#if of}<button class="main" aria-label="Open {visible(it.name)}" onclick={() => desk.begin(() => openSaved(it.id))}>Open</button>{/if}
+          <button class="quiet" aria-label="Forget {visible(it.name)}" onclick={() => forget(it)}><Icon name="close" /></button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
   {#if !desk.punch.devices.length}
     <p class="lead">Pair a device to use what it shares.</p>
   {:else if !near.length}

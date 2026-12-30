@@ -219,6 +219,7 @@
           {/if}
           {#if arrived && receives}
             <p class="n t2">{say.transfer.savedIn(place)}</p>
+            {#if session.unasked}<p class="n t2">{say.transfer.unasked(name)}</p>{/if}
           {/if}
           {#if arrived && session.files.some((it) => it.fingerprint)}
             <div class="details">
@@ -248,7 +249,7 @@
         <div class="panel">
           <p class="name large">{subject(session)}</p>
           <p class="n t2">{say.ports.connections(session.streams)}</p>
-          {#if session.bytes}<p class="n t2">{say.ports.passed(size(session.bytes))}</p>{/if}
+          {#if session.traffic}<p class="n t2">{say.ports.passed(size(session.traffic))}</p>{/if}
         </div>
       </div>
     </div>
@@ -263,7 +264,7 @@
           <p class="name">{subject(session)}</p>
           {#if session.port?.local_port}<p class="machine chosen">localhost:{session.port.local_port}</p>{/if}
           <p class="n t2">{say.ports.connections(session.streams)}</p>
-          {#if session.bytes}<p class="n t2">{say.ports.passed(size(session.bytes))}</p>{/if}
+          {#if session.traffic}<p class="n t2">{say.ports.passed(size(session.traffic))}</p>{/if}
         </div>
         {#if session.peer}<Kept {session} />{/if}
         <More title={say.ports.who}><p>{say.ports.openNote}</p></More>
