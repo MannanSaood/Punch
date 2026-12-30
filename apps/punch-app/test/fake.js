@@ -2,6 +2,8 @@
 // without a phone. `screens.ts` puts it in front of the scripts of the app.
 // Nothing of this is part of the app.
 ;(() => {
+  // Like `freezePrototype` in `tauri.conf.json`. Some libraries break with it.
+  Object.freeze(Object.prototype)
   const scene = window.fakeScene
   const day = (ago, time) => new Date(Date.parse(`2026-06-15T${time}:00`) - ago * 86_400_000).toISOString()
   const file = (name, size, risk = 'low', about = '') => ({ name, size, risk, about, disguised: false, fingerprint: 'c3ab8ff13720e8ad9047dd39466b3c8974e592c2fa383d4a3960714caef0c4f2' })

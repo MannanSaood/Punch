@@ -342,6 +342,19 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.run('fakeSession({})')
     await tab.title('Receiving')
   },
+  async 'the first message of a chat is there'(tab) {
+    await tab.show({ name: 'message', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'chat', files: [], progress: null })], answers: { messages: undefined } }` })
+    await tab.run(`fakeEvent({ type: 'message', session: 's', message: { mine: false, text: 'the first one', time: '2026-06-15T10:00:00Z' } })`)
+    await tab.says('the first one')
+  },
+  async 'the main page comes back after a terminal'(tab) {
+    await tab.show({ name: 'return' })
+    const entries = await tab.run('history.length')
+    await tab.run(`location.href = '/terminal.html'`).catch(() => {})
+    await tab.until('the terminal', `location.pathname === '/terminal.html' && document.querySelector('.xterm') && history.length > ${entries + 1}`)
+    await tab.run('history.go(-2)')
+    await tab.title('Punch')
+  },
   async 'names cannot write into the page'(tab) {
     const name = '<img src=x onerror=fakeErrors.push(1)>'
     await tab.show({ name: 'names', screen: { at: 'session', id: 's' }, make: over(`peer: { id: 'x', name: '${name}' }, files: [file('${name}', 5)]`) })
