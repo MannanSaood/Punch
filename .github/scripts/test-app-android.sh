@@ -19,20 +19,25 @@ export PATH=$sdk/platform-tools:$PATH
 export ANDROID_AVD_HOME=${RUNNER_TEMP:-/tmp}/avd
 mkdir -p "$ANDROID_AVD_HOME"
 echo no | "$tools/avdmanager" create avd --force --name punch --package "$image" --device pixel_6
-# What its camera sees. The test puts another code there later.
-export PUNCH_CAMERA=$ANDROID_AVD_HOME/camera.png
-(cd "$(dirname "$0")/../../apps/punch-app" &&
-    node test/qr-picture.ts "$PUNCH_CAMERA" 'https://example.com/PUNCH:7421-K7M-Q2X')
-"$sdk/emulator/emulator" -avd punch -no-window -no-audio -no-boot-anim -no-snapshot \
-    -camera-back "imagefile:$PUNCH_CAMERA" -camera-front none \
-    -gpu swiftshader_indirect -memory 3072 > emulator.txt 2>&1 &
+app=$(realpath "$(dirname "$0")/../../apps/punch-app")
+emulator=
 trap 'adb emu kill || true' EXIT
-if ! timeout 300 adb wait-for-device shell \
-    'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'; then
-    tail -50 emulator.txt
-    df -h .
-    exit 1
-fi
+# Usage: begin <text of the QR code that its camera sees>. It reads the picture
+# only once.
+begin() {
+    node "$app/test/qr-picture.ts" "$ANDROID_AVD_HOME/camera.png" "$1"
+    "$sdk/emulator/emulator" -avd punch -no-window -no-audio -no-boot-anim -no-snapshot \
+        -camera-back "imagefile:$ANDROID_AVD_HOME/camera.png" -camera-front none \
+        -gpu swiftshader_indirect -memory 3072 > emulator.txt 2>&1 &
+    emulator=$!
+    if ! timeout 300 adb wait-for-device shell \
+        'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'; then
+        tail -50 emulator.txt
+        df -h .
+        exit 1
+    fi
+}
+begin 'https://example.com/PUNCH:7421-K7M-Q2X'
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put secure show_ime_with_hard_keyboard 1
@@ -42,9 +47,12 @@ PUNCH_PORT=18470 "$server" &
 adb install -g "$apk"
 adb logcat -G 16M
 adb logcat -c
-cd "$(dirname "$0")/../../apps/punch-app"
+cd "$app"
 worked=true
-node test/drive.ts --adb --punch "$punch" --server ws://127.0.0.1:18470 --shots "$shots" || worked=false
+drive() {
+    node test/drive.ts --adb --punch "$punch" --server ws://127.0.0.1:18470 --shots "$shots" "$@"
+}
+drive --camera || worked=false
 {
     # From before the test restarted the phone, if it came that far.
     adb shell cat /sdcard/Download/before.txt 2> /dev/null || true
@@ -55,3 +63,9 @@ if ! $worked; then
         | cut -c1-400 | tail -200
     exit 1
 fi
+
+adb shell sync
+adb emu kill
+wait "$emulator" || true
+begin 'PUNCH:7421-K7M-Q2X'
+drive --scan 7421-K7M-Q2X
