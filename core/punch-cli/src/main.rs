@@ -238,6 +238,8 @@ enum Permission {
     Chat,
     /// Ask for a terminal: full control of this account
     Terminal,
+    /// Offer text for the clipboard, which is still asked about
+    Clipboard,
 }
 
 impl From<Permission> for devices::Permission {
@@ -247,6 +249,7 @@ impl From<Permission> for devices::Permission {
             Permission::Ports => Self::Ports,
             Permission::Chat => Self::Chat,
             Permission::Terminal => Self::Terminal,
+            Permission::Clipboard => Self::Clipboard,
         }
     }
 }

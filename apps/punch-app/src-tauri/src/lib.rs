@@ -38,6 +38,8 @@ pub fn run() {
             commands::ask_unattended,
             commands::change_settings,
             commands::chat,
+            commands::send_clipboard,
+            commands::set_clipboard_key,
             commands::check_network,
             commands::choose_files,
             commands::choose_folder,

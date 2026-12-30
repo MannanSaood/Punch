@@ -133,11 +133,12 @@ It can also refuse service. It cannot: learn public keys, names of devices, what
 | Permission | Allows the other device to | Asked each time |
 |---|---|---|
 | Files | Offer files | Yes, with name, size and risk |
+| Clipboard | Send text for the clipboard of this device. It can never read it | Yes, with the size and the number of lines |
 | Ports | Open ports that this device is sharing **with it** right now | No. Choosing the port and the device is the approval |
 | Chat | Start a chat | Yes |
 | Terminal | Ask for a terminal | Yes, unless [unattended](#without-a-person) |
 
-- All four are **off** after pairing. Permission on one side gives nothing on the other.
+- All five are **off** after pairing. Permission on one side gives nothing on the other.
 - Checked in Rust, on this device, from the stored list: when a session starts, when somebody says yes, for every new port connection, and once a second while anything runs. The first two read the list from the disk again.
 - Every pairing and every permission that is turned on gets a new random number. A session remembers its numbers and ends when they no longer match. Turning something off and on again therefore ends what was running.
 - A device can ask what it may do here. It learns its own permissions, the ports shared with it, and nothing else.
@@ -262,6 +263,16 @@ v1 does not confine the shell and does not claim to.
 - On Android, offers with a folder are declined until the app can put whole folders where a person finds them.
 - Permissions and times are not sent, so nothing arrives as executable.
 
+### Clipboard
+
+- **Only a person sends it**: with a button, or with a shortcut that is off at first and goes to the one device that was chosen for it. Nothing watches the clipboard, and nothing is sent when it changes. The button only works while a window of Punch is in front, and Rust reads the clipboard itself, so the main page never sees the text.
+- A device can never ask for the clipboard of another one. There is no message for that.
+- **Only text, up to 1 MB.** Pictures, files and formatted text are not sent. Control characters are removed before sending, and text that contains some is refused on arrival, because a terminal could take them as commands.
+- **The receiver is asked each time.** The question says how many bytes and lines it is, before the text is sent, and warns that a terminal can run each line. It does not show the text, because that could be a password and others may see the screen. What arrives has to have exactly the announced size and number of lines.
+- **Never kept or logged.** The history says that text was sent, to whom and when. The copies in Punch's memory are wiped afterwards.
+- What arrives is marked so that the clipboard history of Windows, its shared clipboard, and programs on macOS and Linux that respect such a mark do not keep it.
+- One at a time for each device, so a key that is held down sends once.
+
 ## The apps
 
 - **Desktop:** questions that give access appear in a separate window with its own small page. Only that window may answer them. Tauri lets every window call every command unless told otherwise, so all commands are declared in the build (`AppManifest::commands`), given to windows one by one, and Rust checks the name of the calling window again. The main page cannot open windows.
@@ -322,8 +333,11 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Somebody shows a QR code of their own and talks a person into scanning it | It leads to the same questions as a code that was typed. Whoever scans it still has to say yes, and to compare the words when pairing |
 | The question for a folder names its three riskiest files, not all | Nobody reads 10,000 names. The number of files, the size and the highest risk are checked against the full list |
 | A risky file with a harmless ending is not noticed, also inside a folder | Punch goes by names and never looks inside files |
-| A program that changes a file, keeps its length and sets back its time of change is not noticed on Windows | Reading the whole file again for every request would make large ones far too slow. The receiver notices, and does not keep the file |
+| A program that changes a file, keeps its length and sets back its time of change is not noticed on Windows. The same goes for writing through memory, as databases do, and for disks that keep the time only to two seconds | Reading the whole file again for every request would make large ones far too slow. The receiver notices, and does not keep the file |
 | Empty folders do not count for the risk | Nothing in them can start |
+| Text that was accepted for the clipboard can be a harmful command | The question says how many lines it is, and warns. Punch cannot know what somebody pastes where |
+| Other programs of the same user can read the clipboard, and some keep what was on it | That is how clipboards work. Punch only asks them not to |
+| Script in the main page can send the clipboard to a paired device that allows it, while a window of Punch is in front, and choose which device the shortcut goes to | It never sees the text, and cannot make another device allow it. The page loads nothing from outside and runs no added script |
 | Power that fails right after a folder arrived can damage small files in it | Waiting for the disk after each of thousands of files would take too long. A single file is written safely |
 | People tap "They match" without comparing | Making one side pick the right words from three would help. It changes the approved mockups, so it is a suggestion for the owner |
 | Nobody independent has audited this. The review was done by an AI reviewer | An audit costs money and time. Worth it before promising security to others |

@@ -50,12 +50,14 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `usePort(device, port, localPort)` | Opens a port that a paired device shares |
 | `openPort(session)` | Opens that port in the browser |
 | `chat(to)`, `say(session, text)`, `messages(session)` | Chat. Kept in memory only |
+| `sendClipboard(device)` | Sends the text on the clipboard here to the clipboard there. Call it from a click: on computers it is refused while no window of Punch is in front. Rust reads the clipboard, so the page never gets the text. The session has the kind `send_clipboard`, and `receive_clipboard` on the other side, which is only reached if `Options.clipboard` can put text there |
+| `setClipboardKey(device)` | Computers only: which device gets it with the shortcut. `null` turns the shortcut off |
 | `pair()` | Makes a code to pair with. To type a code, use `openCode` |
 | `openTerminal(device)` | Opens the page of a terminal |
 | `stop(session)`, `stopAll()`, `stopTerminals()` | Always possible, without a question |
 | `retry(session)` | Sends the same files again to the same device |
 | `dismiss(session)` | Takes something that is over off the list |
-| `desktop()`, `setAutostart(on)` | Computers only: whether there is a tray, starting with the system, and whether Ctrl+Alt+K works, is taken, or cannot work |
+| `desktop()`, `setAutostart(on)` | Computers only: whether there is a tray, starting with the system, and whether Ctrl+Alt+K works, is taken, or cannot work. The same for the clipboard: `clipboard_to` is the device, `clipboard_shortcut` whether Ctrl+Alt+Shift+V works |
 | `watched()` | What a controlled computer showed last. New text comes as the event `watched` |
 | `devices()`, `online()`, `look(device)` | The list, who is reachable now, and what this device may do there |
 | `askPermissions`, `askUnattended`, `askHosting`, `askRemove`, `askClearHistory` | Open a question. They return `false` if nothing was changed |

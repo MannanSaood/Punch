@@ -21,6 +21,7 @@ export const say = {
   loading: 'Loading',
   details: 'Details',
   terminal: 'Terminal',
+  clipboard: 'Clipboard',
   thisPhone: 'This phone',
 
   guide: {
@@ -188,9 +189,9 @@ export const say = {
     portOpen: 'Open on this phone',
     portOffered: 'Tap to open it here',
     here: 'What it may do on this phone',
-    may: { files: 'Files', ports: 'Ports', chat: 'Chat', terminal: 'Terminal' },
-    mayLabel: { files: 'May send files to this phone', ports: 'May open ports that this phone shares', chat: 'May start a chat', terminal: 'May open a terminal' },
-    how: { files: 'Asks you every time', ports: 'Only ports that you share', chat: 'Asks you every time', terminal: 'Asks you every time' },
+    may: { files: 'Files', clipboard: 'Clipboard', ports: 'Ports', chat: 'Chat', terminal: 'Terminal' },
+    mayLabel: { files: 'May send files to this phone', clipboard: 'May send you text to paste', ports: 'May open ports that this phone shares', chat: 'May start a chat', terminal: 'May open a terminal' },
+    how: { files: 'Asks you every time', clipboard: 'Asks you every time', ports: 'Only ports that you share', chat: 'Asks you every time', terminal: 'Asks you every time' },
     more: 'About this device',
     compared: (date: string) => `You compared the words on ${date}.`,
     there: (may: string[]) => (may.length ? `This phone may use there: ${may.join(', ')}.` : 'This phone may do nothing there yet.'),

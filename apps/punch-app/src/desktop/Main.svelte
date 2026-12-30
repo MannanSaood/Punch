@@ -39,6 +39,7 @@
   const icon: Record<Kind, IconName> = {
     open: 'code', send: 'send', receive: 'receive', share_port: 'port', use_port: 'port', chat: 'chat',
     terminal: 'terminal', hosted_terminal: 'terminal', pair: 'devices',
+    send_clipboard: 'clipboard', receive_clipboard: 'clipboard',
   }
   /** Pages that show who can be reached now. */
   const ASKS: Page[] = ['devices', 'device', 'send', 'ports', 'terminal']

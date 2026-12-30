@@ -43,5 +43,6 @@ switch ($do) {
   'close-question' { [W]::Of($id) | Where-Object { $_.Value -eq 'Punch asks you' } | ForEach-Object { [void][W]::PostMessage($_.Key, 0x10, 0, 0) } }
   # Another program that has Ctrl+Alt+K, until it is ended.
   'take' { if ([W]::RegisterHotKey([IntPtr]::Zero, 1, 3, 0x4B)) { 'taken' } else { 'busy' }; Start-Sleep 120 }
+  'press-clipboard' { foreach ($k in 0x11, 0x12, 0x10, 0x56) { [W]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }; foreach ($k in 0x56, 0x10, 0x12, 0x11) { [W]::keybd_event($k, 0, 2, [UIntPtr]::Zero) } }
   'press' { foreach ($k in 0x11, 0x12, 0x4B) { [W]::keybd_event($k, 0, 0, [UIntPtr]::Zero) }; foreach ($k in 0x4B, 0x12, 0x11) { [W]::keybd_event($k, 0, 2, [UIntPtr]::Zero) } }
 }

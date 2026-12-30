@@ -28,6 +28,9 @@ pub struct Settings {
     pub keep_running: bool,
     /// Where received files go. Only a native dialog sets it.
     pub folder: Option<PathBuf>,
+    /// The id of the device that gets the clipboard when a person presses the
+    /// shortcut for that. Without one there is no such shortcut.
+    pub clipboard_to: Option<String>,
 }
 
 impl Default for Settings {
@@ -41,6 +44,7 @@ impl Default for Settings {
             warn_mobile_data: true,
             keep_running: true,
             folder: None,
+            clipboard_to: None,
         }
     }
 }

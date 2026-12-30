@@ -211,6 +211,9 @@ pub enum Kind {
     /// Another device controls this one.
     HostedTerminal,
     Pair,
+    /// Text of this clipboard for that of a paired device.
+    SendClipboard,
+    ReceiveClipboard,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -313,6 +316,11 @@ pub enum Ask {
         port: Port,
     },
     Chat,
+    /// Replace what is on the clipboard with text of that device?
+    Clipboard {
+        bytes: u32,
+        lines: u32,
+    },
     /// Give a terminal of this computer?
     Terminal {
         /// The person there proved with a finger, face or lock that they are
