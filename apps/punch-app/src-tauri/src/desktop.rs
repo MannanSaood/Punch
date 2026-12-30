@@ -3,6 +3,8 @@
 
 mod autostart;
 mod seen;
+#[cfg(target_os = "macos")]
+mod service;
 mod sign;
 mod tray;
 
@@ -76,7 +78,12 @@ pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
     if hidden && !tray::is_sure(handle) {
         main.minimize()?;
     }
-    offer(handle, &args, &std::env::current_dir().unwrap_or_default());
+    offer(
+        handle,
+        files(&args, &std::env::current_dir().unwrap_or_default()),
+    );
+    #[cfg(target_os = "macos")]
+    service::offer(handle);
 
     let (handle, app) = (handle.clone(), app(handle));
     tauri::async_runtime::spawn(watch(handle, app, tray.ok()));
@@ -97,7 +104,7 @@ fn started(handle: &AppHandle, args: &[OsString], folder: &Path) {
     if !is_hidden(args) {
         show(handle);
     }
-    offer(handle, args, folder);
+    offer(handle, files(args, folder));
 }
 
 /// Everything after [`SEND`], as a file of the folder where it was typed.
@@ -109,8 +116,8 @@ fn files(args: &[OsString], folder: &Path) -> Vec<PathBuf> {
 }
 
 /// The person still chooses who gets them, and nothing is sent before that.
-fn offer(handle: &AppHandle, args: &[OsString], folder: &Path) {
-    let (app, files) = (app(handle), files(args, folder));
+fn offer(handle: &AppHandle, files: Vec<PathBuf>) {
+    let app = app(handle);
     if !files.is_empty() {
         tauri::async_runtime::spawn(async move { app.offer(pick(&app, files).await) });
     }

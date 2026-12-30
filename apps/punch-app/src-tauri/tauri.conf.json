@@ -38,6 +38,17 @@
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "windows": { "nsis": { "installMode": "currentUser", "installerHooks": "windows/hooks.nsh" } },
     "macOS": { "signingIdentity": "-" },
+    "linux": {
+      "deb": {
+        "recommends": ["python3-nautilus"],
+        "files": {
+          "/usr/share/kio/servicemenus/punch-send.desktop": "linux/kde.desktop",
+          "/usr/share/Thunar/sendto/punch.desktop": "linux/thunar.desktop",
+          "/usr/share/nemo/actions/punch-send.nemo_action": "linux/nemo.nemo_action",
+          "/usr/share/nautilus-python/extensions/punch.py": "linux/nautilus.py"
+        }
+      }
+    },
     "android": { "minSdkVersion": 30 }
   }
 }
