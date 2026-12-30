@@ -65,6 +65,8 @@
         window.fakeState(made.terminal ?? {})
         if (!made.terminal) window.fakeOutput('C:\\Users\\studio> dir\r\n 12 files\r\nC:\\Users\\studio> ')
       }
+      // Rust gets calls that are made at once in any order.
+      if (command === 'terminal_type' && called.filter((it) => it[0] === command).length === 1) await new Promise((done) => setTimeout(done, 50))
       const answer = answers[command]
       if (command === 'set_reach') answers.reach.on = args.on && answer
       if (answer?.throw) throw answer.throw

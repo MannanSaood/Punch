@@ -3,7 +3,7 @@
 //! everything. Not part of any release.
 //!
 //! ```text
-//! clipboard <server> send <device> <text, or @file>
+//! clipboard <server> send <name of a device> <text, or @file>
 //! clipboard <server> take
 //! ```
 
@@ -43,7 +43,10 @@ async fn run(app: &App, work: &[&str]) -> anyhow::Result<()> {
                 Some(file) => std::fs::read_to_string(file)?,
                 None => text.to_string(),
             };
-            Some(app.send_clipboard(device, text).await?)
+            let all = app.list_devices().await?;
+            let found = all.iter().find(|it| it.name == *device);
+            let id = &found.context("no such device")?.id;
+            Some(app.send_clipboard(id, text).await?)
         }
         ["take"] => {
             app.start().await?;

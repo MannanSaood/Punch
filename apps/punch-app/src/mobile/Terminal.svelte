@@ -118,6 +118,15 @@
     screen?.focus()
   }
 
+  // Android can move the focus from the terminal to a button at the moment when
+  // the keyboard comes up. Only a finger does that on purpose: Tab is a key of
+  // the terminal.
+  function strayed(event: FocusEvent) {
+    const [from, to] = [event.relatedTarget as Node | null, event.target as Element]
+    if (!runs || leaving || !place.contains(from) || place.contains(to) || to.matches(':active')) return
+    screen?.focus()
+  }
+
   // Going back ends a terminal, and a swipe is quickly made. So this page has
   // two entries in the history, and the first way back only asks.
   let closing = false
@@ -193,7 +202,7 @@
   })
 </script>
 
-<svelte:window onpopstate={popped} onkeydowncapture={keyed} />
+<svelte:window onpopstate={popped} onkeydowncapture={keyed} onfocusin={strayed} />
 
 <main>
   <h1 class="sr" tabindex="-1">{say.shell.title(other)}</h1>

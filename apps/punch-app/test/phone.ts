@@ -164,6 +164,9 @@ export async function phone(tools: Tools, camera: boolean) {
       shell('cmd', 'statusbar', 'collapse')
       shell('settings', 'put', 'system', 'font_scale', '1.0')
       page.close()
+      // It may still have a terminal open, and would be busy for the next part.
+      host?.child.kill()
+      host = undefined
       shell('am', 'force-stop', PACKAGE)
       await sleep(1000)
       await open()
@@ -508,12 +511,17 @@ export async function phone(tools: Tools, camera: boolean) {
 
   await part('text comes to the clipboard after a yes, and goes back', async () => {
     const { name, phone } = device!
+    const question = (it: Command) =>
+      until('the question', () => {
+        assert(it.ended === undefined, `it ended: ${it.said}`)
+        return screen().includes('sends you text to paste')
+      })
     // Two lines, and something that no log may have.
     const secret = `hello-${randomBytes(6).toString('hex')}`
     const text = `${secret}\nüñ 🙂`
     const early = clipboard('pc', 'send', phone, text)
     await until('the end of the command', () => early.ended !== undefined)
-    assert.notEqual(early.ended, 0, 'the phone never allowed it')
+    assert.match(early.said, /does not allow that/)
     await home()
     await press('Devices')
     await press(name)
@@ -522,7 +530,7 @@ export async function phone(tools: Tools, camera: boolean) {
     await tap('Save')
     await until('the permission', async () => (await page.invoke('devices'))[0].permissions.includes('clipboard'))
     const sending = clipboard('pc', 'send', phone, text)
-    await until('the question', () => screen().includes('sends you text to paste'))
+    await question(sending)
     assert(!screen().includes(secret), 'the question shows the text')
     assert.match(screen(), /2 lines/)
     shot('phone-text-question')
@@ -555,7 +563,7 @@ export async function phone(tools: Tools, camera: boolean) {
     const long = join(work, 'long.txt')
     writeFileSync(long, `${'a'.repeat(99)}🙂`.padEnd(512 * 1024 - 2, 'b'))
     const filling = clipboard('pc', 'send', phone, `@${long}`)
-    await until('the question', () => screen().includes('sends you text to paste'))
+    await question(filling)
     await answer('Put on clipboard')
     await until('the end of the command', () => filling.ended !== undefined)
     assert.equal(filling.ended, 0, filling.said)
@@ -628,6 +636,9 @@ export async function phone(tools: Tools, camera: boolean) {
     await terminal(listening)
     const shown = (text: string, times = 1) => until(`the terminal to show ${text}`, () => page.run(`document.querySelector('.xterm-rows')?.innerText.split(${JSON.stringify(text)}).length > ${times}`))
     await page.run(`document.querySelector('.xterm-helper-textarea').focus()`)
+    // Android loses a key that comes while its keyboard is on the way.
+    await until('the keyboard', () => /mInputShown=true/.test(shell('dumpsys', 'input_method')))
+    await sleep(1000)
     shell('input', 'text', 'echo%spun\\"\\"ch')
     key('KEYCODE_ENTER')
     await shown('punch')
@@ -650,7 +661,8 @@ export async function phone(tools: Tools, camera: boolean) {
   })
 
   await part('a terminal right after a new start stays open', async () => {
-    const listening = (host ??= command('pc', 'listen', '--dest', work))
+    if (!host) await says((host = command('pc', 'listen', '--dest', work)), 'Ready.')
+    const listening = host
     for (let left = 4; left > 0; left -= 1) {
       page.close()
       shell('am', 'force-stop', PACKAGE)

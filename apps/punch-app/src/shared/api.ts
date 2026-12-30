@@ -162,6 +162,8 @@ export const sign = {
   stop: () => invoke<void>('sign_stop'),
 }
 
+let typed: Promise<unknown> = Promise.resolve()
+
 /** Only for the page of a terminal. */
 export const terminal = {
   // Shows Rust that this is the page that was opened for this terminal.
@@ -171,7 +173,13 @@ export const terminal = {
     channel.onmessage = on
     return invoke<T.Peer>('terminal_start', { ticket: this.ticket, columns, rows, channel })
   },
-  type: (keys: string) => invoke<void>('terminal_type', { ticket: terminal.ticket, keys }),
+  /** One call after the other: two at once may reach Rust in any order, and then
+   * letters change places. */
+  type(keys: string) {
+    const it = typed.then(() => invoke<void>('terminal_type', { ticket: terminal.ticket, keys }))
+    typed = it.catch(() => {})
+    return it
+  },
   resize: (columns: number, rows: number) =>
     invoke<void>('terminal_resize', { ticket: terminal.ticket, columns, rows }),
   shown: (bytes: number) => invoke<void>('terminal_shown', { ticket: terminal.ticket, bytes }),

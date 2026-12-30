@@ -658,7 +658,13 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
       await tab.do('Input.dispatchKeyEvent', { type: 'keyUp', ...it })
     }
     const stop = `document.querySelector('.live button')`
+    // Taken from the terminal, the focus comes back at once.
+    await tab.until('the terminal', `document.querySelector('.xterm-helper-textarea')`)
+    await tab.run(`document.querySelector('.xterm-helper-textarea').focus()`)
+    await tab.run(`${stop}.focus()`)
+    assert(await tab.run(`document.activeElement.matches('.xterm-helper-textarea')`), 'the terminal keeps the focus')
     for (const it of [[' ', 'Space', 32, ' '], ['Enter', 'Enter', 13, '\r'], ['l', 'KeyL', 76, 'l']] as const) {
+      await tab.run(`document.activeElement.blur()`)
       await tab.run(`${stop}.focus()`)
       await key(...it)
     }
@@ -666,12 +672,25 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     assert.deepEqual(await tab.calls('terminal_close'), [])
     assert.equal((await tab.calls('terminal_type')).map((it: { keys: string }) => it.keys).join(''), ' \rl')
     // Somebody who goes there with the keyboard means it.
-    await tab.run(`document.querySelector('main h1').focus()`)
+    await tab.run(`document.activeElement.blur(), document.querySelector('main h1').focus()`)
     await key('Tab', 'Tab', 9)
     assert(await tab.run(`document.activeElement === ${stop}`), 'Tab goes to the button')
     await key('Enter', 'Enter', 13, '\r')
     await sleep(100)
     assert.equal((await tab.calls('terminal_close')).length, 1)
+  },
+  async 'what is typed fast keeps its order'(tab) {
+    await tab.show({ name: 'fast', page: 'terminal.html' })
+    await tab.says('Studio PC')
+    await tab.until('the terminal', `document.querySelector('.xterm-helper-textarea')`)
+    await tab.run(`document.querySelector('.xterm-helper-textarea').focus()`)
+    const key = { key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, text: 'a' }
+    await tab.do('Input.dispatchKeyEvent', { type: 'keyDown', ...key })
+    await tab.do('Input.dispatchKeyEvent', { type: 'keyDown', ...key, key: 'b', text: 'b' })
+    // The second one waits until Rust has the first.
+    assert.equal((await tab.calls('terminal_type')).length, 1)
+    await sleep(150)
+    assert.equal((await tab.calls('terminal_type')).map((it: { keys: string }) => it.keys).join(''), 'ab')
   },
   async 'going back from a terminal asks first'(tab) {
     await tab.show({ name: 'leave', page: 'terminal.html' })
