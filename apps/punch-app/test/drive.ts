@@ -10,10 +10,13 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { phone, scan } from './phone.ts'
+import { DATA, KEY, SIGNATURE, VERSION } from './update.ts'
 
 const { values: args } = parseArgs({
   options: {
@@ -226,10 +229,50 @@ async function open(byIcon = true) {
       // Its own profile, so that the port works although another app runs.
       PUNCH_TEST_WEBVIEW: join(work, 'webview'),
       PUNCH_TEST_PORT: String(PORT),
+      PUNCH_TEST_UPDATES: `http://127.0.0.1:${(releases.address() as AddressInfo).port}/latest.json`,
+      PUNCH_TEST_UPDATE_KEY: KEY,
     },
     stdio: 'inherit',
   })
   started.push(child)
+}
+
+/** Stands in for the releases on GitHub. */
+const newer = { version: '0.9.0', data: DATA, downloads: 0 }
+const releases = createServer((request, response) => {
+  if (request.url === '/file') {
+    newer.downloads += 1
+    return void response.end(newer.data)
+  }
+  const one = { url: `http://${request.headers.host}/file`, signature: SIGNATURE }
+  response.end(JSON.stringify({ version: newer.version, notes: '<b>Not shown</b>', platforms: { 'windows-x86_64': one, 'linux-x86_64': one, 'darwin-aarch64': one } }))
+})
+
+async function updates(page: Page) {
+  step('looks for an update only when asked, and installs none without a yes and the right signature')
+  const known = async () => (({ updates, newer }) => ({ updates, newer }))(await page.invoke('desktop'))
+  assert.deepEqual(await known(), { updates: 'works', newer: null })
+  for (const command of ['check', 'download', 'install', 'download_and_install']) await page.refused(`plugin:updater|${command}`)
+  const look = async (version: string, reply?: string) => {
+    newer.version = version
+    const looking = page.invoke('update').catch((error) => String(error.message ?? error))
+    if (reply) await answer(reply)
+    return looking
+  }
+  assert.deepEqual(await look('0.9.0'), { is: 'newest' })
+  assert.deepEqual(await look(VERSION, 'Not now'), { is: 'kept' })
+  assert.deepEqual(await known(), { updates: 'works', newer: null })
+  assert.equal(newer.downloads, 0)
+  // An old file with a new number.
+  assert.match(await look('3.0.0', 'Install'), /does not have the signature of Punch/)
+  newer.data = 'tesT'
+  assert.match(await look(VERSION, 'Install'), /does not have the signature of Punch/)
+  newer.data = DATA
+  // The signature is right, but the file is no installer. So this goes as far
+  // as it can without replacing anything.
+  assert.match(await look(VERSION, 'Install'), /could not be installed/)
+  assert.equal(newer.downloads, 3)
+  await page.invoke('overview')
 }
 
 /** Answers the open question the way a person does. */
@@ -280,6 +323,7 @@ const tools = { PACKAGE, work, adb, until, step, shot, tap, answer, command, ope
 
 async function main() {
   if (args.scan) return scan(tools, args.scan)
+  await new Promise<void>((done) => releases.listen(0, '127.0.0.1', done))
   await open()
   const page = await Page.at('/index.html').catch(() => Page.at('/'))
 
@@ -343,6 +387,8 @@ async function main() {
   await answer('Change')
   assert.equal(await changing, true)
   assert.equal((await page.invoke('settings')).server, server)
+
+  if (!args.adb) await updates(page)
 
   step('receives a file with a code, after a person accepts it')
   const sent = randomBytes(3_000_000)

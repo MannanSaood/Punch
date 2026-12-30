@@ -74,10 +74,13 @@ async fn look(handle: &AppHandle) -> Result<Option<Update>> {
     }
     let update = updater.build().map_err(failed)?.check().await;
     let update = update.map_err(failed)?;
-    let state = handle.state::<Newer>();
-    *state.version.lock().unwrap_or_else(PoisonError::into_inner) =
-        update.as_ref().map(|it| it.version.clone());
+    found(handle, update.as_ref().map(|it| it.version.clone()));
     Ok(update)
+}
+
+fn found(handle: &AppHandle, version: Option<String>) {
+    let state = handle.state::<Newer>();
+    *state.version.lock().unwrap_or_else(PoisonError::into_inner) = version;
 }
 
 fn failed(error: tauri_plugin_updater::Error) -> Error {
@@ -117,6 +120,8 @@ pub async fn update(handle: &AppHandle, app: &App) -> Result<Updated> {
         return Ok(Updated::ByHand { version });
     }
     if !app.ask_update(&update.version).await? {
+        // Said again after a day, if at all.
+        found(handle, None);
         return Ok(Updated::Kept);
     }
     update.timeout = Some(Duration::from_secs(30 * 60));

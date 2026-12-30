@@ -358,6 +358,8 @@ async function main() {
   if (entry()) step('  skipped: this account has such an entry')
   else {
     await desk.go('Settings')
+    // Without a key, nothing looks for updates, and Punch says so.
+    await desk.see('It cannot look for updates yet')
     const press = () => desk.press('Start Punch when I log in')
     try {
       await press()
