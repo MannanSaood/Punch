@@ -133,7 +133,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | Unlock | The system asks, with the name of the computer. Comes by itself after `openTerminal` |
 | Waiting for approval, Terminal, Stopped by the computer | `terminal.html`. The extra keys are in `keys.ts`. Android uses its own page, `src/mobile/Terminal.svelte` |
 | Ports, Port open | `look()` for each reachable device, `usePort`, `openPort`. `traffic` is how much went through. Saved ports are above those that are offered; the name is given on the page of the port, below "Open it often?" |
-| Pictures without asking | A switch below "Files" on the page of a device: `askUnaskedFiles`, `denyUnaskedFiles`. What came that way is told in a silent notification, on its page (`session.unasked`) and in the history |
+| Pictures without asking | A switch below "Files" on the page of a device: `askUnaskedFiles`, `denyUnaskedFiles`. What came that way is told in a silent notification (`Arrivals` in `notice.rs`), on its page (`session.unasked`) and in the history |
 | Share a port, Port shared | `sharePort`, `streams` is the number of connections, and `traffic` how much went through both ways, about once a second. With a paired device it counts all of its connections since the port was shared |
 | Chat, Chat: other side left | `chat`, `say`, `Punch.messages`; over means the other side left |
 | History, No history | `history()`. Load it again when a session ends |

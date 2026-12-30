@@ -15,7 +15,7 @@ use punch_core::devices::SecretStore;
 use punch_core::folder::{Folder, FolderFile};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -326,23 +326,33 @@ async fn ask_all(app: App, mut events: broadcast::Receiver<Event>) {
 /// Say which files came without a question. That is all that a person hears
 /// about them while the app is closed.
 async fn tell(app: App, mut events: broadcast::Receiver<Event>) {
-    let mut told = HashSet::new();
+    let (mut all, mut late) = (Arrivals::default(), app.late());
+    // Some may be there already.
+    late.mark_changed();
     loop {
-        let sessions = match events.recv().await {
-            Ok(Event::Session { session }) => vec![session],
-            Ok(_) => continue,
-            Err(RecvError::Lagged(_)) => app.overview().sessions,
-            Err(RecvError::Closed) => return,
+        let (sessions, names) = tokio::select! {
+            event = events.recv() => match event {
+                Ok(Event::Session { session }) => (vec![session], vec![]),
+                Ok(_) => continue,
+                Err(RecvError::Lagged(_)) => (app.overview().sessions, vec![]),
+                Err(RecvError::Closed) => return,
+            },
+            Ok(()) = late.changed() => (vec![], late.borrow_and_update().clone()),
         };
-        for session in sessions {
-            let Some(notice) = session.arrived() else {
-                continue;
-            };
-            if told.insert(session.id) {
-                if let Err(error) = phone::ask::<()>("arrived", notice).await {
-                    tracing::warn!("nobody hears about files that arrived: {error}");
-                }
-            }
+        // Most events are progress, and asking Android each time would be slow.
+        let over = |it: &Session| it.unasked && it.state.is_over();
+        if !sessions.iter().any(over) && names.is_empty() {
+            continue;
+        }
+        if !phone::ask("isArrivedShown", ()).await.unwrap_or(false) {
+            all.told();
+        }
+        let new = sessions.iter().filter(|it| all.add(it)).count() > 0;
+        if !(all.add_late(names) || new) {
+            continue;
+        }
+        if let Err(error) = phone::ask::<()>("arrived", all.notice()).await {
+            tracing::warn!("nobody hears about files that arrived: {error}");
         }
     }
 }

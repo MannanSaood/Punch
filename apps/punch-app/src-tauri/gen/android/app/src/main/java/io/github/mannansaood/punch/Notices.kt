@@ -88,9 +88,15 @@ class Notices(private val context: Context) {
     manager.cancel(id, QUESTION)
   }
 
-  /** Files that nobody was asked about. A new one takes the place of the last. */
+  /** Rust forgets what it said when the process ends. What it said then stays. */
+  private val process = System.currentTimeMillis().toString()
+
+  /** Files that nobody was asked about, all since the last one was dismissed. */
   fun arrived(notice: JSONObject) =
-    manager.notify(ARRIVED, builder(RUNS, notice).setAutoCancel(true).build())
+    manager.notify(process, ARRIVED, builder(RUNS, notice).setAutoCancel(true).build())
+
+  fun isArrivedShown() =
+    manager.activeNotifications.any { it.id == ARRIVED && it.tag == process }
 
   /** From before this process. */
   fun forgetAll() = manager.activeNotifications.filter { it.id == QUESTION }

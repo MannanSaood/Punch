@@ -90,6 +90,7 @@
     if (!isOver(session) || phase.is === 'done') return undefined
     const title =
       session.kind === 'send' || session.kind === 'send_clipboard' ? say.transfer.notSent
+      : receives && session.saved.length ? say.transfer.notAll
       : receives || session.kind === 'receive_clipboard' ? say.transfer.notReceived
       : session.kind === 'pair' ? say.pair.failed
       : session.kind === 'share_port' || session.kind === 'use_port' ? say.ports.closed
@@ -266,7 +267,7 @@
           <p class="n t2">{say.ports.connections(session.streams)}</p>
           {#if session.traffic}<p class="n t2">{say.ports.passed(size(session.traffic))}</p>{/if}
         </div>
-        {#if session.peer}<Kept {session} />{/if}
+        {#if session.peer && session.port?.local_port}<Kept {session} />{/if}
         <More title={say.ports.who}><p>{say.ports.openNote}</p></More>
       </div>
     </div>
@@ -314,7 +315,11 @@
         <Wall {...drawing(session)} />
         {#if over}<Problem title={over.what[0]} text={over.what[1]} />{:else}<p>{session.kind === 'chat' ? say.chat.ended : say.ports.closedNote}</p>{/if}
         {#if files || session.port}<p class="name">{subject(session)}</p>{/if}
-        {#if session.kind === 'use_port' && session.peer}<Kept {session} />{/if}
+        {#if receives && session.saved.length}
+          <p style="overflow-wrap:anywhere">{say.transfer.partly(place, session.saved.map((it) => visible(it)).join(', '))}</p>
+          {#if session.unasked}<p class="n t2">{say.transfer.unasked(name)}</p>{/if}
+        {/if}
+        {#if session.kind === 'use_port' && session.peer && session.port?.local_port}<Kept {session} />{/if}
         {#if session.can_relay && session.kind !== 'terminal'}
           <button class="btn s" onclick={relay}>{say.relay.once}</button>
           <p class="n t2">{say.relay.note}</p>

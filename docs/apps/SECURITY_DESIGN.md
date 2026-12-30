@@ -270,7 +270,8 @@ v1 does not confine the shell and does not claim to.
 - One other file in an offer is enough for a question about all of it. **In a folder every file counts**, and every name of a folder. The offer names the files that need a question first. The whole list is checked before anything is created, so an offer that lies about it saves nothing.
 - At most 1 GB and 500 files and folders a day for each device. After that Punch asks again. The amount is counted from the offer and kept in memory, so it starts again with the app.
 - Such files do not count as a yes of a person: after refusals, the pause before the next question stays as long as it was.
-- On a phone, Punch asks while the network costs money.
+- On a phone, Punch asks while the network costs money. It looks again every few seconds: if a phone leaves the Wi-Fi meanwhile, what nobody was asked about stops.
+- On a phone, a silent notification says what came and from whom, also if only a part of it came, or if it could only be saved after Punch was closed and opened. New files are added to it until somebody dismisses it. A locked phone shows no names. Android ends apps more often than a computer does, so the limit for a day also starts again more often there.
 - They go into the usual folder, never replace anything and are never opened by Punch. Home says that nobody was asked, also if only some of them came. So do the history, which keeps them even if it is turned off, and the log of transfers.
 - `punch listen` still asks about every file.
 

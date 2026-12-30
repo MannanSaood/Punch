@@ -651,6 +651,9 @@ mod tests {
             "x{1}/a.jpg",
             ".x/a.jpg",
             "p/CMakeLists.txt",
+            "a\u{fe0f}.jpg",
+            "x\u{e0100}/a.jpg",
+            "a.m\u{212a}v",
         ] {
             assert!(!about(&["a.txt", path]).is_plain(), "{path}");
         }

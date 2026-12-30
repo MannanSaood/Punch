@@ -6,7 +6,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 type Page = { run(it: string): Promise<any>; invoke(command: string, args?: object): Promise<any>; close(): void; early(source: string): void }
 type Command = { child: { stdin: { write(it: string): void } | null; kill(): void }; said: string; ended: number | null | undefined }
@@ -50,6 +50,17 @@ export async function scan({ PACKAGE, adb, until, step, shot, open, attach }: To
   shot('phone-scanned')
   page.close()
 }
+
+/** Writes to the log of Android why the page of a terminal goes away. */
+const WATCH = `(() => {
+  const tell = (it) => console.warn('watch ' + location.pathname + ' ' + Math.round(performance.now()) + ': ' + it)
+  tell('starts, entries: ' + history.length)
+  navigation.addEventListener('navigate', (it) => tell(['navigate', it.navigationType, it.destination.url, it.destination.index, it.userInitiated].join(' ')))
+  for (const name of ['popstate', 'pagehide', 'click', 'keydown', 'focusin', 'focusout'])
+    addEventListener(name, (it) => tell([name, it.target?.tagName, it.isTrusted, document.hasFocus()].join(' ')), true)
+  for (const name of ['back', 'go'])
+    Object.defineProperty(history, name, { value: (...rest) => { tell(name + new Error().stack); History.prototype[name].apply(history, rest) } })
+})()`
 
 export async function phone(tools: Tools, camera: boolean) {
   const { PACKAGE, work, adb, until, step, shot, tap, answer, command, clipboard, open, attach, pages } = tools
@@ -511,7 +522,7 @@ export async function phone(tools: Tools, camera: boolean) {
     await tap('Save')
     await until('the permission', async () => (await page.invoke('devices'))[0].permissions.includes('clipboard'))
     const sending = clipboard('pc', 'send', phone, text)
-    await until('the question', () => screen().includes('text to paste'))
+    await until('the question', () => screen().includes('sends you text to paste'))
     assert(!screen().includes(secret), 'the question shows the text')
     assert.match(screen(), /2 lines/)
     shot('phone-text-question')
@@ -544,7 +555,7 @@ export async function phone(tools: Tools, camera: boolean) {
     const long = join(work, 'long.txt')
     writeFileSync(long, `${'a'.repeat(99)}🙂`.padEnd(512 * 1024 - 2, 'b'))
     const filling = clipboard('pc', 'send', phone, `@${long}`)
-    await until('the question', () => screen().includes('text to paste'))
+    await until('the question', () => screen().includes('sends you text to paste'))
     await answer('Put on clipboard')
     await until('the end of the command', () => filling.ended !== undefined)
     assert.equal(filling.ended, 0, filling.said)
@@ -612,6 +623,8 @@ export async function phone(tools: Tools, camera: boolean) {
     }
     const listening = (host = command('pc', 'listen', '--dest', work))
     await says(listening, 'Ready.')
+    const watching = await attach()
+    watching.early(WATCH)
     await terminal(listening)
     const shown = (text: string, times = 1) => until(`the terminal to show ${text}`, () => page.run(`document.querySelector('.xterm-rows')?.innerText.split(${JSON.stringify(text)}).length > ${times}`))
     await page.run(`document.querySelector('.xterm-helper-textarea').focus()`)
@@ -630,6 +643,7 @@ export async function phone(tools: Tools, camera: boolean) {
     shot('phone-leave-terminal')
     await press('End terminal')
     await says(listening, 'The terminal is closed')
+    watching.close()
     page.close()
     page = await attach()
     await title('Terminal')
@@ -645,15 +659,7 @@ export async function phone(tools: Tools, camera: boolean) {
       const watching = await attach()
       page = await attach()
       // To the log of Android, in case the page goes away by itself.
-      watching.early(`(() => {
-        const tell = (it) => console.warn('watch ' + location.pathname + ' ' + Math.round(performance.now()) + ': ' + it)
-        tell('starts, entries: ' + history.length)
-        navigation.addEventListener('navigate', (it) => tell(['navigate', it.navigationType, it.destination.url, it.destination.index, it.userInitiated].join(' ')))
-        for (const name of ['popstate', 'pagehide', 'click', 'focusin'])
-          addEventListener(name, (it) => tell([name, it.target?.tagName, it.isTrusted].join(' ')), true)
-        for (const name of ['back', 'go'])
-          Object.defineProperty(history, name, { value: (...rest) => { tell(name + new Error().stack); History.prototype[name].apply(history, rest) } })
-      })()`)
+      watching.early(WATCH)
       await terminal(listening)
       if (left % 2) await sleep(3000)
       shell('input', 'text', 'echo%sagain')
@@ -859,8 +865,9 @@ export async function phone(tools: Tools, camera: boolean) {
       await title('Device')
     }
     const photo = join(work, 'beach.png')
+    const sunset = join(work, 'sunset.png')
     const bill = join(work, 'bill.pdf')
-    for (const it of [photo, bill]) writeFileSync(it, randomBytes(50_000))
+    for (const it of [photo, sunset, bill]) writeFileSync(it, randomBytes(50_000))
     assert.equal(await unasked(), false)
     await settings()
     await press('Pictures and the like')
@@ -871,17 +878,27 @@ export async function phone(tools: Tools, camera: boolean) {
     shot('phone-unasked')
     throwAway()
     await sleep(3000)
-    const count = arrived().length
-    const sender = command('pc', 'send', photo, '--to', device!.phone)
-    await until('the end of the command', () => sender.ended !== undefined, 120_000)
-    assert.equal(sender.ended, 0, sender.said)
-    await until('the picture', () => arrived().length > count)
+    const send = async (file: string) => {
+      const sender = command('pc', 'send', file, '--to', device!.phone)
+      await until('the end of the command', () => sender.ended !== undefined, 120_000)
+      assert.equal(sender.ended, 0, sender.said)
+      await until('the picture', () => shell('ls', '/sdcard/Download/Punch').includes(basename(file)))
+    }
+    await send(photo)
     await notice('beach.png arrived')
+    // A second one does not hide the first.
+    await send(sunset)
+    await notice('2 files arrived')
     assert(isAway(), 'the app came to the front by itself')
     shell('cmd', 'statusbar', 'expand-notifications')
     await sleep(1500)
     shot('phone-unasked-notification')
-    shell('cmd', 'statusbar', 'collapse')
+    await tap('2 files arrived')
+    await until('no notification of it', () => !notices().some((it) => it.includes('files arrived')))
+    await open()
+    page = await attach()
+    throwAway()
+    await sleep(3000)
     // Anything else still asks.
     await offer(bill)
     await settings()

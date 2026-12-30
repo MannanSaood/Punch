@@ -357,6 +357,11 @@ pub fn classify_path(path: &str) -> RiskLevel {
     folders.max().unwrap_or(RiskLevel::Low).max(own)
 }
 
+/// Also what only says how to draw the character before it, such as an emoji.
+fn is_unseen(character: char) -> bool {
+    is_hidden(character) || matches!(character, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
 /// Pictures, sound, video and plain text: what a device may send without anybody
 /// being asked, if a person allowed that. This names what is allowed, so a type
 /// that nobody thought of still asks, and so do playlists and documents. Punch
@@ -376,20 +381,21 @@ const NOT_PLAIN: &[&str] = &["cmakelists.txt", "conanfile.txt", "requirements"];
 pub fn is_plain(path: &str) -> bool {
     let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
     let extension = Path::new(name).extension().and_then(|it| it.to_str());
-    let extension = extension.map(str::to_lowercase).unwrap_or_default();
+    // Not `to_lowercase`, which makes a K of the sign for Kelvin.
+    let extension = extension.map(str::to_ascii_lowercase).unwrap_or_default();
     (folders.is_empty() || folders.split('/').all(is_plain_folder))
         && classify_path(path) == RiskLevel::Low
         && !name.starts_with('.')
         && !NOT_PLAIN
             .iter()
             .any(|it| name.to_lowercase().starts_with(it))
-        && !name.chars().any(is_hidden)
+        && !name.chars().any(is_unseen)
         && PLAIN_EXTENSIONS.contains(&extension.as_str())
 }
 
 /// Windows takes a folder with a `{number}` in its name for something else.
 pub fn is_plain_folder(name: &str) -> bool {
-    classify_folder(name) == RiskLevel::Low && !name.chars().any(|it| it == '{' || is_hidden(it))
+    classify_folder(name) == RiskLevel::Low && !name.chars().any(|it| it == '{' || is_unseen(it))
 }
 
 /// Generate a short session fingerprint for verbal verification.

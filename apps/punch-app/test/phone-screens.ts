@@ -77,6 +77,7 @@ const scenes: Scene[] = [
   s('declined', `kind: 'send', state: { is: 'declined' }`),
   s('declined-here', `state: { is: 'declined' }`),
   s('failed', `kind: 'send', state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`),
+  s('failed-partly', `kind: 'receive', unasked: true, saved: ['Beach.jpg', 'Sunset.jpg'], files: [file('Beach.jpg', 2400000), file('Sunset.jpg', 2400000), file('Long.mp4', 900000000)], state: { is: 'failed', error: { code: 'lost', message: 'x' } }`),
   s('failed-relay', `kind: 'send', can_relay: true, state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`),
   s('stopped', `state: { is: 'stopped' }`),
   s('port-shared', `kind: 'share_port', files: [], progress: null, port: { port: 8080, protocol: 'tcp', name: '', local_port: null }, streams: 2, traffic: 48_200_000`),
@@ -634,6 +635,31 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.do('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' })
     await sleep(100)
     assert.equal((await tab.calls('terminal_type')).map((it: { keys: string }) => it.keys).join(''), 'lz\x7fs x\r')
+  },
+  // Android puts the focus on the first button by itself, if nothing has it.
+  async 'typing never presses the button that ends a terminal'(tab) {
+    await tab.show({ name: 'stop', page: 'terminal.html' })
+    await tab.says('Studio PC')
+    const key = async (key: string, code: string, number: number, text?: string) => {
+      const it = { key, code, windowsVirtualKeyCode: number }
+      await tab.do('Input.dispatchKeyEvent', { type: 'keyDown', ...it, text })
+      await tab.do('Input.dispatchKeyEvent', { type: 'keyUp', ...it })
+    }
+    const stop = `document.querySelector('.live button')`
+    for (const it of [[' ', 'Space', 32, ' '], ['Enter', 'Enter', 13, '\r'], ['l', 'KeyL', 76, 'l']] as const) {
+      await tab.run(`${stop}.focus()`)
+      await key(...it)
+    }
+    await sleep(100)
+    assert.deepEqual(await tab.calls('terminal_close'), [])
+    assert.equal((await tab.calls('terminal_type')).map((it: { keys: string }) => it.keys).join(''), ' \rl')
+    // Somebody who goes there with the keyboard means it.
+    await tab.run(`document.querySelector('main h1').focus()`)
+    await key('Tab', 'Tab', 9)
+    assert(await tab.run(`document.activeElement === ${stop}`), 'Tab goes to the button')
+    await key('Enter', 'Enter', 13, '\r')
+    await sleep(100)
+    assert.equal((await tab.calls('terminal_close')).length, 1)
   },
   async 'going back from a terminal asks first'(tab) {
     await tab.show({ name: 'leave', page: 'terminal.html' })

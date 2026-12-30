@@ -134,6 +134,7 @@ object Phone {
     "forget" -> notices.forget(args.getString("id"))
     "forgetAll" -> notices.forgetAll()
     "arrived" -> notices.arrived(args)
+    "isArrivedShown" -> notices.isArrivedShown()
     // Going on without the window
     "keep" -> onMain {
       activity?.let { if (isVisible()) notices.request(it) }

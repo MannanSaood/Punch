@@ -17,6 +17,11 @@ impl App {
         else {
             return Err(Error::unknown());
         };
+        // It has one as soon as the other device allowed it. Before that, this is
+        // only what a page asked for.
+        if port.local_port.is_none() {
+            return Err(Error::unknown());
+        }
         let name = punch_core::devices::checked_name(name).map_err(|_| {
             let message = "a name needs 1 to 64 characters that people can see";
             Error::new(Code::Other, message)
