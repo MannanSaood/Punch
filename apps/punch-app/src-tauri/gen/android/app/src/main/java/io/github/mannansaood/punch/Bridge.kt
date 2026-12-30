@@ -75,11 +75,12 @@ class Bridge(first: Activity) : Plugin(first) {
         else -> invoke.resolve(value(result))
       }
     } catch (error: Exception) {
-      invoke.reject(error.message ?: error.javaClass.simpleName)
+      invoke.reject((error.message ?: error.javaClass.simpleName).whole())
     }
   }
 
-  private fun value(it: Any?) = JSObject().apply { put("value", it ?: JSONObject.NULL) }
+  private fun value(it: Any?) =
+    JSObject().apply { put("value", if (it is String) it.whole() else it ?: JSONObject.NULL) }
 
   // ─── Files ───
 
