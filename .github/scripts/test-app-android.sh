@@ -35,9 +35,11 @@ adb shell settings put secure show_ime_with_hard_keyboard 1
 PUNCH_PORT=18470 "$server" &
 # With every permission, so that no question of Android is in the way.
 adb install -g "$apk"
+adb logcat -G 16M
 adb logcat -c
 cd "$(dirname "$0")/../../apps/punch-app"
 if ! node test/drive.ts --adb --punch "$punch" --server ws://127.0.0.1:18470 --shots "$shots"; then
+    adb logcat -d > "$shots/logcat.txt" || true
     adb logcat -d | grep -E "RustStdoutStderr|Tauri/|AndroidRuntime|DEBUG  |chromium|(ActivityManager|ActivityTaskManager|ForegroundService).*mannansaood" \
         | cut -c1-400 | tail -200
     exit 1

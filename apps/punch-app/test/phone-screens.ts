@@ -276,6 +276,8 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.title('Punch asks you')
     await tab.run('fakeSession({})')
     await tab.title('Receiving')
+    // Going on to the transfer is not leaving.
+    assert.deepEqual(await tab.calls('stop'), [])
     await tab.run('history.back()')
     await sleep(200)
     assert.notEqual(await tab.run(`document.querySelector('input')?.value ?? ''`), '7421-K7M-Q2X')
@@ -292,6 +294,7 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.tap('Use ')
     await sleep(100)
     assert.deepEqual(await tab.calls('send'), [{ files: ['1', '2'], to: { with: 'device', id: 'pc' }, copies: 1 }])
+    assert.deepEqual(await tab.calls('unpick'), [])
   },
   async 'leaving the files forgets them'(tab) {
     await tab.show({ name: 'forget', make: `{ picked: ${PICKED} }` })

@@ -62,6 +62,17 @@ export async function phone(tools: Tools) {
     await sleep(1300)
     it.child.stdin!.write(`${text}\n`)
   }
+  const touchField = async () => {
+    const field = await until('the field', () =>
+      screen().match(/class="android.widget.EditText"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1).map(Number))
+    shell('input', 'tap', String((field[0]! + field[2]!) >> 1), String((field[1]! + field[3]!) >> 1))
+    await until('the cursor in the field', () => page.run(`document.activeElement?.tagName === 'INPUT'`))
+  }
+  const typeCode = async (it: string) => {
+    await touchField()
+    shell('input', 'text', it.replaceAll('-', '').toLowerCase())
+    await until('the code', () => page.run(`document.querySelector('main input').value === ${JSON.stringify(it)}`))
+  }
   const isAway = () => !shell('dumpsys', 'window').match(/mCurrentFocus=.*/)?.[0].includes(PACKAGE)
   const home = async () => {
     await page.run(`history.state.depth && history.go(-history.state.depth)`)
@@ -105,9 +116,10 @@ export async function phone(tools: Tools) {
 
   await part('back goes back, and leaves the app without ending it', async () => {
     await page.run('window.marker = 1')
-    await press('Devices')
+    // Android ignores steps that no finger made.
+    await tap('Devices')
     await title('Devices')
-    await press('Pair a device')
+    await tap('Pair a device')
     await title('Pair a device')
     key('KEYCODE_BACK')
     await title('Devices')
@@ -125,10 +137,7 @@ export async function phone(tools: Tools) {
     await title('Receive')
     await page.run('window.marker = 1')
     const height = await page.run('innerHeight')
-    // Where Android says that it is, so that the edges of the page do not matter.
-    const field = await until('the field', () =>
-      screen().match(/class="android.widget.EditText"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1).map(Number))
-    shell('input', 'tap', String((field[0]! + field[2]!) >> 1), String((field[1]! + field[3]!) >> 1))
+    await touchField()
     await until('the keyboard', () => page.run(`innerHeight < ${height} - 100`))
     shot('phone-keyboard')
     assert(await page.run(`[...document.querySelectorAll('.foot button')].every((it) => it.getBoundingClientRect().bottom <= innerHeight + 1)`))
@@ -150,9 +159,7 @@ export async function phone(tools: Tools) {
     const risky = command('one', 'send', join(work, 'risk', 'setup.exe'))
     await press('Receive')
     await title('Receive')
-    await page.run(`document.querySelector('main input').focus()`)
-    shell('input', 'text', (await code(risky)).replaceAll('-', '').toLowerCase())
-    await until('the code', () => page.run(`${CODE}.test(document.querySelector('main input').value)`))
+    await typeCode(await code(risky))
     await press('Continue')
     await title('Punch asks you')
     await until('the dialog', () => screen().includes('setup.exe'))
@@ -228,8 +235,7 @@ export async function phone(tools: Tools) {
     await press('Devices')
     await press('Pair a device')
     await title('Pair a device')
-    await page.run(`document.querySelector('main input').focus()`)
-    shell('input', 'text', (await code(pairing)).replaceAll('-', ''))
+    await typeCode(await code(pairing))
     await press('Continue')
     await says(pairing, '(yes/no):')
     await type(pairing, 'yes')
@@ -279,6 +285,7 @@ export async function phone(tools: Tools) {
   })
 
   await part('a terminal of the computer, with the keys that phones do not have', async () => {
+    const { name } = await page.invoke('this_device')
     for (const rest of [['devices', 'allow', name, 'terminal'], ['devices', 'terminals', 'on']]) {
       const it = command('pc', ...rest)
       await says(it, '(yes/no):')

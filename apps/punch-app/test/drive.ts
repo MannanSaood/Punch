@@ -152,12 +152,12 @@ function command(home: string, ...rest: string[]) {
 
 // ─── Android ───
 
-/** Taps a button of a native dialog, like a finger. */
+/** Taps something that Android shows, like a finger. */
 async function tap(text: string) {
   const at = await until(`the button ${text}`, () => {
     adb('shell', 'uiautomator', 'dump', '/sdcard/window.xml')
     const nodes = adb('shell', 'cat', '/sdcard/window.xml').match(/<node[^>]*>/g) ?? []
-    const node = nodes.find((it) => new RegExp(`text="${text}"`, 'i').test(it) && it.includes('enabled="true"'))
+    const node = nodes.find((it) => new RegExp(`(text|content-desc)="${text}"`, 'i').test(it) && it.includes('enabled="true"'))
     return node?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1).map(Number)
   })
   const [left, top, right, bottom] = at as [number, number, number, number]

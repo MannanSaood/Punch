@@ -63,11 +63,14 @@
     session = ''
   }
 
-  // Also with the back gesture.
+  // Leaving ends the check, also with the back gesture. Going on to what the
+  // code opened is not leaving. `session` cannot tell the two apart: while a
+  // component goes away, Svelte gives the values from before.
   let left = false
+  let opened = false
   onDestroy(() => {
     left = true
-    if (session) cancel()
+    if (session && !opened) cancel()
   })
 
   $effect(() => {
@@ -75,7 +78,7 @@
     if (!it) return
     if (it.kind !== 'open') {
       ui.code = typed
-      session = ''
+      opened = true
       return nav.replace({ at: 'session', id: it.id })
     }
     if (it.state.is === 'failed') {
