@@ -57,6 +57,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `relayOnce(session)` | For a session with `can_relay`: a native question, and then the same starts again with a relay allowed for that session only. The setting stays. `null` means that the person said no. Terminals only have it on their own page: `terminal.relay()`, which tells the page that takes its place |
 | `dismiss(session)` | Takes something that is over off the list |
 | `desktop()`, `setAutostart(on)` | Computers only: whether there is a tray, starting with the system, and whether Ctrl+Alt+K works, is taken, or cannot work |
+| `update()` | Computers only. Looks for a new version, asks in a window of its own, installs it and starts Punch again. Answers only if Punch still runs: `newest`, `kept`, or `by_hand` with the version, if a package manager has to do it. `desktop().updates` says whether that is possible: `off` without a key, `by_hand`, `works`. `desktop().newer` is a version that was found. The setting `look_for_updates` looks once a day and only says so |
 | `watched()` | What a controlled computer showed last. New text comes as the event `watched` |
 | `devices()`, `online()`, `look(device)` | The list, who is reachable now, and what this device may do there |
 | `askPermissions`, `askUnattended`, `askHosting`, `askRemove`, `askClearHistory` | Open a question. They return `false` if nothing was changed |
@@ -172,7 +173,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | Quit while something runs | Done, in `desktop.rs` |
 | Ctrl+Alt+K | Done. Registered only while somebody controls this computer, and tried once at the start. If another program has it, the main window, the settings and the sign say so, and Punch tries again until it is free. Not possible on Wayland, which they say too |
 
-**Not built:** updates and signed installers. They need keys that only the owner can provide: [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md).
+**Built, but switched off:** updates and signed installers. They need keys that only the owner can provide: [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md). Until then, Settings says that Punch cannot look for updates yet.
 
 While a mocked page is enough, `npm run screens` looks at every desktop screen in Chrome with a pretended Rust. `test/pair.ts` lets two real apps use every feature with each other (Windows, debug build).
 

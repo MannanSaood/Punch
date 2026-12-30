@@ -281,6 +281,7 @@ v1 does not confine the shell and does not claim to.
 - **Rust calls Android without Tauri for this.** A page cannot reach that way, because it is no command and no plugin.
 - **Less protection needs a question as well:** another server or relay, allowing relays again, and longer limits for terminals. **A relay for one session** has a question of its own. The yes counts once, and only for the same thing again: the same files to the same device, the same code, port, chat or terminal. A page cannot use it for anything else, and "Direct only" stays on.
 - Files that another app shares with Punch are only taken by their content address, never by a path, which could point into Punch's own folder.
+- **Updates (desktop) are off until the owner has made a key.** Without one in `tauri.conf.json`, Punch does not even look, and says so. With one: it looks when somebody asks for it, or once a day if that was switched on, and then it only says that there is something. The question before installing comes from Rust, in a window of its own. The signature is checked with the key in the installed app, and the version has to be part of the signature, so an old version cannot pass as a new one. Nothing older than the installed one is offered. Only https, at most 300 MB, and no page can call the updater itself. A package of a Linux system is not replaced: Punch only says that there is a new one.
 - **The local HTTP API gets none of this.** It cannot pair, approve, change permissions, or open or host a terminal. A program with its token is not a person.
 
 ## Limits against flooding
@@ -333,6 +334,9 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Empty folders do not count for the risk | Nothing in them can start |
 | Power that fails right after a folder arrived can damage small files in it | Waiting for the disk after each of thousands of files would take too long. A single file is written safely |
 | People tap "They match" without comparing | Making one side pick the right words from three would help. It changes the approved mockups, so it is a suggestion for the owner |
+| Whoever has the key for updates, or the account on GitHub together with the secrets, can run programs on every computer that installs an update | That is what an updater is. The key belongs into an environment that asks the owner each time, and in an offline copy. Installed apps cannot be told to stop trusting a stolen key |
+| GitHub, or whoever can stop the connection, can hide that there is an update | Punch says when it cannot reach the releases, but cannot know what it is not told |
+| GitHub sees the IP address of whoever looks for updates | Nothing else is sent but the version and the kind of system. It is off at first |
 | Nobody independent has audited this. The review was done by an AI reviewer | An audit costs money and time. Worth it before promising security to others |
 
 ## Review
