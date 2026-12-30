@@ -82,7 +82,7 @@ More situations, three rounds each:
 | Two normal routers, UDP blocked for the first 6 seconds | Direct in 3 of 3 after 5.7 s at most. Iroh alone would wait a minute |
 | A 16 MB file, normal against hard router | Direct in 3 of 3 |
 
-**Port guessing, all runs together:** direct in 32 of 32 sessions, after 2 to 4.8 seconds. Twenty of them were extra rounds only for this.
+**Port guessing, all runs together:** direct in 32 of 32 sessions, after 2 to 4.8 seconds. Twenty of them were extra rounds only for this. In CI until 30 December 2026: 244 of 245, half of them within 2.4 seconds, the slowest after 5.4. The one that failed stayed on the relay for its whole session, because Punch guesses only once.
 
 **Speed.** A guessed path goes through a small tunnel on each device. With an optimised build and files in memory, a 256 MB file ran at 14 to 15 MB/s through it and at 14 to 19 MB/s without it (two transfers each, over 40 ms round trips).
 

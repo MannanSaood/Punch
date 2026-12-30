@@ -62,6 +62,16 @@ impl Side {
         }
     }
 
+    /// Wait for news. If none comes, say how things stand, because a test that
+    /// only takes too long tells nobody why.
+    async fn news(&mut self) {
+        match tokio::time::timeout(Duration::from_secs(40), self.events.recv()).await {
+            Ok(Ok(_) | Err(broadcast::error::RecvError::Lagged(_))) => {}
+            Ok(Err(error)) => panic!("{error}"),
+            Err(_) => panic!("nothing happens: {:#?}", self.app.overview().sessions),
+        }
+    }
+
     async fn session(&mut self, id: &str, wanted: impl Fn(&Session) -> bool) -> Session {
         loop {
             let now = self.app.session(id).unwrap();
@@ -69,10 +79,7 @@ impl Side {
                 return now;
             }
             assert!(!now.state.is_over(), "{now:?}");
-            match self.events.recv().await {
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                Err(error) => panic!("{error}"),
-            }
+            self.news().await;
         }
     }
 
@@ -97,7 +104,7 @@ impl Side {
             if let Some(question) = self.app.overview().questions.into_iter().next() {
                 return question;
             }
-            self.events.recv().await.unwrap();
+            self.news().await;
         }
     }
 
