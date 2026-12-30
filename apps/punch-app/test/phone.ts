@@ -271,7 +271,9 @@ export async function phone(tools: Tools) {
     writeFileSync(small, randomBytes(2000))
     const asking = command('pc', 'send', small, '--to', name)
     const asked = await notice('wants to send')
-    assert(asked.includes('publicNotification') || asked.includes('publicVersion'), asked)
+    // One for the locked phone, and one with the names.
+    const versions = asked.match(/android\.title=/g)?.length ?? 0
+    assert(versions > 1 || /public(Notification|Version)/.test(asked), asked)
     shell('cmd', 'statusbar', 'expand-notifications')
     await sleep(1500)
     shot('phone-asked')
