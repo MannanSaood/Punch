@@ -265,7 +265,7 @@ v1 does not confine the shell and does not claim to.
 
 ### Clipboard
 
-- **Only a person sends it**: with a button, or with a shortcut that is off at first and goes to the one device that was chosen for it, in a question that Rust opens. Removing that device turns it off. Nothing watches the clipboard, and nothing is sent when it changes. The button only works while a window of Punch is in front, and Rust reads the clipboard itself, so the main page never sees the text.
+- **Only a person sends it**: with a button, or with a shortcut that is off at first and goes to the one device that was chosen for it, in a question that Rust opens. Removing that device turns it off. If it was removed with the command, the next press does. Nothing watches the clipboard, and nothing is sent when it changes. The button only works while a window of Punch is in front, and Rust reads the clipboard itself, so the main page never sees the text.
 - A device can never ask for the clipboard of another one. There is no message for that.
 - **Only text, up to 1 MB.** Pictures, files and formatted text are not sent. Control characters are removed before sending, and text that contains some is refused on arrival, because a terminal could take them as commands.
 - **The receiver is asked each time.** The question says how many bytes and lines it is, before the text is sent, and warns that a terminal can run each line. If the text has characters that nobody can see, it says so. It does not show the text, because that could be a password and others may see the screen. What arrives has to be exactly what was announced. Nothing gets onto the clipboard after somebody stopped it.

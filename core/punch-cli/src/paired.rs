@@ -792,7 +792,7 @@ async fn answer(
             let show = |text: punch_core::devices::clipboard::Text| async move {
                 // Nobody should take a line of it for one of Punch.
                 for line in text.reveal().lines() {
-                    println!("  | {}", punch_core::safety::visible(line));
+                    println!("  | {}", punch_core::safety::visible_line(line));
                 }
                 Ok(())
             };

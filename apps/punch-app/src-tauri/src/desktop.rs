@@ -33,6 +33,9 @@ const SEND: &str = "--send";
 struct Keys {
     kill: Mutex<Shortcut>,
     clipboard: Mutex<Shortcut>,
+    /// Two that take the same shortcut at once would each think that another
+    /// program has it.
+    taking: Mutex<()>,
 }
 
 pub fn plugins(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
@@ -76,6 +79,7 @@ pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
     handle.manage(Keys {
         kill: Mutex::new(Shortcut::Works),
         clipboard: Mutex::new(Shortcut::Works),
+        taking: Mutex::new(()),
     });
     // Some Linux desktops have no place for it.
     let tray = tray::build(handle);
@@ -346,6 +350,8 @@ fn arm(handle: &AppHandle, on: bool) {
 
 /// Takes a shortcut, or gives it back.
 fn take_keys(handle: &AppHandle, wanted: &str, on: bool, which: Which) {
+    let keys = handle.state::<Keys>();
+    let _one = keys.taking.lock().unwrap_or_else(PoisonError::into_inner);
     let shortcuts = handle.global_shortcut();
     let has = shortcuts.is_registered(wanted);
     if !on {
@@ -362,7 +368,7 @@ fn take_keys(handle: &AppHandle, wanted: &str, on: bool, which: Which) {
             Err(_) => Shortcut::Taken,
         },
     };
-    *lock(which(&handle.state::<Keys>())) = now;
+    *lock(which(&keys)) = now;
 }
 
 fn lock(now: &Mutex<Shortcut>) -> std::sync::MutexGuard<'_, Shortcut> {

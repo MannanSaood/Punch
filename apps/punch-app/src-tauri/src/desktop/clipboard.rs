@@ -50,18 +50,24 @@ pub fn put(text: &str, is_wanted: &dyn Fn() -> bool) -> anyhow::Result<()> {
 /// Whether somebody reads it now. On some systems the program that the text
 /// belongs to hands it over, and may never do so.
 static READING: AtomicBool = AtomicBool::new(false);
+struct Reading;
+impl Drop for Reading {
+    fn drop(&mut self) {
+        READING.store(false, Ordering::SeqCst);
+    }
+}
 const LONGEST_READ: Duration = Duration::from_secs(5);
 
 async fn read() -> Result<std::result::Result<String, arboard::Error>> {
     if READING.swap(true, Ordering::SeqCst) {
         let message = "the clipboard is being read already";
-        return Err(Error::new(Code::Busy, message));
+        return Err(Error::new(Code::Other, message));
     }
-    let reading = tokio::task::spawn_blocking(|| {
+    let reading = Reading;
+    let reading = tokio::task::spawn_blocking(move || {
+        let _reading = reading;
         // Not the one that writes, which must not have to wait for this.
-        let text = arboard::Clipboard::new().and_then(|mut it| it.get_text());
-        READING.store(false, Ordering::SeqCst);
-        text
+        arboard::Clipboard::new().and_then(|mut it| it.get_text())
     });
     let read = tokio::time::timeout(LONGEST_READ, reading).await;
     let read = read.map_err(|_| {
@@ -93,7 +99,13 @@ pub fn pressed(handle: &AppHandle) {
         let mut events = app.subscribe();
         let failed = match send(&handle, &device).await {
             Err(error) if error.code == Code::Busy => return,
-            Err(error) => error,
+            Err(error) => {
+                // Removed with the command, or paired again since.
+                if error.code == Code::Removed {
+                    let _ = app.set_clipboard_to(None).await;
+                }
+                error
+            }
             Ok(id) => loop {
                 match app.session(&id).map(|it| it.state) {
                     Ok(State::Failed { error }) => break error,
