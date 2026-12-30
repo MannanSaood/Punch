@@ -1,0 +1,35 @@
+<script lang="ts" module>
+  // Square ends, one weight.
+  const PATHS = {
+    up: 'M12 20V4M5 11l7-7 7 7',
+    down: 'M12 4v16M5 13l7 7 7-7',
+    back: 'M20 12H4M11 5l-7 7 7 7',
+    go: 'M9 5l7 7-7 7',
+    left: 'M19 12H5M11 6l-6 6 6 6',
+    right: 'M5 12h14M13 6l6 6-6 6',
+    home: 'M4 11l8-7 8 7v9H4z',
+    devices: 'M3 5h18v11H3zM8 20h8M12 16v4',
+    phone: 'M7 3h10v18H7zM11 18h2',
+    history: 'M12 4a8 8 0 1 0 8 8M12 8v4l3 2M20 4v5h-5',
+    settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M13 4.5h4v5h-4zM7 14.5h4v5H7z',
+    terminal: 'M4 5h16v14H4zM7 9l3 3-3 3M12 15h5',
+    port: 'M8 4v5M16 4v5M5 9h14v4a7 7 0 0 1-14 0zM12 20v2',
+    chat: 'M4 5h16v11H10l-5 4v-4H4z',
+    file: 'M6 3h8l4 4v14H6zM14 3v4h4',
+    copy: 'M8 8h12v12H8zM16 8V4H4v12h4',
+    share: 'M12 15V4M7 9l5-5 5 5M5 13v7h14v-7',
+    x: 'M5 5l14 14M19 5L5 19',
+    ok: 'M4 13l5 5L20 7',
+    warn: 'M12 3l10 18H2zM12 10v5M12 17.5v1',
+    plus: 'M12 4v16M4 12h16',
+    lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+    net: 'M12 19v.1M8 15a6 6 0 0 1 8 0M5 11.5a10 10 0 0 1 14 0',
+  }
+  export type IconName = keyof typeof PATHS
+</script>
+
+<script lang="ts">
+  let { name, size = 24, weight = 1.6 }: { name: IconName; size?: number; weight?: number } = $props()
+</script>
+
+<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width={weight} stroke-linecap="square" aria-hidden="true"><path d={PATHS[name]} /></svg>

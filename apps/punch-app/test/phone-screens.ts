@@ -1,0 +1,457 @@
+// Opens every screen of the Android app in a browser on this computer, with
+// `fake.js` instead of Rust. It checks what a person with large text or a screen
+// reader needs, and does what fingers do. Build first:
+//
+//   TAURI_ENV_PLATFORM=android npm run build
+//   node test/phone-screens.ts [--shots <folder>] [--browser <chrome or edge>] [--only <screen>]
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { extname, join, normalize } from 'node:path'
+import { parseArgs } from 'node:util'
+
+const { values: args } = parseArgs({
+  options: { shots: { type: 'string' }, browser: { type: 'string' }, only: { type: 'string', default: '' } },
+})
+const places = [
+  args.browser,
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+]
+const browser = places.find((it) => it && existsSync(it))
+assert(browser, 'no browser was found, see --browser')
+if (args.shots) mkdirSync(args.shots, { recursive: true })
+const dist = new URL('../dist/', import.meta.url)
+const fake = readFileSync(new URL('fake.js', import.meta.url), 'utf8')
+
+// ─── What to look at ───
+
+type Scene = { name: string; page?: string; screen?: object; make?: string }
+const CODE = `{ is: 'code', code: '7421-K7M-Q2X' }`
+const over = (it: string) => `{ sessions: [session({ ${it} })] }`
+const at = (name: string, screen: object = { at: name }): Scene => ({ name, screen })
+const s = (name: string, it: string): Scene => ({ name, screen: { at: 'session', id: 's' }, make: over(it) })
+const PICKED = `[{ id: '1', file: file('Holiday photos from the summer in the mountains.zip', 48200000) }, { id: '2', file: file('setup.exe', 1200000, 'high') }]`
+const scenes: Scene[] = [
+  { name: 'first', make: '{ answers: { devices: [], history: [] } }' },
+  { name: 'home', make: over('') },
+  at('receive'), at('pair'), at('terminals'), at('ports'), at('share-port'), at('chats'), at('network'), at('devices'), at('history'), at('settings'),
+  at('send'),
+  { ...at('send-files', { at: 'send' }), make: `{ picked: ${PICKED} }` },
+  { ...at('send-device', { at: 'send', to: 'pc' }), make: `{ picked: ${PICKED} }` },
+  { ...at('devices-none', { at: 'devices' }), make: '{ answers: { devices: [] } }' },
+  { ...at('history-none', { at: 'history' }), make: '{ answers: { history: [] } }' },
+  at('device', { at: 'device', id: 'pc' }), at('device-away', { at: 'device', id: 'phone' }),
+  at('edit-name', { at: 'edit', what: 'name' }), at('edit-server', { at: 'edit', what: 'server' }),
+  s('preparing', `kind: 'send', peer: null, state: { is: 'preparing' }`),
+  s('code-send', `kind: 'send', peer: null, connection: null, state: ${CODE}`),
+  s('code-pair', `kind: 'pair', files: [], peer: null, state: ${CODE}`),
+  s('calling', `kind: 'send', state: { is: 'calling' }`),
+  s('asking', `kind: 'send', state: { is: 'asking' }`),
+  s('question', `state: { is: 'question', id: 'q' }`),
+  s('trying', `state: { is: 'trying' }, connection: null`),
+  s('receiving', ''),
+  s('sending-relay', `kind: 'send', connection: 'relay'`),
+  s('lost', `kind: 'send', peer: null, state: { is: 'lost', code: '7421-K7M-Q2X' }`),
+  s('received', `state: { is: 'done' }, saved: ['Holiday photos from the summer in the mountains (1).zip']`),
+  s('received-risky', `state: { is: 'done' }, files: [file('setup.exe', 5, 'high')], saved: ['setup.exe']`),
+  s('sent', `kind: 'send', state: { is: 'done' }`),
+  s('declined', `kind: 'send', state: { is: 'declined' }`),
+  s('declined-here', `state: { is: 'declined' }`),
+  s('failed', `kind: 'send', state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`),
+  s('stopped', `state: { is: 'stopped' }`),
+  s('port-shared', `kind: 'share_port', files: [], progress: null, port: { port: 8080, protocol: 'tcp', name: '', local_port: null }, streams: 2`),
+  s('port-used', `kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }, streams: 1`),
+  s('port-closed', `kind: 'use_port', files: [], state: { is: 'done' }, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }`),
+  s('paired', `kind: 'pair', files: [], state: { is: 'done' }`),
+  { name: 'chat', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'chat', files: [], progress: null })], answers: { messages: [{ mine: false, text: 'Is the file there?', time: '2026-06-15T10:00:00Z' }, { mine: true, text: 'Yes. https://example.org/a/very/long/address/that/does/not/fit/into/one/line', time: '2026-06-15T10:01:00Z' }] } }` },
+  { name: 'chat-over', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'chat', files: [], state: { is: 'done' } })], answers: { messages: [{ mine: false, text: 'Bye', time: '2026-06-15T10:00:00Z' }] } }` },
+  { name: 'terminal', page: 'terminal.html' },
+  { name: 'terminal-asking', page: 'terminal.html', make: `{ terminal: { state: { is: 'asking' } } }` },
+  { name: 'terminal-over', page: 'terminal.html', make: `{ terminal: { state: { is: 'done' }, end: 'idle' } }` },
+]
+const looks = [
+  { name: 'small', width: 360, height: 640, text: 16 },
+  { name: 'phone', width: 412, height: 892, text: 16 },
+  { name: 'large-text', width: 360, height: 740, text: 32 },
+  { name: 'wide', width: 844, height: 390, text: 16 },
+]
+
+// ─── The browser ───
+
+const types: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff': 'font/woff', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png' }
+const server = createServer((request, response) => {
+  const path = normalize(new URL(request.url!, 'http://x').pathname).replace(/^[\\/]+/, '') || 'index.html'
+  try {
+    const body = readFileSync(new URL(path.replaceAll('\\', '/'), dist))
+    response.writeHead(200, { 'content-type': types[extname(path)] ?? 'application/octet-stream' }).end(body)
+  } catch {
+    response.writeHead(404).end()
+  }
+})
+await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+
+// Never longer than this, whatever hangs.
+setTimeout(() => {
+  console.log('not ok: this took too long')
+  child.kill()
+  process.exit(1)
+}, 180_000).unref()
+const profile = mkdtempSync(join(tmpdir(), 'punch-screens-'))
+const child = spawn(browser, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-sandbox', '--hide-scrollbars', '--disable-extensions', '--disable-features=BackForwardCache,msEdgeSidebarV2', '--renderer-process-limit=3', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'])
+const address = await new Promise<string>((done, failed) => {
+  let said = ''
+  child.stderr.on('data', (data) => {
+    said += data
+    const found = /ws:\/\/\S+/.exec(said)
+    if (found) done(found[0])
+  })
+  child.on('exit', () => failed(new Error(`the browser ended: ${said}`)))
+})
+const socket = new WebSocket(address)
+await new Promise((done) => (socket.onopen = done))
+let next = 1
+const open = new Map<number, (it: any) => void>()
+socket.onmessage = ({ data }) => {
+  const it = JSON.parse(String(data))
+  open.get(it.id)?.(it)
+  open.delete(it.id)
+}
+const send = (method: string, params: object = {}, sessionId?: string) =>
+  new Promise<any>((done, failed) => {
+    const id = next++
+    open.set(id, (it) => (it.error ? failed(new Error(`${method}: ${it.error.message}`)) : done(it.result)))
+    socket.send(JSON.stringify({ id, method, params, sessionId }))
+  })
+const sleep = (time: number) => new Promise((done) => setTimeout(done, time))
+
+class Tab {
+  id = ''
+  static async open() {
+    const tab = new Tab()
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
+    tab.id = (await send('Target.attachToTarget', { targetId, flatten: true })).sessionId
+    await tab.do('Page.enable')
+    return tab
+  }
+  do(method: string, params: object = {}) {
+    return send(method, params, this.id)
+  }
+  async run(expression: string): Promise<any> {
+    const { result, exceptionDetails } = await this.do('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
+    return result.value
+  }
+  async until(what: string, expression: string) {
+    for (let i = 0; i < 100; i++) {
+      if (await this.run(expression).catch(() => false)) return
+      await sleep(50)
+    }
+    throw new Error(`waited in vain for ${what}; the page says: ${await this.run('document.body.innerText')}`)
+  }
+  #script = ''
+  async show(scene: Scene, look = looks[1]!) {
+    await this.do('Emulation.setDeviceMetricsOverride', { width: look.width, height: look.height, deviceScaleFactor: 1, mobile: true })
+    await this.do('Page.setFontSizes', { fontSizes: { standard: look.text, fixed: look.text } })
+    await this.do('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+    if (this.#script) await this.do('Page.removeScriptToEvaluateOnNewDocument', { identifier: this.#script })
+    const source = `if (location.protocol === 'http:') { window.fakeScene = ${JSON.stringify(scene)};
+      window.fakeErrors = []; addEventListener('error', (it) => fakeErrors.push(it.message));
+      addEventListener('unhandledrejection', (it) => fakeErrors.push(String(it.reason?.message ?? it.reason)));
+      ${fake} }`
+    this.#script = (await this.do('Page.addScriptToEvaluateOnNewDocument', { source })).identifier
+    await this.do('Page.navigate', { url: `${origin}/${scene.page ?? 'index.html'}?${scene.name}` })
+    await this.until(scene.name, `location.search === '?${scene.name}' && document.querySelector('main h1') && (${!!scene.page} || fakeCalls.length > 1)`)
+    await this.run('document.fonts.ready.then(() => new Promise((done) => setTimeout(done, 80)))')
+  }
+  async tap(name: string) {
+    const it = JSON.stringify(name)
+    await this.until(`the button ${name}`, `(() => {
+      const all = [...document.querySelectorAll('button, [role=switch]')].filter((it) => !it.disabled)
+      const said = (it) => (it.getAttribute('aria-label') ?? it.innerText).trim().toLowerCase()
+      const found = all.find((it) => said(it) === ${it}.toLowerCase()) ?? all.find((it) => said(it).startsWith(${it}.toLowerCase()))
+      found?.click()
+      return !!found
+    })()`)
+  }
+  title = (text: string) => this.until(`the title ${text}`, `document.querySelector('main h1')?.innerText.toLowerCase() === ${JSON.stringify(text.toLowerCase())}`)
+  says = (text: string) => this.until(`the words ${text}`, `document.body.innerText.toLowerCase().includes(${JSON.stringify(text.toLowerCase())})`)
+  calls = (command: string) => this.run(`fakeCalls.filter((it) => it[0] === ${JSON.stringify(command)}).map((it) => it[1])`)
+  async type(field: string, text: string) {
+    await this.run(`(() => { const it = document.querySelector(${JSON.stringify(field)}); it.focus(); it.select?.() })()`)
+    for (const it of text) await this.do('Input.dispatchKeyEvent', { type: 'char', text: it })
+  }
+  async shot(name: string) {
+    if (!args.shots) return
+    const { data } = await this.do('Page.captureScreenshot', { format: 'png' })
+    writeFileSync(join(args.shots, `${name}.png`), Buffer.from(data, 'base64'))
+  }
+}
+
+// ─── What has to be true on every screen ───
+
+const examine = `(() => {
+  const wrong = [...fakeErrors.map((it) => 'error: ' + it)]
+  const main = document.querySelector('main')
+  const name = (it) => (it.getAttribute('aria-label') || it.innerText || it.className || it.tagName).trim().slice(0, 40)
+  const shown = (it) => { const at = it.getBoundingClientRect(); return at.width > 1 && at.height > 1 && getComputedStyle(it).visibility !== 'hidden' }
+  if (document.documentElement.scrollWidth > innerWidth) wrong.push('wider than the screen: ' + document.documentElement.scrollWidth)
+  if (document.documentElement.scrollHeight > innerHeight + 1) wrong.push('the page scrolls: ' + [...document.querySelectorAll('body *')].filter((it) => it.getBoundingClientRect().bottom > innerHeight + 1 && !it.closest('.scroll')).map((it) => it.outerHTML.slice(0, 60)).slice(0, 4))
+  const top = (it) => { const at = it.getBoundingClientRect(); const hit = document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2); return !hit || it.contains(hit) }
+  for (const it of main.querySelectorAll('button, input, [role=switch]')) {
+    if (!shown(it) || it.closest('.xterm')) continue
+    const at = it.getBoundingClientRect()
+    if (at.height < 47.5 || at.width < 47.5) wrong.push('too small to tap: ' + name(it) + ' ' + Math.round(at.width) + 'x' + Math.round(at.height))
+    if (!(it.getAttribute('aria-label') || it.innerText.trim())) wrong.push('has no name: ' + it.outerHTML.slice(0, 90))
+    if (at.right > innerWidth + 1 || at.left < -1) wrong.push('beside the screen: ' + name(it))
+    if (!it.closest('.scroll, .mid') && (at.bottom > innerHeight + 1 || at.top < -1)) wrong.push('out of reach: ' + name(it))
+  }
+  for (const it of main.querySelectorAll('*')) {
+    if (it.closest('.xterm, .sr, svg') || !shown(it)) continue
+    const style = getComputedStyle(it)
+    const own = [...it.childNodes].some((node) => node.nodeType === 3 && node.data.trim())
+    if (own && it.scrollWidth > it.clientWidth + 1 && style.display !== 'inline' && it.clientWidth) wrong.push('cut off: ' + name(it))
+    if (own && parseFloat(style.fontSize) < 14 * (parseFloat(getComputedStyle(document.documentElement).fontSize) / 16) * (it.closest('.keys, .tabs, .live') ? 0.5 : 1) - 0.6) wrong.push('small text: ' + name(it) + ' ' + style.fontSize)
+    if (it.classList.contains('scroll') && it.clientHeight < 90 && it.scrollHeight > it.clientHeight + 1) wrong.push('almost no room to scroll: ' + it.clientHeight)
+  }
+  const h1 = [...document.querySelectorAll('h1')]
+  if (h1.length !== 1) wrong.push(h1.length + ' titles')
+  return wrong
+})()`
+
+const problems: string[] = []
+const report = (it: string) => {
+  problems.push(it)
+  console.log(`not ok: ${it}`)
+}
+const work = scenes.filter((it) => it.name.startsWith(args.only)).flatMap((scene) => looks.map((look) => ({ scene, look })))
+async function examineAll() {
+  const tab = await Tab.open()
+  for (let it = work.shift(); it; it = work.shift()) {
+    const name = `${it.scene.name}-${it.look.name}`
+    try {
+      await tab.show(it.scene, it.look)
+      for (const wrong of await tab.run(examine)) report(`${name}: ${wrong}`)
+      await tab.shot(name)
+    } catch (error) {
+      report(`${name}: ${error}`)
+    }
+  }
+}
+
+// ─── What people do ───
+
+const flows: Record<string, (tab: Tab) => Promise<void>> = {
+  async 'back goes through the screens'(tab) {
+    await tab.show({ name: 'back' })
+    await tab.tap('Terminal')
+    await tab.title('Terminal')
+    await tab.tap('Pair a computer')
+    await tab.title('Pair a device')
+    await tab.run('history.back()')
+    await tab.title('Terminal')
+    assert.equal(await tab.run('document.activeElement.tagName'), 'H1')
+    await tab.run('history.back()')
+    await tab.title('Punch')
+  },
+  async 'a code is typed, wrong, and typed again'(tab) {
+    await tab.show({ name: 'home' })
+    await tab.tap('Receive')
+    await tab.title('Receive')
+    await tab.type('input', '7421k7mq2x')
+    assert.equal(await tab.run(`document.querySelector('input').value`), '7421-K7M-Q2X')
+    await tab.tap('Continue')
+    await tab.title('Checking the code')
+    await tab.run(`fakeSession({ kind: 'open', peer: null, files: [], state: { is: 'failed', error: { code: 'wrong_code', message: 'x' } } })`)
+    await tab.until('the form', `document.querySelector('input')?.value === '7421-K7M-Q2X' && document.querySelector('[role=alert]')`)
+    assert.equal((await tab.calls('dismiss')).length, 1)
+    await tab.run(`fakeEvent({ type: 'session_removed', id: 's' })`)
+    await tab.tap('Continue')
+    await tab.run(`fakeSession({ kind: 'open', peer: null, files: [], state: { is: 'calling' } })`)
+    await tab.run(`fakeSession({ state: { is: 'question', id: 'q' } })`)
+    await tab.title('Punch asks you')
+    await tab.run('fakeSession({})')
+    await tab.title('Receiving')
+    // Going on to the transfer is not leaving.
+    assert.deepEqual(await tab.calls('stop'), [])
+    await tab.run('history.back()')
+    await tab.title('Punch')
+    await tab.tap('Receive')
+    await tab.title('Receive')
+    assert.equal(await tab.run(`document.querySelector('input').value`), '', 'a used code came back')
+  },
+  async 'the code comes back only to continue a lost transfer'(tab) {
+    await tab.show({ name: 'lost' })
+    await tab.tap('Receive')
+    await tab.title('Receive')
+    await tab.type('input', '7421k7mq2x')
+    await tab.tap('Continue')
+    await tab.title('Checking the code')
+    await tab.run(`fakeSession({ peer: null, state: { is: 'failed', error: { code: 'lost', message: 'x' } } })`)
+    await tab.title('Not received')
+    await tab.tap('Try again')
+    await tab.title('Receive')
+    assert.equal(await tab.run(`document.querySelector('input').value`), '7421-K7M-Q2X')
+    await tab.run('history.back()')
+    await tab.title('Punch')
+    await tab.tap('Receive')
+    await tab.title('Receive')
+    assert.equal(await tab.run(`document.querySelector('input').value`), '')
+  },
+  async 'mobile data is asked about before sending'(tab) {
+    await tab.show({ name: 'data', screen: { at: 'send' }, make: `{ picked: ${PICKED}, answers: { is_metered: true } }` })
+    await tab.tap('Studio PC')
+    await tab.until('the question', `document.querySelector('[role=dialog]')`)
+    assert.equal((await tab.calls('send')).length, 0)
+    await tab.tap('Not now')
+    await sleep(100)
+    assert.equal((await tab.calls('send')).length, 0)
+    await tab.tap('Studio PC')
+    await tab.tap('Use ')
+    await sleep(100)
+    assert.deepEqual(await tab.calls('send'), [{ files: ['1', '2'], to: { with: 'device', id: 'pc' }, copies: 1 }])
+    assert.deepEqual(await tab.calls('unpick'), [])
+  },
+  async 'leaving the files forgets them'(tab) {
+    await tab.show({ name: 'forget', make: `{ picked: ${PICKED} }` })
+    await tab.tap('Back')
+    await tab.title('Punch')
+    assert.equal((await tab.calls('unpick')).length, 2)
+  },
+  async 'the back gesture forgets files and ends the check of a code'(tab) {
+    await tab.show({ name: 'gesture', make: `{ picked: ${PICKED} }` })
+    await tab.title('Send 2 files')
+    await tab.run('history.back()')
+    await tab.title('Punch')
+    assert.equal((await tab.calls('unpick')).length, 2)
+    await tab.tap('Send')
+    await tab.title('Send')
+    await tab.run('history.back()')
+    await tab.tap('Receive')
+    await tab.type('input', '7421k7mq2x')
+    await tab.tap('Continue')
+    await tab.title('Checking the code')
+    await tab.run('history.back()')
+    await tab.title('Punch')
+    assert.equal((await tab.calls('stop')).length, 1)
+  },
+  async 'trying again asks about mobile data too'(tab) {
+    const failed = `state: { is: 'failed', error: { code: 'offline', message: 'x' } }`
+    await tab.show({ name: 'again', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'send', ${failed} })], answers: { is_metered: true, retry: 's' } }` })
+    await tab.tap('Try again')
+    await tab.until('the question', `document.querySelector('[role=dialog]')`)
+    assert.equal((await tab.calls('retry')).length, 0)
+    await tab.tap('Use ')
+    await sleep(100)
+    assert.equal((await tab.calls('retry')).length, 1)
+    // With a code, there is nothing to try again with.
+    await tab.show({ name: 'code', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'send', peer: null, ${failed} })] }` })
+    assert.equal(await tab.run(`[...document.querySelectorAll('button')].some((it) => it.innerText.toLowerCase().includes('try again'))`), false)
+  },
+  async 'files from another app open the send screen'(tab) {
+    await tab.show({ name: 'shared' })
+    await tab.run(`fakeEvent({ type: 'picked', files: ${PICKED.replaceAll('file(', '((name, size) => ({ name, size }))(')}, problems: [] })`)
+    await tab.title('Send 2 files')
+  },
+  async 'what another device starts opens after a yes'(tab) {
+    await tab.show({ name: 'began' })
+    await tab.run(`fakeSession({ state: { is: 'question', id: 'q' } })`)
+    await sleep(100)
+    await tab.title('Punch')
+    await tab.run('fakeSession({})')
+    await tab.title('Receiving')
+  },
+  async 'the first message of a chat is there'(tab) {
+    await tab.show({ name: 'message', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'chat', files: [], progress: null })], answers: { messages: undefined } }` })
+    await tab.run(`fakeEvent({ type: 'message', session: 's', message: { mine: false, text: 'the first one', time: '2026-06-15T10:00:00Z' } })`)
+    await tab.says('the first one')
+  },
+  async 'the main page comes back after a terminal'(tab) {
+    await tab.show({ name: 'return' })
+    const entries = await tab.run('history.length')
+    await tab.run(`location.href = '/terminal.html'`).catch(() => {})
+    await tab.until('the terminal', `location.pathname === '/terminal.html' && document.querySelector('.xterm') && history.length > ${entries + 1}`)
+    await tab.run('history.go(-2)')
+    await tab.title('Punch')
+  },
+  async 'names cannot write into the page'(tab) {
+    const name = '<img src=x onerror=fakeErrors.push(1)>'
+    await tab.show({ name: 'names', screen: { at: 'session', id: 's' }, make: over(`peer: { id: 'x', name: '${name}' }, files: [file('${name}', 5)]`) })
+    await tab.says(name)
+    assert.equal(await tab.run(`document.querySelectorAll('img').length`), 0)
+  },
+  async 'keys of a terminal'(tab) {
+    await tab.show({ name: 'keys', page: 'terminal.html' })
+    await tab.says('Studio PC')
+    await tab.tap('Control')
+    await tab.until('Ctrl', `document.querySelector('[aria-label=Control]').getAttribute('aria-pressed') === 'true'`)
+    await tab.run(`document.querySelector('.xterm-helper-textarea').focus()`)
+    await tab.do('Input.imeSetComposition', { text: 'c', selectionStart: 1, selectionEnd: 1 })
+    await tab.tap('Up')
+    await tab.run(`fakeOutput('\\x1b[?1h')`)
+    await sleep(100)
+    await tab.tap('Up')
+    await tab.tap('Escape')
+    await sleep(100)
+    assert.deepEqual((await tab.calls('terminal_type')).map((it: { keys: string }) => it.keys), ['\x03', '\x1b[A', '\x1bOA', '\x1b'])
+  },
+  async 'a keyboard on the screen types into a terminal'(tab) {
+    await tab.show({ name: 'type', page: 'terminal.html' })
+    await tab.says('Studio PC')
+    await tab.run(`document.querySelector('.xterm-helper-textarea').focus()`)
+    const compose = (text: string) => tab.do('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+    for (const text of ['l', 'lz', 'l', 'ls']) await compose(text)
+    await tab.do('Input.insertText', { text: 'ls ' })
+    await tab.do('Input.dispatchKeyEvent', { type: 'keyDown', key: 'x', code: 'KeyX', windowsVirtualKeyCode: 88, text: 'x' })
+    await tab.do('Input.dispatchKeyEvent', { type: 'keyUp', key: 'x', code: 'KeyX', windowsVirtualKeyCode: 88 })
+    await tab.do('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' })
+    await sleep(100)
+    assert.equal((await tab.calls('terminal_type')).map((it: { keys: string }) => it.keys).join(''), 'lz\x7fs x\r')
+  },
+  async 'going back from a terminal asks first'(tab) {
+    await tab.show({ name: 'leave', page: 'terminal.html' })
+    await tab.says('Studio PC')
+    await tab.run('history.back()')
+    await tab.until('the question', `document.querySelector('[role=alertdialog]')`)
+    await tab.tap('Stay')
+    await tab.until('no question', `!document.querySelector('[role=alertdialog]')`)
+    assert.equal((await tab.calls('terminal_close')).length, 0)
+    await tab.run('history.back()')
+    await tab.tap('End terminal')
+    await sleep(100)
+    assert.equal((await tab.calls('terminal_close')).length, 1)
+  },
+}
+
+let failed = 0
+try {
+  await Promise.all([examineAll(), examineAll(), examineAll()])
+  console.log(`${scenes.length} screens in ${looks.length} sizes, ${problems.length} problems`)
+  const tab = await Tab.open()
+  for (const [name, flow] of Object.entries(flows)) {
+    try {
+      await flow(tab)
+      const errors = await tab.run('fakeErrors')
+      assert.deepEqual(errors, [])
+      console.log(`ok: ${name}`)
+    } catch (error) {
+      failed++
+      console.log(`not ok: ${name}: ${error}`)
+    }
+  }
+} finally {
+  await send('Browser.close').catch(() => {})
+  server.close()
+  await sleep(500)
+  // The browser may still write there for a moment. It is only a temporary folder.
+  try {
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  } catch {}
+}
+process.exit(problems.length || failed ? 1 : 0)

@@ -2,4 +2,7 @@
 <resources>
     <string name="app_name">Punch</string>
     <string name="main_activity_title">Punch</string>
+    <!-- The names of notifications in the settings of Android -->
+    <string name="channel_running">What runs now</string>
+    <string name="channel_questions">Questions</string>
 </resources>

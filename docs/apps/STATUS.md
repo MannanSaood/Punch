@@ -15,6 +15,7 @@ On 29 December 2026 the owner chose **"No stops"**: the recommended security des
 | A1: security design | **Went ahead without the owner's review** ("No stops") | 30 December 2026 |
 | A4: reimplementation, core and frame for the apps | **Went ahead without the owner's review** ("No stops") | 30 December 2026 |
 | B1: Android mockup | **Approved**: M1 | 29 December 2026 |
+| B2: Android app | **Went ahead without the owner's review** ("No stops") | 30 December 2026 |
 | C1: desktop mockup | **Approved**: D1, sidebar | 29 December 2026 |
 | C2: desktop app | **Went ahead without the owner's review** ("No stops") | 30 December 2026 |
 | Final test run | Not started | |
@@ -29,7 +30,7 @@ On 29 December 2026 the owner chose **"No stops"**: the recommended security des
 |---|---|---|---|
 | N: direct connections | `feat/direct-first` | `core/`, `server/` until it is merged, `CONNECTIVITY.md` | Merged on 29 December 2026 ([pull request](https://github.com/MannanSaood/Punch/pull/13)). The real network tests (N4) are open |
 | A: shell and paired devices | `feat/paired-shell` | `core/` and `server/` after track N, `apps/punch-app` until A4 is approved, `SECURITY_DESIGN.md`, `APP_CONTRACT.md` | Done: A1 to A3 ([pull request](https://github.com/MannanSaood/Punch/pull/14)), A4 ([pull request](https://github.com/MannanSaood/Punch/pull/15)) |
-| B: Android | `feat/android` | `docs/apps/mockups/mobile/`, then `apps/punch-app/src/mobile` and Android files | B1 approved (M1). B2 can start |
+| B: Android | `feat/android` | `docs/apps/mockups/mobile/`, then `apps/punch-app/src/mobile` and Android files | B1 approved (M1). B2 is built ([shared parts](https://github.com/MannanSaood/Punch/pull/29), [app](https://github.com/MannanSaood/Punch/pull/30)). A real phone is not tested yet |
 | C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 approved (D1). C2 is built ([shared parts](https://github.com/MannanSaood/Punch/pull/32), [app](https://github.com/MannanSaood/Punch/pull/33)). Signing and updates wait for the owner: [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md) |
 
 After A4, `apps/punch-app/src/shared` and `core/` change only through small separate pull requests.
@@ -134,7 +135,44 @@ For other tracks:
 - **The project owner approved M1 on 29 December 2026**, after asking for a shorter way to terminal, ports and chat and a clearer marker for the current tab. Both are in `m1.html`. M2 and M3 stay for reference.
 - New rule from the checks: if an approval does not fit on the screen, its buttons come after the text, so nobody accepts before the risk has been on screen.
 - Not checked: a real phone, TalkBack, the back gesture, the on-screen keyboard.
-- Next: B2, once A4 is approved on `main`. Build `m1.html`, and check the four points above on a real phone.
+
+**30 December 2026, B2.** The Android app is built from M1. The owner has not reviewed it ("No stops"). It keeps the three differences of Track A. What differs from the mockup is in the [contract](APP_CONTRACT.md#android-mockup-m1).
+
+What is there besides the screens: native question dialogs, extra keys for terminals, a foreground service with a notification that can stop what runs, a notification for questions that come while the app is not visible (it opens the question and cannot answer it), and a question before mobile data is used.
+
+**Tested in an emulator (Android 15) in CI, with the real app** and the `punch` command as the other device, by `test/drive.ts` and `test/phone.ts`:
+
+- **Commands and pages:** the main page can neither approve anything nor type into a terminal, a page that is gone gets no answers, nothing is loaded from the network, and another server needs a person.
+- **Files:** receiving with a code over a direct connection, declining, sending what another app shared, the history, and the same key after a new start.
+- **In the background:** a chat and a file of 200 MB go on, with a notification. Its button stops what runs. Without the permission for notifications it still works.
+- **A question while the app is not visible** is a notification. A tap opens the question. Nothing is saved before that.
+- **Paired devices:** pairing with a computer, giving it a permission, and a terminal on it with the extra keys. Going back asks before the terminal ends.
+- **Leaving the app:** going back keeps it running, also after opening it with "Share". Throwing it away ends everything, and nothing of it stays.
+- **Accessibility:** names for TalkBack on the first screen, large text with the keyboard open, and the buttons of a question in large text. Nobody listened to TalkBack.
+
+**Tested in a browser with a pretended Rust.** `npm run phone-screens` opens 47 screens in four sizes, also with 200% text: nothing cut off, nothing too small to tap, a name for everything a screen reader needs. Then 15 tasks, such as typing a wrong code, going back, and the question about mobile data.
+
+**Only read, not tried:** the question about mobile data in a native dialog; unlocking with a finger; what happens when Android itself removes the window; Android 11 to 14 and 16.
+
+**Not tested:** any real phone. So: hours in the background, phones that end apps early, changing between Wi-Fi and mobile data, a restart of the phone, TalkBack used by a person, the usual keyboards with their suggestions, and the phone with the desktop app. The steps are in the [contract](APP_CONTRACT.md#test-on-a-real-phone).
+
+A reviewer who did not write the code tried to break the notification, the dialogs and the bridge. They found no way to approve something without a tap on purpose. They reported 1 high, 2 medium and 4 low problems. All are fixed. The high one: after throwing the app away, its notification stayed and it opened empty.
+
+The emulator then found four problems that neither the tests in a browser nor the review had shown. All are fixed:
+
+- Going back from the first screen ended the app and what it was sending or receiving.
+- A code that was typed stopped its own transfer as soon as the next screen opened. A fix after the review had caused this.
+- A used code stood in the field again when the next code was to be typed.
+- Android reported a crash each time the app was thrown away.
+
+**Seen once and not explained:** in one run, the page of a terminal closed by itself about a second after the terminal had started, right after a new start of the app. The terminal ended with it, so nothing stayed open. It did not happen again in later runs. `test/phone.ts` now opens four terminals after new starts each time and writes to the log what closes a page.
+
+**Remaining risks**
+
+- Throwing the app away ends what runs, on purpose.
+- Some phones end apps in the background although Android allows them to go on. Then the same code continues the transfer.
+- On Android 11 and 12, screenshots of Punch are not possible, because nothing else keeps codes out of the list of recent apps.
+- The debug app is signed with a test key and is not for daily use. How the app is distributed is still open.
 
 ### Track C
 

@@ -12,9 +12,11 @@ use std::fs::File;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use tauri::plugin::PluginHandle;
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, Webview, WebviewUrl, WebviewWindowBuilder, Wry};
+use tokio::sync::{broadcast::error::RecvError, watch};
 use zeroize::Zeroizing;
 
 #[derive(Clone)]
@@ -24,6 +26,11 @@ impl Bridge {
     async fn call<T: DeserializeOwned>(&self, what: &str, with: impl Serialize) -> Result<T> {
         let answer = self.0.run_mobile_plugin_async(what, with).await;
         answer.map_err(pages::other)
+    }
+
+    async fn is_metered(&self) -> bool {
+        let metered: Result<Value<bool>> = self.call("isMetered", ()).await;
+        metered.is_ok_and(|it| it.value)
     }
 
     /// Never on the thread of the user interface, which has to do the work.
@@ -140,7 +147,10 @@ pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
         .build()?;
     let (app, bridge) = parts(handle);
     tauri::async_runtime::spawn(ask_all(app.clone(), bridge.clone()));
-    tauri::async_runtime::spawn(shared(app, bridge));
+    tauri::async_runtime::spawn(shared(app.clone(), bridge.clone()));
+    let (visible, watch) = watch::channel(true);
+    tauri::async_runtime::spawn(keep(app.clone(), bridge.clone(), watch));
+    tauri::async_runtime::spawn(live(app, bridge, visible));
     Ok(())
 }
 
@@ -151,7 +161,6 @@ fn parts(handle: &AppHandle) -> (App, Bridge) {
 
 /// Ask every question with a native dialog, where no script can touch it.
 async fn ask_all(app: App, bridge: Bridge) {
-    use tokio::sync::broadcast::error::RecvError;
     let mut events = app.subscribe();
     let mut asked = std::collections::HashSet::new();
     loop {
@@ -187,7 +196,15 @@ async fn ask_all(app: App, bridge: Bridge) {
                     #[serde(default)]
                     chosen: Vec<usize>,
                 }
-                let said: Result<Said> = bridge.call("ask", question.sheet()).await;
+                let warn = app.settings().warn_mobile_data;
+                let sheet = match warn && bridge.is_metered().await {
+                    true => question.sheet_on_mobile_data(),
+                    false => question.sheet(),
+                };
+                // While the app is not visible, a notification says that there
+                // is a question. It can only open the app.
+                let with = json!({ "sheet": sheet, "notice": sheet.notice() });
+                let said: Result<Said> = bridge.call("ask", with).await;
                 let answer = match said {
                     Ok(Said { gone: true, .. }) => return,
                     Ok(Said { yes, chosen, .. }) => question.answer(&Reply { yes, chosen }),
@@ -205,6 +222,102 @@ async fn ask_all(app: App, bridge: Bridge) {
     }
 }
 
+/// As long as something runs, Android lets the app go on without its window, and
+/// shows a notification about it.
+async fn keep(app: App, bridge: Bridge, visible: watch::Receiver<bool>) {
+    let mut events = app.subscribe();
+    let mut shown = None;
+    loop {
+        let now = app.overview().notice();
+        if now != shown {
+            let done: Result<()> = match &now {
+                Some(notice) => bridge.call("keep", notice).await,
+                None => bridge.call("rest", ()).await,
+            };
+            if let Err(error) = done {
+                tracing::warn!("this may stop when the app is left: {error}");
+            }
+            if now.is_none() && !*visible.borrow() {
+                app.pause();
+            }
+            shown = now;
+            // Often enough for a person, and Android ignores more than that.
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        if let Err(RecvError::Closed) = events.recv().await {
+            return;
+        }
+    }
+}
+
+/// Paired devices reach this phone while the app is visible or something runs.
+/// Somebody who only looks up a code elsewhere is back before this ends.
+const GRACE: Duration = Duration::from_secs(10);
+
+/// Without its activity, the bridge refuses every call. A new activity is there
+/// within this time if somebody opened the app again.
+const PATIENCE: u32 = 3;
+
+/// What happens to the app outside its pages.
+async fn live(app: App, bridge: Bridge, visible: watch::Sender<bool>) {
+    let mut refused = 0;
+    loop {
+        let event: Result<Value<String>> = bridge.call("life", ()).await;
+        refused = if event.is_ok() { 0 } else { refused + 1 };
+        match event.as_ref().map(|it| it.value.as_str()) {
+            Ok("visible") => {
+                visible.send_replace(true);
+                if let Err(error) = app.start().await {
+                    tracing::warn!("paired devices cannot reach this one: {error}");
+                }
+            }
+            Ok("hidden") => {
+                visible.send_replace(false);
+                let (app, mut visible) = (app.clone(), visible.subscribe());
+                tauri::async_runtime::spawn(async move {
+                    let back = tokio::time::timeout(GRACE, visible.wait_for(|it| *it));
+                    if back.await.is_err() && !app.is_busy() {
+                        app.pause();
+                    }
+                });
+            }
+            // From the notification
+            Ok("stop") => app.stop_all().await,
+            // Somebody threw the app away, so nothing may go on without them.
+            Ok("gone") => leave(&app, &bridge).await,
+            Ok(_) => {}
+            // It went while something else was going on here.
+            Err(_) if refused >= PATIENCE => leave(&app, &bridge).await,
+            Err(error) => {
+                tracing::warn!("nobody says what happens to the app: {error}");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+    }
+}
+
+/// The window cannot come back in this process, so it ends once the other side
+/// knows.
+async fn leave(app: &App, bridge: &Bridge) {
+    app.pause();
+    app.stop_all().await;
+    let ended = async {
+        while app.is_busy() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(3), ended).await;
+    // Starts the app again if somebody opened it in the meantime. Usually nobody
+    // did, and without an activity the bridge cannot be reached. The service and
+    // its notification end together with the process.
+    let left: Result<()> = bridge.call("leave", ()).await;
+    if left.is_err() {
+        // `std::process::exit` cleans up what other threads still use, and then
+        // Android reports a crash.
+        unsafe { libc::_exit(0) }
+    }
+}
+
 /// Files that other apps share with this one.
 async fn shared(app: App, bridge: Bridge) {
     loop {
@@ -213,7 +326,7 @@ async fn shared(app: App, bridge: Bridge) {
             Err(error) => {
                 // Another app may have shared nonsense. The next one may not.
                 tracing::warn!("this cannot be shared with Punch: {error}");
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         }
     }
@@ -305,6 +418,5 @@ pub async fn clipboard(handle: &AppHandle) -> String {
 }
 
 pub async fn is_metered(handle: &AppHandle) -> bool {
-    let metered: Result<Value<bool>> = parts(handle).1.call("isMetered", ()).await;
-    metered.is_ok_and(|it| it.value)
+    parts(handle).1.is_metered().await
 }
