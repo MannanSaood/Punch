@@ -109,6 +109,10 @@ export const denyUnattended = (device: string) => invoke<void>('deny_unattended'
 // These ask the person first, outside this page. False if nothing was changed.
 export const askPermissions = (device: string, wanted: T.Permission[] = []) =>
   invoke<boolean>('ask_permissions', { device, wanted })
+/** Opens a question. Then pictures, sound, video and plain text of that device
+ * are saved without asking, up to a limit for each day. */
+export const askUnaskedFiles = (device: string) => invoke<boolean>('ask_unasked_files', { device })
+export const denyUnaskedFiles = (device: string) => invoke<void>('deny_unasked_files', { device })
 export const askUnattended = (device: string, hours: number) =>
   invoke<boolean>('ask_unattended', { device, hours })
 export const askHosting = () => invoke<boolean>('ask_hosting')

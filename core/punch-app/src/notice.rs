@@ -160,6 +160,7 @@ mod tests {
             streams: 0,
             traffic: 0,
             can_relay: false,
+            unasked: false,
             end: None,
             since: chrono::Utc::now(),
             ended: None,

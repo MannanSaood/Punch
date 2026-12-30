@@ -76,6 +76,8 @@ export type Session = {
   ended: string | null
   /** `relayOnce()` can try it again. Only then show a button for that. */
   can_relay: boolean
+  /** Nobody was asked about these files. Say so. */
+  unasked: boolean
 }
 /** A port of a paired device that a person kept, with a name of their own. */
 export type SavedPort = { id: string; device: string; port: number; protocol: Protocol; name: string; local_port: number | null }
@@ -113,6 +115,8 @@ export type Device = {
   /** It can prove that a person is there before it gets a terminal. */
   has_unlock: boolean
   unattended_until: string | null
+  /** Pictures and the like are saved without a question. */
+  unasked_files: boolean
 }
 export type ThisDevice = {
   name: string

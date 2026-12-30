@@ -218,7 +218,12 @@
             <button onclick={() => desk.pick(session.peer?.id ?? '')}>Send more</button>
           </div>
         {:else if kind === 'receive'}
-          <p class="lead">Everything you accepted arrived unchanged.</p>
+          <p class="lead">
+            {#if session.unasked && session.peer}
+              Nobody was asked, because you allowed that for
+              <button class="link" onclick={() => desk.go('device', session.peer!.id)}>{visible(session.peer.name)}</button>.
+            {:else}Everything you accepted arrived unchanged.{/if}
+          </p>
           <ul class="rows">
             {#each session.saved as name, index (index)}
               <li class="row"><Icon name={folders ? 'folder' : 'file'} /><div class="grow"><Name text={name} file={!folders} /></div>

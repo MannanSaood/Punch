@@ -354,6 +354,20 @@ pub async fn ask_permissions(
     app.ask_permissions(&device, wanted).await
 }
 
+/// Asks first. Then pictures and the like of that device are saved without a
+/// question for each of them.
+#[tauri::command]
+pub async fn ask_unasked_files(webview: Webview, app: App<'_>, device: String) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    app.ask_unasked_files(&device).await
+}
+
+#[tauri::command]
+pub async fn deny_unasked_files(webview: Webview, app: App<'_>, device: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.deny_unasked_files(&device).await
+}
+
 #[tauri::command]
 pub async fn ask_unattended(
     webview: Webview,

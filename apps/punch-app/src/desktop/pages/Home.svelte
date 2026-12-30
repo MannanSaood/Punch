@@ -58,7 +58,7 @@
     {#each arrived as it (it.id)}
       <li>
         <Icon name="receive" />
-        <span class="grow"><button class="link" onclick={() => desk.go('session', it.id)}>{files(it.files)}</button><span class="note">Just arrived</span></span>
+        <span class="grow"><button class="link" onclick={() => desk.go('session', it.id)}>{files(it.files)}</button><span class="note">{it.unasked ? 'Nobody was asked' : 'Just arrived'}</span></span>
         <button onclick={() => desk.run(() => showSaved(it.id, 0))}>Show in folder</button>
       </li>
     {/each}

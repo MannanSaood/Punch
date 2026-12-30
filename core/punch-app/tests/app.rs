@@ -326,6 +326,96 @@ async fn a_folder_arrives_beside_one_of_the_same_name() {
     .await;
 }
 
+async fn allow_files(side: &mut Side, device: &str) {
+    let (app, id) = (side.app.clone(), device.to_string());
+    let allowed = vec![Permission::Files];
+    let asking = tokio::spawn(async move { app.ask_permissions(&id, allowed).await });
+    let answer = Answer {
+        permissions: Some(vec![Permission::Files]),
+        ..yes()
+    };
+    side.answer(answer).await;
+    asking.await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pictures_come_without_a_question_only_after_a_yes() {
+    within(async {
+        let server = switchboard().await;
+        let mut computer = Side::new(&server, "computer").await;
+        let mut phone = Side::new(&server, "phone").await;
+        let (known, there) = pair(&mut computer, &mut phone, &[]).await;
+        let to = device(&there);
+        // Not before it may send files at all.
+        let error = computer.app.ask_unasked_files(&known).await.unwrap_err();
+        assert_eq!(error.code, Code::NeedsPermission);
+        allow_files(&mut computer, &known).await;
+
+        // It was off, and a no leaves it off.
+        for wanted in [false, true] {
+            let (app, id) = (computer.app.clone(), known.clone());
+            let asking = tokio::spawn(async move { app.ask_unasked_files(&id).await });
+            let answer = Answer {
+                yes: wanted,
+                ..Answer::default()
+            };
+            let question = computer.answer(answer).await;
+            assert!(question.sheet().careful);
+            assert_eq!(asking.await.unwrap().unwrap(), wanted);
+            let now = computer.app.list_devices().await.unwrap();
+            assert_eq!(now[0].unasked_files, wanted);
+        }
+
+        let received = |side: &Side| {
+            let all = side.app.overview().sessions;
+            all.into_iter()
+                .filter(|it| it.kind == Kind::Receive)
+                .next_back()
+        };
+        let folder = phone.folder.join("trip");
+        std::fs::create_dir_all(folder.join("day 1")).unwrap();
+        std::fs::write(folder.join("day 1/b.jpg"), b"b").unwrap();
+        let picked = [
+            phone.pick("a.jpg", b"picture").await,
+            phone.app.pick_path(folder.clone()).await.unwrap().id,
+        ];
+        let sending = phone.app.send(&picked, &to, 1).await.unwrap();
+        assert_eq!(phone.over(&sending).await.state, State::Done);
+        let id = received(&computer).unwrap().id;
+        let got = computer.over(&id).await;
+        assert!(got.unasked && got.state == State::Done, "{got:?}");
+        assert_eq!(computer.downloaded("a.jpg"), b"picture");
+        assert_eq!(computer.downloaded("trip/day 1/b.jpg"), b"b");
+        let past = computer.app.history().await.unwrap();
+        assert!(past
+            .iter()
+            .any(|it| it.kind == Kind::Receive && it.unattended));
+
+        // One file that is anything else is enough for a question about all.
+        std::fs::write(folder.join("day 1/c.pdf"), b"c").unwrap();
+        let picked = [
+            phone.pick("d.jpg", b"d").await,
+            phone.app.pick_path(folder).await.unwrap().id,
+        ];
+        let sending = phone.app.send(&picked, &to, 1).await.unwrap();
+        let question = computer.yes().await;
+        assert!(matches!(question.ask, Ask::Files { .. }));
+        assert_eq!(phone.over(&sending).await.state, State::Done);
+        let got = computer.over(&question.session.unwrap()).await;
+        assert!(!got.unasked, "{got:?}");
+
+        // Taking the permission away takes this away too.
+        computer.app.deny(&known, Permission::Files).await.unwrap();
+        allow_files(&mut computer, &known).await;
+        assert!(!computer.app.list_devices().await.unwrap()[0].unasked_files);
+        let picked = [phone.pick("e.jpg", b"e").await];
+        let sending = phone.app.send(&picked, &to, 1).await.unwrap();
+        assert!(matches!(computer.yes().await.ask, Ask::Files { .. }));
+        assert_eq!(phone.over(&sending).await.state, State::Done);
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn text_gets_to_the_clipboard_only_with_a_permission_and_a_yes() {
     within(async {

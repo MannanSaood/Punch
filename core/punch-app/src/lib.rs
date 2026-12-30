@@ -18,6 +18,7 @@ mod ports;
 mod services;
 mod settings;
 mod sheet;
+mod unasked;
 mod work;
 
 pub use error::{Code, Error, Result};
@@ -77,6 +78,9 @@ pub struct Options {
     /// Puts text on the clipboard. Without it, nobody can send any here. May
     /// block. It must not keep the text anywhere else.
     pub clipboard: Option<Clipboard>,
+    /// Whether using the network costs money now. Then files are only taken after
+    /// a question. May block.
+    pub metered: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     /// What to call that place, for example "Downloads/Punch".
     pub delivered_to: Option<String>,
 }
@@ -108,6 +112,8 @@ struct Inner {
     turn: AtomicU64,
     /// What a terminal of this computer showed last.
     watched: Mutex<work::Watched>,
+    /// What each device sent without anybody being asked.
+    unasked: Mutex<unasked::Allowance>,
 }
 
 #[derive(Default)]
@@ -203,6 +209,7 @@ impl App {
             started: AtomicBool::new(false),
             turn: AtomicU64::new(0),
             watched: Mutex::default(),
+            unasked: Mutex::default(),
         })))
     }
 
@@ -530,6 +537,11 @@ impl App {
         Ok(self.devices().await?.deny(device, permission).await?)
     }
 
+    /// Ask about every file of that device again.
+    pub async fn deny_unasked_files(&self, device: &str) -> Result<()> {
+        Ok(self.devices().await?.deny_unasked_files(device).await?)
+    }
+
     pub async fn deny_unattended(&self, device: &str) -> Result<()> {
         Ok(self.devices().await?.deny_unattended(device).await?)
     }
@@ -704,6 +716,7 @@ impl App {
             since: chrono::Utc::now(),
             ended: None,
             can_relay: false,
+            unasked: false,
         };
         let entry = Entry {
             session: session.clone(),

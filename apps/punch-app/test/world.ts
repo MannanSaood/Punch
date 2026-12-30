@@ -27,7 +27,7 @@ export const file = (name: string, size = 2_400_000, more: Partial<T.FileInfo> =
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
 export const session = (change: Partial<T.Session>): T.Session => ({
   id: 's1', kind: 'send', peer: null, state: { is: 'running' }, connection: null, files: [], progress: null, saved: [],
-  port: null, streams: 0, traffic: 0, can_relay: false, end: null, since: ago(3), ended: null, ...change,
+  port: null, streams: 0, traffic: 0, can_relay: false, unasked: false, end: null, since: ago(3), ended: null, ...change,
 })
 export const pixel = { id: 'd1', name: 'Pixel' }
 
@@ -35,9 +35,9 @@ export function world(): World {
   return {
     overview: { sessions: [], questions: [], picked: [], online: true },
     devices: [
-      { ...pixel, platform: 'android', paired_at: '2026-12-02T10:00:00Z', permissions: ['files', 'chat'], has_unlock: true, unattended_until: null },
-      { id: 'd2', name: 'work-laptop', platform: 'linux', paired_at: '2026-11-20T10:00:00Z', permissions: ['files', 'clipboard', 'ports', 'chat', 'terminal'], has_unlock: false, unattended_until: null },
-      { id: 'd3', name: 'Studio', platform: 'macos', paired_at: '2026-10-01T10:00:00Z', permissions: [], has_unlock: false, unattended_until: null },
+      { ...pixel, platform: 'android', paired_at: '2026-12-02T10:00:00Z', permissions: ['files', 'chat'], has_unlock: true, unattended_until: null, unasked_files: false },
+      { id: 'd2', name: 'work-laptop', platform: 'linux', paired_at: '2026-11-20T10:00:00Z', permissions: ['files', 'clipboard', 'ports', 'chat', 'terminal'], has_unlock: false, unattended_until: null, unasked_files: false },
+      { id: 'd3', name: 'Studio', platform: 'macos', paired_at: '2026-10-01T10:00:00Z', permissions: [], has_unlock: false, unattended_until: null, unasked_files: false },
     ],
     online: ['d1', 'd2'],
     views: {

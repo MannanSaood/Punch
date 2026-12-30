@@ -287,6 +287,8 @@ pub struct Session {
     pub end: Option<End>,
     pub since: DateTime<Utc>,
     pub ended: Option<DateTime<Utc>>,
+    /// Files that were saved without anybody being asked.
+    pub unasked: bool,
     /// It failed because only direct connections are allowed here, and can be
     /// tried once more over a relay. See [`crate::App::relay_once`].
     pub can_relay: bool,
@@ -372,6 +374,10 @@ pub enum Ask {
         server: Option<String>,
         relay: Option<String>,
         allow_relay: bool,
+    },
+    /// Save pictures, sound, video and plain text of that device without asking?
+    UnaskedFiles {
+        bytes_a_day: u64,
     },
     /// Let one session use a relay, although only direct connections are allowed?
     RelayOnce,

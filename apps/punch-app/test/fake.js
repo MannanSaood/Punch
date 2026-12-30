@@ -10,11 +10,11 @@
   const session = (it) => ({
     id: 's', kind: 'receive', peer: { id: 'pc', name: 'Studio PC' }, state: { is: 'running' }, connection: 'direct',
     files: [file('Holiday photos from the summer in the mountains.zip', 48_200_000)], progress: { done: 20_100_000, total: 48_200_000 },
-    saved: [], port: null, streams: 0, traffic: 0, can_relay: false, end: null, since: day(0, '10:00'), ended: null, ...it,
+    saved: [], port: null, streams: 0, traffic: 0, can_relay: false, unasked: false, end: null, since: day(0, '10:00'), ended: null, ...it,
   })
   const devices = [
-    { id: 'pc', name: 'Studio PC', platform: 'windows', paired_at: day(3, '10:00'), permissions: ['files', 'ports'], has_unlock: false, unattended_until: null },
-    { id: 'phone', name: 'A tablet with a name that is far too long for one line \u202Egpj.exe', platform: 'android', paired_at: day(9, '10:00'), permissions: [], has_unlock: true, unattended_until: null },
+    { id: 'pc', name: 'Studio PC', platform: 'windows', paired_at: day(3, '10:00'), permissions: ['files', 'ports'], has_unlock: false, unattended_until: null, unasked_files: false },
+    { id: 'phone', name: 'A tablet with a name that is far too long for one line \u202Egpj.exe', platform: 'android', paired_at: day(9, '10:00'), permissions: [], has_unlock: true, unattended_until: null, unasked_files: false },
   ]
   const past = (it) => ({ kind: 'send', device: 'Studio PC', began: day(0, '09:58'), ended: day(0, '10:00'), outcome: 'done', connection: 'direct', files: [{ name: 'report.pdf', size: 1_400_000 }], port: null, traffic: 0, unattended: false, ...it })
   const answers = {

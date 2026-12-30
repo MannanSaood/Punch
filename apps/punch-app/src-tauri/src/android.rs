@@ -68,6 +68,7 @@ pub fn options(app: &tauri::App) -> anyhow::Result<Options> {
     std::env::set_var("PUNCH_HOME", home.join("punch"));
     let vault = Arc::new(bridge);
     let deliver = Arc::clone(&vault);
+    let network = Arc::clone(&vault);
     Ok(Options {
         downloads: home.join("arriving"),
         home: None,
@@ -79,6 +80,11 @@ pub fn options(app: &tauri::App) -> anyhow::Result<Options> {
         })),
         only_files: true,
         clipboard: None,
+        metered: Some(Arc::new(move || {
+            // Rather one question too many.
+            let metered: anyhow::Result<Value<bool>> = network.wait("isMetered", ());
+            metered.map_or(true, |it| it.value)
+        })),
         delivered_to: Some("Downloads/Punch".into()),
     })
 }

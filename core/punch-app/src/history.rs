@@ -42,7 +42,7 @@ pub struct Past {
     /// How many bytes went through that port.
     #[serde(default)]
     pub traffic: u64,
-    /// A terminal of this computer that nobody here was asked about.
+    /// A terminal of this computer, or files, that nobody here was asked about.
     #[serde(default)]
     pub unattended: bool,
 }
@@ -73,7 +73,7 @@ impl Past {
             files: files.collect(),
             port: session.port.as_ref().map(|it| it.port),
             traffic: session.traffic,
-            unattended: false,
+            unattended: session.unasked,
         }
     }
 }

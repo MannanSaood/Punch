@@ -461,6 +461,22 @@ impl Question {
                 sheet.no = "Keep as it is".into();
                 sheet.careful = true;
             }
+            Ask::UnaskedFiles { bytes_a_day } => {
+                sheet.title = format!("Save pictures and the like from {who} without asking?");
+                sheet.lines = vec![
+                    format!(
+                        "Only pictures, sound, video and plain text, up to {} a day. Everything \
+                         else still asks.",
+                        size(*bytes_a_day)
+                    ),
+                    "Whoever uses that device can then put such files here at any time. A picture \
+                     can attack the program that opens it, if that has a flaw."
+                        .into(),
+                ];
+                sheet.yes = "Do not ask".into();
+                sheet.no = "Keep asking".into();
+                sheet.careful = true;
+            }
             Ask::RelayOnce => {
                 sheet.title = match &self.peer {
                     Some(_) => format!("Use a relay with {who} this one time?"),
