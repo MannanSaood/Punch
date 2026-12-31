@@ -57,7 +57,7 @@
           <span class="name" style="display:block">{subject(it)}</span>
           <span class="n t2" style="display:block">{status(it)}</span>
         </button>
-        <button class="btn s" style="background:var(--raised-2)" aria-label={say.home.stopThis(subject(it))} disabled={stopping.has(it.id)} onclick={() => stop(it.id)}>{say.stop}</button>
+        <button class="btn s" style="background:var(--raised-2)" aria-label={say.home.stopThis(subject(it))} onclick={() => stop(it.id)}>{say.stop}</button>
         {#if percent(it) !== undefined}<i class="how-far" style:width="{percent(it)}%"></i>{/if}
       </section>
     {/each}

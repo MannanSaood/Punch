@@ -582,10 +582,15 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
   async 'a port that is still stopping is no longer offered as open'(tab) {
     const port = `kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }`
     await tab.show({ name: 'stopping', make: `{ sessions: [session({ ${port} })] }` })
+    await tab.tap('Stop Port 3000')
+    await tab.says('Stopping')
+    // It can still be opened from there and stopped once more, but not used.
     await tab.tap('Open Port 3000')
+    await tab.title('Stopping')
+    assert(!(await tab.run('document.body.innerText')).includes('localhost'))
     await tab.tap('Stop')
     await tab.title('Punch')
-    await tab.says('Stopping')
+    assert.equal((await tab.calls('stop')).length, 2)
     const row = (words: string) => tab.until(`a row that does nothing, ${words}`, `[...document.querySelectorAll('main button.item')].some((it) => it.disabled && it.innerText.includes('3000') && it.innerText.includes('${words}'))`)
     for (const list of ['Ports', 'Devices']) {
       await tab.tap(list)
@@ -601,7 +606,7 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     // One that could not be stopped is not shown as if it were.
     await tab.show({ name: 'unstopped', make: `{ sessions: [session({ ${port} })], answers: { stop: { throw: { code: 'other', message: 'no' } } } }` })
     await tab.tap('Stop')
-    await tab.until('the button', `[...document.querySelectorAll('main .now button')].every((it) => !it.disabled) && !document.body.innerText.includes('Stopping')`)
+    await tab.until('what went wrong', `document.querySelector('.trouble') && !document.body.innerText.includes('Stopping')`)
   },
   async 'the guide can be done, and is offered once'(tab) {
     await tab.run('localStorage.clear()').catch(() => {})
