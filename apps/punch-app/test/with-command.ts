@@ -389,9 +389,26 @@ async function files() {
 }
 
 async function devices() {
+  /** Windows keeps whole runs of ports for itself, and more of them on some
+   * computers. So ask for one that works for TCP and UDP. */
+  const free = async (): Promise<number> => {
+    for (;;) {
+      const tcp = createServer()
+      await new Promise<void>((done) => tcp.listen(0, '127.0.0.1', done))
+      const it = (tcp.address() as AddressInfo).port
+      const udp = createSocket('udp4')
+      const works = await new Promise<boolean>((done) => {
+        udp.once('error', () => done(false))
+        udp.bind(it, '127.0.0.1', () => done(true))
+      })
+      if (works) udp.close()
+      await new Promise((done) => tcp.close(done))
+      if (works) return it
+    }
+  }
   const web = createServer((_, response) => void response.end('over tcp'))
-  await new Promise<void>((done) => web.listen(0, '127.0.0.1', done))
-  const port = (web.address() as AddressInfo).port
+  const port = await free()
+  await new Promise<void>((done) => web.listen(port, '127.0.0.1', done))
   const echo = createSocket('udp4')
   echo.on('message', (data, from) => echo.send(`over udp: ${data}`, from.port, from.address))
   await new Promise<void>((done) => echo.bind(port, '127.0.0.1', done))
@@ -412,26 +429,9 @@ async function devices() {
     }
     return true
   }
-  /** Windows keeps whole runs of ports for itself, and more of them on some
-   * computers. So ask for one that works for TCP and UDP. */
-  const free = async (): Promise<number> => {
-    for (;;) {
-      const tcp = createServer()
-      await new Promise<void>((done) => tcp.listen(0, '127.0.0.1', done))
-      const it = (tcp.address() as AddressInfo).port
-      const udp = createSocket('udp4')
-      const works = await new Promise<boolean>((done) => {
-        udp.once('error', () => done(false))
-        udp.bind(it, '127.0.0.1', () => done(true))
-      })
-      if (works) udp.close()
-      await new Promise((done) => tcp.close(done))
-      if (works) return it
-    }
-  }
   /** Or say what the command and the app made of it. */
-  const opens = (local: number, using: Command, id: string) =>
-    until('the port', () => reaches(local)).catch(async (error) => {
+  const opens = (local: number, using: Command, id: string, look = () => reaches(local)) =>
+    until('the port', look).catch(async (error) => {
       throw new Error(`${error.message}. The command ended with ${using.ended} and said: ${using.said}. The app: ${JSON.stringify(await session(id))}`)
     })
   const closed = (local: number) => until('the end of the port', () =>
@@ -621,9 +621,9 @@ async function devices() {
 
   await test('removing the device in the app ends its terminal and its port at once', async () => {
     const id = await invoke('share_port', { share: { port, protocol: 'tcp', to: { with: 'device', id: box } } })
-    const local = port > 40_000 ? port - 9000 : port + 9000
+    const local = await free()
     const using = command('forward', 'use', 'Desk', String(port), '--local', String(local))
-    await until('the port', () => fetch(`http://127.0.0.1:${local}`, { headers: { connection: 'close' } }).then((it) => it.ok))
+    await opens(local, using, id, () => fetch(`http://127.0.0.1:${local}`, { headers: { connection: 'close' } }).then((it) => it.ok))
     const removing = invoke('ask_remove', { device: box })
     await asked(/^Remove Box/, 'Remove device')
     assert.equal(await removing, true)
