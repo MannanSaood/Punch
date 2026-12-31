@@ -430,8 +430,8 @@ async function devices() {
     return true
   }
   /** Or say what the command and the app made of it. */
-  const opens = (local: number, using: Command, id: string) =>
-    until('the port', () => reaches(local)).catch(async (error) => {
+  const opens = (local: number, using: Command, id: string, look = () => reaches(local)) =>
+    until('the port', look).catch(async (error) => {
       throw new Error(`${error.message}. The command ended with ${using.ended} and said: ${using.said}. The app: ${JSON.stringify(await session(id))}`)
     })
   const closed = (local: number) => until('the end of the port', () =>
@@ -621,9 +621,9 @@ async function devices() {
 
   await test('removing the device in the app ends its terminal and its port at once', async () => {
     const id = await invoke('share_port', { share: { port, protocol: 'tcp', to: { with: 'device', id: box } } })
-    const local = port > 40_000 ? port - 9000 : port + 9000
+    const local = await free()
     const using = command('forward', 'use', 'Desk', String(port), '--local', String(local))
-    await until('the port', () => fetch(`http://127.0.0.1:${local}`, { headers: { connection: 'close' } }).then((it) => it.ok))
+    await opens(local, using, id, () => fetch(`http://127.0.0.1:${local}`, { headers: { connection: 'close' } }).then((it) => it.ok))
     const removing = invoke('ask_remove', { device: box })
     await asked(/^Remove Box/, 'Remove device')
     assert.equal(await removing, true)
