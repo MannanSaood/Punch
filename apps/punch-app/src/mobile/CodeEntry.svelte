@@ -5,7 +5,7 @@
   import * as api from '../shared/api.ts'
   import Wall from '../shared/alive/Wall.svelte'
   import type { Problem as Wrong } from '../shared/types.ts'
-  import { find, here, ui, words } from './app.svelte.ts'
+  import { find, here, stopping, ui, words } from './app.svelte.ts'
   import Icon from './Icon.svelte'
   import { nav } from './nav.svelte.ts'
   import Problem from './Problem.svelte'
@@ -83,6 +83,7 @@
   }
 
   function cancel() {
+    stopping.add(session)
     void api.stop(session).catch(() => {})
     session = ''
   }

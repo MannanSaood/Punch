@@ -9,7 +9,7 @@
   import Wave from '../shared/alive/Wave.svelte'
   import { isOver, size, visible } from '../shared/format.ts'
   import type { Session } from '../shared/types.ts'
-  import { drawing, finish, mind, punch, relayed, run, start, stopAndLeave, subject, ui, who, words } from './app.svelte.ts'
+  import { drawing, finish, mind, punch, relayed, run, start, stopAndLeave, stopping, subject, ui, who, words } from './app.svelte.ts'
   import Connection from './Connection.svelte'
   import { edges } from './edges.svelte.ts'
   import Icon from './Icon.svelte'
@@ -144,7 +144,12 @@
   </div>
 {/snippet}
 
-{#if session.kind === 'chat' && (phase.is === 'running' || (isOver(session) && punch.messages[session.id]?.length))}
+{#if stopping.has(session.id) && !isOver(session)}
+  <Step title={say.stopping}>
+    <Wait title={say.stopping} text={say.wait.startingNote}><p class="name">{subject(session)}</p></Wait>
+    {#snippet foot()}<button class="btn" onclick={() => stopAndLeave(session.id)}>{say.stop}</button>{/snippet}
+  </Step>
+{:else if session.kind === 'chat' && (phase.is === 'running' || (isOver(session) && punch.messages[session.id]?.length))}
   <Talk {session} />
 {:else if waiting}
   <Step title={waiting[0]}>

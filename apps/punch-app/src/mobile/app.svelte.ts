@@ -1,3 +1,4 @@
+import { SvelteSet } from 'svelte/reactivity'
 import * as api from '../shared/api.ts'
 import { isOver, visible } from '../shared/format.ts'
 import { Punch } from '../shared/state.svelte.ts'
@@ -142,12 +143,25 @@ export function sendPicked(to: Target) {
   )
 }
 
-/** Leaves at once. What runs is stopped, and its row disappears. */
-export const stopAndLeave = (id: string) =>
+/** What somebody stopped here. It still takes a moment to end, and longer over a
+ * relay. */
+export const stopping = new SvelteSet<string>()
+export const stop = (id: string) =>
   run(async () => {
-    nav.home()
-    await api.stop(id)
+    stopping.add(id)
+    try {
+      await api.stop(id)
+    } catch (it) {
+      stopping.delete(id)
+      throw it
+    }
   })
+
+/** Leaves at once. What runs is stopped, and its row goes once it ended. */
+export const stopAndLeave = (id: string) => {
+  nav.home()
+  return stop(id)
+}
 
 /** The person has seen how it ended. */
 export const finish = (id: string) =>

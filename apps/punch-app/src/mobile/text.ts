@@ -10,6 +10,7 @@ export const say = {
   cancel: 'Cancel',
   finished: 'Finished',
   stop: 'Stop',
+  stopping: 'Stopping',
   close: 'Close',
   save: 'Save',
   on: 'On',

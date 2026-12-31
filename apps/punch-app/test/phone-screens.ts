@@ -431,6 +431,9 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.run('history.back()')
     await tab.title('Punch')
     assert.equal((await tab.calls('stop')).length, 1)
+    // Rust may still be busy with it.
+    await tab.run(`fakeSession({ kind: 'open', peer: null, files: [], progress: null, state: { is: 'calling' } })`)
+    await tab.says('Stopping')
   },
   async 'trying again asks about mobile data too'(tab) {
     const failed = `state: { is: 'failed', error: { code: 'offline', message: 'x' } }`
@@ -578,6 +581,36 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.show({ name: 'strict', screen: { at: 'device', id: 'pc' }, make: `{ answers: { look: { permissions: [], ports: [] } } }` })
     await tab.says('does not let this phone open a terminal')
     assert.equal(await tab.run(`[...document.querySelectorAll('button')].find((it) => it.innerText.trim() === 'Terminal').disabled`), true)
+  },
+  async 'a port that is still stopping is no longer offered as open'(tab) {
+    const port = `kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }`
+    await tab.show({ name: 'stopping', make: `{ sessions: [session({ ${port} })] }` })
+    await tab.tap('Stop Port 3000')
+    await tab.says('Stopping')
+    // It can still be opened from there and stopped once more, but not used.
+    await tab.tap('Open Port 3000')
+    await tab.title('Stopping')
+    await tab.says('Port 3000, Web server')
+    assert(!(await tab.run('document.body.innerText')).includes('localhost'))
+    await tab.tap('Stop')
+    await tab.title('Punch')
+    assert.equal((await tab.calls('stop')).length, 2)
+    const row = (words: string) => tab.until(`a row that does nothing, ${words}`, `[...document.querySelectorAll('main button.item')].some((it) => it.disabled && it.innerText.includes('3000') && it.innerText.includes('${words}'))`)
+    for (const list of ['Ports', 'Devices']) {
+      await tab.tap(list)
+      if (list === 'Devices') await tab.tap('Studio PC')
+      await row('Stopping')
+      if (list === 'Ports') await tab.run('history.back()')
+    }
+    // Once it is over, the same tap opens it again.
+    await tab.run(`fakeSession({ ${port}, state: { is: 'stopped' } })`)
+    await tab.tap('Web server')
+    await sleep(100)
+    assert.equal((await tab.calls('use_port')).length, 1)
+    // One that could not be stopped is not shown as if it were.
+    await tab.show({ name: 'unstopped', make: `{ sessions: [session({ ${port} })], answers: { stop: { throw: { code: 'other', message: 'no' } } } }` })
+    await tab.tap('Stop')
+    await tab.until('what went wrong', `document.querySelector('.trouble') && !document.body.innerText.includes('Stopping')`)
   },
   async 'the guide can be done, and is offered once'(tab) {
     await tab.run('localStorage.clear()').catch(() => {})
