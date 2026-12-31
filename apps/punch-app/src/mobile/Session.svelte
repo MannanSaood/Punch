@@ -146,7 +146,7 @@
 
 {#if stopping.has(session.id) && !isOver(session)}
   <Step title={say.stopping}>
-    <Wait title={say.stopping} text={say.wait.startingNote} />
+    <Wait title={say.stopping} text={say.wait.startingNote}><p class="name">{subject(session)}</p></Wait>
     {#snippet foot()}<button class="btn" onclick={() => stopAndLeave(session.id)}>{say.stop}</button>{/snippet}
   </Step>
 {:else if session.kind === 'chat' && (phase.is === 'running' || (isOver(session) && punch.messages[session.id]?.length))}

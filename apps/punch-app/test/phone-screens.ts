@@ -431,6 +431,9 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.run('history.back()')
     await tab.title('Punch')
     assert.equal((await tab.calls('stop')).length, 1)
+    // Rust may still be busy with it.
+    await tab.run(`fakeSession({ kind: 'open', peer: null, files: [], progress: null, state: { is: 'calling' } })`)
+    await tab.says('Stopping')
   },
   async 'trying again asks about mobile data too'(tab) {
     const failed = `state: { is: 'failed', error: { code: 'offline', message: 'x' } }`
@@ -587,6 +590,7 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     // It can still be opened from there and stopped once more, but not used.
     await tab.tap('Open Port 3000')
     await tab.title('Stopping')
+    await tab.says('Port 3000, Web server')
     assert(!(await tab.run('document.body.innerText')).includes('localhost'))
     await tab.tap('Stop')
     await tab.title('Punch')
