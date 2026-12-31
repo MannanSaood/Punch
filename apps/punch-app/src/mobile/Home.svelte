@@ -5,7 +5,7 @@
   import { seen } from '../shared/alive/guide.svelte.ts'
   import { connection } from '../shared/format.ts'
   import type { Session } from '../shared/types.ts'
-  import { active, here, punch, run, subject, who } from './app.svelte.ts'
+  import { active, here, punch, run, stop, stopping, subject, who } from './app.svelte.ts'
   import Icon, { type IconName } from './Icon.svelte'
   import { nav } from './nav.svelte.ts'
   import Problem from './Problem.svelte'
@@ -25,6 +25,7 @@
   const percent = (it: Session) => (it.progress?.total ? Math.floor((it.progress.done / it.progress.total) * 100) : undefined)
 
   function status(it: Session) {
+    if (stopping.has(it.id)) return say.stopping
     if (it.state.is === 'code') return say.code.waiting
     if (it.state.is === 'lost') return say.lost.title
     if (it.state.is === 'question') return say.wait.question
@@ -56,7 +57,7 @@
           <span class="name" style="display:block">{subject(it)}</span>
           <span class="n t2" style="display:block">{status(it)}</span>
         </button>
-        <button class="btn s" style="background:var(--raised-2)" aria-label={say.home.stopThis(subject(it))} onclick={() => run(() => api.stop(it.id))}>{say.stop}</button>
+        <button class="btn s" style="background:var(--raised-2)" aria-label={say.home.stopThis(subject(it))} disabled={stopping.has(it.id)} onclick={() => stop(it.id)}>{say.stop}</button>
         {#if percent(it) !== undefined}<i class="how-far" style:width="{percent(it)}%"></i>{/if}
       </section>
     {/each}

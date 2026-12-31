@@ -12,9 +12,10 @@
     /** Shows its own shape: full if it can be reached, and a line if not. */
     device?: Device
     near?: boolean
+    disabled?: boolean
     onclick?: () => void
   }
-  let { icon, title, note, device, near = true, onclick }: Props = $props()
+  let { icon, title, note, device, near = true, disabled = false, onclick }: Props = $props()
 </script>
 
 {#snippet inside()}
@@ -30,7 +31,7 @@
 {/snippet}
 
 {#if onclick}
-  <button class="item" {onclick}>{@render inside()}<Icon name="go" size={18} /></button>
+  <button class="item" {disabled} {onclick}>{@render inside()}{#if !disabled}<Icon name="go" size={18} />{/if}</button>
 {:else}
   <div class="item">{@render inside()}</div>
 {/if}

@@ -2,7 +2,7 @@
   import * as api from '../shared/api.ts'
   import { visible } from '../shared/format.ts'
   import type { Permission } from '../shared/types.ts'
-  import { active, deviceName, punch, run, start, subject } from './app.svelte.ts'
+  import { active, deviceName, punch, run, start, stopping, subject } from './app.svelte.ts'
   import { formOf } from '../shared/alive/body.ts'
   import Shape from '../shared/alive/Shape.svelte'
   import Icon, { type IconName } from './Icon.svelte'
@@ -74,7 +74,7 @@
           <section>
             <h2 class="lab">{say.device.ports}</h2>
             {#each open as it (it.id)}
-              <Row icon="port" title={subject(it)} note={say.device.portOpen} onclick={() => nav.go({ at: 'session', id: it.id })} />
+              <Row icon="port" title={subject(it)} note={stopping.has(it.id) ? say.stopping : say.device.portOpen} disabled={stopping.has(it.id)} onclick={() => nav.go({ at: 'session', id: it.id })} />
             {/each}
             {#each offers as port (`${port.port} ${port.protocol}`)}
               <Row

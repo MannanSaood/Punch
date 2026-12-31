@@ -3,7 +3,7 @@
   import * as api from '../shared/api.ts'
   import { visible } from '../shared/format.ts'
   import type { Protocol, SavedPort, Target } from '../shared/types.ts'
-  import { active, punch, run, start, subject, who } from './app.svelte.ts'
+  import { active, punch, run, start, stopping, subject, who } from './app.svelte.ts'
   import { Looks } from './look.svelte.ts'
   import { nav } from './nav.svelte.ts'
   import Row from './Row.svelte'
@@ -52,7 +52,7 @@
         <section>
           <h2 class="lab">{say.home.running}</h2>
           {#each open as it (it.id)}
-            <Row icon="port" title={subject(it)} note={who(it)} onclick={() => nav.go({ at: 'session', id: it.id })} />
+            <Row icon="port" title={subject(it)} note={stopping.has(it.id) ? say.stopping : who(it)} disabled={stopping.has(it.id)} onclick={() => nav.go({ at: 'session', id: it.id })} />
           {/each}
         </section>
       {/if}

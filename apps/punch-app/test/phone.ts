@@ -141,6 +141,8 @@ export async function phone(tools: Tools, camera: boolean) {
     await answer('Accept')
     await until('the end of the command', () => sender.ended !== undefined, 120_000)
     assert.equal(sender.ended, 0, sender.said)
+    // The page goes there by itself, which would undo what comes next.
+    await title('Received')
   }
 
   let other: Command | undefined
@@ -730,6 +732,7 @@ export async function phone(tools: Tools, camera: boolean) {
       await page.run(`[...document.querySelectorAll('main summary')].find((it) => it.innerText.startsWith('Open it often')).click()`)
       await touchField()
       shell('input', 'text', 'Jellyfin')
+      await until('all of the name', () => page.run(`document.activeElement.value === 'Jellyfin'`))
       await press('Save')
       await until('the name', () => page.run(`document.body.innerText.includes('Saved as Jellyfin')`))
       shot('phone-port-saved')
@@ -834,7 +837,7 @@ export async function phone(tools: Tools, camera: boolean) {
       shot('phone-relay')
       assert(await strict(), 'the setting changed')
       await press('Stop')
-      // Only that once.
+      // Only that once. Until the old one has ended, its row does nothing.
       await openPort()
 
       const file = join(work, 'risk', 'relayed.bin')
@@ -1027,7 +1030,6 @@ export async function phone(tools: Tools, camera: boolean) {
     assert.equal(pid(), before, 'it is another process')
     await until('the file', () => arrived().length > count)
     // The window that came is as good as the first one.
-    await title('Received')
     await home()
     await press('Settings')
     await title('Settings')

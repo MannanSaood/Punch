@@ -579,6 +579,30 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.says('does not let this phone open a terminal')
     assert.equal(await tab.run(`[...document.querySelectorAll('button')].find((it) => it.innerText.trim() === 'Terminal').disabled`), true)
   },
+  async 'a port that is still stopping is no longer offered as open'(tab) {
+    const port = `kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }`
+    await tab.show({ name: 'stopping', make: `{ sessions: [session({ ${port} })] }` })
+    await tab.tap('Open Port 3000')
+    await tab.tap('Stop')
+    await tab.title('Punch')
+    await tab.says('Stopping')
+    const row = (words: string) => tab.until(`a row that does nothing, ${words}`, `[...document.querySelectorAll('main button.item')].some((it) => it.disabled && it.innerText.includes('3000') && it.innerText.includes('${words}'))`)
+    for (const list of ['Ports', 'Devices']) {
+      await tab.tap(list)
+      if (list === 'Devices') await tab.tap('Studio PC')
+      await row('Stopping')
+      if (list === 'Ports') await tab.run('history.back()')
+    }
+    // Once it is over, the same tap opens it again.
+    await tab.run(`fakeSession({ ${port}, state: { is: 'stopped' } })`)
+    await tab.tap('Web server')
+    await sleep(100)
+    assert.equal((await tab.calls('use_port')).length, 1)
+    // One that could not be stopped is not shown as if it were.
+    await tab.show({ name: 'unstopped', make: `{ sessions: [session({ ${port} })], answers: { stop: { throw: { code: 'other', message: 'no' } } } }` })
+    await tab.tap('Stop')
+    await tab.until('the button', `[...document.querySelectorAll('main .now button')].every((it) => !it.disabled) && !document.body.innerText.includes('Stopping')`)
+  },
   async 'the guide can be done, and is offered once'(tab) {
     await tab.run('localStorage.clear()').catch(() => {})
     await tab.show({ name: 'guide', make: '{ answers: { devices: [], history: [] } }' })
