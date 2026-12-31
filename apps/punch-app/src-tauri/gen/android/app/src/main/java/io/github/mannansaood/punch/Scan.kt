@@ -55,8 +55,10 @@ class Scan(val activity: MainActivity, private val done: (String?) -> Unit) {
   private val dialog = Dialog(activity, R.style.Scan)
   private val work = Executors.newSingleThreadExecutor()
   private val view = PreviewView(activity)
-  private val title = text(22f, Typeface.create("sans-serif-medium", Typeface.NORMAL), R.color.text)
-  private val note = text(16f, Typeface.SANS_SERIF, R.color.second)
+  private val plain = activity.resources.getFont(R.font.punch)
+  private val bold = Typeface.create(plain, 600, false)
+  private val title = text(22f, bold, R.color.text)
+  private val note = text(16f, plain, R.color.second)
   private val main = button(R.color.text, R.color.background)
   private var provider: ProcessCameraProvider? = null
   private var camera: Camera? = null
@@ -320,7 +322,7 @@ class Scan(val activity: MainActivity, private val done: (String?) -> Unit) {
   private fun button(color: Int, words: Int) = Button(activity).apply {
     textSize = 16f
     isAllCaps = false
-    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    typeface = bold
     stateListAnimator = null
     minHeight = dp(56)
     minimumHeight = dp(56)

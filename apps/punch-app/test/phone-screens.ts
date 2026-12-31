@@ -701,7 +701,7 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     assert.equal((await tab.calls('terminal_close')).length, 1)
   },
   async 'what is typed fast keeps its order'(tab) {
-    await tab.show({ name: 'fast', page: 'terminal.html' })
+    await tab.show({ name: 'fast', page: 'terminal.html', make: '{ hold: true }' })
     await tab.says('Studio PC')
     await tab.until('the terminal', `document.querySelector('.xterm-helper-textarea')`)
     await tab.run(`document.querySelector('.xterm-helper-textarea').focus()`)
@@ -710,6 +710,7 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.do('Input.dispatchKeyEvent', { type: 'keyDown', ...key, key: 'b', text: 'b' })
     // The second one waits until Rust has the first.
     assert.equal((await tab.calls('terminal_type')).length, 1)
+    await tab.run('fakeGo()')
     await sleep(150)
     assert.equal((await tab.calls('terminal_type')).map((it: { keys: string }) => it.keys).join(''), 'ab')
   },
