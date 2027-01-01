@@ -49,6 +49,8 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 /// How often port guessing may start for one device in [`GUESSING_PERIOD`].
 const MAX_GUESSES: usize = 3;
 const GUESSING_PERIOD: Duration = Duration::from_secs(5 * 60);
+/// How many calls with notifications a device gets through within a minute.
+const MAX_NOTIFIED: usize = 10;
 /// Another device may be calling at this very moment.
 const BUSY_RETRIES: u32 = 6;
 
@@ -489,6 +491,8 @@ struct Open {
     strikes: HashMap<String, Strikes>,
     /// When port guessing was started for a device.
     guesses: HashMap<String, Vec<Instant>>,
+    /// When a device showed notifications here.
+    notified: HashMap<String, Vec<Instant>>,
 }
 
 impl Desk {
@@ -505,6 +509,18 @@ impl Desk {
         strikes.count += 1;
         let pause = Duration::from_secs(1 << strikes.count.min(6));
         strikes.until = Instant::now() + pause.min(LONGEST_PAUSE);
+    }
+
+    /// Nobody is asked about notifications, so a device cannot fill the screen.
+    fn may_notify(&self, device: &str) -> bool {
+        let mut open = self.open();
+        let calls = open.notified.entry(device.to_string()).or_default();
+        calls.retain(|it| it.elapsed() < Duration::from_secs(60));
+        let allowed = calls.len() < MAX_NOTIFIED;
+        if allowed {
+            calls.push(Instant::now());
+        }
+        allowed
     }
 
     /// Guessing ports sends thousands of packets to wherever a device says.
@@ -936,6 +952,10 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
         }
         Request::Notify { bytes } => {
             anyhow::ensure!((1..=super::mirror::MAX_BYTES).contains(&bytes), UNEXPECTED);
+            if !desk.may_notify(session.device.id()) {
+                session.answer(Reply::Busy).await;
+                return Ok(());
+            }
             let Some(place) = Place::unasked(&desk, session.device.id()) else {
                 session.answer(Reply::Busy).await;
                 return Ok(());

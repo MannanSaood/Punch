@@ -94,6 +94,7 @@ pub fn core() -> anyhow::Result<App> {
     threads.spawn(tell(app.clone(), app.subscribe()));
     threads.spawn(live(app.clone()));
     threads.spawn(mirror(app.clone(), app.subscribe()));
+    threads.spawn(hear(app.clone()));
     *core = Some(app.clone());
     Ok(app)
 }
@@ -167,6 +168,12 @@ fn options() -> anyhow::Result<Options> {
         control: None,
         // Nor does it show what others do.
         notify: None,
+        awake: Some(Arc::new(|time: Duration| {
+            let millis = u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
+            if let Err(error) = phone::call::<()>("stayAwake", json!({ "millis": millis })) {
+                tracing::debug!("the phone may sleep: {error:#}");
+            }
+        })),
     })
 }
 
@@ -505,6 +512,10 @@ async fn live(app: App) {
                 start(&app).await;
                 // Android may have refused something while nobody saw the app.
                 REACH.send_modify(|_| {});
+                // Somebody may come from the settings, and have allowed it there.
+                if let Ok(on) = app.sends_notifications().await {
+                    let _: Result<()> = phone::ask("setMirror", json!({ "on": on })).await;
+                }
             }
             "hidden" => {
                 VISIBLE.send_replace(false);
@@ -549,17 +560,13 @@ async fn live(app: App) {
                     }
                 });
             }
-            other => {
-                if let Some(it) = other.strip_prefix("notified ") {
-                    notified(&app, it).await;
-                }
-            }
+            _ => {}
         }
     }
 }
 
-/// Another app on this phone shows a notification.
-async fn notified(app: &App, it: &str) {
+/// Other apps on this phone show notifications.
+async fn hear(app: App) {
     #[derive(Deserialize)]
     struct Notified {
         key: String,
@@ -567,9 +574,14 @@ async fn notified(app: &App, it: &str) {
         title: String,
         text: String,
     }
-    // The error would repeat what it says.
-    if let Ok(it) = serde_json::from_str::<Notified>(it) {
-        app.notified(&it.key, &it.app, &it.title, &it.text).await;
+    let Some(mut all) = phone::notified() else {
+        return;
+    };
+    while let Some(it) = all.recv().await {
+        // The error would repeat what it says.
+        if let Ok(it) = serde_json::from_str::<Notified>(&it) {
+            app.notified(&it.key, &it.app, &it.title, &it.text).await;
+        }
     }
 }
 

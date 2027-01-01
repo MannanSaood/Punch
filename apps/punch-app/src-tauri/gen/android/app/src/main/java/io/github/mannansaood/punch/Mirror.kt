@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
@@ -46,17 +47,28 @@ class Mirror : NotificationListenerService() {
   }
 
   override fun onNotificationPosted(it: StatusBarNotification, ranking: RankingMap) {
-    if (!isOn(this) || !isForOthers(it, ranking)) return
+    try {
+      if (isOn(this) && isForOthers(it, ranking)) hand(it)
+    } catch (_: RuntimeException) {
+      // Another app wrote it. Reading something that only that app knows ends here.
+    }
+  }
+
+  private fun hand(it: StatusBarNotification) {
     val extras = it.notification.extras
     val title = extras.getCharSequence(Notification.EXTRA_TITLE).short()
     val text = extras.getCharSequence(Notification.EXTRA_TEXT).short()
     if (title.isEmpty() && text.isEmpty()) return
     val now = (title to text).hashCode()
-    if (said.put(it.key, now) == now) return
+    val before = said.put(it.key, now)
+    // The phone itself stays silent about the next ones, too.
+    val once = it.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0
+    if (before == now || (before != null && once)) return
     val all = JSONObject()
       .put("key", it.key).put("app", nameOf(it.packageName)).put("title", title).put("text", text)
-    stayAwake()
-    Phone.happened("notified $all")
+    // Until Rust says whether anybody gets it.
+    stayAwake(this, 2_000)
+    Phone.notified(all.toString())
   }
 
   override fun onNotificationRemoved(it: StatusBarNotification) {
@@ -79,15 +91,13 @@ class Mirror : NotificationListenerService() {
     if (!all.getRanking(it.key, ranking)) return false
     return ranking.importance >= NotificationManager.IMPORTANCE_DEFAULT &&
       ranking.matchesInterruptionFilter() && !ranking.isSuspended &&
-      ranking.lockscreenVisibilityOverride != Notification.VISIBILITY_SECRET
+      onLockScreen(ranking) != Notification.VISIBILITY_SECRET
   }
 
-  /** Long enough to send it, while the phone is locked. */
-  private fun stayAwake() = awake.acquire(15_000)
-
-  private val awake by lazy {
-    getSystemService(PowerManager::class.java)
-      .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "punch:mirror").apply { setReferenceCounted(false) }
+  /** What the person or the app chose for all notifications of this kind. */
+  private fun onLockScreen(ranking: Ranking) = when {
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> ranking.lockscreenVisibilityOverride
+    else -> ranking.channel?.lockscreenVisibility
   }
 
   private fun nameOf(app: String) = try {
@@ -107,6 +117,18 @@ class Mirror : NotificationListenerService() {
 
     private fun name(context: Context) = ComponentName(context, Mirror::class.java)
     private fun kept(context: Context) = context.getSharedPreferences("mirror", Context.MODE_PRIVATE)
+
+    private var awake: PowerManager.WakeLock? = null
+
+    /** Also while the phone is locked. Rust says when it is done. */
+    @Synchronized
+    fun stayAwake(context: Context, millis: Long) {
+      val lock = awake ?: context.applicationContext.getSystemService(PowerManager::class.java)
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "punch:mirror")
+        .apply { setReferenceCounted(false) }
+      awake = lock
+      if (millis > 0) lock.acquire(millis) else if (lock.isHeld) lock.release()
+    }
 
     /** Whether any computer gets them. */
     fun isOn(context: Context) = kept(context).getBoolean(ON, false)

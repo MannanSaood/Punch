@@ -10,7 +10,7 @@ use jni::{JNIEnv, JavaVM};
 use serde::{de::DeserializeOwned, Serialize};
 use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
 use tokio::runtime::Runtime;
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{self, unbounded_channel, UnboundedReceiver, UnboundedSender};
 use zeroize::Zeroizing;
 
 struct Kotlin {
@@ -86,6 +86,21 @@ static HAPPENED: LazyLock<Happened> = LazyLock::new(|| {
     let (tell, hear) = unbounded_channel();
     (tell, Mutex::new(Some(hear)))
 });
+
+/// What other apps say can be private, and nobody may ever take it from here. So
+/// only a few wait.
+type Notified = (mpsc::Sender<String>, Mutex<Option<mpsc::Receiver<String>>>);
+
+static NOTIFIED: LazyLock<Notified> = LazyLock::new(|| {
+    let (tell, hear) = mpsc::channel(20);
+    (tell, Mutex::new(Some(hear)))
+});
+
+/// The notifications of other apps. Only once.
+pub fn notified() -> Option<mpsc::Receiver<String>> {
+    let mut hear = NOTIFIED.1.lock().unwrap_or_else(PoisonError::into_inner);
+    hear.take()
+}
 
 /// What happens to the app, from the start of the process on. Only once.
 pub fn events() -> Option<UnboundedReceiver<String>> {
@@ -164,5 +179,16 @@ pub extern "system" fn Java_io_github_mannansaood_punch_Phone_happened<'a>(
 ) {
     if let Ok(what) = env.get_string(&what) {
         let _ = HAPPENED.0.send(what.into());
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_mannansaood_punch_Phone_notified<'a>(
+    mut env: JNIEnv<'a>,
+    _: JClass<'a>,
+    what: JString<'a>,
+) {
+    if let Ok(what) = env.get_string(&what) {
+        let _ = NOTIFIED.0.try_send(what.into());
     }
 }
