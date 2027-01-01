@@ -129,6 +129,8 @@ struct Inner {
     /// Text on its way because it was copied.
     copied: copied::Copied,
     rung: nearby::Rung,
+    /// Devices that use the keys for media here.
+    media: Mutex<HashMap<String, OperationContext>>,
     /// Files of an earlier run that could only be saved now.
     late: watch::Sender<Vec<String>>,
 }
@@ -248,6 +250,7 @@ impl App {
             unasked: Mutex::default(),
             copied: copied::Copied::default(),
             rung: nearby::Rung::default(),
+            media: Mutex::default(),
             late: watch::Sender::default(),
         })))
     }

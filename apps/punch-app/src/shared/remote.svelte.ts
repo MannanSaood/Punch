@@ -38,7 +38,9 @@ export class Remote {
     if (!it) return
     if (it.state.is === 'running') for (const key of this.#waiting.splice(0)) void this.#send(key)
     else if (isOver(it)) {
-      if (this.#waiting.splice(0).length && it.state.is === 'failed') this.error = visible(it.state.error.message)
+      const lost = this.#waiting.splice(0).length > 0
+      if (lost && it.state.is === 'failed') this.error = visible(it.state.error.message)
+      else if (lost && it.state.is === 'declined') this.error = 'That computer cannot do this now.'
       this.#forget()
     }
   }
@@ -64,7 +66,11 @@ export class Remote {
     try {
       await api.pressMedia(this.#id, key)
     } catch (thrown) {
-      this.#fail(thrown)
+      // It ended at that moment. `watch` has not heard of it yet, or has already.
+      if (api.problem(thrown).code !== 'unknown') return this.#fail(thrown)
+      this.#waiting = [key]
+      this.#id = ''
+      void this.#open()
     }
   }
 

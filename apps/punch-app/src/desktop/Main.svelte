@@ -61,7 +61,7 @@
   function lead(where: string) {
     if (where === 'send') void desk.pick('')
     else if (where === 'receive') desk.enterCode()
-    else if (where === 'watch' && desk.hosted?.kind === 'hosted_terminal') desk.go('watch')
+    else if (where === 'watch' && desk.hosted) desk.go('watch')
   }
 
   $effect(() => desk.follow())
@@ -100,7 +100,7 @@
 
   const hosted = $derived(desk.hosted?.id)
   $effect(() => {
-    if (desk.place.page === 'watch' && desk.hosted?.kind !== 'hosted_terminal') desk.go('terminal')
+    if (desk.place.page === 'watch' && !desk.hosted) desk.go('terminal')
     if (!hosted) return
     const other = desk.session(hosted)
     desk.say(`${other ? who(other, 'Somebody') : 'Somebody'} controls this computer now.`)
@@ -174,14 +174,14 @@
 
 <p class="sr" aria-live="polite">{desk.said}</p>
 <div class="app">
-  {#if desk.hosted}
+  {#if desk.controllers.length}
     <section class="host" data-part aria-label="Someone controls this computer">
       <i class="dot"></i>
-      <span>{#if desk.hosted.peer}<Name text={desk.hosted.peer.name} />{:else}Somebody{/if} controls this computer</span>
-      <span class="time">{duration((now - Date.parse(desk.hosted.since)) / 1000)}</span>
+      <span>{#each desk.controllers as it, number (it.id)}{number ? ' and ' : ''}{#if it.peer}<Name text={it.peer.name} />{:else}Somebody{/if}{/each} {desk.controllers.length > 1 ? 'control' : 'controls'} this computer</span>
+      <span class="time">{duration((now - Date.parse(desk.controllers[0]!.since)) / 1000)}</span>
       <span class="grow"></span>
-      {#if desk.place.page !== 'watch' && desk.hosted.kind === 'hosted_terminal'}<button onclick={() => desk.go('watch')}>Watch</button>{/if}
-      <button aria-label="Stop the control of this computer" onclick={() => desk.stop(desk.hosted!)}>Stop</button>
+      {#if desk.place.page !== 'watch' && desk.hosted}<button onclick={() => desk.go('watch')}>Watch</button>{/if}
+      <button aria-label="Stop the control of this computer" onclick={() => desk.controllers.forEach((it) => desk.stop(it))}>Stop</button>
       {#if desk.desktop?.shortcut === 'works'}<kbd>{KILL}</kbd>
       {:else if desk.desktop?.shortcut === 'taken'}<span>{KILL} is used by another program. Stop it here.</span>{/if}
     </section>

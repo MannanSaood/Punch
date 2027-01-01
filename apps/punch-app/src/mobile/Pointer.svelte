@@ -31,10 +31,10 @@
 
   // What the field says now, compared with what it said before.
   let written = ''
-  function wrote() {
+  function wrote(event: Event) {
     hands.do(...typed(changed(written, field!.value)))
     written = field!.value
-    if (written.length > 200) empty()
+    if (written.length > 200 && !(event as InputEvent).isComposing) empty()
   }
   function empty() {
     written = ''
@@ -52,6 +52,35 @@
     else return
     event.preventDefault()
   }
+  /** Some keyboards of phones do not say which key it was. */
+  function deletes(event: InputEvent) {
+    if (event.inputType !== 'deleteContentBackward' || field!.value) return
+    press('backspace')
+    event.preventDefault()
+  }
+
+  // Buttons that somebody still holds while they go away.
+  const held = new Set<'left' | 'right'>()
+  function hold(button: 'left' | 'right') {
+    held.add(button)
+    hands.do({ do: 'press', button })
+  }
+  function release(...all: ('left' | 'right')[]) {
+    for (const button of all) if (held.delete(button)) hands.do({ do: 'release', button })
+  }
+
+  // A keyboard that is connected to the phone writes there, and must not press
+  // "Stop". Somebody who goes there with Tab means it.
+  let moved = false
+  function keyed(event: KeyboardEvent) {
+    if (session?.state.is !== 'running' || leaving || event.target === field) return void (moved = false)
+    if (event.key === 'Tab') return void (moved = true)
+    if (moved || event.ctrlKey || event.altKey || event.metaKey) return
+    if (event.key === 'Enter') hands.do({ do: 'key', key: 'enter' })
+    else if (event.key.length === 1) hands.do({ do: 'type', text: event.key })
+    else return
+    event.preventDefault()
+  }
   const keys: [Key, IconName | undefined][] = [['escape', undefined], ['tab', undefined], ['left', 'left'], ['up', 'up'], ['down', 'down'], ['right', 'right'], ['enter', undefined]]
 
   onMount(() => {
@@ -61,6 +90,8 @@
     )
   })
 </script>
+
+<svelte:window onkeydowncapture={keyed} onpointerdown={() => (moved = false)} />
 
 <Control words={say.remote} way={pointer} {name} {session} bind:error bind:leaving>
   <!-- Somebody who cannot see it has the keys below. -->
@@ -77,7 +108,7 @@
         <!-- svelte-ignore a11y_autofocus -->
         <input
           class="field g" bind:this={field} autofocus aria-label={say.remote.field} placeholder={say.remote.field}
-          autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="enter" oninput={wrote} onkeydown={pressed} />
+          autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="enter" oninput={wrote} onbeforeinput={deletes} onkeydown={pressed} />
         <button class="ib" aria-label={say.remote.fieldClose} onclick={() => { empty(); writes = false }}><Icon name="x" /></button>
       </div>
       <div class="keys" role="toolbar" aria-label={say.remote.keys}>
@@ -94,11 +125,11 @@
       <div class="row">
         {#each ['left', 'right'] as const as button (button)}
           <button
-            class="btn s g" onpointerdown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); hands.do({ do: 'press', button }) }}
-            onpointerup={() => hands.do({ do: 'release', button })} onpointercancel={() => hands.do({ do: 'release', button })}
+            class="btn s g" onpointerdown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); hold(button) }}
+            onpointerup={() => release(button)} onpointercancel={() => release(button)}
             onclick={(event) => event.detail || hands.do({ do: 'press', button }, { do: 'release', button })}>{say.remote.button[button]}</button>
         {/each}
-        <button class="ib" aria-label={say.remote.write} onclick={() => (writes = true)}><Icon name="keyboard" /></button>
+        <button class="ib" aria-label={say.remote.write} onclick={() => { release('left', 'right'); writes = true }}><Icon name="keyboard" /></button>
       </div>
       <MediaKeys press={(key) => hands.do({ do: 'media', key })} />
     {/if}

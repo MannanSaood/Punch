@@ -19,7 +19,12 @@ pub fn take() -> Option<TakeHands> {
             windows_subject_to_mouse_speed_and_acceleration_level: true,
             ..Settings::default()
         };
-        let mut enigo = Enigo::new(&settings)?;
+        let enigo = Enigo::new(&settings)?;
+        // At its end, it would sleep 20 ms for every movement that was quicker than
+        // that, which adds up to minutes. What stays in memory is small.
+        #[cfg(target_os = "macos")]
+        let enigo = std::mem::ManuallyDrop::new(enigo);
+        let mut enigo = enigo;
         let hands: Hands = Box::new(move |action| Ok(act(&mut enigo, action)?));
         Ok(hands)
     }))

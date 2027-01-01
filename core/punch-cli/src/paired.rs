@@ -30,6 +30,10 @@ A terminal is full control of your account on this computer: every file, every
 saved password, and programs that keep running afterwards. Punch cannot limit
 what is done with it.";
 
+const FULL_CONTROL_BY_POINTER: &str = "\
+The pointer and the keyboard are full control of your account on this computer,
+like sitting in front of it. Punch cannot limit what is done with them.";
+
 const ADMINISTRATOR: &str = "\
 This account is an administrator. Whoever has a terminal can also take over the
 whole computer, without anybody at the screen noticing. A standard account
@@ -293,6 +297,14 @@ pub async fn allow(name: String, permissions: Vec<Permission>) -> anyhow::Result
     if permissions.contains(&Permission::Terminal) {
         warn_about_terminals()?;
         let question = format!("Allow {:?} to ask for a terminal?", device.name);
+        if !Keyboard::new().confirm(&question).await {
+            println!("Nothing was changed.");
+            return Ok(());
+        }
+    }
+    if permissions.contains(&Permission::Control) {
+        println!("{FULL_CONTROL_BY_POINTER}\n");
+        let question = format!("Allow {:?} to ask for the pointer?", device.name);
         if !Keyboard::new().confirm(&question).await {
             println!("Nothing was changed.");
             return Ok(());
