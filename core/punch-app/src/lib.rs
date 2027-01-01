@@ -17,6 +17,7 @@ mod model;
 mod nearby;
 mod notice;
 mod ports;
+pub mod remote;
 mod services;
 mod settings;
 mod sheet;
@@ -28,11 +29,13 @@ pub use history::{Outcome, Past, PastFile};
 pub use model::*;
 pub use nearby::{Offered, OpenLink, Ring};
 pub use notice::{Arrivals, Notice};
+pub use remote::{Hands, TakeHands};
 pub use settings::{Change, SavedPort, Settings, DEFAULT_SERVER};
 pub use sheet::{size, Choice, Reply, Sheet};
 pub use work::{Screen, SharePort};
 
 use punch_core::devices::reach::{Reachable, Shares};
+use punch_core::devices::remote::Action;
 use punch_core::devices::terminal::TerminalInput;
 use punch_core::devices::unlock::UnlockKey;
 use punch_core::devices::{DeviceInfo, Devices, Permission, SecretStore};
@@ -83,6 +86,8 @@ pub struct Options {
     pub open_link: Option<OpenLink>,
     /// For phones. Without it, nobody can make this device ring.
     pub ring: Option<Ring>,
+    /// For computers. Without it, nobody can control this one.
+    pub control: Option<TakeHands>,
     /// For devices that may find this one. May block.
     pub battery: Option<punch_core::devices::reach::ReadBattery>,
     /// Whether using the network costs money now. Then files are only taken after
@@ -165,6 +170,7 @@ struct Entry {
     messages: Vec<Message>,
     chat: Option<mpsc::Sender<String>>,
     terminal: Option<mpsc::Sender<TerminalInput>>,
+    hands: Option<mpsc::Sender<Action>>,
     /// How much more output the page can take.
     room: Arc<Semaphore>,
     /// The person here stopped it.
@@ -176,7 +182,7 @@ struct Entry {
     uses: u32,
     /// How to start the same again with a relay, if there is no direct way.
     again: Option<Again>,
-    /// For a terminal: until when the next one to this device may use a relay.
+    /// For a terminal or a pointer: until when the next one to this device may use a relay.
     relay_next: Option<Instant>,
     /// What is being sent, to try again.
     sources: Vec<(FileInfo, Chosen)>,
@@ -191,8 +197,8 @@ enum Again {
     Code(String),
     Port(String, SharedPort, Option<u16>),
     Chat(Target),
-    /// The page of the terminal starts it.
-    Terminal,
+    /// The page of the terminal or the pointer starts it.
+    Page,
 }
 
 struct Open {
@@ -768,6 +774,7 @@ impl App {
             ended: None,
             can_relay: false,
             unasked: false,
+            paused: false,
         };
         let entry = Entry {
             session: session.clone(),
@@ -776,6 +783,7 @@ impl App {
             messages: vec![],
             chat: None,
             terminal: None,
+            hands: None,
             room: Arc::new(Semaphore::new(TERMINAL_WINDOW)),
             stopped: false,
             met: false,
