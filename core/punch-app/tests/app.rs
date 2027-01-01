@@ -1439,11 +1439,7 @@ async fn a_phone_is_seen_and_used_only_after_a_yes_each_time() {
         let touch = |phase| Input::Touch { phase, x: 9, y: 9 };
         let act = |it: Input| computer.app.use_phone(&id, Hand::Act(it));
         assert!(act(touch(Phase::Down)).is_err() && seen.lock().unwrap().is_empty());
-        let yes = Answer {
-            yes: true,
-            ..Answer::default()
-        };
-        phone.app.answer(&question.id, yes).unwrap();
+        phone.yes().await;
         while seen.lock().unwrap().is_empty() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }

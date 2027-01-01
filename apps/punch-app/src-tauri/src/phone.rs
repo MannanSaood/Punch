@@ -4,9 +4,10 @@
 
 use crate::pages;
 use anyhow::Context;
-use jni::objects::{GlobalRef, JClass, JObject, JString};
-use jni::sys::jboolean;
+use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString};
+use jni::sys::{jboolean, jint};
 use jni::{JNIEnv, JavaVM};
+use punch_core::devices::phone::Picture;
 use serde::{de::DeserializeOwned, Serialize};
 use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
 use tokio::runtime::Runtime;
@@ -191,4 +192,39 @@ pub extern "system" fn Java_io_github_mannansaood_punch_Phone_notified<'a>(
     if let Ok(what) = env.get_string(&what) {
         let _ = NOTIFIED.0.try_send(what.into());
     }
+}
+
+/// Where the pictures of this screen go, while somebody sees it.
+pub static PICTURES: Mutex<Option<mpsc::Sender<Picture>>> = Mutex::new(None);
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_mannansaood_punch_Phone_pictured<'a>(
+    env: JNIEnv<'a>,
+    _: JClass<'a>,
+    data: JByteArray<'a>,
+    whole: jboolean,
+    width: jint,
+    height: jint,
+) {
+    let mut wanted = PICTURES.lock().unwrap_or_else(PoisonError::into_inner);
+    if data.is_null() {
+        wanted.take();
+        return;
+    }
+    let Some(pictures) = wanted.clone() else {
+        return;
+    };
+    drop(wanted);
+    let size = (u16::try_from(width), u16::try_from(height));
+    let (Ok(data), (Ok(width), Ok(height))) = (env.convert_byte_array(data), size) else {
+        return;
+    };
+    let picture = Picture {
+        is_whole: whole != 0,
+        width,
+        height,
+        data,
+    };
+    // Nobody sees it any more if this fails, and `stop` comes soon.
+    let _ = pictures.blocking_send(picture);
 }

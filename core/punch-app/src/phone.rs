@@ -108,12 +108,22 @@ impl App {
 }
 
 /// Whatever happens, nothing is shown after the end.
-struct Shown(Arc<dyn Display>);
+struct Shown(Option<Arc<dyn Display>>);
+
+impl Shown {
+    /// The next one can only begin after that.
+    async fn end(mut self) {
+        if let Some(screen) = self.0.take() {
+            let _ = tokio::task::spawn_blocking(move || screen.stop()).await;
+        }
+    }
+}
 
 impl Drop for Shown {
     fn drop(&mut self) {
-        let screen = Arc::clone(&self.0);
-        tokio::task::spawn_blocking(move || screen.stop());
+        if let Some(screen) = self.0.take() {
+            tokio::task::spawn_blocking(move || screen.stop());
+        }
     }
 }
 
@@ -139,7 +149,7 @@ impl Run {
             tokio::task::spawn_blocking(move || screen.start(&who, pictures))
         };
         let cancelled = self.context.cancellation_token();
-        let guard = Shown(Arc::clone(&screen));
+        let guard = Shown(Some(Arc::clone(&screen)));
         let started = tokio::select! {
             started = starting => started?,
             () = request.gone() => Err(anyhow::anyhow!("nobody waits for it any more")),
@@ -147,6 +157,7 @@ impl Run {
         };
         if let Err(error) = started {
             tracing::debug!("the screen is not shown: {error:#}");
+            guard.end().await;
             request.decline().await;
             return Err(refusal(&Answered::No));
         }
@@ -169,7 +180,7 @@ impl Run {
         let end = request.accept(&self.context, shown, wishes, status).await;
         over.store(true, Ordering::SeqCst);
         let _ = working.await;
-        drop(guard);
+        guard.end().await;
         let end = end?;
         self.update(|it| it.end = Some(end));
         Ok(())

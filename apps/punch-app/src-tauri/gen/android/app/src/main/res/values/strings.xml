@@ -30,6 +30,10 @@
     <string name="reach_lost_note">Android ended it. Open Punch to go on.</string>
     <!-- In the settings of Android, where it may read notifications -->
     <string name="mirror">Punch: show notifications on a computer</string>
+    <!-- In the settings of Android, where it may touch the screen -->
+    <string name="fingers">Punch: use this phone from a computer</string>
+    <string name="fingers_short">Lets a paired computer touch and type here.</string>
+    <string name="fingers_note">While a paired computer shows the screen of this phone, its mouse and its keyboard work here. Punch and Android ask you each time before that. At any other time, this does nothing. It cannot read what other apps show.</string>
     <!-- Somebody looks for this phone with a paired device -->
     <string name="ring_title">Here I am</string>
     <string name="ring_text">%s makes this phone ring.</string>

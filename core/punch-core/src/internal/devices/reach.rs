@@ -1177,7 +1177,6 @@ impl Session {
     }
 
     /// The other side hears why.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub async fn end(self, end: super::terminal::End) {
         self.connection.close(end.code(), b"ended");
         self.close().await;
