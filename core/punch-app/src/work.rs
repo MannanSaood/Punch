@@ -752,6 +752,10 @@ impl App {
                 let app = self.clone();
                 tokio::spawn(async move { app.take_notified(request).await });
             }
+            Incoming::Tv(request) => {
+                let app = self.clone();
+                tokio::spawn(async move { app.help_with_tv(request).await });
+            }
             Incoming::Ring(request) => {
                 let app = self.clone();
                 tokio::spawn(async move { app.rung(request).await });

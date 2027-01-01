@@ -119,7 +119,7 @@
           <button class="tile" onclick={() => start(it)}>
             <Shape is={formOf(it.name)} size={9}><Icon name="cast" /></Shape>
             <span class="name">{it.name}</span>
-            {#if it.model !== it.name}<span class="note">{it.model}</span>{/if}
+            {#if it.through}<span class="note">Through {it.through}</span>{:else if it.model !== it.name}<span class="note">{it.model}</span>{/if}
           </button>
         </li>
       {/each}
@@ -131,7 +131,7 @@
   {:else if stage.is === 'unsure'}
     {const { to, stream } = $derived(stage)}
     <h1 tabindex="-1" bind:this={title}>Is this really your TV?</h1>
-    <p class="lead">“{to.name}” could not prove that it is a TV with Google Cast. Somebody in this network could pretend to be one, and would see your screen.</p>
+    <p class="lead">“{to.name}” could not prove that it is a TV with Google Cast. Somebody in {to.through ? 'its' : 'this'} network could pretend to be one, and would see your screen.</p>
     <div class="buttons">
       <button class="main" onclick={() => leave(stream)}>Do not show</button>
       <button class="warn" onclick={() => show(to, stream, true)}>Show anyway</button>

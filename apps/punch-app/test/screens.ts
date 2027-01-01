@@ -78,7 +78,7 @@ const waits = (text: string) => `new Promise((done, failed) => {
   const look = () => document.body.innerText.includes(${JSON.stringify(text)}) ? done() : Date.now() > end ? failed(Error('never said: ${text}')) : setTimeout(look, 50)
   look()
 })`
-const tvs = [{ id: 't1', name: 'Living room', model: 'Chromecast Ultra' }, { id: 't2', name: 'Bedroom TV', model: 'Google TV' }]
+const tvs = [{ id: 't1', name: 'Living room', model: 'Chromecast Ultra', through: null }, { id: 't2', name: 'Summer house', model: 'Google TV', through: 'work-laptop' }]
 const onTv = (real: boolean, now: Partial<T.TvNow> = {}) => (all: World) => {
   Object.assign(all.answers, {
     tv_find: tvs, tv_connect: real, tv_start: { codec: 'vp8', sound: false, width: 320, height: 180, frames: 30 },
@@ -188,10 +188,11 @@ const scenes: Scene[] = [
   { name: 'question-risk', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'The person who gave you this code sends you 2 files', lines: [], warning: 'High risk. Accept only if you know the sender and expected this.', careful: true, choices: [{ text: 'invoice\ufffdfdp.exe', detail: '2.4 MB\nThe name has hidden characters, shown as \ufffd\nHigh risk. A program or script. It can run code on your system.', chosen: true, careful: true }, { text: 'photo.jpg', detail: '2.4 MB\nNo known risk. Open it only if you expected it.', chosen: true, careful: false }], details: ['Saved in: C:\\Users\\Sam\\Downloads', 'invoice\ufffdfdp.exe\n3f9a 77c1 0b2e d418'] } }, open: ['document.querySelector("summary").click()'] },
   { name: 'question-gone', page: 'question', set: (all) => { all.answers.question = { code: 'too_late', message: 'this question is over' } } },
   { name: 'tv', page: 'tv', set: onTv(true) },
-  { name: 'tv-many', page: 'tv', set: (all) => { all.answers.tv_find = [...tvs, ...Array.from({ length: 7 }, (_, it) => ({ id: `m${it}`, name: it ? `Room ${it}` : 'W'.repeat(60), model: 'Chromecast' }))] } },
+  { name: 'tv-many', page: 'tv', set: (all) => { all.answers.tv_find = [...tvs, ...Array.from({ length: 7 }, (_, it) => ({ id: `m${it}`, name: it ? `Room ${it}` : 'W'.repeat(60), model: 'Chromecast', through: null }))] } },
   { name: 'tv-looking', page: 'tv', set: (all) => { all.answers.tv_find = [] } },
   { name: 'tv-none', page: 'tv', set: (all) => { all.answers.tv_find = [] }, open: [waits('No TV found yet')] },
   { name: 'tv-unsure', page: 'tv', set: onTv(false), open: [drawn, 'press("Living room")', waits('Is this really your TV?')] },
+  { name: 'tv-unsure-far', page: 'tv', set: onTv(false), open: [drawn, 'press("Summer house")', waits('Somebody in its network')] },
   { name: 'tv-shows', page: 'tv', set: onTv(true), open: [drawn, 'press("Living room")', waits('Shows your screen')] },
   { name: 'tv-ended', page: 'tv', set: onTv(true, { end: 'there' }), open: [drawn, 'press("Living room")', waits('It was ended at the TV.')] },
   { name: 'tv-refused', page: 'tv', set: (all) => { onTv(true)(all); all.answers.tv_start = { code: 'not_reachable', message: 'the TV did not start' } }, open: [drawn, 'press("Living room")', waits('did not start')] },

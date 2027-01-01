@@ -21,6 +21,7 @@ pub mod screen;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod shell;
 pub mod terminal;
+pub mod tv;
 pub mod unlock;
 pub(crate) mod wire;
 
@@ -78,6 +79,8 @@ pub enum Permission {
     Find,
     /// Show its notifications here. Nobody is asked.
     Notifications,
+    /// Show its screen on TVs near this device. Nobody is asked.
+    Tv,
     /// Press the keys for music and video. Nobody is asked.
     Media,
     /// Ask for the pointer and the keyboard, which is full control of this
@@ -87,13 +90,14 @@ pub enum Permission {
 
 impl Permission {
     /// In the order in which people see them.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Files,
         Self::Clipboard,
         Self::Ports,
         Self::Chat,
         Self::Find,
         Self::Notifications,
+        Self::Tv,
         Self::Media,
         Self::Control,
         Self::Terminal,
@@ -110,6 +114,7 @@ impl std::fmt::Display for Permission {
             Self::Clipboard => "clipboard",
             Self::Find => "find",
             Self::Notifications => "notifications",
+            Self::Tv => "tv",
             Self::Media => "media",
             Self::Control => "control",
         })
@@ -139,6 +144,8 @@ struct Grants {
     #[serde(default)]
     notifications: Option<Mark>,
     #[serde(default)]
+    tv: Option<Mark>,
+    #[serde(default)]
     media: Option<Mark>,
     #[serde(default)]
     control: Option<Mark>,
@@ -154,6 +161,7 @@ impl Grants {
             Permission::Clipboard => &self.clipboard,
             Permission::Find => &self.find,
             Permission::Notifications => &self.notifications,
+            Permission::Tv => &self.tv,
             Permission::Media => &self.media,
             Permission::Control => &self.control,
         }
@@ -168,6 +176,7 @@ impl Grants {
             Permission::Clipboard => &mut self.clipboard,
             Permission::Find => &mut self.find,
             Permission::Notifications => &mut self.notifications,
+            Permission::Tv => &mut self.tv,
             Permission::Media => &mut self.media,
             Permission::Control => &mut self.control,
         }

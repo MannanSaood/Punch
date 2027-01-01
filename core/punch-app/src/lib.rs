@@ -22,6 +22,7 @@ pub mod remote;
 mod services;
 mod settings;
 mod sheet;
+pub mod tv;
 mod unasked;
 mod work;
 

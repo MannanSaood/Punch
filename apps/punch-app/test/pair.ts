@@ -5,6 +5,9 @@
 //
 //   node --experimental-strip-types test/pair.ts --app <punch-app.exe> --server ws://127.0.0.1:8080 [--shots <folder>]
 //
+// With --tv <the test program of punch-tv> --file <for the pictures>, it only
+// pairs them, and then one shows something on a TV near the other.
+//
 // It uses folders of its own. It turns "Start Punch when I log in" on and off
 // again, but only if this account has no such entry.
 import assert from 'node:assert/strict'
@@ -18,9 +21,10 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { Browser } from './browser.ts'
+import { drawn } from './drawn.ts'
 import { helpers } from './in-page.ts'
 
-const { values: args } = parseArgs({ options: { app: { type: 'string' }, server: { type: 'string' }, shots: { type: 'string' } } })
+const { values: args } = parseArgs({ options: { app: { type: 'string' }, server: { type: 'string' }, shots: { type: 'string' }, tv: { type: 'string' }, file: { type: 'string' } } })
 assert(process.platform === 'win32' && args.app && args.server, 'see the start of this file')
 if (args.shots) mkdirSync(args.shots, { recursive: true })
 const program = resolve(args.app)
@@ -55,6 +59,7 @@ class Side {
   readonly saved: string
   name: string
   port: number
+  more: Record<string, string> = {}
 
   constructor(name: string, port: number) {
     this.name = name
@@ -75,7 +80,7 @@ class Side {
   launch(...rest: string[]) {
     const child = spawn(program, rest, {
       env: {
-        ...process.env, PUNCH_HOME: join(work, this.name, 'home'), PUNCH_KEY_STORE: 'file', PUNCH_TEST_TWICE: '1',
+        ...process.env, ...this.more, PUNCH_HOME: join(work, this.name, 'home'), PUNCH_KEY_STORE: 'file', PUNCH_TEST_TWICE: '1',
         PUNCH_TEST_WEBVIEW: join(work, this.name, 'webview'), PUNCH_TEST_PORT: String(this.port),
       },
       stdio: 'inherit',
@@ -151,6 +156,7 @@ const words = (into: string[]) => async (page: Browser) => {
 /** Turns on everything that the question offers. */
 const all = (page: Browser) => page.run('document.querySelectorAll("input[type=checkbox]:not(:checked)").forEach((it) => it.click())')
 
+const TV = '127.0.0.1:18009'
 const RUN = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
 function entry() {
   try {
@@ -160,7 +166,44 @@ function entry() {
   }
 }
 
+/** Only the laptop knows where the TV is. */
+async function showOnTv() {
+  step('a screen goes to a TV near the other device')
+  let said = ''
+  const fake = spawn(resolve(args.tv!), ['a_tv_to_try', '--ignored', '--nocapture'], {
+    env: { ...process.env, PUNCH_TEST_TV: TV, PUNCH_TEST_FILE: resolve(args.file!), PUNCH_TEST_LOSES: '3' },
+  })
+  started.push(fake)
+  for (const it of [fake.stdout, fake.stderr]) it.on('data', (text) => (said += text))
+  await desk.go('Devices')
+  await desk.press('Show on a TV')
+  const tv = await desk.page('/tv.html')
+  const see = (text: string) => until(text, async () => (await tv.run('document.body.innerText')).includes(text))
+  await see('Show on a TV')
+  await tv.run(drawn)
+  await see('Through Laptop')
+  await desk.shot(tv, 'tv-far')
+  await tv.run('press("Test TV")')
+  await see('Somebody in its network')
+  await tv.call('Runtime.evaluate', { expression: 'press("Show anyway")', userGesture: true })
+  await see('Shows your screen')
+  step('it is shown')
+  await sleep(12_000)
+  await see('Shows your screen')
+  await tv.run('press("Stop")')
+  await until('the TV to hear it', async () => said.includes('test result'))
+  console.log(said)
+  assert(said.includes('STOP'), 'the TV goes on')
+  const [, pictures, sounds] = said.match(/(\d+) pictures, (\d+) of sound/)!
+  assert(Number(pictures) > 250 && Number(sounds) > 250, 'too much is missing')
+
+  step('without the permission, the TV is gone')
+  await laptop.main.run(`__TAURI_INTERNALS__.invoke('devices').then(([it]) => __TAURI_INTERNALS__.invoke('deny', { device: it.id, permission: 'tv' }))`)
+  await until('the end of it', async () => !(await tv.run('document.body.innerText')).includes('Test TV'), 60_000)
+}
+
 async function main() {
+  if (args.tv) laptop.more.PUNCH_TEST_TV = TV
   mkdirSync(join(work, 'out'))
   const sent = { 'invoice.pdf': randomBytes(3_000_000), 'notes for you.txt': randomBytes(40_000) }
   const paths = Object.entries(sent).map(([name, data]) => {
@@ -205,6 +248,8 @@ async function main() {
   await Promise.all([desk.asked(/^What may Laptop do/, 'Save', all), laptop.asked(/^What may Desk do/, 'Save', all)])
   await Promise.all([desk.see('Laptop is paired'), laptop.see('Desk is paired')])
   assert(!(await desk.text()).includes(code) && !(await laptop.text()).includes(code), 'the code is gone')
+
+  if (args.tv) return showOnTv()
 
   step('sends two files and a folder to the paired device')
   await desk.go('Home')

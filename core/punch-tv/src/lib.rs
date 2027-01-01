@@ -7,8 +7,8 @@
 //! [`Far`].
 
 mod channel;
-#[cfg(test)]
-mod fake;
+#[cfg(any(test, feature = "fake"))]
+pub mod fake;
 mod find;
 mod message;
 mod packets;

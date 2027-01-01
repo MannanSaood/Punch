@@ -18,7 +18,6 @@ use iroh::endpoint::{
     RelayMode,
 };
 use iroh::{EndpointAddr, EndpointId, RelayMap, RelayUrl, TransportAddr, Watcher};
-use noq_proto::congestion::Bbr3Config;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::convert::Infallible;
 use std::future::Future;
@@ -368,7 +367,7 @@ fn transport() -> QuicTransportConfig {
     QuicTransportConfig::builder()
         .packet_threshold(u32::MAX)
         .time_threshold(LOST_AFTER)
-        .congestion_controller_factory(Arc::new(Bbr3Config::default()))
+        .congestion_controller_factory(Arc::new(super::live::Config::default()))
         .build()
 }
 

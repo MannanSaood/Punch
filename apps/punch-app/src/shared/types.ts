@@ -28,7 +28,7 @@ export type Picked = { id: string; file: FileInfo }
 export type Protocol = 'tcp' | 'udp' | 'both'
 export type Port = { port: number; protocol: Protocol; name: string; local_port: number | null }
 export type SharedPort = { port: number; protocol: Protocol; name: string }
-export type Permission = 'files' | 'clipboard' | 'ports' | 'chat' | 'find' | 'notifications' | 'media' | 'terminal' | 'control'
+export type Permission = 'files' | 'clipboard' | 'ports' | 'chat' | 'find' | 'notifications' | 'tv' | 'media' | 'terminal' | 'control'
 export type Target = { with: 'code' } | { with: 'device'; id: string }
 export type SharePort = {
   port: number
@@ -236,7 +236,8 @@ export type Sign = { controls: { name: string; since: string }[]; shortcut: Shor
 
 // ─── The window that shows this computer on a TV ───
 
-export type Tv = { id: string; name: string; model: string }
+/** `through` is the paired device that passes everything on, if it is not in this network. */
+export type Tv = { id: string; name: string; model: string; through: string | null }
 export type TvCodec = 'h264' | 'vp8'
 export type TvOffer = { codecs: TvCodec[]; sound: boolean; width: number; height: number; frames: number }
 export type TvChosen = { codec: TvCodec; sound: boolean; width: number; height: number; frames: number }

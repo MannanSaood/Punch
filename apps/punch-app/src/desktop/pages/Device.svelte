@@ -52,12 +52,13 @@
     ['ports', 'Open ports that you share', 'Only those that you choose'],
     ['chat', 'Start a chat', 'Asks you every time'],
     ...(isPhone(device.platform) ? ([['notifications', 'Show its notifications here', 'Turn it on there too']] as [Permission, string, string][]) : []),
+    ['tv', 'Show its screen on a TV near here', 'Does not ask'],
     ...(desk.here?.can_control ? ([['media', 'Play, pause and change the volume', 'Does not ask']] as [Permission, string, string][]) : []),
     ['terminal', 'Open a terminal here', alone ? 'Does not ask now' : 'Asks you every time'],
     ...(desk.here?.can_control ? ([['control', 'Use the pointer and the keyboard', 'Asks you every time']] as [Permission, string, string][]) : []),
   ])
   const there: Record<Permission, string> = {
-    files: 'send it files', clipboard: 'send it text to paste', ports: 'use ports that it shares', chat: 'start a chat', find: 'make it ring', notifications: 'show your notifications there', media: 'play and pause there', terminal: 'open a terminal', control: 'use its pointer',
+    files: 'send it files', clipboard: 'send it text to paste', ports: 'use ports that it shares', chat: 'start a chat', find: 'make it ring', notifications: 'show your notifications there', tv: 'show your screen on a TV there', media: 'play and pause there', terminal: 'open a terminal', control: 'use its pointer',
   }
   const times = $derived(
     ([[1, '1 hour'], [8, '8 hours'], [24, '24 hours'], [24 * 7, '7 days'], [24 * 30, '30 days']] as [number, string][])

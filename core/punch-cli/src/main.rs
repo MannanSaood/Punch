@@ -248,6 +248,8 @@ enum Permission {
     Find,
     /// Show its notifications here. `punch listen` prints them
     Notifications,
+    /// Show its screen on TVs near this device. Only the apps help with that
+    Tv,
     /// Play, pause and change the volume here, without a question
     Media,
     /// Ask for the pointer and the keyboard: full control of this account
@@ -264,6 +266,7 @@ impl From<Permission> for devices::Permission {
             Permission::Clipboard => Self::Clipboard,
             Permission::Find => Self::Find,
             Permission::Notifications => Self::Notifications,
+            Permission::Tv => Self::Tv,
             Permission::Media => Self::Media,
             Permission::Control => Self::Control,
         }
