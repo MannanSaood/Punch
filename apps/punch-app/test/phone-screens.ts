@@ -838,6 +838,8 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await flip('Scrolling on the touchpad', false)
     assert.deepEqual(await tab.calls('change_settings'), [{ change: { haptics: { animations: true, touchpad: true, scrolling: false, remote: true } } }])
     assert.deepEqual(await tab.calls('feel'), [], 'it can be felt although it was turned off')
+    // Two ticks this close become one, and a test is faster than a finger.
+    await sleep(50)
     await flip('Scrolling on the touchpad', true)
     assert.deepEqual(await tab.calls('feel'), [{ part: 'scrolling', what: 'tick' }])
   },
