@@ -10,46 +10,37 @@ use punch_core::devices::{reach::Caller, Permission};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::task::AbortHandle;
 
 /// Whoever is away does not get it later: by then, something else is there.
 const TIME: Duration = Duration::from_secs(20);
-/// More than a person copies. So no device can keep others from using their own
-/// clipboard.
-const A_MINUTE: usize = 30;
-
-/// Between two of them for the same device. Each is a connection of its own, and
-/// the server takes only so many in a minute.
-const PAUSE: Duration = Duration::from_secs(5);
-
-struct Going {
-    task: AbortHandle,
-    start: Instant,
-}
+/// How many go out in a minute, to all devices together. Each is a connection of
+/// its own, and the server takes only 20 in a minute from one address.
+const OUT: usize = 8;
+/// How many a device gets in. So none can keep others from using their own
+/// clipboard all the time.
+const IN: usize = 10;
 
 #[derive(Default)]
 pub(crate) struct Copied {
-    /// For each device, the text on its way there. Only the latest counts.
-    going: Mutex<HashMap<String, Going>>,
-    /// When each device sent something.
+    /// What goes to each device next. Only the latest counts. There is an entry
+    /// for as long as something is on its way there.
+    next: Mutex<HashMap<String, Option<Arc<Text>>>>,
+    went: Mutex<VecDeque<Instant>>,
     came: Mutex<HashMap<String, VecDeque<Instant>>>,
 }
 
-impl Copied {
-    fn may_come(&self, device: &str, now: Instant) -> bool {
-        let mut came = lock(&self.came);
-        let times = came.entry(device.into()).or_default();
-        while times
-            .front()
-            .is_some_and(|it| now.duration_since(*it) >= Duration::from_secs(60))
-        {
-            times.pop_front();
-        }
-        let may = times.len() < A_MINUTE;
-        if may {
+/// Counts one more in this minute, or says how long to wait for that.
+fn count(times: &mut VecDeque<Instant>, most: usize, now: Instant) -> Option<Duration> {
+    const MINUTE: Duration = Duration::from_secs(60);
+    while times.front().is_some_and(|it| now >= *it + MINUTE) {
+        times.pop_front();
+    }
+    match times.front() {
+        Some(first) if times.len() >= most => Some(*first + MINUTE - now),
+        _ => {
             times.push_back(now);
+            None
         }
-        may
     }
 }
 
@@ -58,7 +49,10 @@ impl App {
     /// to say the same there.
     pub async fn ask_shared_clipboard(&self, device: &str) -> Result<bool> {
         let device = self.device(device).await?;
-        let ask = Ask::SharedClipboard;
+        let ask = Ask::SharedClipboard {
+            sends: cfg!(any(windows, target_os = "macos", target_os = "android")),
+            phone: cfg!(target_os = "android"),
+        };
         if self.ask_here(Some(&device), ask).await?.is_none() {
             return Ok(false);
         }
@@ -70,14 +64,16 @@ impl App {
 
     /// Both ways, and at once. Text that somebody sends can still be accepted.
     pub async fn stop_sharing_clipboard(&self, device: &str) -> Result<()> {
+        // It counts at once, also if it cannot be saved.
+        let denied = self.devices().await?.deny_unasked_text(device).await;
         self.stop_copied(device);
-        Ok(self.devices().await?.deny_unasked_text(device).await?)
+        Ok(denied?)
     }
 
-    /// Nothing that is on its way gets there any more.
+    /// Nothing else goes there. What is on its way ends with the permission.
     pub(crate) fn stop_copied(&self, device: &str) {
-        if let Some(going) = lock(&self.0.copied.going).remove(device) {
-            going.task.abort();
+        if let Some(next) = lock(&self.0.copied.next).get_mut(device) {
+            *next = None;
         }
     }
 
@@ -101,32 +97,47 @@ impl App {
         let Ok(text) = Text::new(text) else { return };
         let text = Arc::new(text);
         for device in self.clipboard_devices().await {
-            let mut going = lock(&self.0.copied.going);
-            let now = Instant::now();
-            let mut start = now;
-            if let Some(before) = going.get(&device) {
-                before.task.abort();
-                start = start.max(before.start + PAUSE);
+            let mut next = lock(&self.0.copied.next);
+            let latest = Some(Arc::clone(&text));
+            if next.insert(device.clone(), latest).is_none() {
+                let app = self.clone();
+                tokio::spawn(async move { app.share(&device).await });
             }
-            let (app, to, text) = (self.clone(), device.clone(), Arc::clone(&text));
-            let task = tokio::spawn(async move {
-                tokio::time::sleep(start - now).await;
-                match tokio::time::timeout(TIME, app.share(&to, &text)).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => tracing::debug!("the clipboard was not shared: {error:#}"),
-                    Err(_) => tracing::debug!("the clipboard was not shared in time"),
-                }
-            });
-            let task = task.abort_handle();
-            going.insert(device, Going { task, start });
         }
     }
 
-    async fn share(&self, device: &str, text: &Text) -> anyhow::Result<()> {
-        // It may have been turned off while this waited.
-        if !self.device(device).await?.unasked_text {
-            return Ok(());
+    /// Whether something is on its way to another device.
+    pub fn is_sharing_text(&self) -> bool {
+        !lock(&self.0.copied.next).is_empty()
+    }
+
+    /// One after the other, until there is nothing new. What has begun goes on,
+    /// because a device whose calls break off is not listened to for a while.
+    async fn share(&self, device: &str) {
+        loop {
+            {
+                let mut next = lock(&self.0.copied.next);
+                if next.get(device).is_none_or(Option::is_none) {
+                    next.remove(device);
+                    return;
+                }
+            }
+            let wait = count(&mut lock(&self.0.copied.went), OUT, Instant::now());
+            if let Some(wait) = wait {
+                tokio::time::sleep(wait).await;
+                continue;
+            }
+            let next = lock(&self.0.copied.next).get_mut(device).map(Option::take);
+            let Some(text) = next.flatten() else { continue };
+            match tokio::time::timeout(TIME, self.share_one(device, &text)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => tracing::debug!("the clipboard was not shared: {error:#}"),
+                Err(_) => tracing::debug!("the clipboard was not shared in time"),
+            }
         }
+    }
+
+    async fn share_one(&self, device: &str, text: &Text) -> anyhow::Result<()> {
         let caller = Caller {
             server: self.settings().server,
             devices: self.devices().await?,
@@ -140,10 +151,15 @@ impl App {
             return request.turn_away().await;
         };
         let device = request.device().id;
-        if !self.0.copied.may_come(&device, Instant::now()) || !request.needs_no_answer().await {
+        let wait = {
+            let mut came = lock(&self.0.copied.came);
+            count(came.entry(device).or_default(), IN, Instant::now())
+        };
+        if wait.is_some() || !request.needs_no_answer().await {
             return request.turn_away().await;
         }
-        let taking = request.accept(|text| crate::work::put(put, text), &self.context());
+        let context = self.context();
+        let taking = request.accept(|text| crate::work::put(put, text), &context);
         if let Err(error) = taking.await {
             tracing::debug!("copied text did not arrive: {error:#}");
         }
@@ -155,12 +171,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nobody_loses_the_clipboard_to_a_device_that_sends_without_end() {
-        let copied = Copied::default();
+    fn only_so_many_in_a_minute() {
+        let mut times = VecDeque::new();
         let now = Instant::now();
-        assert!((0..A_MINUTE).all(|_| copied.may_come("a", now)));
-        assert!(!copied.may_come("a", now));
-        assert!(copied.may_come("b", now));
-        assert!(copied.may_come("a", now + Duration::from_secs(60)));
+        assert!((0..IN).all(|_| count(&mut times, IN, now).is_none()));
+        let second = Duration::from_secs(1);
+        assert_eq!(count(&mut times, IN, now + second), Some(59 * second));
+        assert_eq!(count(&mut times, IN, now + 60 * second), None);
     }
 }

@@ -355,6 +355,7 @@ pub enum Ask {
         now: Vec<Permission>,
         /// It already sends pictures and the like without a question.
         unasked_files: bool,
+        unasked_text: bool,
         wanted: Vec<Permission>,
         administrator: bool,
         /// Text from other devices can be put on the clipboard here.
@@ -382,7 +383,11 @@ pub enum Ask {
         bytes_a_day: u64,
     },
     /// Share everything that is copied with that device, both ways?
-    SharedClipboard,
+    SharedClipboard {
+        /// Not on Linux, where nothing says what is a password.
+        sends: bool,
+        phone: bool,
+    },
     /// Let one session use a relay, although only direct connections are allowed?
     RelayOnce,
     /// Let terminals of this computer stay open longer?

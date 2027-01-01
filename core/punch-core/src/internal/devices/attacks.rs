@@ -93,7 +93,7 @@ impl Scene {
 /// Get as far as knowing the link key gets anybody.
 async fn dial(caller: &Caller) -> (Connection, SendStream, RecvStream, impl Sized) {
     let device = caller.devices.device("computer").unwrap();
-    let joined = reach(&caller.server, &device, &caller.context)
+    let joined = reach(&caller.server, &device, 5, &caller.context)
         .await
         .unwrap();
     let connection = joined.connect(&caller.context).await.unwrap();
@@ -139,7 +139,9 @@ async fn the_link_key_alone_opens_nothing() {
 
         // And ignoring that does not help.
         let device = mallory.devices.device("computer").unwrap();
-        let joined = reach(&scene.url, &device, &mallory.context).await.unwrap();
+        let joined = reach(&scene.url, &device, 5, &mallory.context)
+            .await
+            .unwrap();
         let connection = joined.connect(&mallory.context).await.unwrap();
         let (mut send, mut recv) = connection.accept_bi().await.unwrap();
         let _: Opening = wire::recv(&mut recv).await.unwrap();
@@ -391,25 +393,47 @@ async fn copied_text_needs_its_own_permission_until_the_end() {
         // Text may be sent, but not without a question.
         let clipboard = Permission::Clipboard;
         scene.computer.allow(&known, clipboard).await.unwrap();
+        let there = phone.devices.find("computer").unwrap().id;
+        // Nothing leaves without the permission on this side.
+        let refused = phone.share_copied("computer", &text()).await.unwrap_err();
+        assert_eq!(refused.downcast_ref(), Some(&CallError::Removed));
+        phone.devices.allow(&there, clipboard).await.unwrap();
+        phone.devices.allow_unasked_text(&there).await.unwrap();
         let refused = phone.share_copied("computer", &text()).await.unwrap_err();
         assert_eq!(refused.downcast_ref(), Some(&CallError::NotAllowed));
         assert!(scene.questions.try_recv().is_err(), "somebody was asked");
 
-        // Turned off while it is on its way.
-        scene.computer.allow_unasked_text(&known).await.unwrap();
-        let sharing = {
-            let phone = phone.clone();
-            tokio::spawn(async move { phone.share_copied("computer", &text()).await })
-        };
-        let Some(Incoming::Clipboard(mut request)) = scene.questions.recv().await else {
-            panic!("no text")
-        };
-        assert!(request.is_copied() && request.needs_no_answer().await);
-        scene.computer.deny_unasked_text(&known).await.unwrap();
-        let context = OperationContext::default();
-        let take = |_| async { panic!("it was taken") };
-        assert!(request.accept(take, &context).await.is_err());
-        assert!(sharing.await.unwrap().is_err());
+        // Turned off while it is on its way, on either side. Neither a refusal
+        // nor a question that is open stands in its way before that.
+        let key = (known.clone(), clipboard);
+        let later = std::time::Instant::now() + Duration::from_secs(600);
+        super::reach::refusals(|all| all.insert(key, (3, later)));
+        for here in [true, false] {
+            scene.computer.allow_unasked_text(&known).await.unwrap();
+            phone.devices.allow_unasked_text(&there).await.unwrap();
+            let sharing = {
+                let phone = phone.clone();
+                tokio::spawn(async move { phone.share_copied("computer", &text()).await })
+            };
+            let Some(Incoming::Clipboard(mut request)) = scene.questions.recv().await else {
+                panic!("no text")
+            };
+            assert!(request.is_copied() && request.needs_no_answer().await);
+            match here {
+                true => scene.computer.deny_unasked_text(&known).await.unwrap(),
+                false => phone.devices.deny_unasked_text(&there).await.unwrap(),
+            }
+            if !here {
+                // The caller ends it by itself.
+                assert!(sharing.await.unwrap().is_err());
+                request.turn_away().await;
+                continue;
+            }
+            let context = OperationContext::default();
+            let take = |_| async { panic!("it was taken") };
+            assert!(request.accept(take, &context).await.is_err());
+            assert!(sharing.await.unwrap().is_err());
+        }
 
         // Without the permission for text there is none for this.
         scene.computer.allow_unasked_text(&known).await.unwrap();

@@ -291,14 +291,14 @@ v1 does not confine the shell and does not claim to.
 
 Text that somebody copies on one device can then be pasted on the other. **This went ahead without the owner looking at this design**: they asked for the feature and for the work to continue without them. It changes the rule that only a person sends the clipboard, so it is the first thing to look at.
 
-- **Off at first, for each device, and only on if a person on each side said so.** The question is opened by Rust and says what it means. One switch on a device does two things there: what is copied goes to the other one, and text from the other one replaces what is on the clipboard without a question. If only one side wants it, the other one refuses, and nobody is asked.
-- It ends with one click, at once and both ways. Taking away the permission for text, or removing the device, ends it as well, also for text that is on its way.
+- **Off at first, for each device, and only on if a person on each side said so.** Neither side sends or takes anything without its own permission. The question is opened by Rust and says what it means. One switch on a device does two things there: what is copied goes to the other one, and text from the other one replaces what is on the clipboard without a question. If only one side wants it, the other one refuses, and nobody is asked.
+- It ends with one click, at once and both ways, also if `punch devices` or another program does it while text is on its way. Taking away the permission for text, or removing the device, ends it as well. The question also allows the device to send text at all, and that stays allowed when sharing is turned off.
 - **What is marked as secret stays.** Password managers do that, and so does Punch with everything that came from another device, so text does not go on to a third device or back. On Windows these are the marks that keep text out of the clipboard history and the shared clipboard of Windows, and on macOS those of nspasteboard.org. A mark that is there counts, whatever its value is. **Without a mark, Punch cannot know that something is a password**, and sends it.
 - Punch waits until the clipboard has been the same for a moment, and looks at the marks before and after reading. What was copied before it was turned on is not sent.
 - **Linux only receives.** The library that Punch uses for the clipboard does not say what is marked there, so what is copied on Linux does not go anywhere by itself.
 - **A phone gives only what was copied in the last two minutes, when Punch comes to the front.** Android lets no app in the background read the clipboard. Punch looks at the mark and the time first, which does not count as reading.
-- The same limits as for other text: 512 KB, no control characters, nothing in the log or the history. At most 30 texts a minute are taken from a device, and one every five seconds goes to it, where only the latest counts. Whoever cannot be reached within 20 seconds does not get it later.
-- Such text does not count as a yes of a person, and cannot lead to a question. `punch listen` refuses it.
+- The same limits as for other text: 512 KB, no control characters, nothing in the log or the history. At most 10 texts a minute are taken from a device, and 8 go out to all devices together, because the server takes only 20 connections a minute from one address. If more is copied, only the latest counts, and it can come up to a minute late. Whoever cannot be reached within 20 seconds does not get it later.
+- Such text does not count as a yes of a person, and cannot lead to a question. It does not wait for open questions or refusals, and does not keep the device from asking something else. `punch listen` refuses it.
 
 ## The apps
 

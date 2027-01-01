@@ -564,6 +564,7 @@ impl App {
         let ask = Ask::Permissions {
             now: device.permissions.clone(),
             unasked_files: device.unasked_files,
+            unasked_text: device.unasked_text,
             wanted,
             administrator: hosting_here().1,
             clipboard: self.0.options.clipboard.is_some(),
@@ -1283,7 +1284,9 @@ impl Run {
         }
         self.met();
         self.state(State::Running);
-        request.accept(|text| crate::work::put(put, text), &self.context).await
+        request
+            .accept(|text| crate::work::put(put, text), &self.context)
+            .await
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

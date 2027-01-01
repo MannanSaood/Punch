@@ -234,6 +234,9 @@ pub async fn list(server: String) -> anyhow::Result<()> {
         if device.unasked_files {
             println!("    The app saves its pictures and the like WITHOUT asking");
         }
+        if device.unasked_text {
+            println!("    The app shares the clipboard with it, both ways, WITHOUT asking");
+        }
         if let Some(until) = device.unattended_until {
             println!(
                 "    Opens terminals WITHOUT asking until {}",

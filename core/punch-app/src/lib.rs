@@ -558,11 +558,12 @@ impl App {
 
     /// Taking something away needs no question, and works at once.
     pub async fn deny(&self, device: &str, permission: Permission) -> Result<()> {
-        self.devices().await?.deny(device, permission).await?;
+        // It counts at once, also if it cannot be saved.
+        let denied = self.devices().await?.deny(device, permission).await;
         if permission == Permission::Clipboard {
             self.stop_copied(device);
         }
-        Ok(())
+        Ok(denied?)
     }
 
     /// Ask about every file of that device again.

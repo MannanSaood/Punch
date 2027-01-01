@@ -261,7 +261,8 @@ class Bridge(first: Activity) : Plugin(first) {
       value(text?.toString().orEmpty())
     }
 
-  private var shared = 0L
+  /** When the text was copied that this looked at last. */
+  private var lookedAt = 0L
 
   /**
    * What was copied in the last minutes, once, for the devices that share the
@@ -276,11 +277,19 @@ class Bridge(first: Activity) : Plugin(first) {
       val about = clipboard.primaryClipDescription
       val age = about?.let { System.currentTimeMillis() - it.timestamp }
       val secret = about?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") ?: false
-      if (about == null || age !in 0..NEWLY || about.timestamp == shared || secret) value(null)
+      if (about == null || age !in 0..NEWLY || about.timestamp <= lookedAt || secret) value(null)
       else {
-        shared = about.timestamp
+        lookedAt = about.timestamp
         value(copiedText()?.takeIf { it.length <= MOST_TEXT }?.toString())
       }
+    }
+
+  /** What is there now goes nowhere by itself. */
+  @Command
+  fun forgetCopied(invoke: Invoke) =
+    answer(invoke) {
+      lookedAt = System.currentTimeMillis()
+      value(null)
     }
 
   /** Only text. What an address stands for would have to be read from its app. */

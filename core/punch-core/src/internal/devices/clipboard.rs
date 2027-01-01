@@ -134,7 +134,10 @@ impl ClipboardRequest {
 
     /// This device has no clipboard, and nobody was asked.
     pub async fn turn_away(self) {
-        self.asked.turn_away().await;
+        match self.copied {
+            true => self.asked.no().await,
+            false => self.asked.turn_away().await,
+        }
     }
 
     /// Fetch the text and hand it to `take`. The other device only hears that it

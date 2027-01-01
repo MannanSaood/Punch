@@ -399,6 +399,8 @@ pub async fn ask_permissions(
 #[tauri::command]
 pub async fn ask_shared_clipboard(webview: Webview, app: App<'_>, device: String) -> Result<bool> {
     only(Page::Main, &webview)?;
+    #[cfg(target_os = "android")]
+    let _nothing_old = pages::forget_copied(webview.app_handle());
     app.ask_shared_clipboard(&device).await
 }
 
