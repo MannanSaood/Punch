@@ -93,6 +93,7 @@ pub fn core() -> anyhow::Result<App> {
     threads.spawn(keep(app.clone(), app.subscribe()));
     threads.spawn(tell(app.clone(), app.subscribe()));
     threads.spawn(live(app.clone()));
+    threads.spawn(mirror(app.clone(), app.subscribe()));
     *core = Some(app.clone());
     Ok(app)
 }
@@ -101,7 +102,9 @@ pub fn core() -> anyhow::Result<App> {
 pub fn alone() {
     phone::threads().spawn(async {
         match tokio::task::spawn_blocking(core).await {
-            Ok(Ok(app)) => start(&app).await,
+            Ok(Ok(app)) if *REACH.borrow() => start(&app).await,
+            // Only to hear about notifications. Nobody has to call it for that.
+            Ok(Ok(_)) => {}
             Ok(Err(error)) => tracing::error!("Punch cannot start: {error:#}"),
             Err(error) => tracing::error!("Punch cannot start: {error}"),
         }
@@ -162,6 +165,8 @@ fn options() -> anyhow::Result<Options> {
         delivered_to: Some("Downloads/Punch".into()),
         // Nobody controls a phone.
         control: None,
+        // Nor does it show what others do.
+        notify: None,
     })
 }
 
@@ -518,6 +523,10 @@ async fn live(app: App) {
             // Somebody threw the window away, so nothing that they started may
             // go on without them. Paired devices may still call.
             "gone" if reach => app.stop_all().await,
+            "gone" if is_mirror_needed().await => {
+                app.stop_all().await;
+                pause(&app);
+            }
             "gone" => leave(&app, false).await,
             // The switch, the notification or the tile
             "reach" => {
@@ -540,9 +549,61 @@ async fn live(app: App) {
                     }
                 });
             }
-            _ => {}
+            other => {
+                if let Some(it) = other.strip_prefix("notified ") {
+                    notified(&app, it).await;
+                }
+            }
         }
     }
+}
+
+/// Another app on this phone shows a notification.
+async fn notified(app: &App, it: &str) {
+    #[derive(Deserialize)]
+    struct Notified {
+        key: String,
+        app: String,
+        title: String,
+        text: String,
+    }
+    // The error would repeat what it says.
+    if let Ok(it) = serde_json::from_str::<Notified>(it) {
+        app.notified(&it.key, &it.app, &it.title, &it.text).await;
+    }
+}
+
+/// Android only tells Punch about notifications while a computer gets them.
+async fn mirror(app: App, mut events: broadcast::Receiver<Event>) {
+    let mut told = None;
+    loop {
+        // What is not known changes nothing.
+        if let Ok(on) = app.sends_notifications().await {
+            if told != Some(on) {
+                let done: Result<()> = phone::ask("setMirror", json!({ "on": on })).await;
+                told = done.is_ok().then_some(on);
+            }
+        }
+        loop {
+            match events.recv().await {
+                Ok(Event::Devices) | Err(RecvError::Lagged(_)) => break,
+                Ok(_) => {}
+                Err(RecvError::Closed) => return,
+            }
+        }
+    }
+}
+
+async fn is_mirror_needed() -> bool {
+    phone::ask("isMirrorNeeded", ()).await.unwrap_or(false)
+}
+
+pub async fn may_read_notifications() -> Result<bool> {
+    phone::ask("mayMirror", ()).await
+}
+
+pub async fn open_notifications() -> Result<()> {
+    phone::ask("openMirror", ()).await
 }
 
 pub async fn reach() -> Result<Reach> {

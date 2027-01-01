@@ -52,6 +52,17 @@
   const change = (permission: Permission, on: boolean) => set(() => (on ? api.askPermissions(id, [permission]) : api.deny(id, permission)))
   const unasked = (on: boolean) => set(() => (on ? api.askUnaskedFiles(id) : api.denyUnaskedFiles(id)))
   const shared = (on: boolean) => set(() => (on ? api.askSharedClipboard(id) : api.denySharedClipboard(id)))
+  // Android has a switch of its own, which only a person can turn on.
+  let readable = $state(true)
+  const lookAgain = async () => {
+    if (!document.hidden && device?.notified) readable = await api.mayReadNotifications()
+  }
+  $effect(() => void run(lookAgain))
+  const notices = (on: boolean) =>
+    set(async () => {
+      if (!on) return api.denyNotifications(id)
+      if ((await api.askNotifications(id)) && !(await api.mayReadNotifications())) await api.openNotifications()
+    })
   const set = (work: () => Promise<unknown>) =>
     run(async () => {
       busy = true
@@ -67,6 +78,8 @@
       if (await api.askRemove(id)) nav.back()
     })
 </script>
+
+<svelte:document onvisibilitychange={() => void run(lookAgain)} />
 
 <Step title={say.device.title}>
   <div class="scroll">
@@ -115,6 +128,10 @@
               <Switch icon="devices" title={say.device.shared} note={device.unasked_text ? say.device.sharedNote(device.platform === 'linux') : say.off} on={device.unasked_text} {busy} change={shared} />
             {/if}
           {/each}
+          {#if computer}
+            <Switch icon="notice" title={say.device.notices} note={device.notified ? say.device.noticesNote : say.off} on={device.notified} {busy} change={notices} />
+            {#if device.notified && !readable}<Row icon="warn" title={say.device.noticesOff} note={say.device.noticesOffNote} onclick={() => run(api.openNotifications)} />{/if}
+          {/if}
         </section>
         <More title={say.device.more}>
           {#if device.called_itself}<p>{say.device.calledItself(visible(device.called_itself))}</p>{/if}

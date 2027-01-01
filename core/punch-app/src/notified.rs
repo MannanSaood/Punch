@@ -76,9 +76,8 @@ impl App {
     }
 
     /// Whether anybody gets them. If not, nobody has to look.
-    pub async fn sends_notifications(&self) -> bool {
-        let all = self.list_devices().await.unwrap_or_default();
-        all.iter().any(|it| it.notified)
+    pub async fn sends_notifications(&self) -> Result<bool> {
+        Ok(self.list_devices().await?.iter().any(|it| it.notified))
     }
 
     /// This phone shows a notification. `key` tells which one, so that a newer

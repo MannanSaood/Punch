@@ -36,6 +36,7 @@ uuid               = { version = "1", features = ["v4"] }
 arboard                      = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 dirs                         = "7"
 enigo                        = "0.6.1"
+notify-rust                  = "4.19"
 tauri                        = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog          = "2"
 tauri-plugin-global-shortcut = "2"

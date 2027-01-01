@@ -737,13 +737,13 @@ async fn notifications_go_only_where_somebody_wants_them() {
 
         // Nobody chose that computer, so nothing even starts.
         phone.app.notified("1", "Chat", "Anna", "too early").await;
-        assert!(!phone.app.sends_notifications().await);
+        assert!(!phone.app.sends_notifications().await.unwrap());
         let (app, id) = (phone.app.clone(), there.clone());
         let asking = tokio::spawn(async move { app.ask_notifications(&id).await });
         let asked = phone.answer(yes()).await;
         assert!(matches!(asked.ask, Ask::Notifications));
         assert!(asking.await.unwrap().unwrap());
-        assert!(phone.app.sends_notifications().await);
+        assert!(phone.app.sends_notifications().await.unwrap());
 
         // Only the latest of one, and not twenty at once.
         phone.app.notified("1", "Chat", "Anna", "hel").await;

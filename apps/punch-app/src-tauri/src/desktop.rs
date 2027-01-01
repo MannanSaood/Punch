@@ -5,6 +5,7 @@ mod autostart;
 mod clipboard;
 mod copied;
 mod hands;
+mod notified;
 mod seen;
 #[cfg(target_os = "macos")]
 mod service;
@@ -80,6 +81,7 @@ pub fn options(_: &tauri::App) -> anyhow::Result<Options> {
         downloads: downloads.unwrap_or_else(|| PathBuf::from(".")),
         clipboard: Some(std::sync::Arc::new(clipboard::put)),
         control: hands::take(),
+        notify: Some(std::sync::Arc::new(notified::show)),
         open_link: Some(std::sync::Arc::new(|link: &str| {
             Ok(tauri_plugin_opener::open_url(link, None::<&str>)?)
         })),

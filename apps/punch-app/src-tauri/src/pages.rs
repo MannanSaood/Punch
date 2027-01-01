@@ -248,6 +248,14 @@ mod no_phone {
         not_here()
     }
 
+    pub async fn may_read_notifications() -> Result<bool> {
+        not_here()
+    }
+
+    pub async fn open_notifications() -> Result<()> {
+        not_here()
+    }
+
     pub async fn open_pointer(_: &tauri::AppHandle, _: &str) -> Result<()> {
         not_here()
     }

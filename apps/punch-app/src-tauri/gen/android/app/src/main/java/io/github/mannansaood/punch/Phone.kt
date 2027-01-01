@@ -180,6 +180,14 @@ object Phone {
       val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
       activity?.startActivity(list) ?: throw IllegalStateException("there is no window")
     }
+    // Notifications for a computer
+    "isMirrorNeeded" -> onMain { Mirror.isNeeded(context) }
+    "setMirror" -> onMain { Mirror.set(context, args.getBoolean("on")) }
+    "mayMirror" -> Mirror.isAllowed(context)
+    "openMirror" -> onMain {
+      activity?.startActivity(Mirror.settings(context))
+        ?: throw IllegalStateException("there is no window")
+    }
     else -> throw IllegalArgumentException("$what is unknown")
   }
 
@@ -196,13 +204,15 @@ object Phone {
   /**
    * Nothing runs any more. So the process ends, and starts again if somebody
    * opened the app in the meantime. If somebody wants to stay reachable, also
-   * since a moment ago, it only ends if it is broken, and Android starts the
-   * service again.
+   * since a moment ago, or a computer gets notifications, it only ends if it is
+   * broken, and Android starts the service again.
    */
   private fun leave(broken: Boolean) {
     val reach = Reach.isOn(context)
     if (reach && !broken) return
     if (!reach) Keeper.rest()
+    // Android would only start it again, to hear about notifications.
+    if (Mirror.isNeeded(context) && !broken) return
     if (isVisible()) context.startActivity(Notices.restart(context))
     Ringer.quiet(context)
     Process.killProcess(Process.myPid())

@@ -133,6 +133,14 @@ export const denyUnaskedFiles = (device: string) => invoke<void>('deny_unasked_f
  * once it is turned on there too. */
 export const askSharedClipboard = (device: string) => invoke<boolean>('ask_shared_clipboard', { device })
 export const denySharedClipboard = (device: string) => invoke<void>('deny_shared_clipboard', { device })
+/** Android only. Opens a question. Then that computer gets the notifications of
+ * this phone, once it is turned on there and Android allows it. */
+export const askNotifications = (device: string) => invoke<boolean>('ask_notifications', { device })
+export const denyNotifications = (device: string) => invoke<void>('deny_notifications', { device })
+/** Whether Android lets Punch read notifications. */
+export const mayReadNotifications = () => invoke<boolean>('may_read_notifications')
+/** Opens the switch for that in the settings of Android. */
+export const openNotifications = () => invoke<void>('open_notifications')
 /** A phone only sees what was copied while Punch is in front. */
 /** Makes a phone ring that allows it. */
 export const ring = (device: string) => invoke<void>('ring', { device })
