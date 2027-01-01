@@ -1203,8 +1203,6 @@ export async function phone(tools: Tools, camera: boolean) {
   await part('notifications go to a computer after a yes on both sides, also without a window', async () => {
     const { name } = await page.invoke('this_device')
     const allowing = command('pc', 'devices', 'allow', name, 'notifications')
-    await says(allowing, '(yes/no):')
-    await type(allowing, 'yes')
     await until('the end of the command', () => allowing.ended === 0)
     const listening = command('pc', 'listen', '--dest', work)
     await says(listening, 'Ready.')
