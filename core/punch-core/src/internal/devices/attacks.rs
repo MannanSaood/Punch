@@ -445,6 +445,62 @@ async fn copied_text_needs_its_own_permission_until_the_end() {
     .await;
 }
 
+#[tokio::test]
+async fn notifications_need_a_yes_on_both_sides() {
+    within(async {
+        let (mut scene, phone) = Scene::new(None).await;
+        let known = scene.computer.find("phone").unwrap().id;
+        let there = phone.devices.find("computer").unwrap().id;
+        let all = vec![super::mirror::Notification::new("Chat", "Anna", "hello").unwrap()];
+        // Nothing leaves unless that device was chosen here.
+        let refused = phone.notify("computer", &all).await.unwrap_err();
+        assert_eq!(refused.downcast_ref(), Some(&CallError::Removed));
+        let permission = Permission::Notifications;
+        scene.computer.deny(&known, permission).await.unwrap();
+        phone.devices.send_notifications(&there).await.unwrap();
+        let refused = phone.notify("computer", &all).await.unwrap_err();
+        assert_eq!(refused.downcast_ref(), Some(&CallError::NotAllowed));
+
+        for stop in ["nobody", "there", "here"] {
+            scene.computer.allow(&known, permission).await.unwrap();
+            phone.devices.send_notifications(&there).await.unwrap();
+            let sending = {
+                let (phone, all) = (phone.clone(), all.clone());
+                tokio::spawn(async move { phone.notify("computer", &all).await })
+            };
+            let Some(Incoming::Notify(request)) = scene.questions.recv().await else {
+                panic!("none came")
+            };
+            match stop {
+                "there" => scene.computer.deny(&known, permission).await.unwrap(),
+                "here" => phone.devices.stop_notifications(&there).await.unwrap(),
+                _ => {}
+            }
+            if stop == "here" {
+                assert!(sending.await.unwrap().is_err());
+                request.turn_away().await;
+                continue;
+            }
+            let context = OperationContext::default();
+            let mut shown = vec![];
+            let taken = request.accept(
+                |all| {
+                    shown = all;
+                    std::future::ready(Ok(()))
+                },
+                &context,
+            );
+            let taken = taken.await.is_ok();
+            assert_eq!(taken, stop == "nobody");
+            assert_eq!(sending.await.unwrap().is_ok(), taken);
+            assert_eq!(shown.len(), usize::from(taken));
+        }
+        // Giving it back is a new permission.
+        assert!(!phone.devices.find("computer").unwrap().notified);
+    })
+    .await;
+}
+
 #[test]
 fn damaged_messages_never_cause_a_panic() {
     let valid = [

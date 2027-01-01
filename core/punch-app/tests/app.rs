@@ -67,9 +67,17 @@ impl Side {
             percent: 80,
             charging: true,
         };
+        let told = folder.join("told");
         let done = Arc::<Mutex<Vec<Action>>>::default();
         let doing = Arc::clone(&done);
         let app = App::new(Options {
+            notify: Some(Arc::new(move |title, text| {
+                let before = std::fs::read_to_string(&told).unwrap_or_default();
+                Ok(std::fs::write(
+                    &told,
+                    format!("{before}{title} / {text}\n"),
+                )?)
+            })),
             control: Some(Arc::new(move || {
                 let done = Arc::clone(&doing);
                 Ok(Box::new(move |action: &Action| {
@@ -712,6 +720,68 @@ async fn only_who_may_find_a_phone_makes_it_ring_and_sees_the_battery() {
         let battery = computer.app.look(&there).await.unwrap().battery;
         assert_eq!(battery.map(|it| it.percent), Some(80));
         assert!(phone.app.overview().questions.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notifications_go_only_where_somebody_wants_them() {
+    within(async {
+        let server = switchboard().await;
+        let mut computer = Side::new(&server, "computer").await;
+        let mut phone = Side::new(&server, "phone").await;
+        let all = [Permission::Notifications];
+        let (known, there) = pair(&mut computer, &mut phone, &all).await;
+        let told = computer.folder.join("told");
+        let told = || std::fs::read_to_string(&told).unwrap_or_default();
+
+        // Nobody chose that computer, so nothing even starts.
+        phone.app.notified("1", "Chat", "Anna", "too early").await;
+        assert!(!phone.app.sends_notifications().await);
+        let (app, id) = (phone.app.clone(), there.clone());
+        let asking = tokio::spawn(async move { app.ask_notifications(&id).await });
+        let asked = phone.answer(yes()).await;
+        assert!(matches!(asked.ask, Ask::Notifications));
+        assert!(asking.await.unwrap().unwrap());
+        assert!(phone.app.sends_notifications().await);
+
+        // Only the latest of one, and not twenty at once.
+        phone.app.notified("1", "Chat", "Anna", "hel").await;
+        phone.app.notified("1", "Chat", "Anna", "hello").await;
+        phone.app.notified("2", "Mail", "", "news").await;
+        while told().lines().count() < 2 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(told(), "phone, Chat: Anna / hello\nphone, Mail / news\n");
+        for number in 0..5 {
+            let key = number.to_string();
+            phone.app.notified(&key, "Chat", &key, "x").await;
+        }
+        while told().lines().count() < 5 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let now = told();
+        assert!(
+            now.ends_with("phone, Chat: 3 / x\nphone, Chat: 4 / x\nphone / 3 more notifications\n"),
+            "{now}"
+        );
+        for side in [&computer, &phone] {
+            let now = side.app.overview();
+            assert!(
+                now.questions.is_empty() && now.sessions.iter().all(|it| it.kind == Kind::Pair)
+            );
+        }
+
+        phone.app.notified("9", "Chat", "Anna", "secret").await;
+        phone.app.stop_notifications(&there).await.unwrap();
+        phone.app.ask_notifications("nobody").await.unwrap_err();
+        computer
+            .app
+            .deny(&known, Permission::Notifications)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(told(), now);
     })
     .await;
 }

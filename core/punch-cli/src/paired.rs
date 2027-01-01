@@ -2,6 +2,7 @@
 
 use crate::cli::{describe, finish, open_sources, progress_context, session_context, show_files};
 use crate::console;
+use punch_core::devices::mirror::Notification;
 use punch_core::devices::pair::{self, Introduction, PairingHost};
 use punch_core::devices::reach::{self, Caller, Incoming, Reachable, Shares, QUESTION_TIMEOUT};
 use punch_core::devices::screen::RESTORE;
@@ -236,6 +237,9 @@ pub async fn list(server: String) -> anyhow::Result<()> {
         }
         if device.unasked_text {
             println!("    The app shares the clipboard with it, both ways, WITHOUT asking");
+        }
+        if device.notified {
+            println!("    Gets the notifications of this device");
         }
         if let Some(until) = device.unattended_until {
             println!(
@@ -801,6 +805,19 @@ async fn answer(
         }
         // For phones
         Incoming::Ring(request) => request.turn_away().await,
+        Incoming::Notify(request) => {
+            let name = request.device().name;
+            sessions.spawn(async move {
+                let show = |all: Vec<Notification>| async move {
+                    for it in all {
+                        let line = [it.app(), it.title(), it.text()].join(" | ");
+                        println!("  {name} | {}", punch_core::safety::visible_line(&line));
+                    }
+                    Ok(())
+                };
+                request.accept(show, &context).await
+            });
+        }
         // Only the app can press keys here.
         Incoming::Control(request) => request.turn_away().await,
         // It was only copied there, and this command has no clipboard.

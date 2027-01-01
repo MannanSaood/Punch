@@ -16,6 +16,7 @@ mod history;
 mod model;
 mod nearby;
 mod notice;
+mod notified;
 mod ports;
 pub mod remote;
 mod services;
@@ -29,6 +30,7 @@ pub use history::{Outcome, Past, PastFile};
 pub use model::*;
 pub use nearby::{Offered, OpenLink, Ring};
 pub use notice::{Arrivals, Notice};
+pub use notified::Show;
 pub use remote::{Hands, TakeHands};
 pub use settings::{Change, SavedPort, Settings, DEFAULT_SERVER};
 pub use sheet::{size, Choice, Reply, Sheet};
@@ -88,6 +90,8 @@ pub struct Options {
     pub ring: Option<Ring>,
     /// For computers. Without it, nobody can control this one.
     pub control: Option<TakeHands>,
+    /// For computers. Without it, no phone can show its notifications here.
+    pub notify: Option<Show>,
     /// For devices that may find this one. May block.
     pub battery: Option<punch_core::devices::reach::ReadBattery>,
     /// Whether using the network costs money now. Then files are only taken after
@@ -129,6 +133,7 @@ struct Inner {
     /// Text on its way because it was copied.
     copied: copied::Copied,
     rung: nearby::Rung,
+    notified: notified::Notified,
     /// Files of an earlier run that could only be saved now.
     late: watch::Sender<Vec<String>>,
 }
@@ -248,6 +253,7 @@ impl App {
             unasked: Mutex::default(),
             copied: copied::Copied::default(),
             rung: nearby::Rung::default(),
+            notified: notified::Notified::default(),
             late: watch::Sender::default(),
         })))
     }

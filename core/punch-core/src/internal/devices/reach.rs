@@ -7,6 +7,7 @@
 
 use super::clipboard::{About, ClipboardRequest};
 use super::find::{Battery, RingRequest};
+use super::mirror::NotifyRequest;
 use super::pair::{check_proof, export, prove, Role};
 use super::unlock::{self, UnlockKey};
 use super::{wire, Device, DeviceInfo, Devices, Need, Pass, Permission};
@@ -86,6 +87,10 @@ pub(crate) enum Request {
     },
     /// Make a sound there, to find it.
     Ring,
+    /// Show notifications there. They follow once it agreed.
+    Notify {
+        bytes: u32,
+    },
     /// Use the keys for media there, or the pointer and the keyboard as well.
     Control {
         pointer: bool,
@@ -355,6 +360,7 @@ pub enum Incoming {
     Chat(ChatRequest),
     Clipboard(ClipboardRequest),
     Ring(RingRequest),
+    Notify(NotifyRequest),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Terminal(super::shell::TerminalRequest),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -368,6 +374,7 @@ impl Incoming {
             Self::Chat(request) => &request.asked,
             Self::Clipboard(request) => &request.asked,
             Self::Ring(request) => &request.asked,
+            Self::Notify(request) => &request.asked,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Self::Terminal(request) => request.asked(),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -676,7 +683,7 @@ impl Reception {
         }
     }
 
-    async fn answer(
+    pub(super) async fn answer(
         &mut self,
         listener: &mut Listener,
         device: &Device,
@@ -814,6 +821,7 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
         Request::Terminal { .. } => Some(Permission::Terminal),
         Request::Clipboard { .. } => Some(Permission::Clipboard),
         Request::Ring => Some(Permission::Find),
+        Request::Notify { .. } => Some(Permission::Notifications),
         Request::Control { pointer: false } => Some(Permission::Media),
         Request::Control { pointer: true } => Some(Permission::Control),
     };
@@ -925,6 +933,17 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
             let _ = desk
                 .questions
                 .try_send(Incoming::Ring(RingRequest { asked }));
+        }
+        Request::Notify { bytes } => {
+            anyhow::ensure!((1..=super::mirror::MAX_BYTES).contains(&bytes), UNEXPECTED);
+            let Some(place) = Place::unasked(&desk, session.device.id()) else {
+                session.answer(Reply::Busy).await;
+                return Ok(());
+            };
+            let asked = Asked::new(session, Permission::Notifications, place);
+            let _ = desk
+                .questions
+                .try_send(Incoming::Notify(NotifyRequest { asked, bytes }));
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         Request::Terminal { columns, rows } => {
@@ -1062,7 +1081,7 @@ async fn ask(
 
 impl Session {
     /// The last word to this caller.
-    async fn answer(mut self, reply: Reply) {
+    pub(super) async fn answer(mut self, reply: Reply) {
         let _ = refuse(self.hosting, &self.connection, &mut self.send, reply).await;
     }
 
@@ -1451,19 +1470,20 @@ impl Called {
         let device = devices.device(name)?;
         // What goes there by itself also stops when that is turned off here, as
         // by another program.
-        let copied = matches!(request, Request::Clipboard { copied: true, .. });
-        let needs: &[Need] = match copied {
-            true => &[Need::UnaskedText],
-            false => &[],
+        let needs: &[Need] = match request {
+            Request::Clipboard { copied: true, .. } => &[Need::UnaskedText],
+            Request::Notify { .. } => &[Need::Notified],
+            _ => &[],
         };
-        if copied {
+        let by_itself = !needs.is_empty();
+        if by_itself {
             devices.refresh().await;
         }
         let pass = devices
             .admit(device.id(), needs)
             .context(CallError::Removed)?;
-        // Something newer may have been copied until then.
-        let retries = if copied { 2 } else { BUSY_RETRIES };
+        // There may be something newer until then.
+        let retries = if by_itself { 2 } else { BUSY_RETRIES };
         let joined = reach(server, &device, retries, context).await?;
         let connection = joined.connect(context).await?;
         let greeting = async {

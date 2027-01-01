@@ -575,6 +575,7 @@ impl App {
             clipboard: self.0.options.clipboard.is_some(),
             rings: self.0.options.ring.is_some(),
             controls: self.0.options.control.is_some(),
+            notifies: self.0.options.notify.is_some(),
         };
         let Some(answer) = self.ask_here(Some(&device), ask).await? else {
             return Ok(false);
@@ -746,6 +747,10 @@ impl App {
             Incoming::Clipboard(request) if request.is_copied() => {
                 let app = self.clone();
                 tokio::spawn(async move { app.take_copied(request).await });
+            }
+            Incoming::Notify(request) => {
+                let app = self.clone();
+                tokio::spawn(async move { app.take_notified(request).await });
             }
             Incoming::Ring(request) => {
                 let app = self.clone();
