@@ -143,7 +143,8 @@ With the desktop app, one more measurement: the app removed the command in under
 | The notification about pictures that came without a question stayed after a tap, if Android had put it together with "Punch stays reachable" | Fixed: it is on its own |
 | When Android replaced the window of the app, the page in the old one went on unseen | Fixed: it ends with its window |
 | Guessing a port works by chance. It made 244 of 245 connections in the lab direct, half of them within 2.4 seconds, and the slowest took 5.4. The other one stayed on the relay | Expected. The lab now tries a second time, and says so |
-| Debug builds send about 5 MB/s on one computer | Not a measurement of the product: builds for people are optimised. Measure it with the installers |
+| Debug builds send about 5 MB/s on one computer | Not a measurement of the product: builds for people are optimised, and the Android app for testers is now as well. Measure it with the installers |
+| Transfers over Wi-Fi and mobile data were slow | Changed. Between simulated networks they are [several times as fast](CONNECTIVITY.md). **Not measured on real Wi-Fi, 4G or 5G**, and not how much battery it takes |
 
 ## What the owner has to test
 
