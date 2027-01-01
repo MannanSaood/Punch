@@ -242,7 +242,7 @@ Files travel over the encrypted connection between the two devices. The signalli
 
 **Every transfer has:**
 - 8 parallel QUIC streams (IDM-style)
-- SHA256 per chunk + whole file
+- SHA-512 per chunk, and of the whole file again after it was saved
 - Resumable — `.punch_partial` survives restarts and crashes
 - Idempotent chunks — ACK-lost-after-completion is handled correctly
 - Connection drops vs data corruption treated differently
@@ -313,7 +313,7 @@ punch pipe receive 7421-K7M-Q2X > backup.sql
 - **Access:** the host accepts the paired device only, for the one thing the code was made for.
 - **Consent:** receiving a file and using a port ask first. File types that can run code are marked.
 - **Paired devices:** each has a key that stays on it. Nothing is allowed until you allow it, and removing a device works at once.
-- **Integrity:** every file is checked against its SHA-256 checksum before it counts as delivered.
+- **Integrity:** every file is checked with SHA-512 while it arrives, and read once more from the disk before it counts as delivered.
 
 **What the server sees:** the slot number, the network addresses of the two devices,
 when they connected, and encrypted pairing messages. It keeps nothing on disk. It does

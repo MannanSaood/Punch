@@ -47,7 +47,7 @@ Direct peer to peer. Resumable. Safe.
 - Iroh QUIC transport — hole punch + relay.iroh.network fallback
 - IDM-style parallel chunked transfer (8 streams)
 - Dynamic chunk sizing (1MB / 4MB / 16MB / 64MB by file size)
-- SHA256 per chunk + whole file
+- SHA-512 per chunk, and of the whole file again after it was saved
 - Resumable via `.punch_partial` + `.punch_state`
 - Idempotent chunks — ACK-lost scenario handled correctly
 - Connection drop vs data corruption distinguished
