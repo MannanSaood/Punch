@@ -253,6 +253,14 @@ v1 does not confine the shell and does not claim to.
 - Chat and names are text, never markup. The app sets them as text.
 - The parsers are fuzzed.
 
+### Files
+
+- **Every file is checked with SHA-512**, in parts of 1 to 64 MB. Nothing was left out to make Punch faster: both sides only do it while they read, send and receive anyway.
+- The sender reads all of a file before there is a code or an offer, so its checksum is fixed when the other person says yes. If the file changes after that, the transfer ends with an error.
+- The receiver hashes each part while it arrives, reads it back from the disk, and compares it with what the sender says. Once all are there, it checks the checksum of the whole file, puts the file in its place, and reads all of it once more. Only then does it count as delivered.
+- Encryption already keeps others from changing anything on the way. These checks find mistakes in Punch, in memory and on disks.
+- **A file that the system still has in memory may be read from there** and not from the disk itself. So a disk that loses data later is not noticed.
+
 ### Whole folders
 
 - An offer says the name, the size, the number of files and folders, the three riskiest files, and the hash of the full list. The list itself comes after the person said yes, because it can be 8 MB. It has to have that hash.

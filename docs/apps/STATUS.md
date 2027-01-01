@@ -42,7 +42,7 @@ The owner gave the test builds to people. On 1 January 2027 they chose this orde
 
 | What | Why | Now |
 |---|---|---|
-| Speed | Slow over Wi-Fi to mobile data and 5G, and does not fill a fast line | [Pull request](https://github.com/MannanSaood/Punch/pull/61) |
+| Speed | Slow over Wi-Fi to mobile data and 5G, and does not fill a fast line | Built, and [measured](CONNECTIVITY.md) on one computer and in simulated networks. **Not measured between two real ones** |
 | Entering a code under Ports and Chat too | People did not look for it under "Receive" | Built. Any code works in each field |
 | Offering "Stay reachable" after pairing | People expect the phone to be there like an iPhone for a Mac | Built. It stays off until somebody turns it on |
 | Shared clipboard | "Ctrl+C and Ctrl+V" across devices | Built. Off until both sides turn it on. **The owner has not looked at its [design](SECURITY_DESIGN.md#a-shared-clipboard)** |
