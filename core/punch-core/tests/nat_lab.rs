@@ -1036,10 +1036,13 @@ async fn measure_tv(homes: &Path) -> Result<()> {
         ),
         ("slow upload to Wi-Fi", fiber.rate_mbit(3), wifi),
     ];
+    let only = std::env::var("NAT_LAB_ONLY").unwrap_or_default();
+    let cases = cases.into_iter().filter(|it| it.0.contains(&only));
+    let cases: Vec<_> = cases.collect();
     let (lab, internet) = build_internet().await?;
     let network = Network::V4(Router::Moderate);
     let mut sites = vec![];
-    for (id, (_, caller, helper)) in cases.into_iter().enumerate() {
+    for (id, (_, caller, helper)) in cases.iter().copied().enumerate() {
         let routers = [
             network.build(&lab, &format!("r{id}c")).await?,
             network.build(&lab, &format!("r{id}h")).await?,
