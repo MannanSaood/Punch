@@ -18,18 +18,27 @@ pub struct Way {
     payload: usize,
     /// Bits a second to start with.
     bits: u32,
+    /// There and back, as long as nobody knows.
+    guess: Duration,
+    /// What is sent again goes out twice, that long apart. Otherwise each loss of
+    /// it costs another way there and back.
+    twice: Option<Duration>,
 }
 
 pub const NEAR: Way = Way {
     delay: Duration::from_millis(400),
     payload: PAYLOAD,
     bits: 5_000_000,
+    guess: Duration::from_millis(30),
+    twice: None,
 };
 /// Through the internet, and often through two Wi-Fis.
 pub const FAR: Way = Way {
     delay: Duration::from_millis(800),
     payload: FAR_PAYLOAD,
     bits: 2_000_000,
+    guess: Duration::from_millis(200),
+    twice: Some(Duration::from_millis(15)),
 };
 
 /// The TV only says the last 8 bits of a number.
@@ -62,6 +71,8 @@ struct Look {
     least: Option<Duration>,
     sent: u32,
     missing: u32,
+    /// Many were missing in the second before.
+    was_many: bool,
     /// The least of any second. It grows a little, because a way can change.
     fastest: Duration,
 }
@@ -82,6 +93,8 @@ pub struct Stream {
     /// The last one of which the TV knows something.
     known: i64,
     pending: VecDeque<Frame>,
+    /// Packets that go out once more: the frame, the number, and when.
+    copies: VecDeque<(i64, usize, Instant)>,
     /// When the latest one was taken, in both times.
     mark: Option<(Instant, u32)>,
     packets: u32,
@@ -108,6 +121,7 @@ impl Stream {
             until: -1,
             known: -1,
             pending: VecDeque::new(),
+            copies: VecDeque::new(),
             mark: None,
             packets: 0,
             bytes: 0,
@@ -117,6 +131,7 @@ impl Stream {
                 least: None,
                 sent: 0,
                 missing: 0,
+                was_many: false,
                 fastest: Duration::MAX,
             },
             needs_key: true,
@@ -163,7 +178,10 @@ impl Stream {
         if now.saturating_duration_since(look.began) < Duration::from_secs(1) {
             return stuck;
         }
-        let many = look.missing > 3 && look.missing * 10 > look.sent;
+        // They get lost in bursts, so one such second can be bad luck.
+        let more_than = |part: u32| look.missing > 3 && look.missing * part > look.sent;
+        let many = more_than(4) || more_than(10) && look.was_many;
+        look.was_many = more_than(10);
         let slow = look.least.is_some_and(|least| {
             let waits = least.saturating_sub(look.fastest) > self.way.delay / 6;
             look.fastest = (look.fastest.saturating_add(Duration::from_millis(2))).min(least);
@@ -174,13 +192,13 @@ impl Stream {
         many || slow || stuck
     }
 
-    /// The TV has it.
+    /// The TV has these.
     fn arrived(&mut self, which: impl Fn(&Frame) -> bool, now: Instant) {
-        let all = self
-            .pending
-            .iter()
-            .filter(|it| which(it) && !it.is_repeated);
-        if let Some(sent) = all.filter_map(|it| *it.sent.last()?).max() {
+        let mut all = self.pending.iter().filter(|it| which(it)).peekable();
+        // If one had to be repeated, the others only waited for it.
+        let sent = all.peek().and_then(|it| *it.sent.last()?);
+        let sent = all.try_fold(sent, |_, it| (!it.is_repeated).then(|| *it.sent.last()?));
+        if let Some(sent) = sent.flatten() {
             self.took(now.saturating_duration_since(sent));
         }
         self.pending.retain(|it| !which(it));
@@ -244,6 +262,14 @@ impl Stream {
 
     /// The next packet to send, if there is any.
     pub fn next(&mut self, now: Instant) -> Option<Vec<u8>> {
+        while self.copies.front().is_some_and(|it| it.2 <= now) {
+            let Some((frame, number, _)) = self.copies.pop_front() else {
+                break;
+            };
+            if let Some(at) = self.pending.iter().position(|it| it.number == frame) {
+                return Some(self.packet(at, number));
+            }
+        }
         let waiting = self.pending.iter().position(|it| it.waits.contains(&true));
         let at = match waiting {
             Some(at) => at,
@@ -261,9 +287,17 @@ impl Stream {
         if frame.sent[number].replace(now).is_some() {
             self.again += 1;
             frame.is_repeated = true;
+            if let Some(after) = self.way.twice {
+                self.copies.push_back((frame.number, number, now + after));
+            }
         } else {
             self.look.sent += 1;
         }
+        Some(self.packet(at, number))
+    }
+
+    fn packet(&mut self, at: usize, number: usize) -> Vec<u8> {
+        let frame = &self.pending[at];
         let from = number * self.way.payload;
         let until = frame.data.len().min(from + self.way.payload);
         let packet = Part {
@@ -286,7 +320,7 @@ impl Stream {
         self.sequence = self.sequence.wrapping_add(1);
         self.packets = self.packets.wrapping_add(1);
         self.bytes = self.bytes.wrapping_add((packet.len() - 12) as u32);
-        Some(packet)
+        packet
     }
 
     fn silent(&self, now: Instant) -> Option<usize> {
@@ -342,8 +376,9 @@ impl Stream {
         }
         // Until something arrived, nobody knows how long that takes.
         let usual = match self.round_trip {
-            Duration::ZERO => self.way.delay / 4,
-            took => took,
+            Duration::ZERO => self.way.guess,
+            // Some take longer than the fastest, and overtake each other.
+            took => (took + took / 4 + self.way.delay / 40).min(self.way.delay / 2),
         };
         for (number, packet) in heard.missing {
             let Some(frame) = self.pending.iter_mut().find(|it| it.number == number) else {
@@ -360,7 +395,7 @@ impl Stream {
                 let recent = |it: Instant| now.saturating_duration_since(it) < usual;
                 if frame.sent[at].is_some_and(|it| !recent(it)) && !frame.waits[at] {
                     frame.waits[at] = true;
-                    self.look.missing += 1;
+                    self.look.missing += u32::from(!self.round_trip.is_zero());
                 }
             }
         }

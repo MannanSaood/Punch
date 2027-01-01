@@ -16,7 +16,7 @@ const STEP: Duration = Duration::from_millis(5);
 /// does not fill the Wi-Fi all at once.
 const PACKETS: f64 = 4000.0;
 /// Whatever was not used can not be used later, apart from this many.
-const BURST: f64 = 80.0;
+const BURST: f64 = 40.0;
 const REPORTS: Duration = Duration::from_millis(500);
 const AFTER_REPORT: Duration = Duration::from_millis(20);
 /// A TV that is there says something several times a second.

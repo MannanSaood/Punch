@@ -920,7 +920,10 @@ async fn build_internet() -> Result<(Lab, patchbay::Router)> {
 }
 
 /// How long something is shown on a TV.
-const SHOWN: Duration = Duration::from_secs(180);
+fn shown() -> Duration {
+    let seconds = std::env::var("NAT_LAB_SECONDS").ok();
+    Duration::from_secs(seconds.and_then(|it| it.parse().ok()).unwrap_or(180))
+}
 
 /// Shows pictures of the size that they should have, 30 in a second.
 async fn show(through: Through) -> Result<String> {
@@ -942,7 +945,7 @@ async fn show(through: Through) -> Result<String> {
     let began = Instant::now();
     let (mut left_out, mut bits) = (0, vec![]);
     let mut frames = tokio::time::interval(Duration::from_micros(33_333));
-    while began.elapsed() < SHOWN {
+    while began.elapsed() < shown() {
         frames.tick().await;
         let time = began.elapsed().as_micros() as i64;
         let sound = Piece {
