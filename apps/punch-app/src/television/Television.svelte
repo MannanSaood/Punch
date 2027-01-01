@@ -83,17 +83,19 @@
     untrack(leave)
   }
 
-  // The remote control always is on something.
+  // The remote control always is on something. Before the first key, that is the
+  // first thing, also when the devices come a moment later.
+  let used = false
   $effect(() => {
-    void [view, punch.started, busy]
+    void [view, punch.started, busy, punch.devices.length]
     // Not `:focus`, which nothing has while a question is in front of this.
     void tick().then(() => {
-      if (!document.activeElement?.matches('main button')) document.querySelector<HTMLElement>('main button:not(:disabled)')?.focus()
+      if (!used || !document.activeElement?.matches('main button')) document.querySelector<HTMLElement>('main button:not(:disabled)')?.focus()
     })
   })
 </script>
 
-<svelte:window onkeydown={pressed} onpopstate={back} />
+<svelte:window onkeydown={(event) => { used = true; pressed(event) }} onpopstate={back} />
 
 {#snippet side(title: string, text: string)}
   <h1>{title}</h1>
