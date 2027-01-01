@@ -139,6 +139,8 @@ export type ThisDevice = {
   can_paste: boolean
   /** Whether `media` and `control` can be allowed here at all. */
   can_control: boolean
+  /** It only shows the screens of others. */
+  television: boolean
   administrator: boolean
   idle_minutes: number
   max_minutes: number

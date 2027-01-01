@@ -224,6 +224,8 @@ impl Page {
         }
         let page = match url.path() {
             "/" | "/index.html" => Self::Main,
+            // The same for a remote control.
+            "/television.html" if cfg!(target_os = "android") => Self::Main,
             "/question.html" => Self::Question,
             "/sign.html" => Self::Sign,
             "/terminal.html" => Self::Terminal,

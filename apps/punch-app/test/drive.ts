@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { phone, scan } from './phone.ts'
+import { television } from './television.ts'
 import { DATA, KEY, SIGNATURE, VERSION } from './update.ts'
 
 const { values: args } = parseArgs({
@@ -29,6 +30,8 @@ const { values: args } = parseArgs({
     camera: { type: 'boolean', default: false },
     // The camera sees this code. Only that is tested, with an app that was used.
     scan: { type: 'string' },
+    // The emulator is a TV.
+    television: { type: 'boolean', default: false },
   },
 })
 assert(args.punch && args.server && (args.app || args.adb), 'see the start of this file')
@@ -159,6 +162,9 @@ class Page {
 const command = (home: string, ...rest: string[]) => program(home, punch, '--server', server, ...rest)
 /** The command has no clipboard, but this example of the core has one. */
 const clipboard = (home: string, ...rest: string[]) => program(home, join(dirname(punch), 'examples', 'clipboard'), server, ...rest)
+/** Looks for TVs through paired devices, like the desktop app. */
+const farTv = (home: string) => program(home, join(dirname(punch), 'examples', 'far_tv'), server)
+const serve = (...rest: string[]) => void started.push(spawn('adb', ['shell', ...rest], { stdio: 'ignore' }))
 function program(home: string, file: string, ...rest: string[]) {
   const child = spawn(file, rest, {
     cwd: work,
@@ -331,6 +337,7 @@ const tools = { PACKAGE, work, adb, until, step, shot, tap, answer, command, cli
 
 async function main() {
   if (args.scan) return scan(tools, args.scan)
+  if (args.television) return television({ ...tools, server, nodes, farTv, serve })
   await new Promise<void>((done) => releases.listen(0, '127.0.0.1', done))
   await open()
   const page = await Page.at('/index.html').catch(() => Page.at('/'))

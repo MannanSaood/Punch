@@ -107,6 +107,17 @@ const scenes: Scene[] = [
   { name: 'pointer-over', page: 'pointer.html', make: `{ pointer: { state: { is: 'done' }, end: 'stopped' } }` },
   { name: 'terminal-relay', page: 'terminal.html', make: `{ terminal: { can_relay: true, state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } } } }` },
 ]
+// The same app on a TV, with a page for a remote control.
+const TV = `this_device: { name: 'Living room', television: true }`
+const tv = (name: string, it = '', more = ''): Scene => ({ name: `tv-${name}`, page: 'television.html', make: `{ ${more} answers: { ${TV}, ${it} } }` })
+const MAY = `devices: [{ ...devices[0], permissions: ['tv'] }, devices[1]]`
+scenes.push(
+  tv('first', 'devices: []'),
+  tv('home', `${MAY}, reach: { on: true, limited: false }`),
+  tv('code', 'devices: []', `sessions: [session({ kind: 'pair', files: [], peer: null, state: ${CODE} })],`),
+  tv('pairing', 'devices: []', `sessions: [session({ kind: 'pair', files: [], peer: null, state: { is: 'question', id: 'q' } })],`),
+  tv('failed', 'devices: []', `sessions: [session({ kind: 'pair', files: [], peer: null, state: { is: 'declined' } })],`),
+)
 const looks = [
   { name: 'small', width: 360, height: 640, text: 16 },
   { name: 'phone', width: 412, height: 892, text: 16 },
@@ -264,7 +275,8 @@ const report = (it: string) => {
   problems.push(it)
   console.log(`not ok: ${it}`)
 }
-const work = scenes.filter((it) => it.name.startsWith(args.only)).flatMap((scene) => looks.map((look) => ({ scene, look })))
+const screens = [{ name: '1080p', width: 960, height: 540, text: 16 }, { name: 'large-text', width: 960, height: 540, text: 24 }]
+const work = scenes.filter((it) => it.name.startsWith(args.only)).flatMap((scene) => (scene.page === 'television.html' ? screens : looks).map((look) => ({ scene, look })))
 async function examineAll() {
   const tab = await Tab.open()
   for (let it = work.shift(); it; it = work.shift()) {
@@ -290,6 +302,40 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.until('the terminal', `location.pathname === '/terminal.html' && document.querySelector('.xterm') && history.length > ${entries + 1}`)
     await tab.run('history.go(-2)')
     await tab.title('Punch')
+  },
+  async 'a remote control goes through the page of a TV'(tab) {
+    const key = async (name: string) => {
+      const event = { key: name, code: name, windowsVirtualKeyCode: { ArrowDown: 40, ArrowUp: 38, Enter: 13 }[name] }
+      await tab.do('Input.dispatchKeyEvent', { type: 'keyDown', ...event, ...(name === 'Enter' ? { text: '\r' } : {}) })
+      await tab.do('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
+    }
+    const on = (text: string) => tab.until(`the remote control on ${text}`, `document.activeElement.innerText.startsWith(${JSON.stringify(text)})`)
+    await tab.show(tv('remote', MAY), screens[0])
+    await on('Studio PC')
+    await key('ArrowUp')
+    await on('Studio PC')
+    await key('Enter')
+    await tab.title('Studio PC')
+    await on('Do not let it')
+    await key('Enter')
+    await tab.until('the end of it', `fakeCalls.some(([name]) => name === 'deny')`)
+    assert.deepEqual(await tab.calls('deny'), [{ device: 'pc', permission: 'tv' }])
+    await tab.run('history.back()')
+    await tab.title('Living room')
+    for (let i = 0; i < 2; i++) await key('ArrowDown')
+    await on('Pair a device')
+    await key('Enter')
+    await tab.run(`fakeSession({ kind: 'pair', files: [], peer: null, state: ${CODE} })`)
+    await tab.says('7421-K7M-Q2X')
+    await on('Cancel')
+    // Both said that the words are the same. Now it asks the rest.
+    await tab.run(`fakeSession({ kind: 'pair', files: [], peer: { id: 'pc', name: 'Studio PC' }, state: { is: 'done' } })`)
+    await tab.title('Living room')
+    await tab.until('both questions', `fakeCalls.some(([name]) => name === 'set_reach')`)
+    assert.deepEqual(await tab.calls('ask_permissions'), [{ device: 'pc', wanted: ['tv'] }])
+    assert.deepEqual(await tab.calls('set_reach'), [{ on: true }])
+    await key('ArrowDown')
+    assert.equal(await tab.run('document.querySelectorAll("main button:focus").length'), 1)
   },
   async 'back goes through the screens'(tab) {
     await tab.show({ name: 'back' })

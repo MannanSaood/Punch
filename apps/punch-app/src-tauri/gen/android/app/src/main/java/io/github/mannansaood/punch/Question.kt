@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -48,6 +49,8 @@ class Question(
   private var single = false
   private var dialog: Dialog? = null
   private var open = true
+  /** Answered with a remote control, from the other side of the room. */
+  private val far = Phone.isTelevision(activity)
   private val large = activity.resources.configuration.fontScale >= 1.3f
   // Android has the letters that these do not have.
   private val plain = activity.resources.getFont(R.font.punch)
@@ -64,8 +67,9 @@ class Question(
     dialog.setCanceledOnTouchOutside(false)
     dialog.window?.let {
       it.setTitle(sheet.getString("title"))
-      it.setGravity(Gravity.BOTTOM)
-      it.setLayout(MATCH_PARENT, WRAP_CONTENT)
+      it.setGravity(if (far) Gravity.CENTER else Gravity.BOTTOM)
+      it.setLayout(if (far) dp(600) else MATCH_PARENT, WRAP_CONTENT)
+      if (far) it.setBackgroundDrawable(round(activity.getColor(R.color.card)))
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) it.setHideOverlayWindows(true)
       else it.callback = Uncovered(it.callback)
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -235,13 +239,22 @@ class Question(
     setOnClickListener { tapped() }
   }
 
+  private fun round(color: Int) = GradientDrawable().apply {
+    setColor(color)
+    cornerRadius = dp(28).toFloat()
+  }
+
   private fun shape(color: Int): Drawable {
-    fun round(color: Int) = GradientDrawable().apply {
-      setColor(color)
-      cornerRadius = dp(28).toFloat()
-    }
     val touched = ColorStateList.valueOf(activity.getColor(R.color.off))
-    return RippleDrawable(touched, round(color), round(Color.WHITE))
+    val plain = round(color)
+    if (!far) return RippleDrawable(touched, plain, round(Color.WHITE))
+    // Everybody in the room has to see which one the remote control is on.
+    val chosen = round(color).apply { setStroke(dp(3), activity.getColor(R.color.warn)) }
+    val both = StateListDrawable().apply {
+      addState(intArrayOf(android.R.attr.state_focused), chosen)
+      addState(intArrayOf(), plain)
+    }
+    return RippleDrawable(touched, both, round(Color.WHITE))
   }
 
   /** What it is, and below it what that means. */

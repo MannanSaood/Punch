@@ -18,12 +18,16 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- To scan a code. Asked for when somebody taps "Scan". -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- The same app runs on a TV, and shows a page for a remote control there. -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <application
         android:allowBackup="false"
+        android:banner="@drawable/banner"
         android:dataExtractionRules="@xml/backup"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -38,6 +42,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
             <!-- "Share" in other apps -->
             <intent-filter>

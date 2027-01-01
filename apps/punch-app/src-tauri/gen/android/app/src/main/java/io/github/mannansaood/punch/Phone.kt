@@ -1,9 +1,12 @@
 package io.github.mannansaood.punch
 
+import android.app.UiModeManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.BatteryManager
@@ -95,6 +98,13 @@ object Phone {
     })
   }
 
+  /** Something with a remote control, and without a touchscreen. */
+  fun isTelevision(context: Context): Boolean {
+    val mode = context.getSystemService(UiModeManager::class.java).currentModeType
+    return mode == Configuration.UI_MODE_TYPE_TELEVISION ||
+      context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+  }
+
   fun isVisible() =
     ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
@@ -136,6 +146,9 @@ object Phone {
   }
 
   private fun answer(what: String, args: JSONObject): Any? = when (what) {
+    "kind" -> JSONObject()
+      .put("television", isTelevision(context))
+      .put("name", Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL)
     "folders" -> JSONObject().put("home", context.noBackupFilesDir.path)
     "deliver" -> files.deliver(args.getString("path"))
     "openInside" -> files.openInside(args.getString("tree"), args.getString("id"))

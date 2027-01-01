@@ -43,13 +43,21 @@ impl App {
     /// It only has the permission for that, so nobody is asked.
     pub(crate) async fn help_with_tv(&self, request: TvRequest) {
         let find = || async {
+            let tvs = if self.0.options.television {
+                // Whoever allowed it meant this one, and not all in the house.
+                let here = self.this_device().await;
+                let name = here.map(|it| it.name).unwrap_or_default();
+                punch_tv::find_own(LOOK, &name).await
+            } else {
+                tvs_here().await
+            };
             let near = |it: Tv| Near {
                 id: it.id,
                 name: it.name,
                 model: it.model,
                 address: it.address,
             };
-            tvs_here().await.into_iter().map(near).collect()
+            tvs.into_iter().map(near).collect()
         };
         if let Err(error) = request.help(&self.context(), find).await {
             tracing::debug!("helping with a TV ended: {error:#}");

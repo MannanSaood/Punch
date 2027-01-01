@@ -181,7 +181,7 @@ jobs:
   android:
     name: Android app
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -223,7 +223,8 @@ jobs:
           TAURI_ENV_PLATFORM=android npm run build
           node test/phone-screens.ts --shots ../../screenshots/screens
 
-      # arm64 is what phones have, x86_64 is what the emulator here has. It can be
+      # arm64 is what phones have, armv7 is what many TVs still have, and x86_64
+      # is what the emulators here have. It can be
       # debugged, which the test needs, but the code is as fast as in a release.
       - name: Build
         working-directory: apps/punch-app
@@ -231,8 +232,8 @@ jobs:
           CARGO_PROFILE_DEV_OPT_LEVEL: '3'
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME" JAVA_HOME="$JAVA_HOME_21_X64"
-          (cd src-tauri && rustup target add aarch64-linux-android x86_64-linux-android)
-          npx tauri android build --ci --debug --apk --split-per-abi --target aarch64 x86_64
+          (cd src-tauri && rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android)
+          npx tauri android build --ci --debug --apk --split-per-abi --target aarch64 armv7 x86_64
           (cd src-tauri/gen/android && ./gradlew --console=plain :app:lintX86_64Debug)
 
       # Signed with a key for tests that everybody has. To try it on a phone.
@@ -242,6 +243,21 @@ jobs:
           path: apps/punch-app/src-tauri/gen/android/app/build/outputs/apk/arm64/debug/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-tv-debug-apk
+          path: apps/punch-app/src-tauri/gen/android/app/build/outputs/apk/arm/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Drive it in an emulator of a TV
+        run: |
+          (cd core && cargo build --locked -p punch-cli --target-dir ../apps/punch-app/src-tauri/target)
+          (cd core && cargo build --locked -p punch-app --example far_tv --target-dir ../apps/punch-app/src-tauri/target)
+          (cd server && go build -o ../punch-server ./cmd)
+          .github/scripts/test-app-tv.sh "$(find apps/punch-app/src-tauri/gen/android/app/build/outputs/apk -name '*x86_64*.apk')" \
+            apps/punch-app/src-tauri/target/debug/punch punch-server "$PWD/screenshots"
 
       - name: Drive it in an emulator
         run: |

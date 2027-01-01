@@ -576,6 +576,7 @@ impl App {
             rings: self.0.options.ring.is_some(),
             controls: self.0.options.control.is_some(),
             notifies: self.0.options.notify.is_some(),
+            television: self.0.options.television,
         };
         let Some(answer) = self.ask_here(Some(&device), ask).await? else {
             return Ok(false);
@@ -676,7 +677,9 @@ impl App {
     /// Ask whether paired devices may reach this phone while the app is not
     /// open. The app itself does it, and remembers it.
     pub async fn ask_stay_reachable(&self) -> Result<bool> {
-        Ok(self.ask_here(None, Ask::StayReachable).await?.is_some())
+        let television = self.0.options.television;
+        let ask = Ask::StayReachable { television };
+        Ok(self.ask_here(None, ask).await?.is_some())
     }
 
     /// A question that the person here started. One of a kind at a time, so
