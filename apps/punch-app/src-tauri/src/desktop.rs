@@ -6,12 +6,12 @@ mod clipboard;
 mod copied;
 mod hands;
 mod notified;
+mod phone;
 mod seen;
 #[cfg(target_os = "macos")]
 mod service;
 mod sign;
 mod tray;
-mod phone;
 mod tv;
 mod updates;
 

@@ -333,6 +333,10 @@ mod no_phone {
         not_here()
     }
 
+    pub async fn open_fingers() -> Result<()> {
+        not_here()
+    }
+
     pub async fn feel(_: &App, _: HapticPart, _: Feel) -> Result<()> {
         not_here()
     }
