@@ -3,6 +3,7 @@ name: Speed
 on:
   push:
     branches: [perf/transfer-speed]
+    paths: ['core/punch-core/**']
 permissions:
   contents: read
 defaults:
