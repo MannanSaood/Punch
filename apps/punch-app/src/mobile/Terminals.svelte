@@ -20,7 +20,7 @@
     const view = looks.of[id]
     if (view === undefined) return say.devices.looking
     if (view === null) return say.devices.away
-    return allowed(id) ? say.devices.reachable : say.device.noTerminal(name)
+    return allowed(id) ? say.devices.reachable : say.device.locked(name)
   }
 </script>
 

@@ -19,7 +19,7 @@ const PARENT: Partial<Record<Page, Page>> = {
 }
 const OF_KIND: Record<Kind, Page> = {
   open: 'home', send: 'home', receive: 'home', share_port: 'ports', use_port: 'ports', chat: 'chat',
-  terminal: 'terminal', hosted_terminal: 'terminal', pair: 'devices', send_clipboard: 'devices',
+  terminal: 'terminal', hosted_terminal: 'terminal', media: 'devices', pointer: 'devices', hosted_pointer: 'devices', pair: 'devices', send_clipboard: 'devices',
   receive_clipboard: 'devices',
 }
 
@@ -50,7 +50,7 @@ export class Desk {
 
   session = (id = this.place.id) => this.punch.sessions.find((it) => it.id === id)
   device = (id = this.place.id) => this.punch.devices.find((it) => it.id === id)
-  hosted = $derived(this.punch.sessions.find((it) => it.kind === 'hosted_terminal' && it.state.is === 'running'))
+  hosted = $derived(this.punch.sessions.find((it) => (it.kind === 'hosted_terminal' || it.kind === 'hosted_pointer') && it.state.is === 'running'))
   active = $derived(this.punch.sessions.filter((it) => !isOver(it)))
   /** The page above this one, or this one if there is none. */
   above = $derived.by((): Page => {

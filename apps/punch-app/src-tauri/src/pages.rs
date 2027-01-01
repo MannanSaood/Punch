@@ -16,7 +16,6 @@ use tauri::ipc::Invoke;
 use tauri::{Url, Webview, Wry};
 
 pub const MAIN: &str = "main";
-const TERMINAL_PAGE: &str = "/terminal.html";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -24,6 +23,23 @@ pub enum Page {
     Question,
     Sign,
     Terminal,
+    /// For the pointer and the keyboard of another computer. Only phones have it.
+    Pointer,
+}
+
+impl Page {
+    /// For those that control another computer.
+    fn address(self) -> &'static str {
+        match self {
+            Self::Pointer => "pointer.html",
+            _ => "terminal.html",
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn controls(self) -> bool {
+        matches!(self, Self::Terminal | Self::Pointer)
+    }
 }
 
 /// Whether the shortcut that stops every terminal of this computer works.
@@ -168,6 +184,7 @@ impl Page {
             "question" | "answer" => Self::Question,
             name if name.starts_with("sign_") => Self::Sign,
             name if name.starts_with("terminal_") => Self::Terminal,
+            name if name.starts_with("pointer_") => Self::Pointer,
             _ => Self::Main,
         }
     }
@@ -181,7 +198,8 @@ impl Page {
             "/" | "/index.html" => Self::Main,
             "/question.html" => Self::Question,
             "/sign.html" => Self::Sign,
-            TERMINAL_PAGE => Self::Terminal,
+            "/terminal.html" => Self::Terminal,
+            "/pointer.html" => Self::Pointer,
             _ => return None,
         };
         let fits = match page {
@@ -190,6 +208,7 @@ impl Page {
             Self::Sign => label == "sign",
             Self::Terminal if cfg!(target_os = "android") => label == MAIN,
             Self::Terminal => label.starts_with("terminal-"),
+            Self::Pointer => cfg!(target_os = "android") && label == MAIN,
         };
         fits.then_some(page)
     }
@@ -226,6 +245,10 @@ mod no_phone {
     }
 
     pub async fn open_battery() -> Result<()> {
+        not_here()
+    }
+
+    pub async fn open_pointer(_: &tauri::AppHandle, _: &str) -> Result<()> {
         not_here()
     }
 }
@@ -317,6 +340,7 @@ impl Listening {
 }
 
 struct Terminal {
+    page: Page,
     /// Only the page that was opened for this terminal knows it.
     ticket: String,
     device: Peer,
@@ -324,7 +348,8 @@ struct Terminal {
     session: Option<String>,
 }
 
-/// What the page in each window is a terminal of, by the label of the window.
+/// What the page in each window is a terminal or a pointer of, by the label of
+/// the window.
 #[derive(Default)]
 pub struct Terminals(Mutex<HashMap<String, Terminal>>);
 
@@ -334,41 +359,43 @@ impl Terminals {
     }
 
     /// The address of the page that may start it.
-    pub fn expect(&self, label: &str, device: Peer) -> String {
-        Self::put(&mut self.all(), label, device)
+    pub fn expect(&self, label: &str, page: Page, device: Peer) -> String {
+        Self::put(&mut self.all(), label, page, device)
     }
 
     /// The same, if the page with this ticket is still there.
     pub fn expect_again(&self, label: &str, ticket: &str, device: Peer) -> Result<String> {
         let mut all = self.all();
-        if all.get(label).is_none_or(|it| it.ticket != ticket) {
-            return Err(gone());
-        }
-        Ok(Self::put(&mut all, label, device))
+        let now = all.get(label).filter(|it| it.ticket == ticket);
+        let page = now.ok_or_else(gone)?.page;
+        Ok(Self::put(&mut all, label, page, device))
     }
 
-    fn put(all: &mut HashMap<String, Terminal>, label: &str, device: Peer) -> String {
+    fn put(all: &mut HashMap<String, Terminal>, label: &str, page: Page, device: Peer) -> String {
         let ticket = uuid::Uuid::new_v4().to_string();
         // Not after a `#`: then a script that is at this address already could
         // stay, because nothing would be loaded.
-        let page = format!("terminal.html?{ticket}");
+        let address = format!("{}?{ticket}", page.address());
         let terminal = Terminal {
+            page,
             ticket,
             device,
             started: false,
             session: None,
         };
         all.insert(label.into(), terminal);
-        page
+        address
     }
 
     /// Once for each page.
-    pub fn start(&self, label: &str, ticket: &str) -> Result<Peer> {
+    pub fn start(&self, label: &str, page: Page, ticket: &str) -> Result<Peer> {
         let mut all = self.all();
-        let terminal = all.get_mut(label).filter(|it| it.ticket == ticket);
+        let terminal = all
+            .get_mut(label)
+            .filter(|it| it.page == page && it.ticket == ticket);
         let terminal = terminal.ok_or_else(gone)?;
         if std::mem::replace(&mut terminal.started, true) {
-            return Err(Error::new(Code::Busy, "this terminal is open already"));
+            return Err(Error::new(Code::Busy, "this is open already"));
         }
         Ok(terminal.device.clone())
     }
@@ -407,7 +434,7 @@ impl Terminals {
 }
 
 fn gone() -> Error {
-    Error::new(Code::Unknown, "this terminal does not exist any more")
+    Error::new(Code::Unknown, "this does not exist any more")
 }
 
 /// The device behind an id, before a page for it opens.
@@ -432,14 +459,18 @@ mod tests {
             id: "1".into(),
             name: "Pixel".into(),
         };
-        let page = terminals.expect("main", device.clone());
+        let page = terminals.expect("main", Page::Terminal, device.clone());
         let ticket = page.strip_prefix("terminal.html?").unwrap();
-        assert!(terminals.start("main", "").is_err());
-        assert!(terminals.start("other", ticket).is_err());
+        assert!(terminals.start("main", Page::Terminal, "").is_err());
+        assert!(terminals.start("other", Page::Terminal, ticket).is_err());
+        assert!(terminals.start("main", Page::Pointer, ticket).is_err());
         assert!(!terminals.is_started("main"));
-        assert_eq!(terminals.start("main", ticket).unwrap(), device);
+        assert_eq!(
+            terminals.start("main", Page::Terminal, ticket).unwrap(),
+            device
+        );
         assert!(terminals.is_started("main"));
-        assert!(terminals.start("main", ticket).is_err());
+        assert!(terminals.start("main", Page::Terminal, ticket).is_err());
         assert!(terminals.session("main", ticket).is_err());
         assert!(terminals.opened("main", ticket, "7"));
         assert_eq!(terminals.session("main", ticket).unwrap(), "7");
@@ -495,6 +526,8 @@ mod tests {
             ("sign", format!("{own}/")),
             ("main", format!("{own}/question.html")),
             ("main", format!("{own}/terminal.html")),
+            ("main", format!("{own}/pointer.html")),
+            ("terminal-7", format!("{own}/pointer.html")),
             ("terminal-7", format!("{own}/question.html")),
             ("terminal-7", format!("{own}/")),
             ("question-7", format!("{own}/")),

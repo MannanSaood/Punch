@@ -545,6 +545,7 @@ impl App {
             hosting: settings.hosting,
             can_host,
             can_paste: self.0.options.clipboard.is_some(),
+            can_control: self.0.options.control.is_some(),
             administrator,
             idle_minutes: settings.idle_minutes,
             max_minutes: settings.max_minutes,

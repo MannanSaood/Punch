@@ -98,6 +98,10 @@ const scenes: Scene[] = [
   { name: 'terminal', page: 'terminal.html' },
   { name: 'terminal-asking', page: 'terminal.html', make: `{ terminal: { state: { is: 'asking' } } }` },
   { name: 'terminal-over', page: 'terminal.html', make: `{ terminal: { state: { is: 'done' }, end: 'idle' } }` },
+  { name: 'pointer', page: 'pointer.html' },
+  { name: 'pointer-asking', page: 'pointer.html', make: `{ pointer: { state: { is: 'asking' } } }` },
+  { name: 'pointer-paused', page: 'pointer.html', make: `{ pointer: { paused: true } }` },
+  { name: 'pointer-over', page: 'pointer.html', make: `{ pointer: { state: { is: 'done' }, end: 'stopped' } }` },
   { name: 'terminal-relay', page: 'terminal.html', make: `{ terminal: { can_relay: true, state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } } } }` },
 ]
 const looks = [
@@ -774,6 +778,49 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.run('fakeGo()')
     await sleep(150)
     assert.equal((await tab.calls('terminal_type')).map((it: { keys: string }) => it.keys).join(''), 'ab')
+  },
+  async 'fingers move the pointer of a computer, and click'(tab) {
+    await tab.show({ name: 'pointer', page: 'pointer.html' })
+    await tab.says('Studio PC')
+    const box = await tab.run(`(() => { const it = document.querySelector('.pad').getBoundingClientRect(); return { x: it.x + it.width / 2, y: it.y + it.height / 2 } })()`)
+    const mouse = (type: string, x = 0, y = 0) => tab.do('Input.dispatchMouseEvent', { type, x: box.x + x, y: box.y + y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
+    const acts = async () => (await tab.calls('pointer_act')).map((it: { action: object }) => it.action)
+    await mouse('mousePressed')
+    await mouse('mouseReleased')
+    await sleep(100)
+    assert.deepEqual(await acts(), [{ do: 'press', button: 'left' }, { do: 'release', button: 'left' }])
+    await sleep(300)
+    await mouse('mousePressed')
+    for (const x of [10, 30, 60]) await mouse('mouseMoved', x)
+    await mouse('mouseReleased', 60)
+    await sleep(100)
+    const moved = (await acts()).slice(2) as { do: string; x: number; y: number }[]
+    assert(moved.length && moved.every((it) => it.do === 'move' && it.x > 0 && it.y === 0), JSON.stringify(moved))
+    await tab.tap('Louder')
+    await tab.tap('Right')
+    await tab.tap('Use the keyboard')
+    await tab.until('the field', `document.activeElement.matches('input.field')`)
+    await tab.do('Input.insertText', { text: 'hé' })
+    await tab.tap('Tab')
+    await sleep(100)
+    assert.deepEqual((await acts()).slice(2 + moved.length), [
+      { do: 'media', key: 'louder' }, { do: 'press', button: 'right' }, { do: 'release', button: 'right' }, { do: 'type', text: 'hé' }, { do: 'key', key: 'tab' },
+    ])
+  },
+  async 'keys for media connect with the first one'(tab) {
+    await tab.show({ name: 'media', screen: { at: 'devices' } })
+    await tab.tap('Studio PC')
+    await tab.tap('Play or pause')
+    await tab.tap('Louder')
+    await sleep(100)
+    assert.deepEqual(await tab.calls('open_media'), [{ device: 'pc' }])
+    assert.deepEqual(await tab.calls('press_media'), [])
+    await tab.run(`fakeSession({ id: 'm', kind: 'media', files: [], progress: null })`)
+    await sleep(100)
+    assert.deepEqual((await tab.calls('press_media')).map((it: { key: string }) => it.key), ['play_pause', 'louder'])
+    await tab.run('history.back()')
+    await sleep(200)
+    assert.deepEqual(await tab.calls('stop'), [{ id: 'm' }])
   },
   async 'going back from a terminal asks first'(tab) {
     await tab.show({ name: 'leave', page: 'terminal.html' })

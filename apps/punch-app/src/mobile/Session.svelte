@@ -329,7 +329,7 @@
           {#if session.unasked}<p class="n t2">{say.transfer.unasked(name)}</p>{/if}
         {/if}
         {#if session.kind === 'use_port' && session.peer && session.port?.local_port}<Kept {session} />{/if}
-        {#if session.can_relay && session.kind !== 'terminal'}
+        {#if session.can_relay && session.kind !== 'terminal' && session.kind !== 'pointer'}
           <button class="btn s" onclick={relay}>{say.relay.once}</button>
           <p class="n t2">{say.relay.note}</p>
         {/if}

@@ -38,7 +38,7 @@
   const quick: Page[] = ['home', 'devices', 'ports', 'terminal', 'chat', 'history', 'settings']
   const icon: Record<Kind, IconName> = {
     open: 'code', send: 'send', receive: 'receive', share_port: 'port', use_port: 'port', chat: 'chat',
-    terminal: 'terminal', hosted_terminal: 'terminal', pair: 'devices',
+    terminal: 'terminal', hosted_terminal: 'terminal', media: 'play', pointer: 'computer', hosted_pointer: 'computer', pair: 'devices',
     send_clipboard: 'clipboard', receive_clipboard: 'clipboard',
   }
   /** Pages that show who can be reached now. */
@@ -61,7 +61,7 @@
   function lead(where: string) {
     if (where === 'send') void desk.pick('')
     else if (where === 'receive') desk.enterCode()
-    else if (where === 'watch' && desk.hosted) desk.go('watch')
+    else if (where === 'watch' && desk.hosted?.kind === 'hosted_terminal') desk.go('watch')
   }
 
   $effect(() => desk.follow())
@@ -100,10 +100,8 @@
 
   const hosted = $derived(desk.hosted?.id)
   $effect(() => {
-    if (!hosted) {
-      if (desk.place.page === 'watch') desk.go('terminal')
-      return
-    }
+    if (desk.place.page === 'watch' && desk.hosted?.kind !== 'hosted_terminal') desk.go('terminal')
+    if (!hosted) return
     const other = desk.session(hosted)
     desk.say(`${other ? who(other, 'Somebody') : 'Somebody'} controls this computer now.`)
     const tick = () => {
@@ -182,8 +180,8 @@
       <span>{#if desk.hosted.peer}<Name text={desk.hosted.peer.name} />{:else}Somebody{/if} controls this computer</span>
       <span class="time">{duration((now - Date.parse(desk.hosted.since)) / 1000)}</span>
       <span class="grow"></span>
-      {#if desk.place.page !== 'watch'}<button onclick={() => desk.go('watch')}>Watch</button>{/if}
-      <button aria-label="Stop the terminal of this computer" onclick={() => desk.stop(desk.hosted!)}>Stop</button>
+      {#if desk.place.page !== 'watch' && desk.hosted.kind === 'hosted_terminal'}<button onclick={() => desk.go('watch')}>Watch</button>{/if}
+      <button aria-label="Stop the control of this computer" onclick={() => desk.stop(desk.hosted!)}>Stop</button>
       {#if desk.desktop?.shortcut === 'works'}<kbd>{KILL}</kbd>
       {:else if desk.desktop?.shortcut === 'taken'}<span>{KILL} is used by another program. Stop it here.</span>{/if}
     </section>
@@ -263,7 +261,7 @@
           <li>
             <Icon name={icon[it.kind]} />
             <div class="grow">
-              {#if it.kind === 'terminal'}<span>{title(it)}</span>
+              {#if it.kind === 'terminal' || it.kind === 'hosted_pointer'}<span>{title(it)}</span>
               {:else}
                 <button class={['link', { warn: it.kind === 'hosted_terminal' }]} onclick={() => (it.kind === 'hosted_terminal' && it.id === hosted ? desk.go('watch') : desk.go('session', it.id))}>{title(it)}</button>
               {/if}

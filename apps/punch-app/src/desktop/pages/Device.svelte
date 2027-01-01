@@ -42,10 +42,12 @@
     ['clipboard', 'Send you text to paste', device.unasked_text ? 'Does not ask. You share the clipboard' : 'Asks you every time. It never reads your clipboard'],
     ['ports', 'Open ports that you share', 'Only those that you choose'],
     ['chat', 'Start a chat', 'Asks you every time'],
+    ...(desk.here?.can_control ? ([['media', 'Play, pause and change the volume', 'Does not ask']] as [Permission, string, string][]) : []),
     ['terminal', 'Open a terminal here', alone ? 'Does not ask now' : 'Asks you every time'],
+    ...(desk.here?.can_control ? ([['control', 'Use the pointer and the keyboard', 'Asks you every time']] as [Permission, string, string][]) : []),
   ])
   const there: Record<Permission, string> = {
-    files: 'send it files', clipboard: 'send it text to paste', ports: 'use ports that it shares', chat: 'start a chat', find: 'make it ring', terminal: 'open a terminal',
+    files: 'send it files', clipboard: 'send it text to paste', ports: 'use ports that it shares', chat: 'start a chat', find: 'make it ring', media: 'play and pause there', terminal: 'open a terminal', control: 'use its pointer',
   }
   const times = $derived(
     ([[1, '1 hour'], [8, '8 hours'], [24, '24 hours'], [24 * 7, '7 days'], [24 * 30, '30 days']] as [number, string][])
@@ -122,7 +124,7 @@
   <div class="rows">
     {#each permissions as [permission, text, note] (permission)}
       <Switch label={text} on={device.permissions.includes(permission)} change={(on) => change(permission, on)}>
-        {#if permission === 'terminal'}<b class="warn">Full access to your account.</b>{/if}
+        {#if permission === 'terminal' || permission === 'control'}<b class="warn">Full access to your account.</b>{/if}
         {device.permissions.includes(permission) ? note : ''}
         {#if permission === 'terminal' && device.permissions.includes('terminal') && desk.here && !desk.here.hosting}
           Terminals of this computer are turned off in the settings, so it cannot do this now.{/if}

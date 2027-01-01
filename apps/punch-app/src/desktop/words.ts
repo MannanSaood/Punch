@@ -44,6 +44,7 @@ export function title(session: Session): string {
   if (kind === 'use_port') return `Port ${port ? portName(port) : ''}`.trim()
   return {
     open: 'A code', chat: 'Chat', terminal: 'Terminal', hosted_terminal: 'Terminal on this computer', pair: 'Pairing',
+    media: 'Remote', pointer: 'Remote', hosted_pointer: 'Pointer of this computer',
     send_clipboard: 'Sending the clipboard', receive_clipboard: 'Text to paste',
   }[kind]
 }
@@ -74,7 +75,7 @@ export function status(session: Session): string {
 export function ended(session: Session): string {
   const { state, kind } = session
   const what = files(session.files)
-  if (kind === 'hosted_terminal') return `${who(session, 'The other device')} no longer controls this computer.`
+  if (kind === 'hosted_terminal' || kind === 'hosted_pointer') return `${who(session, 'The other device')} no longer controls this computer.`
   if (kind === 'terminal' || !isOver(session)) return ''
   if (state.is === 'failed') return `${title(session)}: ${sentence(state.error.message)}`
   if (state.is === 'done' && kind === 'send') return `${what} ${session.files.length === 1 ? 'was' : 'were'} sent.`

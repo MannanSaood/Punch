@@ -2,6 +2,8 @@
 // are in Rust (`sheet.rs` and `notice.rs`). Names from other devices have to go
 // through `visible()` before they get here.
 
+import type { Key } from '../shared/types.ts'
+
 export const say = {
   app: 'Punch',
   tabs: { home: 'Home', devices: 'Devices', history: 'History', settings: 'Settings' },
@@ -228,15 +230,17 @@ export const say = {
     chat: 'Chat',
     terminal: 'Terminal',
     clipboardLabel: 'Send what you copied to the clipboard there',
-    noTerminal: (name: string) => `${name} does not let this phone open a terminal. That can only be changed there.`,
+    locked: (name: string, terminal: boolean, pointer: boolean) =>
+      `${name} does not let this phone ${[terminal && 'open a terminal', pointer && 'use its pointer'].filter(Boolean).join(' or ')}. That can only be changed there.`,
     ports: 'Ports',
     portOpen: 'Open on this phone',
     portOffered: 'Tap to open it here',
     here: 'What it may do on this phone',
-    may: { files: 'Files', clipboard: 'Clipboard', ports: 'Ports', chat: 'Chat', find: 'Find this phone', terminal: 'Terminal' },
-    mayLabel: { files: 'May send files to this phone', clipboard: 'May send you text to paste', ports: 'May open ports that this phone shares', chat: 'May start a chat', find: 'May make this phone ring and see its battery', terminal: 'May open a terminal' },
-    how: { files: 'Asks you every time', clipboard: 'Asks you every time', ports: 'Only ports that you share', chat: 'Asks you every time', find: 'Rings also when silent, and shows the battery. Does not ask', terminal: 'Asks you every time' },
+    may: { files: 'Files', clipboard: 'Clipboard', ports: 'Ports', chat: 'Chat', find: 'Find this phone', media: 'Media keys', terminal: 'Terminal', control: 'Pointer and keyboard' },
+    mayLabel: { files: 'May send files to this phone', clipboard: 'May send you text to paste', ports: 'May open ports that this phone shares', chat: 'May start a chat', find: 'May make this phone ring and see its battery', media: 'May press media keys', terminal: 'May open a terminal', control: 'May use the pointer and the keyboard' },
+    how: { files: 'Asks you every time', clipboard: 'Asks you every time', ports: 'Only ports that you share', chat: 'Asks you every time', find: 'Rings also when silent, and shows the battery. Does not ask', media: 'Does not ask', terminal: 'Asks you every time', control: 'Asks you every time' },
     ring: 'Ring',
+    touchpad: 'Touchpad',
     rings: 'It rings',
     battery: (it: { percent: number; charging: boolean }) => `battery ${it.percent} %${it.charging ? ', charging' : ''}`,
     unasked: 'Pictures and the like without asking',
@@ -290,6 +294,41 @@ export const say = {
     leaveNote: 'Going back ends it. Programs that you started there may end too.',
     stay: 'Stay',
     end: 'End terminal',
+  },
+
+  media: { title: 'Music and video there', play_pause: 'Play or pause', next: 'Next', previous: 'Previous', louder: 'Louder', quieter: 'Quieter', mute: 'Mute' },
+
+  remote: {
+    running: (time: string) => `You control it, ${time}`,
+    title: (name: string) => `Touchpad for ${name}`,
+    looking: 'Looking for the computer',
+    waiting: (name: string) => `Waiting for ${name}`,
+    waitingNote: 'Someone there has to approve this.',
+    cancel: 'Cancel request',
+    ended: 'Touchpad closed',
+    exited: 'It ended there.',
+    left: 'You closed the touchpad.',
+    idle: 'Nothing was done for too long, so the computer ended it.',
+    time_up: 'The time was up.',
+    stopped: 'Someone at the computer stopped it.',
+    revoked: 'This phone may no longer control that computer.',
+    failed: 'That computer does not let Punch move the pointer.',
+    declined: 'Nobody approved it on the computer.',
+    history: 'Punch keeps who and when, not what was typed or clicked.',
+    leave: 'End the touchpad?',
+    leaveNote: 'The computer has to approve it again next time.',
+    stay: 'Stay',
+    end: 'End touchpad',
+    pad: 'Touchpad',
+    how: 'One finger moves the pointer, and a tap clicks. Two fingers scroll, and a tap with two is the right button. Tap and then drag to move something.',
+    paused: 'Punch asks something on the computer. Someone there has to answer it.',
+    button: { left: 'Left', right: 'Right' },
+    write: 'Use the keyboard',
+    field: 'Type here',
+    fieldClose: 'Close the keyboard',
+    keys: 'Keys',
+    key: { enter: 'Enter', backspace: 'Backspace', delete: 'Delete', tab: 'Tab', escape: 'Escape', left: 'Left', right: 'Right', up: 'Up', down: 'Down', home: 'Home', end: 'End', page_up: 'Page up', page_down: 'Page down' } as Record<Key, string>,
+    short: { escape: 'ESC', tab: 'TAB', enter: 'ENTER' } as Partial<Record<Key, string>>,
   },
 
   ports: {

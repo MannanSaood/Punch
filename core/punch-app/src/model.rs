@@ -527,6 +527,9 @@ pub struct ThisDevice {
     pub can_host: bool,
     /// Other devices can send text for the clipboard here, if they are allowed.
     pub can_paste: bool,
+    /// Other devices can press keys and move the pointer here, if they are
+    /// allowed.
+    pub can_control: bool,
     pub administrator: bool,
     pub idle_minutes: u32,
     pub max_minutes: u32,
