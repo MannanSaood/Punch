@@ -207,7 +207,9 @@ class Tab {
     await this.do('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: this.still ? 'reduce' : 'no-preference' }] })
     if (this.#script) await this.do('Page.removeScriptToEvaluateOnNewDocument', { identifier: this.#script })
     const source = `if (location.protocol === 'http:') { window.fakeScene = ${JSON.stringify(scene)};
-      window.fakeErrors = []; addEventListener('error', (it) => fakeErrors.push(it.message));
+      window.fakeErrors = [];
+      // The browser says that it measures something again for the next picture, which is no error.
+      addEventListener('error', (it) => it.message.startsWith('ResizeObserver loop') || fakeErrors.push(it.message));
       addEventListener('unhandledrejection', (it) => fakeErrors.push(String(it.reason?.message ?? it.reason)));
       ${fake} }`
     this.#script = (await this.do('Page.addScriptToEvaluateOnNewDocument', { source })).identifier
