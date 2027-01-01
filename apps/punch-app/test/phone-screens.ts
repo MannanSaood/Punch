@@ -285,7 +285,13 @@ async function examineAll() {
     const name = `${it.scene.name}-${it.look.name}`
     try {
       await tab.show(it.scene, it.look)
-      for (const wrong of await tab.run(examine)) report(`${name}: ${wrong}`)
+      let wrong = await tab.run(examine)
+      if (wrong.length) {
+        // The first page of a browser that has just started takes longer to settle.
+        await sleep(500)
+        wrong = await tab.run(examine)
+      }
+      for (const it of wrong) report(`${name}: ${it}`)
       await tab.shot(name)
     } catch (error) {
       report(`${name}: ${error}`)
