@@ -103,6 +103,10 @@ impl Stream {
         }
     }
 
+    pub fn has_begun(&self) -> bool {
+        self.mark.is_some()
+    }
+
     pub fn needs_key(&self) -> bool {
         self.needs_key
     }

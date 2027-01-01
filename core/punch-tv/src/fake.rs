@@ -51,6 +51,8 @@ struct Line {
     parts: BTreeMap<u8, Parts>,
     until: u8,
     last: u8,
+    /// Like a real one, it takes nothing before the first report.
+    reported: bool,
     /// All of them, while `until` starts again after 255.
     count: u32,
 }
@@ -70,6 +72,7 @@ impl Line {
             parts: BTreeMap::new(),
             until: 255,
             last: 255,
+            reported: false,
             count: 0,
         }
     }
@@ -167,6 +170,9 @@ async fn stream(
                 // Reports of the clock
                 if packet[1] == 200 {
                     assert_eq!(length, 28);
+                    let ssrc = u32::from_be_bytes(packet[4..8].try_into().unwrap());
+                    let line = lines.iter_mut().find(|it| it.ssrc == ssrc);
+                    line.expect("offered").reported = true;
                     continue;
                 }
                 if rand::random_range(0..100) < loses {
@@ -174,6 +180,12 @@ async fn stream(
                 }
                 let ssrc = u32::from_be_bytes(packet[8..12].try_into().unwrap());
                 let line = lines.iter_mut().find(|it| it.ssrc == ssrc).expect("offered");
+                if !line.reported {
+                    // Between two networks, packets can change places.
+                    let in_order = cfg!(test);
+                    assert!(!in_order, "the first report comes too late");
+                    continue;
+                }
                 line.take(packet);
                 while let Some(it) = line.whole() {
                     pictures += usize::from(!it.is_sound);
