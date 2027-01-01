@@ -6,7 +6,7 @@
 //! or somebody threw the window away and wants to stay reachable. So whatever has
 //! to go on belongs to the process, and a window only joins it.
 
-use crate::pages::{self, Listening, Page, Reach, Showing, Terminals, MAIN};
+use crate::pages::{self, Feel, Listening, Page, Reach, Showing, Terminals, MAIN};
 use crate::phone;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use punch_app::*;
@@ -616,6 +616,13 @@ pub async fn may_read_notifications() -> Result<bool> {
 
 pub async fn open_notifications() -> Result<()> {
     phone::ask("openMirror", ()).await
+}
+
+pub async fn feel(app: &App, part: HapticPart, what: Feel) -> Result<()> {
+    if !app.settings().haptics.is_on(part) {
+        return Ok(());
+    }
+    phone::ask("feel", json!({ "what": what })).await
 }
 
 pub async fn reach() -> Result<Reach> {

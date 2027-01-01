@@ -25,6 +25,8 @@ pub struct Settings {
     /// Ask before sending or receiving much over mobile data. For the Android
     /// app.
     pub warn_mobile_data: bool,
+    /// Where a touch can be felt. For the Android app.
+    pub haptics: Haptics,
     /// Closing the window keeps Punch running. For the desktop app.
     pub keep_running: bool,
     /// Look for a new version now and then, and only say so. For the desktop app.
@@ -36,6 +38,52 @@ pub struct Settings {
     pub clipboard_to: Option<String>,
     /// Ports of paired devices that are opened often.
     pub saved_ports: Vec<SavedPort>,
+}
+
+/// What of the app can be felt with a finger. The phone has a setting of its own
+/// too, and nothing can be felt if that is off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Haptics {
+    /// What moves in the app when somebody touches it, and when something is done.
+    pub animations: bool,
+    /// Clicks and dragging on the touchpad for a computer.
+    pub touchpad: bool,
+    /// Scrolling there.
+    pub scrolling: bool,
+    /// The remote of a computer.
+    pub remote: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HapticPart {
+    Animations,
+    Touchpad,
+    Scrolling,
+    Remote,
+}
+
+impl Default for Haptics {
+    fn default() -> Self {
+        Self {
+            animations: true,
+            touchpad: true,
+            scrolling: true,
+            remote: true,
+        }
+    }
+}
+
+impl Haptics {
+    pub fn is_on(self, part: HapticPart) -> bool {
+        match part {
+            HapticPart::Animations => self.animations,
+            HapticPart::Touchpad => self.touchpad,
+            HapticPart::Scrolling => self.scrolling,
+            HapticPart::Remote => self.remote,
+        }
+    }
 }
 
 /// A port of a paired device, with a name of its own, such as "Jellyfin". It
@@ -62,6 +110,7 @@ impl Default for Settings {
             chat_log: false,
             keep_history: true,
             warn_mobile_data: true,
+            haptics: Haptics::default(),
             keep_running: true,
             look_for_updates: false,
             folder: None,
@@ -81,6 +130,7 @@ pub struct Change {
     pub chat_log: Option<bool>,
     pub keep_history: Option<bool>,
     pub warn_mobile_data: Option<bool>,
+    pub haptics: Option<Haptics>,
     pub keep_running: Option<bool>,
     pub look_for_updates: Option<bool>,
 }
@@ -151,6 +201,7 @@ impl Settings {
         new.chat_log = change.chat_log.unwrap_or(new.chat_log);
         new.keep_history = change.keep_history.unwrap_or(new.keep_history);
         new.warn_mobile_data = change.warn_mobile_data.unwrap_or(new.warn_mobile_data);
+        new.haptics = change.haptics.unwrap_or(new.haptics);
         new.keep_running = change.keep_running.unwrap_or(new.keep_running);
         new.look_for_updates = change.look_for_updates.unwrap_or(new.look_for_updates);
         Ok(new)
@@ -160,6 +211,22 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_part_can_be_felt_until_somebody_turns_it_off() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(old.haptics.is_on(HapticPart::Scrolling));
+        let change = serde_json::from_str(r#"{"haptics":{"scrolling":false}}"#).unwrap();
+        let new = old.changed(change).unwrap().haptics;
+        assert!(!new.is_on(HapticPart::Scrolling));
+        for part in [
+            HapticPart::Animations,
+            HapticPart::Touchpad,
+            HapticPart::Remote,
+        ] {
+            assert!(new.is_on(part));
+        }
+    }
 
     #[test]
     fn addresses_are_checked() {

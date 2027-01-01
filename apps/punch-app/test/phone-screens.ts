@@ -42,7 +42,7 @@ const USED = `kind: 'use_port', files: [], progress: null, port: { port: 3000, p
 const scenes: Scene[] = [
   { name: 'first', make: '{ answers: { devices: [], history: [] } }' },
   { name: 'home', make: over('') },
-  at('receive'), at('receive-port', { at: 'receive', for: 'ports' }), at('pair'), at('guide'), at('network'), at('devices'), at('history'), at('settings'),
+  at('receive'), at('receive-port', { at: 'receive', for: 'ports' }), at('pair'), at('guide'), at('network'), at('vibration'), at('devices'), at('history'), at('settings'),
   at('send'), at('chats', { at: 'chat' }), at('terminals', { at: 'terminal' }), at('ports'),
   ...['chat', 'terminal', 'ports'].map((it) => ({ ...at(`${it}-none`, { at: it }), make: '{ answers: { devices: [] } }' })),
   { ...at('chats-open', { at: 'chat' }), make: over(`kind: 'chat', files: [], progress: null`) },
@@ -807,6 +807,7 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await mouse('mouseReleased')
     await sleep(100)
     assert.deepEqual(await acts(), [{ do: 'press', button: 'left' }, { do: 'release', button: 'left' }])
+    assert.deepEqual(await tab.calls('pointer_feel'), [{ part: 'touchpad', what: 'press' }])
     await sleep(300)
     await mouse('mousePressed')
     for (const x of [10, 30, 60]) await mouse('mouseMoved', x)
@@ -824,6 +825,24 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
       { do: 'press', button: 'right' }, { do: 'release', button: 'right' }, { do: 'type', text: 'hé' }, { do: 'key', key: 'tab' },
     ])
   },
+  async 'each part can be felt or not'(tab) {
+    await tab.show({ name: 'vibration', screen: { at: 'settings' } })
+    await tab.tap('Vibration')
+    assert.deepEqual(await tab.calls('feel'), [{ part: 'animations', what: 'soft' }], 'a button gives way')
+    await tab.says('Clicks and dragging')
+    await tab.run('fakeCalls.length = 0')
+    const flip = async (name: string, on: boolean) => {
+      await tab.run(`document.querySelector('[role=switch][aria-label="${name}"]').click()`)
+      await tab.until(name, `document.querySelector('[role=switch][aria-label="${name}"]:enabled')?.ariaChecked === '${on}'`)
+    }
+    await flip('Scrolling on the touchpad', false)
+    assert.deepEqual(await tab.calls('change_settings'), [{ change: { haptics: { animations: true, touchpad: true, scrolling: false, remote: true } } }])
+    assert.deepEqual(await tab.calls('feel'), [], 'it can be felt although it was turned off')
+    // Two ticks this close become one, and a test is faster than a finger.
+    await sleep(50)
+    await flip('Scrolling on the touchpad', true)
+    assert.deepEqual(await tab.calls('feel'), [{ part: 'scrolling', what: 'tick' }])
+  },
   async 'keys for media connect with the first one'(tab) {
     await tab.show({ name: 'media', screen: { at: 'device', id: 'pc' } })
     await tab.tap('Remote')
@@ -836,6 +855,8 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await sleep(100)
     const pressed = async () => (await tab.calls('press_media')).map((it: { key: string }) => it.key)
     assert.deepEqual(await pressed(), ['play_pause', 'louder'])
+    const felt = (await tab.calls('feel')).filter((it: { part: string }) => it.part === 'remote')
+    assert.deepEqual(felt, [{ part: 'remote', what: 'press' }, { part: 'remote', what: 'press' }])
     // The ring around them can be turned, and only the ring.
     const ring = await tab.run(`(() => { const it = document.querySelector('.dial').getBoundingClientRect(); return { x: it.x + it.width / 2, y: it.y + it.height / 2, r: it.width * 0.455 } })()`)
     const turn = async (from: number, to: number, far = 1) => {

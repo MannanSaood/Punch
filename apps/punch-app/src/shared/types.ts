@@ -172,6 +172,7 @@ export type Settings = {
   chat_log: boolean
   keep_history: boolean
   warn_mobile_data: boolean
+  haptics: Haptics
   keep_running: boolean
   look_for_updates: boolean
   folder: string | null
@@ -180,6 +181,10 @@ export type Settings = {
   /** Where received files go now. */
   saved_in: string
 }
+/** What of the app can be felt with a finger. Phones only. */
+export type HapticPart = 'animations' | 'touchpad' | 'scrolling' | 'remote'
+export type Haptics = Record<HapticPart, boolean>
+export type Feel = 'soft' | 'press' | 'release' | 'hold' | 'tick' | 'done' | 'wrong'
 export type Change = Partial<Omit<Settings, 'folder' | 'clipboard_to' | 'saved_ports' | 'saved_in'>>
 export type Past = {
   kind: Kind

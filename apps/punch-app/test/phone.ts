@@ -187,6 +187,31 @@ export async function phone(tools: Tools, camera: boolean) {
     shot('phone-home')
   })
 
+  await part('a finger feels buttons until somebody turns that off', async () => {
+    // Android lists what vibrated, also if there is nothing in the phone that can.
+    const felt = () => {
+      const all = shell('dumpsys', 'vibrator_manager').split('\n').filter((it) => it.includes(PACKAGE) && /performHapticFeedback|HAPTIC|touch/i.test(it))
+      return all.length ? all.join('\n') : ''
+    }
+    await home()
+    await tap('Devices')
+    await title('Devices')
+    await sleep(1000)
+    const first = felt()
+    if (!first) return step('  this Android does not say what vibrated, so nothing was tested here')
+    await page.invoke('change_settings', { change: { haptics: { animations: false, touchpad: true, scrolling: true, remote: true } } })
+    const before = felt()
+    await tap('History')
+    await title('History')
+    await sleep(1000)
+    assert.equal(felt(), before, 'it vibrated although that was off')
+    await page.invoke('change_settings', { change: { haptics: { animations: true, touchpad: true, scrolling: true, remote: true } } })
+    await tap('Devices')
+    await title('Devices')
+    await until('that it can be felt again', () => felt() !== before)
+    await home()
+  })
+
   await part('back goes back, and leaves the app without ending it', async () => {
     await page.run('window.marker = 1')
     // Android ignores steps that no finger made.

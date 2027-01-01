@@ -92,6 +92,15 @@ export class Touch {
   }
 }
 
+/** What a finger should feel of it: a click, something that it now holds or lets
+ * go, and each line that goes by. The pointer itself moves without a sound. */
+export function feels(actions: Action[]): 'press' | 'hold' | 'release' | 'tick' | undefined {
+  const does = actions.map((it) => it.do)
+  if (does.includes('press')) return does.includes('release') ? 'press' : 'hold'
+  if (does.includes('release')) return 'release'
+  return does.includes('scroll') ? 'tick' : undefined
+}
+
 const MOST = { move: 2000, scroll: 50 }
 
 /** Sends one after the other, and puts together what waits meanwhile: a slow

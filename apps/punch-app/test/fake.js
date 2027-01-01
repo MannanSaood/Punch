@@ -21,7 +21,7 @@
     devices,
     online: ['pc'],
     look: { permissions: ['files', 'chat', 'media', 'terminal', 'control'], ports: [{ port: 3000, protocol: 'tcp', name: 'Web server' }, { port: 5432, protocol: 'tcp', name: '' }] },
-    settings: { server: 'wss://punch.example.org', relay: '', direct_only: false, chat_log: false, keep_history: true, warn_mobile_data: true, keep_running: false, look_for_updates: false, folder: null, clipboard_to: null, saved_ports: [], saved_in: 'Downloads/Punch' },
+    settings: { server: 'wss://punch.example.org', relay: '', direct_only: false, chat_log: false, keep_history: true, warn_mobile_data: true, haptics: { animations: true, touchpad: true, scrolling: true, remote: true }, keep_running: false, look_for_updates: false, folder: null, clipboard_to: null, saved_ports: [], saved_in: 'Downloads/Punch' },
     this_device: { name: 'Pixel 6', hosting: false, can_host: false, can_paste: true, can_control: false, administrator: false, idle_minutes: 15, max_minutes: 120 },
     history: [past(), past({ kind: 'receive', device: '', connection: 'relay', files: [{ name: 'a.iso', size: 4e9 }, { name: 'b', size: 2 }] }), past({ kind: 'terminal', files: [], began: day(1, '08:00'), ended: day(1, '09:10') }), past({ kind: 'use_port', port: 3000, files: [], ended: day(5, '10:00'), outcome: 'failed' })],
     check_network: { outlook: 'mixed', advice: ['Turn on UPnP in the settings of your router.'], found: { online: true, ipv4: true, ipv6: false, nat: 'hard', port_mapping: 'unavailable', vpn: true } },
@@ -78,6 +78,7 @@
       if (answer?.throw) throw answer.throw
       if (answer?.never) return new Promise(() => {})
       const kept = answers.settings
+      if (command === 'change_settings' && answer) Object.assign(kept, args.change)
       if (command === 'save_port') kept.saved_ports = [{ id: '3000-pc', device: 'pc', port: 3000, protocol: 'tcp', name: args.name, local_port: 3000 }]
       if (command === 'forget_port') kept.saved_ports = kept.saved_ports.filter((it) => it.id !== args.id)
       return structuredClone(answer)

@@ -450,6 +450,19 @@ export const say = {
     unchanged: 'Nothing was changed.',
   },
 
+  vibration: {
+    title: 'Vibration',
+    animations: 'Shapes and buttons',
+    animationsNote: 'Taps, and when something is done',
+    touchpad: 'Touchpad',
+    touchpadNote: 'Clicks and dragging',
+    scrolling: 'Scrolling on the touchpad',
+    scrollingNote: 'Small steps under two fingers',
+    remote: 'Remote',
+    remoteNote: 'Its buttons, and each step of the ring',
+    note: 'If you feel nothing, turn on touch feedback in the settings of your phone.',
+  },
+
   network: {
     title: 'Network check',
     running: 'Checking this network',

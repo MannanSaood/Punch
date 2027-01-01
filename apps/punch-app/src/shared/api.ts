@@ -56,6 +56,8 @@ export const openBattery = () => invoke<void>('open_battery')
 /** Where the top of the screen is, and lets the main page draw up to it. The
  * page has to keep its content below `top`. */
 export const edges = () => invoke<T.Edges>('edges')
+/** Phones only: lets the finger feel something, unless that is off. */
+export const feel = (part: T.HapticPart, what: T.Feel) => invoke<void>('feel', { part, what })
 export const isMetered = () => invoke<boolean>('is_metered')
 /** Call it from a click. */
 export async function copy(text: string) {
@@ -225,6 +227,7 @@ export const pointer = {
     return invoke<T.Peer>('pointer_start', { ticket: this.ticket, channel })
   },
   act: (action: T.Action) => invoke<void>('pointer_act', { ticket: pointer.ticket, action }),
+  feel: (part: T.HapticPart, what: T.Feel) => invoke<void>('pointer_feel', { part, what }),
   close: () => invoke<void>('pointer_close'),
   relay: () => invoke<string | null>('pointer_relay', { ticket: pointer.ticket }),
 }
