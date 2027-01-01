@@ -92,6 +92,9 @@ pub struct Options {
     pub control: Option<TakeHands>,
     /// For computers. Without it, no phone can show its notifications here.
     pub notify: Option<Show>,
+    /// For phones. Keeps a locked one from sleeping for that long, and nothing
+    /// lets it sleep again. May block.
+    pub awake: Option<Arc<dyn Fn(std::time::Duration) + Send + Sync>>,
     /// For devices that may find this one. May block.
     pub battery: Option<punch_core::devices::reach::ReadBattery>,
     /// Whether using the network costs money now. Then files are only taken after

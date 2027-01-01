@@ -62,6 +62,8 @@ fn clean(text: &str, most: usize) -> String {
     let seen = text
         .chars()
         .map(|it| if it.is_whitespace() { ' ' } else { it })
+        // The last two are no characters, and Windows cannot show them.
+        .filter(|it| !matches!(it, '\u{fffe}' | '\u{ffff}'))
         .filter(|it| joins(*it) || !(it.is_control() || crate::safety::is_hidden(*it)));
     let mut line = String::new();
     let mut count = 0;
@@ -175,8 +177,12 @@ mod tests {
 
     #[test]
     fn nothing_hides_in_a_notification() {
-        let it =
-            Notification::new("Chat\0", " Anna\n\u{202e}gpj ", "a\u{1b}[2J\tb\r\n\nc").unwrap();
+        let it = Notification::new(
+            "Chat\0",
+            " Anna\n\u{202e}gpj\u{ffff} ",
+            "a\u{1b}[2J\tb\r\n\nc",
+        )
+        .unwrap();
         assert_eq!(
             (it.app(), it.title(), it.text()),
             ("Chat", "Anna gpj", "a[2J b c")

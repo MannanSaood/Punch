@@ -233,6 +233,7 @@ jobs:
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME" JAVA_HOME="$JAVA_HOME_21_X64"
           (cd src-tauri && rustup target add aarch64-linux-android x86_64-linux-android)
           npx tauri android build --ci --debug --apk --split-per-abi --target aarch64 x86_64
+          (cd src-tauri/gen/android && ./gradlew --console=plain :app:lintX86_64Debug)
 
       # Signed with a key for tests that everybody has. To try it on a phone.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

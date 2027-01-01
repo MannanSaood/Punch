@@ -602,7 +602,9 @@ impl Question {
                     "What an app shows with a sound goes there: who wrote, and what. That \
                      includes messages, and codes for signing in unless Android hides them."
                         .into(),
-                    "Not what an app hides on a locked phone, and nothing from a work profile."
+                    "That is also what a locked phone shows without its text. Only what an app \
+                     keeps off that screen completely stays here, and everything from a work \
+                     profile."
                         .into(),
                     "Everybody who sees that screen can read it, also while this phone is \
                      locked. Punch keeps none of it, but that computer may."
