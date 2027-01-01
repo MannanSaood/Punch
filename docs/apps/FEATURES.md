@@ -37,6 +37,7 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 | S23 | Use the phone as touchpad and keyboard of a computer | v1 | The computer asks each time, and shows a sign while it lasts. Not on Wayland. There is no picture of the screen |
 | S24 | Your own name for a paired device | v1 | Like "My phone". Only on the device where it was given. It stays when the device is paired again |
 | S25 | See the notifications of a phone on a computer | v1 | Android only. Both sides turn it on, and Android has a switch of its own. Nothing is kept, and nobody can answer from there |
+| S26 | Feel buttons, the touchpad, scrolling and the remote | v1 | Android only. Each can be turned off under Settings, Vibration. It follows the touch feedback setting of the phone |
 | S17 | Saved connections, such as "Jellyfin on the home server" | v1 | In the app. A name for a port of a paired device, which still decides each time |
 | S18 | Accept low-risk files from chosen devices without asking | v1 | Only pictures, sound, video and plain text, up to 1 GB a day. Off at first. |
 

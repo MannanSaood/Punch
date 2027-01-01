@@ -32,7 +32,7 @@ pub use nearby::{Offered, OpenLink, Ring};
 pub use notice::{Arrivals, Notice};
 pub use notified::Show;
 pub use remote::{Hands, TakeHands};
-pub use settings::{Change, SavedPort, Settings, DEFAULT_SERVER};
+pub use settings::{Change, HapticPart, Haptics, SavedPort, Settings, DEFAULT_SERVER};
 pub use sheet::{size, Choice, Reply, Sheet};
 pub use work::{Screen, SharePort};
 

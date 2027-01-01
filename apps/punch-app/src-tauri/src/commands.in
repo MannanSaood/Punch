@@ -29,6 +29,7 @@
     "devices",
     "dismiss",
     "edges",
+    "feel",
     "history",
     "is_metered",
     "listen",
@@ -92,6 +93,7 @@
     // The page for the pointer of a computer
     "pointer_act",
     "pointer_close",
+    "pointer_feel",
     "pointer_relay",
     "pointer_start",
 ]

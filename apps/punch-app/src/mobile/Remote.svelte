@@ -3,6 +3,7 @@
   // pointer and keyboard.
   import { onDestroy } from 'svelte'
   import * as api from '../shared/api.ts'
+  import { feel } from '../shared/alive/feel.ts'
   import Shape from '../shared/alive/Shape.svelte'
   import Dial from '../shared/alive/Dial.svelte'
   import { Remote } from '../shared/remote.svelte.ts'
@@ -29,6 +30,7 @@
   const around: [MediaKey, IconName][] = [['previous', 'previous'], ['next', 'next'], ['quieter', 'quieter'], ['mute', 'mute'], ['louder', 'louder']]
   let dial = $state<Dial>()
   function press(key: MediaKey) {
+    feel('remote', 'press')
     remote.press(key)
     if (key === 'louder' || key === 'quieter') dial?.run(key === 'louder')
   }
@@ -38,8 +40,8 @@
   <div class="scroll whole">
     <div class="dial" role="group" aria-label={say.media.title(name)}>
       <!-- The ring is a second way to the three buttons at its open end. -->
-      <Dial bind:this={dial} off={!plays} turned={(louder) => remote.press(louder ? 'louder' : 'quieter')} />
-      <button class="play" disabled={!plays} aria-label={say.media.play_pause} onclick={() => remote.press('play_pause')}>
+      <Dial bind:this={dial} off={!plays} turned={(louder) => { feel('remote', 'tick'); remote.press(louder ? 'louder' : 'quieter') }} />
+      <button class="play" disabled={!plays} aria-label={say.media.play_pause} onclick={() => press('play_pause')}>
         <span><Shape is="flower" size={44} look={plays ? 'full' : 'soft'} alive={plays} /></span>
         <Icon name="playPause" size={58} weight={1.4} />
       </button>

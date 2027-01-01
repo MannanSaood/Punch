@@ -27,6 +27,7 @@
   // what `how` says, and nothing here is said only by a picture.
   import { onMount } from 'svelte'
   import { Body, type Form } from './body.ts'
+  import { feel } from './feel.ts'
   import { animate, awake, onwake, Spring, still } from './motion.ts'
 
   type Props = {
@@ -90,8 +91,10 @@
   function hit(ours: boolean, other: boolean, force = 1) {
     if (ours) left.push(0, 6 * force)
     if (other) right.push(Math.PI, 6 * force)
-    if (ours && other) gap.speed += 5.5 * force
-    else bend.speed += (ours ? 130 : -130) * force
+    if (ours && other) {
+      gap.speed += 5.5 * force
+      feel('animations', 'tick')
+    } else bend.speed += (ours ? 130 : -130) * force
     for (const it of [ours && leftX, other && rightX]) if (it) it.speed = Math.abs(it.speed) * 0.7
   }
 
@@ -218,7 +221,10 @@
       time = 0
       beat = -1
       // It breaks through: both throw themselves at it once more.
-      if (how === 'direct' && was !== undefined) gap.speed += 9
+      if (how === 'direct' && was !== undefined) {
+        gap.speed += 9
+        feel('animations', 'hold')
+      }
       was = how
     }
     aim()

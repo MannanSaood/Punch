@@ -3,6 +3,7 @@
   // docs/apps/APP_CONTRACT.md: accepting anything is not among these screens.
   import './style.css'
   import { onMount } from 'svelte'
+  import { feel, feelWith } from '../shared/alive/feel.ts'
   import * as api from '../shared/api.ts'
   import { isOver, size, visible } from '../shared/format.ts'
   import { find, loadHere, punch, run, ui } from './app.svelte.ts'
@@ -28,8 +29,10 @@
   import Settings from './Settings.svelte'
   import { watchTextSize } from './size.ts'
   import Terminals from './Terminals.svelte'
+  import Vibration from './Vibration.svelte'
   import { say } from './text.ts'
 
+  feelWith(api.feel)
   onMount(() => {
     const stops = [nav.start(), watchTextSize(), watchEdges()]
     void run(() => punch.start())
@@ -86,12 +89,19 @@
     else if (nav.now.at !== 'home') nav.back()
   }
 
+  /** Every button gives way a little. The remote and the switches say themselves
+   * what a touch of them feels like. */
+  function tapped(event: MouseEvent) {
+    const on = event.target instanceof Element && event.target.closest('button, label')
+    if (on && !on.matches('[role=switch], .dial *')) feel('animations', 'soft')
+  }
+
   const it = $derived(nav.now)
   const tabs: [Tab, IconName][] = [['home', 'home'], ['devices', 'devices'], ['history', 'history'], ['settings', 'settings']]
   const known = (id: string) => punch.devices.some((it) => it.id === id)
 </script>
 
-<svelte:window onkeydown={escape} onfocus={shareCopied} />
+<svelte:window onclickcapture={tapped} onkeydown={escape} onfocus={shareCopied} />
 
 <main class={nav.way}>
   {#if nav.isTab}<div class="fx"></div>{/if}
@@ -107,6 +117,7 @@
       {:else if it.at === 'pair'}<Pair />
       {:else if it.at === 'guide'}<Guide />
       {:else if it.at === 'network'}<Network />
+      {:else if it.at === 'vibration'}<Vibration />
       {:else if it.at === 'edit'}<Edit what={it.what} id={it.what === 'device' ? it.id : ''} />
       {:else if it.at === 'devices'}<Devices />
       {:else if it.at === 'history'}<History />

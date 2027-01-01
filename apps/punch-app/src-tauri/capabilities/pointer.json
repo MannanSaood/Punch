@@ -10,6 +10,7 @@
   "permissions": [
     "allow-pointer-act",
     "allow-pointer-close",
+    "allow-pointer-feel",
     "allow-pointer-relay",
     "allow-pointer-start"
   ]

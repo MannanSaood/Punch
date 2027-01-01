@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { changed, combined, isReply, KEYS, tapped } from './keys.ts'
-import { Hands, Touch, typed } from './touch.ts'
+import { gate } from '../shared/alive/feel.ts'
+import type { Feel } from '../shared/types.ts'
+import { feels, Hands, Touch, typed } from './touch.ts'
 
 const none = { ctrl: false, alt: false }
 const ctrl = { ctrl: true, alt: false }
@@ -133,4 +135,44 @@ test('what is typed becomes keys and text', () => {
   const long = typed('\u{1f600}'.repeat(450))
   assert.deepEqual(long.map((it) => (it.do === 'type' ? [...it.text].length : 0)), [200, 200, 50])
   assert.deepEqual(typed(''), [])
+})
+
+test('a finger feels clicks, what it holds, and each line', () => {
+  const touch = new Touch()
+  touch.down(1, 0, 0, 0)
+  assert.equal(feels(touch.up(1, 50)), 'press')
+  touch.down(1, 0, 0, 150)
+  assert.equal(feels(touch.move(1, 30, 0, 200)), 'hold')
+  assert.equal(feels(touch.move(1, 60, 0, 220)), undefined)
+  assert.equal(feels(touch.up(1, 400)), 'release')
+  touch.down(1, 0, 0, 2000)
+  touch.down(2, 50, 0, 2000)
+  touch.move(1, 0, 30, 2020)
+  assert.equal(feels(touch.move(2, 50, 30, 2040)), 'tick')
+})
+
+test('small steps never become one long buzz, and a click is never lost', async () => {
+  let now = 0
+  let done = () => {}
+  const felt: Feel[] = []
+  const feel = gate((_, what) => {
+    felt.push(what)
+    return new Promise<void>((ready) => (done = ready))
+  }, () => now)
+  const answered = async () => {
+    done()
+    await new Promise((ready) => setTimeout(ready))
+  }
+  feel('scrolling', 'tick')
+  now = 100
+  feel('scrolling', 'tick')
+  assert.deepEqual(felt, ['tick'], 'the phone is not done with the first one')
+  feel('touchpad', 'press')
+  await answered()
+  now = 110
+  feel('scrolling', 'tick')
+  assert.deepEqual(felt, ['tick', 'press'], 'too soon')
+  now = 150
+  feel('scrolling', 'tick')
+  assert.deepEqual(felt, ['tick', 'press', 'tick'])
 })

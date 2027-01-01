@@ -7,12 +7,14 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -92,6 +94,22 @@ object Phone {
 
   fun isVisible() =
     ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+  /** Android plays nothing if the person turned this off for the whole phone. */
+  private fun feel(what: String) {
+    val fine = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+    val kind = when (what) {
+      "soft" -> HapticFeedbackConstants.KEYBOARD_TAP
+      "press" -> HapticFeedbackConstants.VIRTUAL_KEY
+      "release" -> HapticFeedbackConstants.VIRTUAL_KEY_RELEASE
+      "hold" -> if (fine) HapticFeedbackConstants.DRAG_START else HapticFeedbackConstants.LONG_PRESS
+      "tick" -> if (fine) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK else HapticFeedbackConstants.CLOCK_TICK
+      "done" -> HapticFeedbackConstants.CONFIRM
+      "wrong" -> HapticFeedbackConstants.REJECT
+      else -> return
+    }
+    activity?.window?.decorView?.performHapticFeedback(kind)
+  }
 
   // ─── From Rust ───
 
@@ -184,6 +202,7 @@ object Phone {
     "isMirrorNeeded" -> onMain { Mirror.isNeeded(context) }
     "setMirror" -> onMain { Mirror.set(context, args.getBoolean("on")) }
     "mayMirror" -> Mirror.isAllowed(context)
+    "feel" -> onMain { feel(args.getString("what")) }
     "openMirror" -> onMain {
       activity?.startActivity(Mirror.settings(context))
         ?: throw IllegalStateException("there is no window")
