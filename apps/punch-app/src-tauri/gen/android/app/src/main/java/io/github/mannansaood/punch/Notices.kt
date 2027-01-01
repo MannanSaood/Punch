@@ -25,8 +25,11 @@ class Notices(private val context: Context) {
     val high = NotificationManager.IMPORTANCE_HIGH
     val running = NotificationChannel(RUNS, context.getString(R.string.channel_running), low)
     val questions = NotificationChannel(ASKS, context.getString(R.string.channel_questions), high)
+    val rings = NotificationChannel(RINGS, context.getString(R.string.channel_ring), high)
     running.setShowBadge(false)
-    manager.createNotificationChannels(listOf(running, questions))
+    // `Ringer` plays it, because only that is also heard while the phone is silent.
+    rings.setSound(null, null)
+    manager.createNotificationChannels(listOf(running, questions, rings))
   }
 
   fun running(notice: JSONObject): Notification {
@@ -71,6 +74,29 @@ class Notices(private val context: Context) {
   /** For a start that came too late. It is gone at once. */
   fun nothing(): Notification =
     Notification.Builder(context, RUNS).setSmallIcon(R.drawable.notice).build()
+
+  fun ringing(name: String) {
+    val stop = PendingIntent.getBroadcast(
+      context, 0, Intent(context, Silence::class.java), PendingIntent.FLAG_IMMUTABLE
+    )
+    val builder = { text: String ->
+      Notification.Builder(context, RINGS)
+        .setSmallIcon(R.drawable.notice)
+        .setContentTitle(context.getString(R.string.ring_title))
+        .setContentText(text)
+        .setCategory(Notification.CATEGORY_ALARM)
+        .addAction(Notification.Action.Builder(null, context.getString(R.string.ring_stop), stop).build())
+        .setDeleteIntent(stop)
+    }
+    val locked = builder(context.getString(R.string.ring_private)).build()
+    val shown = builder(context.getString(R.string.ring_text, name))
+      .setVisibility(Notification.VISIBILITY_PRIVATE)
+      .setPublicVersion(locked)
+      .setContentIntent(open())
+    manager.notify(RINGING, shown.build())
+  }
+
+  fun silent() = manager.cancel(RINGING)
 
   /** Questions that ended. The call to show one may come after that. */
   private val over = HashSet<String>()
@@ -148,6 +174,8 @@ class Notices(private val context: Context) {
     private const val QUESTION = 2
     private const val LOST = 3
     private const val ARRIVED = 4
+    private const val RINGING = 5
+    private const val RINGS = "rings"
     private const val RUNS = "running"
     private const val ASKS = "questions"
 

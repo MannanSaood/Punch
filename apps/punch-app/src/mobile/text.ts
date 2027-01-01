@@ -66,6 +66,15 @@ export const say = {
     reading: 'Opening the files',
   },
 
+  text: {
+    title: 'Send text',
+    link: 'Send a link',
+    lines: (count: number) => (count === 1 ? 'One line of text' : `${count} lines of text`),
+    note: 'Someone there has to accept it. A link opens there, and anything else goes on the clipboard.',
+    nobody: 'Text and links only go to paired devices. Pair one first.',
+    gone: 'There is nothing to send any more.',
+  },
+
   data: {
     title: 'Use mobile data?',
     text: (size: string) => `This phone is on mobile data, or on Wi-Fi with a limit. This uses about ${size}.`,
@@ -224,9 +233,12 @@ export const say = {
     portOpen: 'Open on this phone',
     portOffered: 'Tap to open it here',
     here: 'What it may do on this phone',
-    may: { files: 'Files', clipboard: 'Clipboard', ports: 'Ports', chat: 'Chat', terminal: 'Terminal' },
-    mayLabel: { files: 'May send files to this phone', clipboard: 'May send you text to paste', ports: 'May open ports that this phone shares', chat: 'May start a chat', terminal: 'May open a terminal' },
-    how: { files: 'Asks you every time', clipboard: 'Asks you every time', ports: 'Only ports that you share', chat: 'Asks you every time', terminal: 'Asks you every time' },
+    may: { files: 'Files', clipboard: 'Clipboard', ports: 'Ports', chat: 'Chat', find: 'Find this phone', terminal: 'Terminal' },
+    mayLabel: { files: 'May send files to this phone', clipboard: 'May send you text to paste', ports: 'May open ports that this phone shares', chat: 'May start a chat', find: 'May make this phone ring and see its battery', terminal: 'May open a terminal' },
+    how: { files: 'Asks you every time', clipboard: 'Asks you every time', ports: 'Only ports that you share', chat: 'Asks you every time', find: 'Rings also when silent, and shows the battery. Does not ask', terminal: 'Asks you every time' },
+    ring: 'Ring',
+    rings: 'It rings',
+    battery: (it: { percent: number; charging: boolean }) => `battery ${it.percent} %${it.charging ? ', charging' : ''}`,
     unasked: 'Pictures and the like without asking',
     unaskedNote: 'Also sound, video and plain text, up to 1 GB a day. On mobile data it still asks.',
     shared: 'Share the clipboard',

@@ -410,6 +410,33 @@ pub async fn deny_shared_clipboard(webview: Webview, app: App<'_>, device: Strin
     app.stop_sharing_clipboard(&device).await
 }
 
+/// Makes a phone ring that allows it.
+#[tauri::command]
+pub async fn ring(webview: Webview, app: App<'_>, device: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.ring(&device).await
+}
+
+/// Sends text that another app shared. The page only knows that it is there, and
+/// where a link leads.
+#[tauri::command]
+pub async fn send_offered(
+    webview: Webview,
+    app: App<'_>,
+    id: String,
+    device: String,
+) -> Result<String> {
+    only(Page::Main, &webview)?;
+    app.send_offered(&id, &device).await
+}
+
+#[tauri::command]
+pub fn forget_offered(webview: Webview, app: App<'_>, id: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.forget_offered(&id);
+    Ok(())
+}
+
 /// The window came to the front. Only then does Android let an app see what was
 /// copied. A computer notices it by itself.
 #[tauri::command]

@@ -14,6 +14,7 @@ mod copied;
 mod error;
 mod history;
 mod model;
+mod nearby;
 mod notice;
 mod ports;
 mod services;
@@ -25,6 +26,7 @@ mod work;
 pub use error::{Code, Error, Result};
 pub use history::{Outcome, Past, PastFile};
 pub use model::*;
+pub use nearby::{Offered, OpenLink, Ring};
 pub use notice::{Arrivals, Notice};
 pub use settings::{Change, SavedPort, Settings, DEFAULT_SERVER};
 pub use sheet::{size, Choice, Reply, Sheet};
@@ -77,6 +79,12 @@ pub struct Options {
     /// Puts text on the clipboard. Without it, nobody can send any here. May
     /// block. It must not keep the text anywhere else.
     pub clipboard: Option<Clipboard>,
+    /// Without it, links can only be copied.
+    pub open_link: Option<OpenLink>,
+    /// For phones. Without it, nobody can make this device ring.
+    pub ring: Option<Ring>,
+    /// For devices that may find this one. May block.
+    pub battery: Option<punch_core::devices::reach::ReadBattery>,
     /// Whether using the network costs money now. Then files are only taken after
     /// a question. May block.
     pub metered: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
@@ -115,6 +123,7 @@ struct Inner {
     unasked: Mutex<unasked::Allowance>,
     /// Text on its way because it was copied.
     copied: copied::Copied,
+    rung: nearby::Rung,
     /// Files of an earlier run that could only be saved now.
     late: watch::Sender<Vec<String>>,
 }
@@ -124,6 +133,7 @@ struct List {
     sessions: BTreeMap<u64, Entry>,
     questions: BTreeMap<u64, Open>,
     picked: HashMap<String, (FileInfo, Chosen)>,
+    offered: Option<(Offered, punch_core::devices::clipboard::Text)>,
     online: bool,
 }
 
@@ -211,13 +221,17 @@ impl App {
         if !settings.relay.is_empty() && std::env::var_os(relay).is_none() {
             std::env::set_var(relay, &settings.relay);
         }
+        let shares = Shares::default();
+        if let Some(battery) = &options.battery {
+            shares.show_battery(Arc::clone(battery));
+        }
         Ok(Self(Arc::new(Inner {
             settings: Mutex::new(settings),
             changing: tokio::sync::Mutex::default(),
             options,
             home,
             devices: tokio::sync::Mutex::new(None),
-            shares: Shares::default(),
+            shares,
             reachable: Mutex::new(None),
             events: broadcast::channel(4096).0,
             list: Mutex::default(),
@@ -227,6 +241,7 @@ impl App {
             watched: Mutex::default(),
             unasked: Mutex::default(),
             copied: copied::Copied::default(),
+            rung: nearby::Rung::default(),
             late: watch::Sender::default(),
         })))
     }
@@ -286,6 +301,7 @@ impl App {
                     file: file.clone(),
                 })
                 .collect(),
+            offered: list.offered.as_ref().map(|it| it.0.clone()),
             online: list.online,
         }
     }

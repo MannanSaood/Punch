@@ -30,7 +30,7 @@ pub(crate) struct Copied {
 }
 
 /// Counts one more in this minute, or says how long to wait for that.
-fn count(times: &mut VecDeque<Instant>, most: usize, now: Instant) -> Option<Duration> {
+pub(crate) fn count(times: &mut VecDeque<Instant>, most: usize, now: Instant) -> Option<Duration> {
     const MINUTE: Duration = Duration::from_secs(60);
     while times.front().is_some_and(|it| now >= *it + MINUTE) {
         times.pop_front();

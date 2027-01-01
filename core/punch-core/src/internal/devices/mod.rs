@@ -7,6 +7,7 @@
 #[cfg(test)]
 mod attacks;
 pub mod clipboard;
+pub mod find;
 pub mod keystore;
 pub mod pair;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -69,15 +70,18 @@ pub enum Permission {
     Terminal,
     /// Offer text for the clipboard. This device is still asked each time.
     Clipboard,
+    /// Make this device ring, and see how full its battery is. Nobody is asked.
+    Find,
 }
 
 impl Permission {
     /// In the order in which people see them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Files,
         Self::Clipboard,
         Self::Ports,
         Self::Chat,
+        Self::Find,
         Self::Terminal,
     ];
 }
@@ -90,6 +94,7 @@ impl std::fmt::Display for Permission {
             Self::Chat => "chat",
             Self::Terminal => "terminal",
             Self::Clipboard => "clipboard",
+            Self::Find => "find",
         })
     }
 }
@@ -112,6 +117,8 @@ struct Grants {
     /// Missing in lists that an older version wrote.
     #[serde(default)]
     clipboard: Option<Mark>,
+    #[serde(default)]
+    find: Option<Mark>,
 }
 
 impl Grants {
@@ -122,6 +129,7 @@ impl Grants {
             Permission::Chat => &self.chat,
             Permission::Terminal => &self.terminal,
             Permission::Clipboard => &self.clipboard,
+            Permission::Find => &self.find,
         }
     }
 
@@ -132,6 +140,7 @@ impl Grants {
             Permission::Chat => &mut self.chat,
             Permission::Terminal => &mut self.terminal,
             Permission::Clipboard => &mut self.clipboard,
+            Permission::Find => &mut self.find,
         }
     }
 }

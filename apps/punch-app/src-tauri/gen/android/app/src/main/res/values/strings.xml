@@ -28,7 +28,13 @@
     <string name="reach_stop">Turn off</string>
     <string name="reach_lost">Punch is not reachable</string>
     <string name="reach_lost_note">Android ended it. Open Punch to go on.</string>
+    <!-- Somebody looks for this phone with a paired device -->
+    <string name="ring_title">Here I am</string>
+    <string name="ring_text">%s makes this phone ring.</string>
+    <string name="ring_private">A paired device makes this phone ring.</string>
+    <string name="ring_stop">Stop</string>
     <!-- The names of notifications in the settings of Android -->
     <string name="channel_running">What runs now</string>
     <string name="channel_questions">Questions</string>
+    <string name="channel_ring">Find this phone</string>
 </resources>

@@ -66,6 +66,10 @@ Both on one computer with Windows. The person's part, such as every click on a q
 | Two programs want the shortcut for the clipboard, and the second one says so | Passed in CI only |
 | A shared clipboard between two apps on one computer: only if both sides turned it on, the latest text arrives, and nothing after it is turned off on either side | Passed on Windows, with a file in place of the clipboard |
 | Noticing what somebody copies, and leaving out what is marked as secret | **Not tested with a real password manager.** A test in CI only checks the mark that Punch itself sets, on Windows and macOS |
+| A link between two apps on one computer: the question shows it, and it opens only with the tick | Passed on Windows, with a file in place of the browser |
+| Ringing and the battery: refused without the permission, three times a minute with it | Passed on Windows, with a file in place of the sound |
+| A phone that really rings, also when silent, and the battery that it tells | **Not tested** |
+| "Share" in another Android app, with text or a link | **Not tested** |
 | A shared clipboard with a phone | **Not tested.** Neither the two minutes nor the mark of Android |
 | Save a port with a name, and open it again with one click | Passed. The other device was asked nothing new, because it allowed ports |
 | A picture of a chosen device comes without a question, after a yes to that | Passed. Files that still need a question, the limits for a day, and files after a refusal: in `core` only |

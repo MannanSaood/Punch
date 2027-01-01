@@ -59,6 +59,10 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- Ends the sound that helps to find this phone. -->
+        <receiver
+            android:exported="false"
+            android:name=".Silence" />
         <!-- Only Android itself has this permission. -->
         <service
             android:exported="true"

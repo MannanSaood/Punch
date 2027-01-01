@@ -24,12 +24,26 @@
 
   const near = $derived(looks.near(id))
   // A phone never lets anybody open a terminal on it, so that is not a choice.
-  const mine: [Permission, IconName][] = [['files', 'file'], ['clipboard', 'clipboard'], ['ports', 'port'], ['chat', 'chat']]
+  const mine: [Permission, IconName][] = [['files', 'file'], ['clipboard', 'clipboard'], ['ports', 'port'], ['chat', 'chat'], ['find', 'ring']]
 
   // What runs with it now, and what it offers besides.
   const open = $derived(active().filter((it) => it.peer?.id === id && (it.kind === 'use_port' || it.kind === 'share_port')))
   const offers = $derived((view?.ports ?? []).filter((port) => !open.some((it) => it.kind === 'use_port' && it.port?.port === port.port && it.port.protocol === port.protocol)))
   const computer = $derived(device && device.platform !== 'android' && device.platform !== 'ios')
+  const rings = $derived(near && !computer && (view?.permissions.includes('find') ?? false))
+  let ringing = $state(false)
+  const ring = () =>
+    run(async () => {
+      ringing = true
+      try {
+        await api.ring(id)
+        rung = true
+        setTimeout(() => (rung = false), 30_000)
+      } finally {
+        ringing = false
+      }
+    })
+  let rung = $state(false)
   const allowed = $derived(view?.permissions.includes('terminal') ?? false)
 
   // Turning something on opens a question. Turning it off works at once.
@@ -60,14 +74,16 @@
         <div class="who touch">
           <Shape is={formOf(name)} size={6} look={near ? 'full' : 'line'} alive={near}><Icon name={computer ? 'devices' : 'phone'} size={40} weight={1.4} /></Shape>
           <p class="name large">{name}</p>
-          <p class="n t2" role="status">{looks.reach(id)}</p>
+          <p class="n t2" role="status">{looks.reach(id)}{near && view?.battery ? `, ${say.device.battery(view.battery)}` : ''}</p>
         </div>
-        <div class={['does', { four: computer }]}>
+        <div class={['does', { four: computer || rings }]}>
           <button onclick={() => nav.go({ at: 'send', to: id })}><Icon name="up" />{say.device.send}</button>
           <button onclick={() => start(() => api.chat({ with: 'device', id }), 'list')}><Icon name="chat" />{say.device.chat}</button>
           <button aria-label={say.device.clipboardLabel} onclick={() => start(() => api.sendClipboard(id), 'list')}><Icon name="clipboard" />{say.clipboard}</button>
           {#if computer}
             <button disabled={!allowed} aria-describedby={allowed ? undefined : 'no-terminal'} onclick={() => run(() => api.openTerminal(id))}><Icon name={allowed ? 'terminal' : 'lock'} />{say.device.terminal}</button>
+          {:else if rings}
+            <button disabled={ringing} onclick={ring}><Icon name="ring" />{rung ? say.device.rings : say.device.ring}</button>
           {/if}
         </div>
         {#if computer && view && !allowed}<p class="n t2 mid-text" id="no-terminal">{say.device.noTerminal(name)}</p>{/if}

@@ -28,7 +28,7 @@ export type Picked = { id: string; file: FileInfo }
 export type Protocol = 'tcp' | 'udp' | 'both'
 export type Port = { port: number; protocol: Protocol; name: string; local_port: number | null }
 export type SharedPort = { port: number; protocol: Protocol; name: string }
-export type Permission = 'files' | 'clipboard' | 'ports' | 'chat' | 'terminal'
+export type Permission = 'files' | 'clipboard' | 'ports' | 'chat' | 'find' | 'terminal'
 export type Target = { with: 'code' } | { with: 'device'; id: string }
 export type SharePort = {
   port: number
@@ -37,7 +37,11 @@ export type SharePort = {
   to: Target
   uses?: number
 }
-export type View = { permissions: Permission[]; ports: SharedPort[] }
+export type View = { permissions: Permission[]; ports: SharedPort[]; battery: Battery | null }
+/** Only phones tell it, and only to devices that may find them. */
+export type Battery = { percent: number; charging: boolean }
+/** Text that another app shared. `link` is all of it, if it is one. Only through `visible()`. */
+export type Offered = { id: string; bytes: number; lines: number; link: string | null }
 
 export type Problem = { code: ProblemCode; message: string }
 export type ProblemCode =
@@ -92,7 +96,7 @@ export type Question = {
   asked: string
   until: string
 }
-export type Overview = { sessions: Session[]; questions: Question[]; picked: Picked[]; online: boolean }
+export type Overview = { sessions: Session[]; questions: Question[]; picked: Picked[]; offered: Offered | null; online: boolean }
 export type AppEvent =
   | { type: 'session'; session: Session }
   | { type: 'session_removed'; id: string }
@@ -101,6 +105,7 @@ export type AppEvent =
   | { type: 'message'; session: string; message: Message }
   | { type: 'watched'; text: string }
   | { type: 'picked'; files: Picked[]; problems: Problem[] }
+  | { type: 'offered'; text: Offered | null }
   | { type: 'dragging'; over: boolean }
   | { type: 'devices' }
   | { type: 'settings' }
