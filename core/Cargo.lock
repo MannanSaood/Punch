@@ -3206,6 +3206,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "punch-tv"
+version = "0.10.0"
+dependencies = [
+ "aes",
+ "anyhow",
+ "ctr",
+ "data-encoding",
+ "netdev",
+ "rand 0.10.5",
+ "rcgen",
+ "rustls",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+ "simple-dns",
+ "socket2",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+]
+
+[[package]]
 name = "quick-xml"
 version = "0.43.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -3,7 +3,8 @@ members = [
     "punch-cli",
     "punch-core",
     "punch-app",
-    "punch-sidecar"
+    "punch-sidecar",
+    "punch-tv"
 ]
 resolver = "2"
 

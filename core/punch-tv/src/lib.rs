@@ -1,0 +1,20 @@
+//! Shows a screen live on a TV with Google Cast, as Chrome does: the TV has the
+//! app for that already, and gets pictures and sound encrypted over UDP.
+//!
+//! Written after the specification of the Open Screen project,
+//! <https://chromium.googlesource.com/openscreen/+/HEAD/cast/protocol/>.
+//! Everything here stays in the local network.
+
+mod channel;
+#[cfg(test)]
+mod fake;
+mod find;
+mod message;
+mod packets;
+mod real;
+mod show;
+mod stream;
+
+pub use channel::Connected;
+pub use find::{find, Tv};
+pub use show::{Chosen, Codec, End, Kind, Now, Offer, Piece, Show};

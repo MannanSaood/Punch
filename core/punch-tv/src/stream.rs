@@ -1,0 +1,305 @@
+//! One stream to the TV, either pictures or sound: encrypts its frames, cuts them
+//! into packets, and sends again what did not arrive. It neither waits nor sends
+//! by itself, so that it can be tested without a network.
+
+use crate::packets::{self, Part, ALL, PAYLOAD};
+use aes::Aes128;
+use ctr::cipher::{KeyIvInit, StreamCipher};
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+/// Until a picture is shown there. What is lost on the way has that long to be
+/// sent again.
+pub const DELAY: Duration = Duration::from_millis(400);
+/// The TV only says the last 8 bits of a number.
+const MOST: usize = 120;
+const MAX_PACKETS: usize = 10_000;
+
+pub struct Secret {
+    pub key: [u8; 16],
+    pub mask: [u8; 16],
+}
+
+struct Frame {
+    number: i64,
+    is_key: bool,
+    time: u32,
+    data: Vec<u8>,
+    /// When each packet went out.
+    sent: Vec<Option<Instant>>,
+    /// Which ones are still to send.
+    waits: Vec<bool>,
+    since: Instant,
+}
+
+pub struct Stream {
+    pub ssrc: u32,
+    theirs: u32,
+    kind: u8,
+    /// Steps of the time in a second.
+    pub rate: u32,
+    secret: Secret,
+    sequence: u16,
+    /// The last frame that was added.
+    latest: i64,
+    /// Everything up to this one arrived.
+    until: i64,
+    /// The last one of which the TV knows something.
+    known: i64,
+    pending: VecDeque<Frame>,
+    /// When the latest one was taken, in both times.
+    mark: Option<(Instant, u32)>,
+    packets: u32,
+    bytes: u32,
+    round_trip: Duration,
+    /// Nothing helps but a whole picture.
+    needs_key: bool,
+    /// Packets that were sent again.
+    pub again: u64,
+}
+
+impl Stream {
+    pub fn new(ssrc: u32, theirs: u32, kind: u8, rate: u32, secret: Secret) -> Self {
+        Self {
+            ssrc,
+            theirs,
+            kind,
+            rate,
+            secret,
+            sequence: rand::random(),
+            latest: -1,
+            until: -1,
+            known: -1,
+            pending: VecDeque::new(),
+            mark: None,
+            packets: 0,
+            bytes: 0,
+            round_trip: Duration::ZERO,
+            needs_key: true,
+            again: 0,
+        }
+    }
+
+    pub fn needs_key(&self) -> bool {
+        self.needs_key
+    }
+
+    /// For how long the oldest one is on its way.
+    pub fn behind(&self, now: Instant) -> Duration {
+        let first = self.pending.front();
+        first.map_or(Duration::ZERO, |it| now.saturating_duration_since(it.since))
+    }
+
+    /// Whether there is so much on the way that more would only come late.
+    pub fn is_full(&self, now: Instant) -> bool {
+        let least = Duration::from_millis(100);
+        let most = (self.round_trip * 2).clamp(least, DELAY * 2 / 3);
+        self.behind(now) > most
+    }
+
+    /// Nothing happens if it would come too late, or needs something that is lost.
+    pub fn add(
+        &mut self,
+        mut data: Vec<u8>,
+        is_key: bool,
+        time: u32,
+        taken: Instant,
+        now: Instant,
+    ) {
+        let count = data.len().div_ceil(PAYLOAD).max(1);
+        let late = self.behind(now) > DELAY * 2 && !is_key;
+        if self.pending.len() >= MOST || count > MAX_PACKETS || late {
+            self.needs_key = true;
+            return;
+        }
+        if self.needs_key && !is_key {
+            return;
+        }
+        // It may only go up.
+        let time = match self.mark {
+            Some((_, before)) if (time.wrapping_sub(before) as i32) <= 0 => before.wrapping_add(1),
+            _ => time,
+        };
+        self.needs_key = false;
+        self.latest += 1;
+        self.encrypt(self.latest, &mut data);
+        self.mark = Some((taken, time));
+        self.pending.push_back(Frame {
+            number: self.latest,
+            is_key,
+            time,
+            data,
+            sent: vec![None; count],
+            waits: vec![true; count],
+            since: now,
+        });
+    }
+
+    fn encrypt(&self, frame: i64, data: &mut [u8]) {
+        let mut start = self.secret.mask;
+        for (at, byte) in start[8..12].iter_mut().zip((frame as u32).to_be_bytes()) {
+            *at ^= byte;
+        }
+        ctr::Ctr128BE::<Aes128>::new(&self.secret.key.into(), &start.into()).apply_keystream(data);
+    }
+
+    /// The next packet to send, if there is any.
+    pub fn next(&mut self, now: Instant) -> Option<Vec<u8>> {
+        let waiting = self.pending.iter().position(|it| it.waits.contains(&true));
+        let at = match waiting {
+            Some(at) => at,
+            None => self.silent(now)?,
+        };
+        let frame = &mut self.pending[at];
+        // If all went out and the TV says nothing, the last packet tells it what
+        // it is missing.
+        let number = frame
+            .waits
+            .iter()
+            .position(|it| *it)
+            .unwrap_or(frame.sent.len() - 1);
+        frame.waits[number] = false;
+        if frame.sent[number].replace(now).is_some() {
+            self.again += 1;
+        }
+        let from = number * PAYLOAD;
+        let until = frame.data.len().min(from + PAYLOAD);
+        let packet = Part {
+            kind: self.kind,
+            ssrc: self.ssrc,
+            sequence: self.sequence,
+            time: frame.time,
+            is_key: frame.is_key,
+            frame: frame.number,
+            needs: if frame.is_key {
+                frame.number
+            } else {
+                frame.number - 1
+            },
+            number: number as u16,
+            last: (frame.sent.len() - 1) as u16,
+            payload: &frame.data[from..until],
+        };
+        let packet = packet.write();
+        self.sequence = self.sequence.wrapping_add(1);
+        self.packets = self.packets.wrapping_add(1);
+        self.bytes = self.bytes.wrapping_add((packet.len() - 12) as u32);
+        Some(packet)
+    }
+
+    fn silent(&self, now: Instant) -> Option<usize> {
+        let last = self.pending.back()?;
+        if self.known >= last.number {
+            return None;
+        }
+        let pause = (DELAY / 20).max(self.round_trip * 2);
+        let sent = (*last.sent.last()?)?;
+        (now >= sent + pause).then(|| self.pending.len() - 1)
+    }
+
+    /// How the time of this stream belongs to the clock. Once something was added.
+    pub fn report(&self, now: Instant, clock: u64) -> Option<Vec<u8>> {
+        let (taken, time) = self.mark?;
+        let since = now.saturating_duration_since(taken).as_micros() as u64;
+        let since = (since * u64::from(self.rate) / 1_000_000) as u32;
+        let time = time.wrapping_add(since);
+        Some(packets::report(
+            self.ssrc,
+            clock,
+            time,
+            self.packets,
+            self.bytes,
+        ))
+    }
+
+    /// What came from the TV. `clock` is the time of arrival. Whether it was about
+    /// this stream.
+    pub fn hear(&mut self, packet: &[u8], now: Instant, clock: u64) -> bool {
+        let Some(heard) = packets::read(packet, self.ssrc, self.theirs, self.latest) else {
+            return false;
+        };
+        if let Some((report, held)) = heard.answers {
+            let took = ((clock >> 16) as u32)
+                .wrapping_sub(report)
+                .wrapping_sub(held);
+            // A clock that was set says nothing.
+            let took = Duration::from_secs_f64(f64::from(took) / 65536.0);
+            if took < Duration::from_secs(5) {
+                let took = took.min(DELAY);
+                self.round_trip = match self.round_trip {
+                    Duration::ZERO => took,
+                    before if took > before => (before + took) / 2,
+                    before => (before * 7 + took) / 8,
+                };
+            }
+        }
+        let about = heard.until.is_some() || heard.is_lost || heard.answers.is_some();
+        if let Some(until) = heard.until.filter(|it| *it > self.until) {
+            self.until = until;
+            self.pending.retain(|it| it.number > until);
+        }
+        self.known = self.known.max(self.until);
+        if heard.also.iter().all(|it| *it <= self.latest) {
+            self.pending.retain(|it| !heard.also.contains(&it.number));
+            self.known = self.known.max(heard.also.last().copied().unwrap_or(-1));
+        }
+        for (number, packet) in heard.missing {
+            let Some(frame) = self.pending.iter_mut().find(|it| it.number == number) else {
+                continue;
+            };
+            self.known = self.known.max(number);
+            let all = 0..frame.sent.len();
+            let which = match packet {
+                ALL => all,
+                one => usize::from(one)..usize::from(one).saturating_add(1).min(all.end),
+            };
+            for at in which {
+                // What just went out may still arrive.
+                let recent = |it: Instant| now.saturating_duration_since(it) < self.round_trip;
+                if frame.sent[at].is_some_and(|it| !recent(it)) {
+                    frame.waits[at] = true;
+                }
+            }
+        }
+        let key_comes = self.pending.iter().any(|it| it.is_key);
+        self.needs_key |= heard.is_lost && !key_comes;
+        about
+    }
+}
+
+/// How many bits a second the pictures may have. It goes down at once if they
+/// arrive late, and slowly up again.
+pub struct Pace {
+    now: u32,
+    most: u32,
+    changed: Instant,
+}
+
+const LEAST: u32 = 500_000;
+
+impl Pace {
+    pub fn new(most: u32, now: Instant) -> Self {
+        let most = most.clamp(LEAST, 12_000_000);
+        Self {
+            now: most.min(5_000_000),
+            most,
+            changed: now,
+        }
+    }
+
+    pub fn bits(&self) -> u32 {
+        self.now
+    }
+
+    pub fn update(&mut self, is_full: bool, now: Instant) {
+        let since = now.saturating_duration_since(self.changed);
+        if is_full && since >= Duration::from_millis(500) {
+            self.now = (self.now / 4 * 3).max(LEAST);
+        } else if !is_full && since >= Duration::from_secs(2) {
+            self.now = (self.now / 20 * 21).min(self.most);
+        } else {
+            return;
+        }
+        self.changed = now;
+    }
+}
