@@ -472,5 +472,6 @@ fn damaged_messages_never_cause_a_panic() {
         }
         super::reach::fuzz_messages(&bytes);
         super::terminal::fuzz_frames(&bytes);
+        super::remote::fuzz_actions(&bytes);
     }
 }

@@ -98,6 +98,10 @@ export function subject(session: Session): string {
     case 'terminal':
     case 'hosted_terminal':
       return say.terminal
+    case 'media':
+    case 'pointer':
+    case 'hosted_pointer':
+      return say.device.touchpad
     case 'pair':
       return say.pair.title
     case 'send_clipboard':

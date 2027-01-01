@@ -45,6 +45,7 @@
     })
   let rung = $state(false)
   const allowed = $derived(view?.permissions.includes('terminal') ?? false)
+  const controls = $derived(view?.permissions.some((it) => it === 'control' || it === 'media') ?? false)
 
   // Turning something on opens a question. Turning it off works at once.
   let busy = $state(false)
@@ -78,17 +79,18 @@
           </button>
           <p class="n t2" role="status">{looks.reach(id)}{near && view?.battery ? `, ${say.device.battery(view.battery)}` : ''}</p>
         </div>
-        <div class={['does', { four: computer || rings }]}>
+        <div class={['does', { four: rings, five: computer }]}>
           <button onclick={() => nav.go({ at: 'send', to: id })}><Icon name="up" />{say.device.send}</button>
           <button onclick={() => start(() => api.chat({ with: 'device', id }), 'list')}><Icon name="chat" />{say.device.chat}</button>
           <button aria-label={say.device.clipboardLabel} onclick={() => start(() => api.sendClipboard(id), 'list')}><Icon name="clipboard" />{say.clipboard}</button>
           {#if computer}
-            <button disabled={!allowed} aria-describedby={allowed ? undefined : 'no-terminal'} onclick={() => run(() => api.openTerminal(id))}><Icon name={allowed ? 'terminal' : 'lock'} />{say.device.terminal}</button>
+            <button disabled={!allowed} aria-describedby={allowed ? undefined : 'locked'} onclick={() => run(() => api.openTerminal(id))}><Icon name={allowed ? 'terminal' : 'lock'} />{say.device.terminal}</button>
+            <button disabled={!controls} aria-describedby={controls ? undefined : 'locked'} onclick={() => nav.go({ at: 'remote', id })}><Icon name={controls ? 'remote' : 'lock'} />{say.device.remote}</button>
           {:else if rings}
             <button disabled={ringing} onclick={ring}><Icon name="ring" />{rung ? say.device.rings : say.device.ring}</button>
           {/if}
         </div>
-        {#if computer && view && !allowed}<p class="n t2 mid-text" id="no-terminal">{say.device.noTerminal(name)}</p>{/if}
+        {#if computer && view && !(allowed && controls)}<p class="n t2 mid-text" id="locked">{say.device.locked(name, !allowed && say.device.shell, !controls && say.device.control)}</p>{/if}
         {#if open.length || offers.length}
           <section>
             <h2 class="lab">{say.device.ports}</h2>
@@ -127,6 +129,7 @@
 
 <style>
   .four button { flex-basis: 40%; }
+  .five button { flex-basis: 30%; }
   .who { display: grid; justify-items: center; gap: 4px; text-align: center; }
   .named { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 48px; padding: 0 12px; border-radius: 24px; transition: border-radius .5s var(--spring), background .15s; }
   .named .name { min-width: 0; }

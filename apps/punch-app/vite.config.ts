@@ -8,7 +8,8 @@ const at = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 const android = process.env.TAURI_ENV_PLATFORM === 'android'
 const pages: Record<string, string> = { main: at('index.html'), terminal: at('terminal.html') }
 // Android asks with native dialogs instead.
-if (!android) {
+if (android) pages.pointer = at('pointer.html')
+else {
   pages.question = at('question.html')
   pages.sign = at('sign.html')
 }

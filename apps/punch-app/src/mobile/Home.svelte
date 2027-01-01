@@ -20,7 +20,7 @@
 
   const first = $derived(!used && !hidden && !punch.devices.length && !punch.sessions.length)
   const icons: Partial<Record<Session['kind'], IconName>> = {
-    send: 'up', receive: 'down', open: 'down', share_port: 'port', use_port: 'port', chat: 'chat', terminal: 'terminal', pair: 'devices', send_clipboard: 'clipboard', receive_clipboard: 'clipboard',
+    send: 'up', receive: 'down', open: 'down', share_port: 'port', use_port: 'port', chat: 'chat', terminal: 'terminal', pointer: 'pointer', pair: 'devices', send_clipboard: 'clipboard', receive_clipboard: 'clipboard',
   }
   const percent = (it: Session) => (it.progress?.total ? Math.floor((it.progress.done / it.progress.total) * 100) : undefined)
 

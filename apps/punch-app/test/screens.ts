@@ -439,7 +439,7 @@ const tasks: Task[] = [
   }],
   ['stop whoever controls this computer', one(hosted), async (browser) => {
     await browser.until('document.querySelector(".host")')
-    await tabTo(browser, 'Stop the terminal')
+    await tabTo(browser, 'Stop the control')
     await browser.key('Enter')
     await browser.until('calls.some(([it]) => it === "stop")')
     await browser.run('emit({ type: "session", session: { ...world.overview.sessions[0], state: { is: "stopped" }, ended: new Date().toISOString() } })')

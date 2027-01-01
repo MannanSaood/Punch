@@ -137,9 +137,11 @@ It can also refuse service. It cannot: learn public keys, names of devices, what
 | Find | Make this phone ring, and see how full its battery is | **No.** Nobody may be near it |
 | Ports | Open ports that this device is sharing **with it** right now | No. Choosing the port and the device is the approval |
 | Chat | Start a chat | Yes |
+| Media | Play, pause, go to the next piece and change the volume of this computer | **No** |
 | Terminal | Ask for a terminal | Yes, unless [unattended](#without-a-person) |
+| Control | Ask for the pointer and the keyboard of this computer | Yes, always |
 
-- All five are **off** after pairing. Permission on one side gives nothing on the other.
+- All are **off** after pairing. Permission on one side gives nothing on the other.
 - Checked in Rust, on this device, from the stored list: when a session starts, when somebody says yes, for every new port connection, and once a second while anything runs. The first two read the list from the disk again.
 - Every pairing and every permission that is turned on gets a new random number. A session remembers its numbers and ends when they no longer match. Turning something off and on again therefore ends what was running.
 - A device can ask what it may do here. It learns its own permissions, the ports shared with it, and nothing else.
@@ -303,6 +305,34 @@ v1 does not confine the shell and does not claim to.
 - The notification names the device. A locked phone shows no name.
 - How full the battery is, and whether it is charging, is only told to devices with this permission, and only when they ask what they may do.
 
+### Media keys
+
+- **A permission of its own, off at first, and only for computers.** Nobody is asked each time, and the question for the permission says so.
+- Only the keys for play or pause, next, previous, louder, quieter and mute. With this permission alone, the computer refuses every other action and ends the session, whatever the page of the other device sends.
+- It is not listed while it runs, and not in the history. Taking the permission away ends it within a second.
+
+### Pointer and keyboard
+
+**Whoever has them has the account, just like with a terminal.** They can open a terminal themselves. So what protects a [terminal](#terminal) protects them too:
+
+- A permission of its own, off at first, with the same warnings. A person at the computer says yes **each time**. There is no access without a person for this.
+- If the other device can prove that a person is there, it has to do that each time.
+- Not while Punch runs as root, as Administrator or as a service.
+- Only one device at a time has the pointer. Another one may have a terminal meanwhile. It ends after the same times as a terminal: 10 minutes without use, 60 minutes in total, unless the owner changed that.
+- The sign that stays on top, the bar in the window, the tray, the shortcut, `punch stop` and every Stop button end it. So do taking the permission away and removing the device. After that, nothing that was still on its way is done, and a button that was held is let go.
+- The log keeps who, when, how long and how it ended. Never what was typed or clicked.
+- The switch "Paired devices may ask for a terminal here" does not count for it.
+
+What is different:
+
+- **The other device cannot answer the questions of the app.** While one is open on this computer, everything from the other device is dropped, and its person is told why. So it cannot click on "Allow" there. This is checked before every single action.
+- **That does not keep it from giving itself more.** It can press "yes" in every other program, and in dialogs of the system such as the one for the download folder. It can use the main window of Punch like a person. **Where the `punch` command is installed, it can open a terminal on the screen and use that to allow itself a terminal without questions, which lasts longer than this session.** Look at the permissions afterwards if you do not trust whoever had it.
+- **Windows keeps it out of windows of programs that run as Administrator,** and out of the question for administrator rights if that has a screen of its own, which is usual. Nothing like that was checked on macOS and Linux.
+- **The other device does not see the screen.** Punch sends no picture.
+- **Not on Wayland:** it lets no program do that. The app does not offer the two permissions there. On macOS, the system asks for "Accessibility" first, and a person has to turn it on in the settings. Once it is on, every part of Punch could use it.
+- On the phone it has **a page of its own** with a ticket, like a terminal, and for the same reason. The main page can only press media keys.
+- The command line turns both away.
+
 ### A shared clipboard
 
 Text that somebody copies on one device can then be pasted on the other. **This went ahead without the owner looking at this design**: they asked for the feature and for the work to continue without them. It changes the rule that only a person sends the clipboard, so it is the first thing to look at.
@@ -376,6 +406,7 @@ There is one version of the paired protocol. It is part of the name of the proto
 | A paired device can make this one send a few packets to up to 16 addresses, and thousands to one address once a session was allowed | Direct connections need addresses from the other side. The number is limited |
 | A terminal window that does not use UTF-8 may read some characters as codes | Punch cannot see that setting. Consoles on Windows get Unicode in any case |
 | On Windows, a terminal on an administrator account can become Administrator | UAC is not a boundary. Use a standard account, or a separate one |
+| Whoever gets the pointer and the keyboard of a computer has the account, and can say yes to everything except to Punch | That is what they are. The sign, the shortcut and the limits in time make it visible and short |
 | Script in the page of an open terminal can type into it | The page has to be able to type. It is kept apart from everything else |
 | Script in the main page can share a port with a code, send files that are already picked, and write in open chats | These have no second question. The page loads nothing from outside and runs no added script, which is what has to stop it |
 | On Android, the key of the device passes through the app's Java memory as text when it is loaded and saved, where it cannot be wiped | The bridge between Rust and Kotlin only carries text |

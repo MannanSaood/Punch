@@ -82,6 +82,8 @@ fn line(session: &Session) -> String {
         Kind::Chat => "Chat".into(),
         Kind::Terminal => "Terminal".into(),
         Kind::HostedTerminal => "Terminal on this computer".into(),
+        Kind::Media | Kind::Pointer => "Remote".into(),
+        Kind::HostedPointer => "Pointer of this computer".into(),
         Kind::Pair => "Pairing".into(),
         Kind::SendClipboard | Kind::ReceiveClipboard => "Clipboard".into(),
     };
@@ -275,6 +277,7 @@ mod tests {
             traffic: 0,
             can_relay: false,
             unasked: false,
+            paused: false,
             end: None,
             since: Default::default(),
             ended: None,
@@ -305,6 +308,8 @@ mod tests {
         assert!(hosted(State::Asking).controls.is_empty());
         let over = hosted(State::Stopped);
         assert!(over.controls.is_empty() && over.lines.is_empty());
+        let pointer = Looks::of(&[session(Kind::HostedPointer, State::Running, "Pixel")]);
+        assert_eq!(pointer.controls, ["Pixel"]);
         let other = Looks::of(&[session(Kind::Terminal, State::Running, "Pixel")]);
         assert!(other.controls.is_empty() && other.lines.len() == 1);
     }

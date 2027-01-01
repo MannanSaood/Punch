@@ -40,6 +40,8 @@ punch devices show "My laptop"             # what this device may do on the othe
 | `ports` | Use the ports that you share with it | No, sharing the port was the answer |
 | `chat` | Start a chat | Every time |
 | `terminal` | Ask for a terminal | Every time, unless you allowed it without asking |
+| `media` | Play, pause and change the volume of this computer. Only the app does this, not `punch listen` | Never |
+| `control` | Use the pointer and the keyboard of this computer. **That is full control of your account.** Only the app does this, not `punch listen` | Every time |
 
 ## Be reachable
 

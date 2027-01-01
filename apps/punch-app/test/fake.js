@@ -10,7 +10,7 @@
   const session = (it) => ({
     id: 's', kind: 'receive', peer: { id: 'pc', name: 'Studio PC' }, state: { is: 'running' }, connection: 'direct',
     files: [file('Holiday photos from the summer in the mountains.zip', 48_200_000)], progress: { done: 20_100_000, total: 48_200_000 },
-    saved: [], port: null, streams: 0, traffic: 0, can_relay: false, unasked: false, end: null, since: day(0, '10:00'), ended: null, ...it,
+    saved: [], port: null, streams: 0, traffic: 0, can_relay: false, unasked: false, paused: false, end: null, since: day(0, '10:00'), ended: null, ...it,
   })
   const devices = [
     { id: 'pc', name: 'Studio PC', platform: 'windows', paired_at: day(3, '10:00'), permissions: ['files', 'ports'], has_unlock: false, unattended_until: null, unasked_files: false, unasked_text: false, called_itself: null },
@@ -20,14 +20,14 @@
   const answers = {
     devices,
     online: ['pc'],
-    look: { permissions: ['files', 'chat', 'terminal'], ports: [{ port: 3000, protocol: 'tcp', name: 'Web server' }, { port: 5432, protocol: 'tcp', name: '' }] },
+    look: { permissions: ['files', 'chat', 'media', 'terminal', 'control'], ports: [{ port: 3000, protocol: 'tcp', name: 'Web server' }, { port: 5432, protocol: 'tcp', name: '' }] },
     settings: { server: 'wss://punch.example.org', relay: '', direct_only: false, chat_log: false, keep_history: true, warn_mobile_data: true, keep_running: false, look_for_updates: false, folder: null, clipboard_to: null, saved_ports: [], saved_in: 'Downloads/Punch' },
-    this_device: { name: 'Pixel 6', hosting: false, can_host: false, can_paste: true, administrator: false, idle_minutes: 15, max_minutes: 120 },
+    this_device: { name: 'Pixel 6', hosting: false, can_host: false, can_paste: true, can_control: false, administrator: false, idle_minutes: 15, max_minutes: 120 },
     history: [past(), past({ kind: 'receive', device: '', connection: 'relay', files: [{ name: 'a.iso', size: 4e9 }, { name: 'b', size: 2 }] }), past({ kind: 'terminal', files: [], began: day(1, '08:00'), ended: day(1, '09:10') }), past({ kind: 'use_port', port: 3000, files: [], ended: day(5, '10:00'), outcome: 'failed' })],
     check_network: { outlook: 'mixed', advice: ['Turn on UPnP in the settings of your router.'], found: { online: true, ipv4: true, ipv6: false, nat: 'hard', port_mapping: 'unavailable', vpn: true } },
     choose_files: [], choose_whole_folder: [{ id: 'f', file: { ...file('Summer in the mountains', 2_400_000_000), folder: { files: 312, folders: 14, risky: [], left_out: 2 } } }], messages: [], is_metered: false, edges: { top: 0, hole: null }, paste_code: '7421-K7M-Q2X', scan_code: '7421-K7M-Q2X', reach: { on: false, limited: true }, set_reach: true, open_code: 's', send: 's', pair: 's', chat: 's', share_port: 's', use_port: 's', send_clipboard: 's',
     ask_permissions: true, change_settings: true, ask_remove: true, ask_clear_history: true,
-    terminal_start: { id: 'pc', name: 'Studio PC' },
+    terminal_start: { id: 'pc', name: 'Studio PC' }, pointer_start: { id: 'pc', name: 'Studio PC' }, open_media: 'm',
   }
   const made = scene.make ? new Function('session', 'file', 'devices', 'past', `return ${scene.make}`)(session, file, devices, past) : {}
   Object.assign(answers, made.answers)
@@ -65,6 +65,11 @@
         window.fakeState = (it) => send({ is: 'session', session: session({ kind: 'terminal', files: [], progress: null, ...it }) })
         window.fakeState(made.terminal ?? {})
         if (!made.terminal) window.fakeOutput('C:\\Users\\studio> dir\r\n 12 files\r\nC:\\Users\\studio> ')
+      }
+      if (command === 'pointer_start') {
+        const send = sender(args.channel)
+        window.fakeState = (it) => send(session({ kind: 'pointer', files: [], progress: null, ...it }))
+        window.fakeState(made.pointer ?? {})
       }
       // Rust gets calls that are made at once in any order.
       if (command === 'terminal_type' && called.filter((it) => it[0] === command).length === 1) await new Promise((done) => (made.hold ? (window.fakeGo = done) : setTimeout(done, 50)))

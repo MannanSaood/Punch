@@ -242,8 +242,8 @@ fn two_devices_pair_and_one_controls_the_other() {
     assert!(stopped.ends());
 
     let mut history = on(&computer, &["devices", "history"]);
-    history.see("phone  (approved here;");
-    history.see("phone  (approved here;");
+    history.see("phone  (terminal; approved here;");
+    history.see("phone  (terminal; approved here;");
     let mut renaming = on(&computer, &["devices", "rename", "phone", "My phone"]);
     renaming.see("phone is now called My phone on this device");
     assert!(renaming.ends());

@@ -70,11 +70,24 @@ pub enum ApprovedBy {
     Unattended,
 }
 
+/// What a device had here.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    #[default]
+    Terminal,
+    /// The pointer and the keyboard.
+    Pointer,
+}
+
 /// One line of the log: who, when, how, and how it ended. Never what was typed
 /// or shown.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TerminalRecord {
     pub id: String,
+    /// Missing in older records, which are all about terminals.
+    #[serde(default)]
+    pub access: Access,
     pub time: DateTime<Utc>,
     pub device: String,
     /// The device's permanent public key.
@@ -87,7 +100,48 @@ pub struct TerminalRecord {
     pub seconds: u64,
 }
 
-/// Every terminal there was on this computer, oldest first.
+/// A session in the log, which has to get its end. Without one, there is no
+/// session.
+pub(super) struct Record {
+    record: TerminalRecord,
+    began: Instant,
+}
+
+impl Record {
+    pub async fn begin(
+        session: &Session,
+        access: Access,
+        approved_by: ApprovedBy,
+        unlocked: bool,
+    ) -> anyhow::Result<Self> {
+        let record = TerminalRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            access,
+            time: Utc::now(),
+            device: session.device.name.clone(),
+            key: data_encoding::HEXLOWER.encode(&session.device.key),
+            approved_by,
+            unlocked,
+            ended: None,
+            seconds: 0,
+        };
+        crate::logger::append_log(LOG_FILE, record.clone())
+            .await
+            .context("the start could not be written to the log")?;
+        let began = Instant::now();
+        Ok(Self { record, began })
+    }
+
+    pub async fn end(mut self, end: End) -> anyhow::Result<()> {
+        self.record.ended = Some(end);
+        self.record.time = Utc::now();
+        self.record.seconds = self.began.elapsed().as_secs();
+        crate::logger::append_log(LOG_FILE, self.record).await
+    }
+}
+
+/// Every terminal there was on this computer, and each time another device had
+/// the pointer, oldest first.
 pub async fn history() -> anyhow::Result<Vec<TerminalRecord>> {
     crate::logger::read_log(LOG_FILE).await
 }
@@ -109,18 +163,7 @@ pub(super) async fn prepare(
     columns: u16,
     rows: u16,
 ) -> Result<Prepared, Reply> {
-    let administrator = match availability() {
-        Ok(Availability::Yes) => false,
-        Ok(Availability::Administrator) => true,
-        Ok(Availability::No) => {
-            tracing::warn!("a terminal was refused: Punch runs with special rights");
-            return Err(Reply::NotAllowed);
-        }
-        Err(error) => {
-            tracing::warn!("a terminal was refused: {error:#}");
-            return Err(Reply::NotAllowed);
-        }
-    };
+    let administrator = may_host()?;
     if !session.also_needs(&[Need::Hosting]).await {
         return Err(Reply::NotAllowed);
     }
@@ -133,17 +176,7 @@ pub(super) async fn prepare(
         tracing::debug!("no place for a terminal: {error:#}");
         Reply::Busy
     })?;
-    let unlocked = match session.device.unlock.clone() {
-        None => false,
-        Some(key) => match is_unlocked(session, &key).await {
-            Ok(true) => true,
-            _ => {
-                tracing::warn!("{} did not prove an unlock", session.device.name);
-                refused(&id, Permission::Terminal);
-                return Err(Reply::NotAllowed);
-            }
-        },
-    };
+    let unlocked = prove_unlock(session, Permission::Terminal).await?;
     Ok(Prepared {
         size,
         unlocked,
@@ -151,6 +184,35 @@ pub(super) async fn prepare(
         administrator,
         _only: only,
     })
+}
+
+/// Whether whoever controls this account could become Administrator.
+pub(super) fn may_host() -> Result<bool, Reply> {
+    match availability() {
+        Ok(Availability::Yes) => Ok(false),
+        Ok(Availability::Administrator) => Ok(true),
+        Ok(Availability::No) => {
+            tracing::warn!("control was refused: Punch runs with special rights");
+            Err(Reply::NotAllowed)
+        }
+        Err(error) => {
+            tracing::warn!("control was refused: {error:#}");
+            Err(Reply::NotAllowed)
+        }
+    }
+}
+
+/// `false` if the device was paired without a key for that.
+pub(super) async fn prove_unlock(session: &mut Session, wanted: Permission) -> Result<bool, Reply> {
+    let Some(key) = session.device.unlock.clone() else {
+        return Ok(false);
+    };
+    if matches!(is_unlocked(session, &key).await, Ok(true)) {
+        return Ok(true);
+    }
+    tracing::warn!("{} did not prove an unlock", session.device.name);
+    refused(session.device.id(), wanted);
+    Err(Reply::NotAllowed)
 }
 
 fn checked_size(columns: u16, rows: u16) -> Option<PtySize> {
@@ -268,22 +330,16 @@ async fn host(
     approved_by: ApprovedBy,
     context: &OperationContext,
 ) -> anyhow::Result<End> {
-    let began = Instant::now();
-    let mut record = TerminalRecord {
-        id: uuid::Uuid::new_v4().to_string(),
-        time: Utc::now(),
-        device: session.device.name.clone(),
-        key: data_encoding::HEXLOWER.encode(&session.device.key),
-        approved_by,
-        unlocked: prepared.unlocked,
-        ended: None,
-        seconds: 0,
+    let record = Record::begin(&session, Access::Terminal, approved_by, prepared.unlocked);
+    let record = match record.await {
+        Ok(record) => record,
+        Err(error) => {
+            session.end(End::Failed).await;
+            return Err(error);
+        }
     };
+    let id = record.record.id.clone();
     let result = async {
-        // Without a record of it, there is no session.
-        crate::logger::append_log(LOG_FILE, record.clone())
-            .await
-            .context("the start could not be written to the log")?;
         let settings = session.devices.settings()?;
         // Time has passed since these were checked, so check them again.
         anyhow::ensure!(
@@ -295,8 +351,8 @@ async fn host(
             total: Duration::from_secs(60 * u64::from(settings.max_minutes)),
         };
         context.emit(SessionEvent::TerminalOpened {
-            id: record.id.clone(),
-            device: record.device.clone(),
+            id: id.clone(),
+            device: session.device.name.clone(),
             minutes: settings.max_minutes,
         });
         run(
@@ -312,14 +368,9 @@ async fn host(
 
     // The programs have ended by now, however it came to this.
     let end = *result.as_ref().unwrap_or(&End::Failed);
-    session.connection.close(end.code(), b"terminal ended");
-    session.close().await;
-    let id = record.id.clone();
-    record.ended = Some(end);
-    record.time = Utc::now();
-    record.seconds = began.elapsed().as_secs();
+    session.end(end).await;
     // First, because an app shows the log once it hears of the end.
-    let written = crate::logger::append_log(LOG_FILE, record).await;
+    let written = record.end(end).await;
     context.emit(SessionEvent::TerminalClosed { id, end });
     written?;
     result

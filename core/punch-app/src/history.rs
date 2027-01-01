@@ -83,7 +83,9 @@ impl App {
         let settings = self.settings();
         let wanted = match past.kind {
             // The core keeps its own log of these, which cannot be turned off.
-            Kind::HostedTerminal => false,
+            Kind::HostedTerminal | Kind::HostedPointer => false,
+            // Somebody wanted more or less sound.
+            Kind::Media => false,
             // It is how a person finds out about them.
             _ if past.unattended => true,
             Kind::Chat => settings.keep_history && settings.chat_log,
@@ -97,7 +99,7 @@ impl App {
         }
     }
 
-    /// Newest first. Also has the terminals that the `punch` command hosted.
+    /// Newest first. Also has who controlled this computer, with the terminals that the `punch` command hosted.
     pub async fn history(&self) -> Result<Vec<Past>> {
         let mut all: Vec<Past> = punch_core::read_log(punch_core::HISTORY).await?;
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -109,7 +111,7 @@ impl App {
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 async fn terminals() -> anyhow::Result<Vec<Past>> {
-    use punch_core::devices::shell::{self, ApprovedBy};
+    use punch_core::devices::shell::{self, Access, ApprovedBy};
     use punch_core::devices::terminal::End;
     let records = shell::history().await?;
     let past = records.into_iter().filter_map(|record| {
@@ -117,7 +119,10 @@ async fn terminals() -> anyhow::Result<Vec<Past>> {
         let end = record.ended?;
         let lasted = chrono::Duration::try_seconds(i64::try_from(record.seconds).ok()?)?;
         Some(Past {
-            kind: Kind::HostedTerminal,
+            kind: match record.access {
+                Access::Terminal => Kind::HostedTerminal,
+                Access::Pointer => Kind::HostedPointer,
+            },
             device: record.device,
             began: record.time - lasted,
             ended: record.time,

@@ -5,6 +5,8 @@ import type { AppEvent, Device, Message, Offered, Overview, Picked, Problem, Ses
  * in the main page. */
 export class Punch {
   sessions = $state<Session[]>([])
+  /** Those of the keys for media. Only the keys themselves show them. */
+  media = $state<Session[]>([])
   /** How many questions are open outside this page. */
   questions = $state<string[]>([])
   devices = $state<Device[]>([])
@@ -32,7 +34,8 @@ export class Punch {
   }
 
   #replace(all: Overview) {
-    this.sessions = all.sessions
+    this.sessions = all.sessions.filter((it) => it.kind !== 'media')
+    this.media = all.sessions.filter((it) => it.kind === 'media')
     this.questions = all.questions.map((it) => it.id)
     this.picked = all.picked
     this.offered = all.offered
@@ -45,13 +48,15 @@ export class Punch {
   #heard(event: AppEvent) {
     switch (event.type) {
       case 'session': {
-        const at = this.sessions.findIndex((it) => it.id === event.session.id)
-        if (at < 0) this.sessions.push(event.session)
-        else this.sessions[at] = event.session
+        const all = event.session.kind === 'media' ? this.media : this.sessions
+        const at = all.findIndex((it) => it.id === event.session.id)
+        if (at < 0) all.push(event.session)
+        else all[at] = event.session
         break
       }
       case 'session_removed':
         this.sessions = this.sessions.filter((it) => it.id !== event.id)
+        this.media = this.media.filter((it) => it.id !== event.id)
         delete this.messages[event.id]
         break
       case 'question':

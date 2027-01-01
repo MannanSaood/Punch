@@ -213,6 +213,12 @@ pub enum Kind {
     Terminal,
     /// Another device controls this one.
     HostedTerminal,
+    /// The keys for music and video of another computer. Nothing is listed there.
+    Media,
+    /// The pointer and the keyboard of another computer.
+    Pointer,
+    /// Another device has those of this one.
+    HostedPointer,
     Pair,
     /// Text of this clipboard for that of a paired device.
     SendClipboard,
@@ -286,8 +292,11 @@ pub struct Session {
     pub streams: u32,
     /// How many bytes went through the port, both ways.
     pub traffic: u64,
-    /// Why a terminal is over.
+    /// Why a terminal or a pointer is over.
     pub end: Option<End>,
+    /// The other computer ignores the pointer for now, because Punch asks the
+    /// person there something.
+    pub paused: bool,
     pub since: DateTime<Utc>,
     pub ended: Option<DateTime<Utc>>,
     /// Files that were saved without anybody being asked.
@@ -349,6 +358,13 @@ pub enum Ask {
         idle_minutes: u32,
         max_minutes: u32,
     },
+    /// Give the pointer and the keyboard of this computer?
+    Pointer {
+        unlocked: bool,
+        administrator: bool,
+        idle_minutes: u32,
+        max_minutes: u32,
+    },
     /// Do both devices show these words?
     Pair {
         name: String,
@@ -369,6 +385,8 @@ pub enum Ask {
         clipboard: bool,
         /// This device can ring.
         rings: bool,
+        /// Other devices can control this one.
+        controls: bool,
     },
     /// Let paired devices ask for a terminal at all?
     Hosting {
@@ -509,6 +527,9 @@ pub struct ThisDevice {
     pub can_host: bool,
     /// Other devices can send text for the clipboard here, if they are allowed.
     pub can_paste: bool,
+    /// Other devices can press keys and move the pointer here, if they are
+    /// allowed.
+    pub can_control: bool,
     pub administrator: bool,
     pub idle_minutes: u32,
     pub max_minutes: u32,

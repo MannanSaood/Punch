@@ -21,6 +21,7 @@
   import Ports from './Ports.svelte'
   import Problem from './Problem.svelte'
   import Receive from './Receive.svelte'
+  import Remote from './Remote.svelte'
   import Send from './Send.svelte'
   import SendText from './SendText.svelte'
   import Session from './Session.svelte'
@@ -102,6 +103,7 @@
       {:else if it.at === 'chat'}<Chat />
       {:else if it.at === 'terminal'}<Terminals />
       {:else if it.at === 'ports'}<Ports />
+      {:else if it.at === 'remote'}<Remote id={it.id} />
       {:else if it.at === 'pair'}<Pair />
       {:else if it.at === 'guide'}<Guide />
       {:else if it.at === 'network'}<Network />
