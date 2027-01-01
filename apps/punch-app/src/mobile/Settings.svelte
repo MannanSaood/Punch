@@ -43,6 +43,7 @@
           <h2 class="lab">{say.settings.phone}</h2>
           <Row icon="phone" title={say.settings.name} note={visible(name)} onclick={() => nav.go({ at: 'edit', what: 'name' })} />
           <Row icon="file" title={say.settings.folder} note={now.saved_in} />
+          <Row icon="vibration" title={say.vibration.title} onclick={() => nav.go({ at: 'vibration' })} />
           <Row icon="play" title={say.guide.open} onclick={() => nav.go({ at: 'guide' })} />
         </section>
         <section>

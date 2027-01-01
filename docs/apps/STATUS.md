@@ -48,7 +48,9 @@ The owner gave the test builds to people. On 1 January 2027 they chose this orde
 | Shared clipboard | "Ctrl+C and Ctrl+V" across devices | Built. Off until both sides turn it on. **The owner has not looked at its [design](SECURITY_DESIGN.md#a-shared-clipboard)** |
 | Links, battery, ringing | What else Apple devices do with each other | Built, **not tried on a real phone** |
 | A phone as remote, touchpad and keyboard of a computer | The same | Built, **not tried with a real phone, a Mac or Linux**. The pointer is as powerful as a terminal, and **the owner has not looked at its [design](SECURITY_DESIGN.md#pointer-and-keyboard)** |
-| Notifications, media on a TV | Asked for, to take the place of what Apple does between its own devices | Not started |
+| Notifications of the phone on the computer | The same | Built, **not tried with a real phone, a Mac or Linux**. **The owner has not looked at its [design](SECURITY_DESIGN.md#notifications-of-a-phone)** |
+| Vibration | The owner asked for it, with a switch for each part | Built, **never felt on a real phone**: how strong each one is still has to be judged with a hand |
+| The screen of the computer on a TV, the phone on the computer | Asked for, to take the place of what Apple does between its own devices | Not started |
 
 ## Rules
 

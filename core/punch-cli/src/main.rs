@@ -246,6 +246,8 @@ enum Permission {
     Clipboard,
     /// Make this device ring and see its battery. Only phones can do that
     Find,
+    /// Show its notifications here. `punch listen` prints them
+    Notifications,
     /// Play, pause and change the volume here, without a question
     Media,
     /// Ask for the pointer and the keyboard: full control of this account
@@ -261,6 +263,7 @@ impl From<Permission> for devices::Permission {
             Permission::Terminal => Self::Terminal,
             Permission::Clipboard => Self::Clipboard,
             Permission::Find => Self::Find,
+            Permission::Notifications => Self::Notifications,
             Permission::Media => Self::Media,
             Permission::Control => Self::Control,
         }

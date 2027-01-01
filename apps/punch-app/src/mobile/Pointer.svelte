@@ -3,12 +3,13 @@
   import { onMount } from 'svelte'
   import { pointer, problem } from '../shared/api.ts'
   import type { Action, Key, Session } from '../shared/types.ts'
+  import { feel, feelWith } from '../shared/alive/feel.ts'
   import Dots from '../shared/alive/Dots.svelte'
   import Control from './Control.svelte'
   import Icon, { type IconName } from './Icon.svelte'
   import { changed } from './keys.ts'
   import { say } from './text.ts'
-  import { Hands, Touch, typed } from './touch.ts'
+  import { feels, Hands, Touch, typed } from './touch.ts'
 
   let name = $state('')
   let session = $state<Session>()
@@ -20,6 +21,7 @@
   const paused = $derived(session?.paused ?? false)
 
   const hands = new Hands((action) => pointer.act(action))
+  feelWith(pointer.feel)
   const touch = new Touch()
   let dots = $state<Dots>()
   type Finger = (id: number, x: number, y: number, time: number) => Action[]
@@ -27,6 +29,8 @@
     used = true
     const actions = what(event.pointerId, event.clientX, event.clientY, event.timeStamp)
     hands.do(...actions)
+    const felt = feels(actions)
+    if (felt) feel(felt === 'tick' ? 'scrolling' : 'touchpad', felt)
     const place = event.currentTarget.getBoundingClientRect()
     seen(event.pointerId, event.clientX - place.x, event.clientY - place.y, actions.some((it) => it.do === 'press'))
   }
@@ -71,10 +75,14 @@
   const held = new Set<'left' | 'right'>()
   function hold(button: 'left' | 'right') {
     held.add(button)
+    feel('touchpad', 'press')
     hands.do({ do: 'press', button })
   }
   function release(...all: ('left' | 'right')[]) {
-    for (const button of all) if (held.delete(button)) hands.do({ do: 'release', button })
+    for (const button of all) if (held.delete(button)) {
+      feel('touchpad', 'release')
+      hands.do({ do: 'release', button })
+    }
   }
 
   // A keyboard that is connected to the phone writes there, and must not press
@@ -133,7 +141,7 @@
           <!-- The keyboard of the phone has to stay open. -->
           <button
             aria-label={say.remote.key[key]}
-            onpointerdown={(event) => event.preventDefault()} onmousedown={(event) => event.preventDefault()} onclick={() => press(key)}>
+            onpointerdown={(event) => event.preventDefault()} onmousedown={(event) => event.preventDefault()} onclick={() => { feel('touchpad', 'press'); press(key) }}>
             {#if icon}<Icon name={icon} size={20} weight={2} />{:else}{say.remote.short[key]}{/if}
           </button>
         {/each}

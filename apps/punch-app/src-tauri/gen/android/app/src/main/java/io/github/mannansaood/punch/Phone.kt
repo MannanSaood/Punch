@@ -7,12 +7,14 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -53,6 +55,9 @@ object Phone {
   @JvmStatic
   external fun happened(what: String)
 
+  /** A notification of another app, for `Mirror`. */
+  external fun notified(what: String)
+
   /** On the main thread, right before Tauri hears about the activity. */
   fun opened(by: MainActivity) {
     prepare(by)
@@ -92,6 +97,22 @@ object Phone {
 
   fun isVisible() =
     ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+  /** Android plays nothing if the person turned this off for the whole phone. */
+  private fun feel(what: String) {
+    val fine = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+    val kind = when (what) {
+      "soft" -> HapticFeedbackConstants.KEYBOARD_TAP
+      "press" -> HapticFeedbackConstants.VIRTUAL_KEY
+      "release" -> HapticFeedbackConstants.VIRTUAL_KEY_RELEASE
+      "hold" -> if (fine) HapticFeedbackConstants.DRAG_START else HapticFeedbackConstants.LONG_PRESS
+      "tick" -> if (fine) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK else HapticFeedbackConstants.CLOCK_TICK
+      "done" -> HapticFeedbackConstants.CONFIRM
+      "wrong" -> HapticFeedbackConstants.REJECT
+      else -> return
+    }
+    activity?.window?.decorView?.performHapticFeedback(kind)
+  }
 
   // ─── From Rust ───
 
@@ -180,6 +201,16 @@ object Phone {
       val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
       activity?.startActivity(list) ?: throw IllegalStateException("there is no window")
     }
+    // Notifications for a computer
+    "isMirrorNeeded" -> onMain { Mirror.isNeeded(context) }
+    "setMirror" -> onMain { Mirror.set(context, args.getBoolean("on")) }
+    "stayAwake" -> Mirror.stayAwake(context, args.getLong("millis"))
+    "mayMirror" -> Mirror.isAllowed(context)
+    "feel" -> onMain { feel(args.getString("what")) }
+    "openMirror" -> onMain {
+      activity?.startActivity(Mirror.settings(context))
+        ?: throw IllegalStateException("there is no window")
+    }
     else -> throw IllegalArgumentException("$what is unknown")
   }
 
@@ -196,13 +227,15 @@ object Phone {
   /**
    * Nothing runs any more. So the process ends, and starts again if somebody
    * opened the app in the meantime. If somebody wants to stay reachable, also
-   * since a moment ago, it only ends if it is broken, and Android starts the
-   * service again.
+   * since a moment ago, or a computer gets notifications, it only ends if it is
+   * broken, and Android starts the service again.
    */
   private fun leave(broken: Boolean) {
     val reach = Reach.isOn(context)
     if (reach && !broken) return
     if (!reach) Keeper.rest()
+    // Android would only start it again, to hear about notifications.
+    if (Mirror.isNeeded(context) && !broken) return
     if (isVisible()) context.startActivity(Notices.restart(context))
     Ringer.quiet(context)
     Process.killProcess(Process.myPid())

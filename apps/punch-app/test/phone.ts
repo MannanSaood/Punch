@@ -187,6 +187,31 @@ export async function phone(tools: Tools, camera: boolean) {
     shot('phone-home')
   })
 
+  await part('a finger feels buttons until somebody turns that off', async () => {
+    // Android lists what vibrated, also if there is nothing in the phone that can.
+    const felt = () => {
+      const all = shell('dumpsys', 'vibrator_manager').split('\n').filter((it) => it.includes(PACKAGE) && /performHapticFeedback|HAPTIC|touch/i.test(it))
+      return all.length ? all.join('\n') : ''
+    }
+    await home()
+    await tap('Devices')
+    await title('Devices')
+    await sleep(1000)
+    const first = felt()
+    if (!first) return step('  this Android does not say what vibrated, so nothing was tested here')
+    await page.invoke('change_settings', { change: { haptics: { animations: false, touchpad: true, scrolling: true, remote: true } } })
+    const before = felt()
+    await tap('History')
+    await title('History')
+    await sleep(1000)
+    assert.equal(felt(), before, 'it vibrated although that was off')
+    await page.invoke('change_settings', { change: { haptics: { animations: true, touchpad: true, scrolling: true, remote: true } } })
+    await tap('Devices')
+    await title('Devices')
+    await until('that it can be felt again', () => felt() !== before)
+    await home()
+  })
+
   await part('back goes back, and leaves the app without ending it', async () => {
     await page.run('window.marker = 1')
     // Android ignores steps that no finger made.
@@ -1255,6 +1280,53 @@ export async function phone(tools: Tools, camera: boolean) {
     const count = arrived().length
     await offer(small)
     await until('the file', () => arrived().length > count)
+    await home()
+  })
+
+  // Late, because its notifications stay, and would hide the one of Punch.
+  const MIRROR = `${PACKAGE}/.Mirror`
+  await part('notifications go to a computer after a yes on both sides, also without a window', async () => {
+    const { name } = await page.invoke('this_device')
+    const allowing = command('pc', 'devices', 'allow', name, 'notifications')
+    await until('the end of the command', () => allowing.ended === 0)
+    const listening = command('pc', 'listen', '--dest', work)
+    await says(listening, 'Ready.')
+    // `Lunch at one` is the text, and comes from an app with the name "Shell".
+    const post = (tag: string, text: string) => shell(`cmd notification post -t Anna ${tag} '${text}'`)
+    shell('cmd', 'notification', 'allow_listener', MIRROR)
+    post('early', 'nobody chose that')
+    await sleep(5000)
+    await home()
+    await press('Devices')
+    await press(device!.name)
+    await title('Device')
+    await press('Show my notifications')
+    await until('the question', () => screen().includes('Show the notifications of this phone on'))
+    shot('phone-notices-question')
+    await answer('Show them there')
+    await until('the switch', async () => (await page.invoke('devices'))[0].notified)
+    assert.equal(await page.invoke('may_read_notifications'), true)
+    shot('phone-notices')
+    // Android connects it in its own time.
+    await until('the first one', async () => {
+      post('first', `Lunch at one ${Math.random()}`)
+      await sleep(5000)
+      return listening.said.includes('Anna | Lunch at one')
+    }, 90_000)
+    assert(!listening.said.includes('nobody chose that'))
+    throwAway()
+    await sleep(15_000)
+    post('second', 'without a window')
+    await says(listening, 'Anna | without a window', 60_000)
+    assert(!adb('logcat', '-d').includes('without a window'), 'the text is in the log')
+    await open()
+    page = await attach()
+    await page.invoke('deny_notifications', { device: device!.id })
+    post('third', 'too late')
+    await sleep(8000)
+    assert(!listening.said.includes('too late'), 'it still sends them')
+    listening.child.kill()
+    shell('cmd', 'notification', 'disallow_listener', MIRROR)
     await home()
   })
 

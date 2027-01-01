@@ -56,6 +56,8 @@ export const openBattery = () => invoke<void>('open_battery')
 /** Where the top of the screen is, and lets the main page draw up to it. The
  * page has to keep its content below `top`. */
 export const edges = () => invoke<T.Edges>('edges')
+/** Phones only: lets the finger feel something, unless that is off. */
+export const feel = (part: T.HapticPart, what: T.Feel) => invoke<void>('feel', { part, what })
 export const isMetered = () => invoke<boolean>('is_metered')
 /** Call it from a click. */
 export async function copy(text: string) {
@@ -133,6 +135,14 @@ export const denyUnaskedFiles = (device: string) => invoke<void>('deny_unasked_f
  * once it is turned on there too. */
 export const askSharedClipboard = (device: string) => invoke<boolean>('ask_shared_clipboard', { device })
 export const denySharedClipboard = (device: string) => invoke<void>('deny_shared_clipboard', { device })
+/** Android only. Opens a question. Then that computer gets the notifications of
+ * this phone, once it is turned on there and Android allows it. */
+export const askNotifications = (device: string) => invoke<boolean>('ask_notifications', { device })
+export const denyNotifications = (device: string) => invoke<void>('deny_notifications', { device })
+/** Whether Android lets Punch read notifications. */
+export const mayReadNotifications = () => invoke<boolean>('may_read_notifications')
+/** Opens the switch for that in the settings of Android. */
+export const openNotifications = () => invoke<void>('open_notifications')
 /** A phone only sees what was copied while Punch is in front. */
 /** Makes a phone ring that allows it. */
 export const ring = (device: string) => invoke<void>('ring', { device })
@@ -217,6 +227,7 @@ export const pointer = {
     return invoke<T.Peer>('pointer_start', { ticket: this.ticket, channel })
   },
   act: (action: T.Action) => invoke<void>('pointer_act', { ticket: pointer.ticket, action }),
+  feel: (part: T.HapticPart, what: T.Feel) => invoke<void>('pointer_feel', { part, what }),
   close: () => invoke<void>('pointer_close'),
   relay: () => invoke<string | null>('pointer_relay', { ticket: pointer.ticket }),
 }

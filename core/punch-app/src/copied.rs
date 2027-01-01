@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 /// Whoever is away does not get it later: by then, something else is there.
 const TIME: Duration = Duration::from_secs(20);
-/// How many go out in a minute, to all devices together. Each is a connection of
-/// its own, and the server takes only 20 in a minute from one address.
+/// How many go out in a minute, to all devices together, notifications included.
+/// Each is a connection of its own, and the server takes only 20 in a minute from
+/// one address.
 const OUT: usize = 8;
 /// How many a device gets in. So none can keep others from using their own
 /// clipboard all the time.
@@ -27,6 +28,13 @@ pub(crate) struct Copied {
     next: Mutex<HashMap<String, Option<Arc<Text>>>>,
     went: Mutex<VecDeque<Instant>>,
     came: Mutex<HashMap<String, VecDeque<Instant>>>,
+}
+
+impl Copied {
+    /// Counts one more call that nobody started, or says how long to wait.
+    pub(crate) fn one_more(&self) -> Option<Duration> {
+        count(&mut lock(&self.went), OUT, Instant::now())
+    }
 }
 
 /// Counts one more in this minute, or says how long to wait for that.
@@ -122,8 +130,7 @@ impl App {
                     return;
                 }
             }
-            let wait = count(&mut lock(&self.0.copied.went), OUT, Instant::now());
-            if let Some(wait) = wait {
+            if let Some(wait) = self.0.copied.one_more() {
                 tokio::time::sleep(wait).await;
                 continue;
             }

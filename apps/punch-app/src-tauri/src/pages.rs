@@ -8,7 +8,7 @@ pub use crate::android::*;
 pub use crate::desktop::*;
 
 use punch_app::{App, Code, Error, Peer, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -222,10 +222,27 @@ pub struct Reach {
     pub limited: bool,
 }
 
+/// What a finger feels. `Phone.kt` knows how each of them feels.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Feel {
+    /// Something gives way.
+    Soft,
+    Press,
+    Release,
+    /// Something is held, and moves with the finger.
+    Hold,
+    /// One of many small steps.
+    Tick,
+    Done,
+    Wrong,
+}
+
 /// No computer has this, and no page there asks for it.
 #[cfg(not(target_os = "android"))]
 mod no_phone {
     use super::*;
+    use punch_app::HapticPart;
 
     fn not_here<T>() -> Result<T> {
         Err(Error::new(Code::Other, "this is only for phones"))
@@ -245,6 +262,18 @@ mod no_phone {
     }
 
     pub async fn open_battery() -> Result<()> {
+        not_here()
+    }
+
+    pub async fn may_read_notifications() -> Result<bool> {
+        not_here()
+    }
+
+    pub async fn open_notifications() -> Result<()> {
+        not_here()
+    }
+
+    pub async fn feel(_: &App, _: HapticPart, _: Feel) -> Result<()> {
         not_here()
     }
 

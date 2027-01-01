@@ -28,7 +28,7 @@ export type Picked = { id: string; file: FileInfo }
 export type Protocol = 'tcp' | 'udp' | 'both'
 export type Port = { port: number; protocol: Protocol; name: string; local_port: number | null }
 export type SharedPort = { port: number; protocol: Protocol; name: string }
-export type Permission = 'files' | 'clipboard' | 'ports' | 'chat' | 'find' | 'media' | 'terminal' | 'control'
+export type Permission = 'files' | 'clipboard' | 'ports' | 'chat' | 'find' | 'notifications' | 'media' | 'terminal' | 'control'
 export type Target = { with: 'code' } | { with: 'device'; id: string }
 export type SharePort = {
   port: number
@@ -126,6 +126,8 @@ export type Device = {
   unasked_files: boolean
   /** What is copied there goes onto the clipboard here, and the other way round. */
   unasked_text: boolean
+  /** It gets the notifications of this phone. */
+  notified: boolean
   /** What it called itself when it was paired, if it has another name here. */
   called_itself: string | null
 }
@@ -170,6 +172,7 @@ export type Settings = {
   chat_log: boolean
   keep_history: boolean
   warn_mobile_data: boolean
+  haptics: Haptics
   keep_running: boolean
   look_for_updates: boolean
   folder: string | null
@@ -178,6 +181,10 @@ export type Settings = {
   /** Where received files go now. */
   saved_in: string
 }
+/** What of the app can be felt with a finger. Phones only. */
+export type HapticPart = 'animations' | 'touchpad' | 'scrolling' | 'remote'
+export type Haptics = Record<HapticPart, boolean>
+export type Feel = 'soft' | 'press' | 'release' | 'hold' | 'tick' | 'done' | 'wrong'
 export type Change = Partial<Omit<Settings, 'folder' | 'clipboard_to' | 'saved_ports' | 'saved_in'>>
 export type Past = {
   kind: Kind

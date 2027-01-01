@@ -1,7 +1,10 @@
 <script lang="ts">
   // It worked: a shape that opens up, and a tick that is written into it.
+  import { onMount } from 'svelte'
+  import { feel } from './feel.ts'
   import Shape from './Shape.svelte'
   let { size = 6 }: { size?: number } = $props()
+  onMount(() => feel('animations', 'done'))
 </script>
 
 <span class="tick" style:--size={size}>

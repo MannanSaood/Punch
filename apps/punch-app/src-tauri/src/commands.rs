@@ -2,7 +2,7 @@
 //! and checks that itself, although the capabilities already say so: one
 //! mistake in a JSON file must not be enough to approve something.
 
-use crate::pages::{self, Desktop, Page, Sign, Updated};
+use crate::pages::{self, Desktop, Feel, Page, Sign, Updated};
 use punch_app::*;
 use punch_core::devices::remote::{Action, MediaKey};
 use punch_core::devices::{DeviceInfo, Permission};
@@ -433,6 +433,37 @@ pub async fn deny_shared_clipboard(webview: Webview, app: App<'_>, device: Strin
     app.stop_sharing_clipboard(&device).await
 }
 
+/// Android: asks first. Then that computer gets the notifications of this phone,
+/// once it allows that too.
+#[tauri::command]
+pub async fn ask_notifications(webview: Webview, app: App<'_>, device: String) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    if !cfg!(target_os = "android") {
+        return Err(Error::new(Code::Other, "this is only for phones"));
+    }
+    app.ask_notifications(&device).await
+}
+
+#[tauri::command]
+pub async fn deny_notifications(webview: Webview, app: App<'_>, device: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.stop_notifications(&device).await
+}
+
+/// Whether Android lets Punch read notifications. Only a person can change that,
+/// in its settings.
+#[tauri::command]
+pub async fn may_read_notifications(webview: Webview) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    pages::may_read_notifications().await
+}
+
+#[tauri::command]
+pub async fn open_notifications(webview: Webview) -> Result<()> {
+    only(Page::Main, &webview)?;
+    pages::open_notifications().await
+}
+
 /// Makes a phone ring that allows it.
 #[tauri::command]
 pub async fn ring(webview: Webview, app: App<'_>, device: String) -> Result<()> {
@@ -614,6 +645,13 @@ pub fn settings(webview: Webview, app: App<'_>) -> Result<ShownSettings> {
 pub async fn change_settings(webview: Webview, app: App<'_>, change: Change) -> Result<bool> {
     only(Page::Main, &webview)?;
     app.change_settings(change).await
+}
+
+/// Phones only: lets the finger feel something, if the person wants that there.
+#[tauri::command]
+pub async fn feel(webview: Webview, app: App<'_>, part: HapticPart, what: Feel) -> Result<()> {
+    only(Page::Main, &webview)?;
+    pages::feel(&app, part, what).await
 }
 
 // ─── The page of a question ──────────────────────────────────────────────────
@@ -852,6 +890,18 @@ pub async fn pointer_relay(
 pub async fn pointer_close(webview: Webview, handle: AppHandle) -> Result<()> {
     only(Page::Pointer, &webview)?;
     pages::close_terminal(&handle, &webview).await
+}
+
+/// Like `feel`.
+#[tauri::command]
+pub async fn pointer_feel(
+    webview: Webview,
+    app: App<'_>,
+    part: HapticPart,
+    what: Feel,
+) -> Result<()> {
+    only(Page::Pointer, &webview)?;
+    pages::feel(&app, part, what).await
 }
 
 #[cfg(test)]

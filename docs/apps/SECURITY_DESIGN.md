@@ -135,6 +135,7 @@ It can also refuse service. It cannot: learn public keys, names of devices, what
 | Files | Offer files | Yes, with name, size and risk |
 | Clipboard | Send text or a link for the clipboard of this device. It can never read it | Yes, with the size and the number of lines, or with the whole link |
 | Find | Make this phone ring, and see how full its battery is | **No.** Nobody may be near it |
+| Notifications | Show its notifications on this computer | No |
 | Ports | Open ports that this device is sharing **with it** right now | No. Choosing the port and the device is the approval |
 | Chat | Start a chat | Yes |
 | Media | Play, pause, go to the next piece and change the volume of this computer | **No** |
@@ -354,6 +355,17 @@ Text that somebody copies on one device can then be pasted on the other. **This 
 - The same limits as for other text: 512 KB, no control characters, nothing in the log or the history. At most 10 texts a minute are taken from a device, and 8 go out to all devices together, because the server takes only 20 connections a minute from one address. If more is copied, only the latest counts, and it can come up to a minute late. Whoever cannot be reached within 20 seconds does not get it later.
 - Such text does not count as a yes of a person, and cannot lead to a question. It does not wait for open questions or refusals, and does not keep the device from asking something else. `punch listen` refuses it.
 
+### Notifications of a phone
+
+- **Only from a phone to a computer, and off at first on both.** On the phone, a question names the computer and says that messages and codes can be among them. On the computer, it is a permission. Android has a third switch, which only a person can turn on in its settings.
+- Nobody is asked each time, so what arrives is only text in a notification of the system. A click on it does nothing in Punch. It is one line for the title and one for the text, without hidden characters or ones that change the direction, and never markup, also where a Linux desktop would read it as such.
+- **The name of the phone comes first**, as it is on the computer. So none can pass for one of another program or device.
+- **What goes:** what makes a sound or stands out on the phone at that moment. **What does not:** what an app or the person keeps off the locked screen completely, or only on that device, what goes on all the time, progress, music, work profiles and other users, silent ones and silent changes, those of apps that are paused or held back by "Do not disturb", and those of Punch. **What a locked phone shows without its text does go, with the text.** Most messages are of that kind, and the question says so.
+- Android only tells Punch about notifications while a computer gets them. Punch lets go of that by itself when the last one is turned off.
+- At most 20 in a call and 10 calls a minute, also in `punch listen`. In the app, more than three at once become two and a number.
+- Punch neither keeps, lists nor logs them, on both sides. A computer that cannot be reached does not get them later, and none is sent that waited for more than 30 seconds. A computer that shows none at all only says so in its log. The system of the computer may keep them in its list.
+- It ends with one click on either side, at once, and when the device is removed.
+
 ## The apps
 
 - **Desktop:** questions that give access appear in a separate window with its own small page. Only that window may answer them. Tauri lets every window call every command unless told otherwise, so all commands are declared in the build (`AppManifest::commands`), given to windows one by one, and Rust checks the name of the calling window again. The main page cannot open windows.
@@ -433,6 +445,8 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Text that was accepted for the clipboard can be a harmful command | The question says how many lines it is, and warns. Punch cannot know what somebody pastes where |
 | A device that may find a phone can make it ring at a bad time, and learns from the battery when it is used and charged | Off at first, and off again with one switch. Three times a minute, and not for five minutes after somebody stopped it |
 | If Android ends Punch while the phone rings, alarms stay that loud until Punch starts again | It lasts only half a minute, and the volume from before is kept on the phone |
+| Whoever sees the screen of the computer reads the messages of the phone, and codes for signing in. Somebody with both the computer and a password could sign in with them | Off at first, and the question says so. Android 15 and later hide many such codes from apps like Punch, which nobody tested. Turn it off for a computer that others use |
+| A phone that was taken over can show any text on the computer, for example "call this number" | It always starts with the name of the phone, and nothing opens |
 | A link that somebody opens can lead to a harmful page | The question shows all of it before anything happens |
 | With a shared clipboard, a password without a mark goes to the other device, and so does anything else that is private | The question says so. Only text, only to a device that somebody chose, and it is off at first |
 | With a shared clipboard, the other device can replace what is on the clipboard here at any time, such as an address or a command right before somebody pastes it | Nobody can be asked each time without making it useless. The question says that it is replaced. Only turn it on for your own devices |
