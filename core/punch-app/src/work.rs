@@ -575,6 +575,7 @@ impl App {
             clipboard: self.0.options.clipboard.is_some(),
             rings: self.0.options.ring.is_some(),
             controls: self.0.options.control.is_some(),
+            shows: self.0.options.screen.is_some(),
             notifies: self.0.options.notify.is_some(),
             television: self.0.options.television,
         };
@@ -758,6 +759,10 @@ impl App {
             Incoming::Tv(request) => {
                 let app = self.clone();
                 tokio::spawn(async move { app.help_with_tv(request).await });
+            }
+            Incoming::Phone(request) => {
+                let app = self.clone();
+                tokio::spawn(async move { app.phone_wanted(request).await });
             }
             Incoming::Ring(request) => {
                 let app = self.clone();
@@ -1622,6 +1627,7 @@ impl App {
                 entry.chat.take().is_some(),
                 entry.terminal.take().is_some(),
                 entry.hands.take().is_some(),
+                entry.phone.take().is_some(),
             ];
             entry.room.close();
             let running = entry.session.state == State::Running;

@@ -219,6 +219,10 @@ pub enum Kind {
     Pointer,
     /// Another device has those of this one.
     HostedPointer,
+    /// The screen of a phone, which can be used here.
+    Phone,
+    /// Another device sees this phone, and can use it.
+    HostedPhone,
     Pair,
     /// Text of this clipboard for that of a paired device.
     SendClipboard,
@@ -297,6 +301,8 @@ pub struct Session {
     /// The other computer ignores the pointer for now, because Punch asks the
     /// person there something.
     pub paused: bool,
+    /// The phone can be used here, and not only seen.
+    pub touches: bool,
     pub since: DateTime<Utc>,
     pub ended: Option<DateTime<Utc>>,
     /// Files that were saved without anybody being asked.
@@ -365,6 +371,11 @@ pub enum Ask {
         idle_minutes: u32,
         max_minutes: u32,
     },
+    /// Show the screen of this phone there, and let it be used there?
+    Phone {
+        /// The person allowed Punch in the settings to touch the screen.
+        touches: bool,
+    },
     /// Do both devices show these words?
     Pair {
         name: String,
@@ -387,6 +398,8 @@ pub enum Ask {
         rings: bool,
         /// Other devices can control this one.
         controls: bool,
+        /// This is a phone, whose screen can be seen and used elsewhere.
+        shows: bool,
         /// Notifications of other devices can be shown here.
         notifies: bool,
         /// This is a TV, which only shows screens.

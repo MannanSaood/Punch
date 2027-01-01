@@ -17,8 +17,9 @@ mod model;
 mod nearby;
 mod notice;
 mod notified;
+pub mod phone;
 mod ports;
-pub mod remote;
+mod remote;
 mod services;
 mod settings;
 mod sheet;
@@ -32,6 +33,7 @@ pub use model::*;
 pub use nearby::{Offered, OpenLink, Ring};
 pub use notice::{Arrivals, Notice};
 pub use notified::Show;
+pub use phone::Display;
 pub use remote::{Hands, TakeHands};
 pub use settings::{Change, HapticPart, Haptics, SavedPort, Settings, DEFAULT_SERVER};
 pub use sheet::{size, Choice, Reply, Sheet};
@@ -91,6 +93,8 @@ pub struct Options {
     pub ring: Option<Ring>,
     /// For computers. Without it, nobody can control this one.
     pub control: Option<TakeHands>,
+    /// For phones. Without it, nobody can see or use this one.
+    pub screen: Option<Arc<dyn Display>>,
     /// For computers. Without it, no phone can show its notifications here.
     pub notify: Option<Show>,
     /// For phones. Keeps a locked one from sleeping for that long, and nothing
@@ -186,6 +190,7 @@ struct Entry {
     chat: Option<mpsc::Sender<String>>,
     terminal: Option<mpsc::Sender<TerminalInput>>,
     hands: Option<mpsc::Sender<Action>>,
+    phone: Option<mpsc::Sender<punch_core::devices::phone::Hand>>,
     /// How much more output the page can take.
     room: Arc<Semaphore>,
     /// The person here stopped it.
@@ -811,6 +816,7 @@ impl App {
             can_relay: false,
             unasked: false,
             paused: false,
+            touches: false,
         };
         let entry = Entry {
             session: session.clone(),
@@ -820,6 +826,7 @@ impl App {
             chat: None,
             terminal: None,
             hands: None,
+            phone: None,
             room: Arc::new(Semaphore::new(TERMINAL_WINDOW)),
             stopped: false,
             met: false,

@@ -95,6 +95,8 @@ pub(crate) enum Request {
     },
     /// Look for TVs there, and pass on what goes to one of them.
     Tv,
+    /// See the screen of that phone, and use it.
+    Phone,
     /// Use the keys for media there, or the pointer and the keyboard as well.
     Control {
         pointer: bool,
@@ -366,6 +368,7 @@ pub enum Incoming {
     Ring(RingRequest),
     Notify(NotifyRequest),
     Tv(super::tv::TvRequest),
+    Phone(super::phone::PhoneRequest),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Terminal(super::shell::TerminalRequest),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -381,6 +384,7 @@ impl Incoming {
             Self::Ring(request) => &request.asked,
             Self::Notify(request) => &request.asked,
             Self::Tv(request) => &request.asked,
+            Self::Phone(request) => &request.asked,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Self::Terminal(request) => request.asked(),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -843,6 +847,7 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
         Request::Ring => Some(Permission::Find),
         Request::Notify { .. } => Some(Permission::Notifications),
         Request::Tv => Some(Permission::Tv),
+        Request::Phone => Some(Permission::Phone),
         Request::Control { pointer: false } => Some(Permission::Media),
         Request::Control { pointer: true } => Some(Permission::Control),
     };
@@ -964,6 +969,12 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
             let _ = desk
                 .questions
                 .try_send(Incoming::Tv(super::tv::TvRequest { asked }));
+        }
+        Request::Phone => {
+            ask(&desk, session, Permission::Phone, |asked| {
+                Incoming::Phone(super::phone::PhoneRequest { asked })
+            })
+            .await;
         }
         Request::Notify { bytes } => {
             anyhow::ensure!((1..=super::mirror::MAX_BYTES).contains(&bytes), UNEXPECTED);

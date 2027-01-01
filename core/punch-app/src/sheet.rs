@@ -83,6 +83,11 @@ fn sentence(permission: Permission) -> (&'static str, &'static str) {
             "Can show its screen on TVs near this device",
             "Nobody is asked, and everybody there sees it.",
         ),
+        Permission::Phone => (
+            "Can ask to see and use this phone",
+            "You accept each time. It then sees everything on the screen, and can do everything \
+             that you can do here.",
+        ),
         Permission::Media => (
             "Can play, pause and change the volume here",
             "Nobody is asked.",
@@ -100,7 +105,10 @@ fn sentence(permission: Permission) -> (&'static str, &'static str) {
 
 /// Whoever has this can do everything that the person here can.
 fn gives_account(permission: Permission) -> bool {
-    matches!(permission, Permission::Terminal | Permission::Control)
+    matches!(
+        permission,
+        Permission::Terminal | Permission::Control | Permission::Phone
+    )
 }
 
 /// "2.4 MB", in steps of 1000 like most systems show it.
@@ -151,6 +159,7 @@ impl Question {
         clipboard: bool,
         rings: bool,
         controls: bool,
+        shows: bool,
         notifies: bool,
     ) -> Vec<Permission> {
         let possible = |it: &Permission| match it {
@@ -158,6 +167,7 @@ impl Question {
             Permission::Clipboard => clipboard,
             Permission::Find => rings,
             Permission::Notifications => notifies,
+            Permission::Phone => shows,
             Permission::Media => controls,
             Permission::Control => controls && can_host,
             _ => true,
@@ -398,6 +408,30 @@ impl Question {
                 sheet.yes = "Allow this once".into();
                 sheet.careful = true;
             }
+            Ask::Phone { touches } => {
+                sheet.title = format!("{who} wants to see and use this phone");
+                sheet.lines = vec![
+                    "It sees everything on the screen, also messages, codes and what you type."
+                        .into(),
+                    match touches {
+                        true => "It can touch and type like you.",
+                        false => {
+                            "It can only look. Punch may not touch the screen before you allow \
+                             that in the settings of Android."
+                        }
+                    }
+                    .into(),
+                    "Android asks you once more after this. It ends when you lock the phone, and \
+                     you can stop it at any time."
+                        .into(),
+                ];
+                sheet.warning = Some(match touches {
+                    true => "Full access to this phone.".into(),
+                    false => "It sees all of this phone.".into(),
+                });
+                sheet.yes = "Allow this once".into();
+                sheet.careful = true;
+            }
             Ask::Pair {
                 name,
                 platform,
@@ -454,14 +488,18 @@ impl Question {
                 clipboard,
                 rings,
                 controls,
+                shows,
                 notifies,
                 television: false,
             } => {
                 sheet.title = format!("What may {who} do?");
                 sheet.lines = vec!["You can change this at any time.".into()];
-                for permission in
-                    Self::permissions(can_host, *clipboard, *rings, *controls, *notifies)
-                {
+                let all =
+                    Self::permissions(can_host, *clipboard, *rings, *controls, *shows, *notifies);
+                let new =
+                    |it: &Permission| gives_account(*it) && all.contains(it) && !now.contains(it);
+                let is_new = wanted.iter().any(new);
+                for permission in all {
                     let (text, mut detail) = sentence(permission);
                     if permission == Permission::Files && *unasked_files {
                         detail = "You accept each time, except for pictures and the like.";
@@ -477,8 +515,7 @@ impl Question {
                     });
                 }
                 let mut warnings = vec![];
-                let new = |it: &Permission| gives_account(*it) && !now.contains(it);
-                if can_host && wanted.iter().any(new) {
+                if is_new {
                     warnings.push(
                         "Did a caller, a message or a website tell you to allow this? \
                          Then cancel this."
@@ -756,10 +793,12 @@ impl Question {
                 clipboard,
                 rings,
                 controls,
+                shows,
                 notifies,
                 ..
             } => {
-                let all = Self::permissions(can_host, *clipboard, *rings, *controls, *notifies);
+                let all =
+                    Self::permissions(can_host, *clipboard, *rings, *controls, *shows, *notifies);
                 answer.permissions = Some(reply.chosen.iter().map(|it| all[*it]).collect());
             }
             _ => {}
@@ -869,6 +908,7 @@ mod tests {
             rings: false,
             notifies: false,
             controls: false,
+            shows: false,
             television: false,
         });
         let phone = asked.sheet_on(false);
@@ -885,6 +925,7 @@ mod tests {
                 rings: false,
                 notifies: false,
                 controls: false,
+                shows: false,
                 television: false,
             });
             (
@@ -915,6 +956,7 @@ mod tests {
             rings: true,
             notifies: true,
             controls: true,
+            shows: true,
             television: true,
         });
         let sheet = asked.sheet_on(true);

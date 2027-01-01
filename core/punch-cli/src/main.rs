@@ -250,6 +250,8 @@ enum Permission {
     Notifications,
     /// Show its screen on TVs near this device. Only the apps help with that
     Tv,
+    /// Ask to see and use this phone. Only phones can do that
+    Phone,
     /// Play, pause and change the volume here, without a question
     Media,
     /// Ask for the pointer and the keyboard: full control of this account
@@ -267,6 +269,7 @@ impl From<Permission> for devices::Permission {
             Permission::Find => Self::Find,
             Permission::Notifications => Self::Notifications,
             Permission::Tv => Self::Tv,
+            Permission::Phone => Self::Phone,
             Permission::Media => Self::Media,
             Permission::Control => Self::Control,
         }

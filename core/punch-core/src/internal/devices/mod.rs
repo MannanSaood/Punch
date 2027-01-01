@@ -13,6 +13,7 @@ pub mod find;
 pub mod keystore;
 pub mod mirror;
 pub mod pair;
+pub mod phone;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod process;
 pub mod reach;
@@ -83,6 +84,8 @@ pub enum Permission {
     Tv,
     /// Press the keys for music and video. Nobody is asked.
     Media,
+    /// Ask to see and use the screen of this phone, which is full control of it.
+    Phone,
     /// Ask for the pointer and the keyboard, which is full control of this
     /// account.
     Control,
@@ -90,7 +93,7 @@ pub enum Permission {
 
 impl Permission {
     /// In the order in which people see them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Files,
         Self::Clipboard,
         Self::Ports,
@@ -98,6 +101,7 @@ impl Permission {
         Self::Find,
         Self::Notifications,
         Self::Tv,
+        Self::Phone,
         Self::Media,
         Self::Control,
         Self::Terminal,
@@ -115,6 +119,7 @@ impl std::fmt::Display for Permission {
             Self::Find => "find",
             Self::Notifications => "notifications",
             Self::Tv => "tv",
+            Self::Phone => "phone",
             Self::Media => "media",
             Self::Control => "control",
         })
@@ -146,6 +151,8 @@ struct Grants {
     #[serde(default)]
     tv: Option<Mark>,
     #[serde(default)]
+    phone: Option<Mark>,
+    #[serde(default)]
     media: Option<Mark>,
     #[serde(default)]
     control: Option<Mark>,
@@ -162,6 +169,7 @@ impl Grants {
             Permission::Find => &self.find,
             Permission::Notifications => &self.notifications,
             Permission::Tv => &self.tv,
+            Permission::Phone => &self.phone,
             Permission::Media => &self.media,
             Permission::Control => &self.control,
         }
@@ -177,6 +185,7 @@ impl Grants {
             Permission::Find => &mut self.find,
             Permission::Notifications => &mut self.notifications,
             Permission::Tv => &mut self.tv,
+            Permission::Phone => &mut self.phone,
             Permission::Media => &mut self.media,
             Permission::Control => &mut self.control,
         }
