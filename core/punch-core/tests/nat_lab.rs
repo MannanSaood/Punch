@@ -908,6 +908,32 @@ async fn measure_speed(homes: &Path) -> Result<()> {
     for (id, ((name, host, guest, size), site)) in cases.iter().zip(&sites).enumerate() {
         let limit = [host, guest].iter().filter_map(|it| it.rate_kbit).min();
         let limit = limit.map_or(0, |it| u64::from(it) / 8_000);
+        if std::env::var_os("NAT_LAB_IPERF").is_some() {
+            // What the lab can do without Punch.
+            let to = site.2.ip().context("no address")?.to_string();
+            for with in [&["-R"][..], &[], &["-u", "-b", "0", "-l", "1400"]] {
+                let mut server = Command::new("iperf3");
+                server
+                    .args(["-s", "-1"])
+                    .stdout(std::process::Stdio::null())
+                    .kill_on_drop(true);
+                let _server = site.2.spawn_command(server)?;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let mut client = Command::new("iperf3");
+                client.args(["-c", &to, "-t", "5", "-f", "M"]).args(with);
+                client
+                    .stdout(std::process::Stdio::piped())
+                    .kill_on_drop(true);
+                let output = site.0.spawn_command(client)?.wait_with_output().await?;
+                let said = String::from_utf8_lossy(&output.stdout).into_owned();
+                for line in said
+                    .lines()
+                    .filter(|it| it.contains("sender") || it.contains("receiver"))
+                {
+                    println!("  iperf3 {with:?}: {line}");
+                }
+            }
+        }
         let mut speeds = vec![];
         for round in 0..rounds()? {
             let honest: common::Tamper = Box::new(|_, payload| vec![payload]);

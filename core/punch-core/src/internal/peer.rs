@@ -19,6 +19,10 @@ use iroh::endpoint::{
 };
 use iroh::{EndpointAddr, EndpointId, RelayMap, RelayUrl, TransportAddr, Watcher};
 use noq_proto::congestion::Bbr3Config;
+#[cfg(feature = "nat-lab")]
+use noq_proto::congestion::{Controller, ControllerFactory, ControllerMetrics};
+#[cfg(feature = "nat-lab")]
+use noq_proto::RttEstimator;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::convert::Infallible;
 use std::future::Future;
@@ -417,11 +421,97 @@ fn lab_config(
             .reordering_threshold(all[2].into());
         config = config.ack_frequency_config(Some(ack));
     }
+    if read("NAT_LAB_UNPACED").is_some() {
+        config = config
+            .congestion_controller_factory(Arc::new(Unpaced(Arc::new(Bbr3Config::default()))));
+    }
     if read("NAT_LAB_CUBIC").is_some() {
         let cubic = noq_proto::congestion::CubicConfig::default();
         config = config.congestion_controller_factory(Arc::new(cubic));
     }
     config
+}
+
+/// Bbr3 that only limits what is under way, and not how fast it goes out.
+#[cfg(feature = "nat-lab")]
+struct Unpaced(Arc<Bbr3Config>);
+#[cfg(feature = "nat-lab")]
+#[derive(Debug)]
+struct UnpacedNow(Box<dyn Controller>);
+
+#[cfg(feature = "nat-lab")]
+impl ControllerFactory for Unpaced {
+    fn build(self: Arc<Self>, now: Instant, current_mtu: u16) -> Box<dyn Controller> {
+        Box::new(UnpacedNow(self.0.clone().build(now, current_mtu)))
+    }
+}
+
+#[cfg(feature = "nat-lab")]
+impl Controller for UnpacedNow {
+    fn on_sent(&mut self, now: Instant, bytes: u64, pn: u64) {
+        self.0.on_sent(now, bytes, pn);
+    }
+    fn on_packet_sent(&mut self, now: Instant, bytes: u16, pn: u64) {
+        self.0.on_packet_sent(now, bytes, pn);
+    }
+    fn on_cwnd_limited(&mut self) {
+        self.0.on_cwnd_limited();
+    }
+    fn on_ack(
+        &mut self,
+        now: Instant,
+        sent: Instant,
+        bytes: u64,
+        pn: u64,
+        app: bool,
+        rtt: &RttEstimator,
+    ) {
+        self.0.on_ack(now, sent, bytes, pn, app, rtt);
+    }
+    fn on_end_acks(&mut self, now: Instant, in_flight: u64, app: bool, pn: Option<u64>) {
+        self.0.on_end_acks(now, in_flight, app, pn);
+    }
+    fn on_congestion_event(
+        &mut self,
+        now: Instant,
+        sent: Instant,
+        persistent: bool,
+        ecn: bool,
+        lost: u64,
+        pn: u64,
+    ) {
+        self.0
+            .on_congestion_event(now, sent, persistent, ecn, lost, pn);
+    }
+    fn on_packet_lost(&mut self, lost: u16, pn: u64, now: Instant) {
+        self.0.on_packet_lost(lost, pn, now);
+    }
+    fn on_spurious_congestion_event(&mut self) {
+        self.0.on_spurious_congestion_event();
+    }
+    fn on_mtu_update(&mut self, mtu: u16) {
+        self.0.on_mtu_update(mtu);
+    }
+    fn on_ack_frequency_update(&mut self, packets: u64, delay: Duration) {
+        self.0.on_ack_frequency_update(packets, delay);
+    }
+    fn window(&self) -> u64 {
+        self.0.window()
+    }
+    fn metrics(&self) -> ControllerMetrics {
+        let mut all = self.0.metrics();
+        all.pacing_rate = None;
+        all
+    }
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(Self(self.0.clone_box()))
+    }
+    fn initial_window(&self) -> u64 {
+        self.0.initial_window()
+    }
+    fn into_any(self: Box<Self>) -> Box<dyn std::any::Any> {
+        self.0.into_any()
+    }
 }
 
 /// Where the time of a transfer went.
