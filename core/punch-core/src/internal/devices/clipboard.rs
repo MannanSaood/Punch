@@ -40,7 +40,7 @@ impl Text {
     }
 
     /// What another device sent has to be clean already.
-    fn received(bytes: Zeroizing<Vec<u8>>, offered: &About) -> anyhow::Result<Self> {
+    fn received(bytes: Zeroizing<Vec<u8>>, offered: &About, copied: bool) -> anyhow::Result<Self> {
         let text = std::str::from_utf8(&bytes).ok().context(UNEXPECTED)?;
         let text = Self(Zeroizing::new(text.to_string()));
         anyhow::ensure!(!text.0.chars().any(is_command), UNEXPECTED);
@@ -48,7 +48,7 @@ impl Text {
         let returns = text.0.matches('\r').count();
         anyhow::ensure!(returns == text.0.matches("\r\n").count(), UNEXPECTED);
         // The person agreed to exactly this.
-        anyhow::ensure!(text.about() == *offered, UNEXPECTED);
+        anyhow::ensure!(text.offer(copied) == *offered, UNEXPECTED);
         Ok(text)
     }
 
@@ -57,7 +57,16 @@ impl Text {
             bytes: self.0.len() as u32,
             lines: self.0.lines().count() as u32,
             hidden: self.0.chars().any(is_unseen),
+            link: is_link(&self.0).then(|| self.0.to_string()),
         }
+    }
+
+    /// Nobody is asked about what was only copied, so it says nothing more of it
+    /// than it has to.
+    fn offer(&self, copied: bool) -> About {
+        let about = self.about();
+        let link = about.link.filter(|_| !copied);
+        About { link, ..about }
     }
 
     pub fn reveal(&self) -> &str {
@@ -77,19 +86,44 @@ fn is_unseen(character: char) -> bool {
     !character.is_control() && crate::safety::is_hidden(character)
 }
 
+/// The address of a web page, and nothing else. Only one that cannot look like
+/// another: without letters of other alphabets, and without a name before the
+/// server, as in `https://bank.example@evil.example`.
+pub fn is_link(text: &str) -> bool {
+    let rest = text
+        .strip_prefix("https://")
+        .or_else(|| text.strip_prefix("http://"));
+    let Some(rest) = rest.filter(|_| text.len() <= 2048) else {
+        return false;
+    };
+    let server = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let odd = |it: char| !it.is_ascii_graphic() || matches!(it, '\\' | '"' | '<' | '>' | '`');
+    let in_server = |it: char| it.is_ascii_alphanumeric() || ".-:[]".contains(it);
+    !text.contains(odd)
+        && server.chars().all(in_server)
+        && server.starts_with(|it: char| it.is_ascii_alphanumeric() || it == '[')
+}
+
 /// What a person gets to know before taking it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct About {
     pub bytes: u32,
     pub lines: u32,
     /// It has characters that cannot be seen or that change the direction. Some
     /// languages and emoji need them, but they can also hide what is pasted.
     pub hidden: bool,
+    /// All of it, if it is the address of a web page.
+    pub link: Option<String>,
 }
 
 impl About {
     pub(super) fn is_possible(&self) -> bool {
-        (1..=MAX_TEXT as u32).contains(&self.bytes) && (1..=self.bytes).contains(&self.lines)
+        let same = |link: &String| {
+            is_link(link) && link.len() == self.bytes as usize && self.lines == 1 && !self.hidden
+        };
+        (1..=MAX_TEXT as u32).contains(&self.bytes)
+            && (1..=self.bytes).contains(&self.lines)
+            && self.link.as_ref().is_none_or(same)
     }
 }
 
@@ -108,7 +142,7 @@ impl ClipboardRequest {
     }
 
     pub fn about(&self) -> About {
-        self.about
+        self.about.clone()
     }
 
     /// Nobody sent it. It is here because it was copied there, and must not
@@ -135,7 +169,7 @@ impl ClipboardRequest {
     /// This device has no clipboard, and nobody was asked.
     pub async fn turn_away(self) {
         match self.copied {
-            true => self.asked.no().await,
+            true => self.asked.say(Reply::Declined).await,
             false => self.asked.turn_away().await,
         }
     }
@@ -147,7 +181,7 @@ impl ClipboardRequest {
         F: FnOnce(Text) -> R,
         R: Future<Output = anyhow::Result<()>>,
     {
-        let about = self.about;
+        let (about, copied) = (self.about, self.copied);
         let mut session = match self.unasked {
             true => self.asked.let_in().await?,
             false => self.asked.accept().await?,
@@ -157,7 +191,7 @@ impl ClipboardRequest {
         let work = async {
             // One byte more than agreed is an error, not cut off.
             let bytes = session.recv.read_to_end(about.bytes as usize).await?;
-            take(Text::received(Zeroizing::new(bytes), &about)?).await
+            take(Text::received(Zeroizing::new(bytes), &about, copied)?).await
         };
         let work = async {
             tokio::time::timeout(TIMEOUT, work)
@@ -198,12 +232,14 @@ impl Caller {
             bytes,
             lines,
             hidden,
-        } = text.about();
+            link,
+        } = text.offer(copied);
         let request = Request::Clipboard {
             bytes,
             lines,
             hidden,
             copied,
+            link,
         };
         let mut called = self.call(name, request).await?;
         let sent = async {
@@ -251,16 +287,17 @@ mod tests {
             bytes,
             lines,
             hidden: false,
+            link: None,
         };
         let received = |text: &str, about| {
-            Text::received(Zeroizing::new(text.as_bytes().to_vec()), &about).is_ok()
+            Text::received(Zeroizing::new(text.as_bytes().to_vec()), &about, false).is_ok()
         };
         assert!(received("ls\n", about(3, 1)));
         assert!(!received("ls\nrm", about(5, 1)), "more lines than it said");
         assert!(!received("ls", about(3, 1)), "less text than it said");
         assert!(!received("a\u{1b}", about(2, 1)));
         assert!(!received("ls\rrm", about(5, 1)));
-        assert!(Text::received(Zeroizing::new(vec![0xff]), &about(1, 1)).is_err());
+        assert!(Text::received(Zeroizing::new(vec![0xff]), &about(1, 1), false).is_err());
         let turned = Text::new("abc\u{202e}def".into()).unwrap();
         assert!(turned.about().hidden);
         assert!(!received(turned.reveal(), about(9, 1)), "nobody was told");
@@ -268,5 +305,54 @@ mod tests {
         for (bytes, lines) in [(0, 0), (0, 1), (3, 0), (3, 4), (MAX_TEXT as u32 + 1, 1)] {
             assert!(!about(bytes, lines).is_possible());
         }
+    }
+
+    #[test]
+    fn only_an_address_that_shows_where_it_leads_is_a_link() {
+        for link in [
+            "https://example.org",
+            "http://192.168.1.5:8080/a?b=c#d",
+            "https://[::1]:8080/",
+            "https://xn--pple-43d.com/",
+            "https://example.org/@name",
+        ] {
+            assert!(is_link(link), "{link}");
+        }
+        for text in [
+            "https://",
+            "https:///etc",
+            "file:///C:/",
+            "javascript:alert(1)",
+            "ms-settings:privacy",
+            "HTTPS://example.org\nrm",
+            "https://example.org and more",
+            "https://example.org\n",
+            "https://bank.example@evil.example/",
+            "https://bank.example\\@evil.example/",
+            "https://b\u{430}nk.example/",
+            "https://example.org/\"",
+        ] {
+            assert!(!is_link(text), "{text}");
+        }
+        let long = format!("https://example.org/{}", "a".repeat(2048));
+        assert!(!is_link(&long));
+
+        let sent = Text::new("https://example.org/".into()).unwrap();
+        let offered = sent.about();
+        assert!(offered.is_possible());
+        let bytes = || Zeroizing::new(sent.reveal().as_bytes().to_vec());
+        assert!(Text::received(bytes(), &offered, false).is_ok());
+        // Neither another page than the one that somebody agreed to, nor one
+        // that nobody saw.
+        let other = About {
+            link: Some("https://example.com/".into()),
+            ..offered.clone()
+        };
+        assert!(other.is_possible());
+        assert!(Text::received(bytes(), &other, false).is_err());
+        let unseen = sent.offer(true);
+        assert_eq!(unseen.link, None);
+        assert!(Text::received(bytes(), &unseen, false).is_err());
+        assert!(Text::received(bytes(), &unseen, true).is_ok());
     }
 }

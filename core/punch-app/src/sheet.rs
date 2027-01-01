@@ -70,6 +70,10 @@ fn sentence(permission: Permission) -> (&'static str, &'static str) {
             "Can send you text to paste",
             "You accept each time. It never gets to read your clipboard.",
         ),
+        Permission::Find => (
+            "Can find this phone",
+            "It can make it ring, also when it is silent, and sees the battery. Nobody is asked.",
+        ),
         Permission::Terminal => (
             "Can ask to open a terminal on this computer",
             "A terminal can do everything that you can do here.",
@@ -120,10 +124,11 @@ fn in_order(files: &[FileInfo]) -> Vec<usize> {
 impl Question {
     /// What a device can do here at all, for the choices of
     /// [`Ask::Permissions`].
-    fn permissions(can_host: bool, clipboard: bool) -> Vec<Permission> {
+    fn permissions(can_host: bool, clipboard: bool, rings: bool) -> Vec<Permission> {
         let possible = |it: &Permission| match it {
             Permission::Terminal => can_host,
             Permission::Clipboard => clipboard,
+            Permission::Find => rings,
             _ => true,
         };
         Permission::ALL.into_iter().filter(possible).collect()
@@ -274,9 +279,32 @@ impl Question {
                 sheet.careful = true;
             }
             Ask::Clipboard {
+                link: Some(link),
+                opens,
+                ..
+            } => {
+                sheet.title = format!("{who} sends you a link");
+                // Said before any of it, because it can be very long.
+                let server = link.split('/').nth(2).unwrap_or_default();
+                sheet.lines = vec![
+                    format!("A page of {}. It goes on your clipboard.", server),
+                    visible(link),
+                ];
+                if *opens {
+                    sheet.choices.push(Choice {
+                        text: "Open it in the browser".into(),
+                        detail: "Only if you expected it.".into(),
+                        chosen: true,
+                        careful: false,
+                    });
+                }
+                sheet.yes = "Take it".into();
+            }
+            Ask::Clipboard {
                 bytes,
                 lines,
                 hidden,
+                ..
             } => {
                 sheet.title = format!("{who} sends you text to paste");
                 let lines = match lines {
@@ -366,10 +394,11 @@ impl Question {
                 wanted,
                 administrator,
                 clipboard,
+                rings,
             } => {
                 sheet.title = format!("What may {who} do?");
                 sheet.lines = vec!["You can change this at any time.".into()];
-                for permission in Self::permissions(can_host, *clipboard) {
+                for permission in Self::permissions(can_host, *clipboard, *rings) {
                     let (text, mut detail) = sentence(permission);
                     if permission == Permission::Files && *unasked_files {
                         detail = "You accept each time, except for pictures and the like.";
@@ -622,8 +651,11 @@ impl Question {
                 // Nothing chosen is a no.
                 answer.yes &= !reply.chosen.is_empty();
             }
-            Ask::Permissions { clipboard, .. } => {
-                let all = Self::permissions(can_host, *clipboard);
+            Ask::Clipboard { .. } => answer.open = !reply.chosen.is_empty(),
+            Ask::Permissions {
+                clipboard, rings, ..
+            } => {
+                let all = Self::permissions(can_host, *clipboard, *rings);
                 answer.permissions = Some(reply.chosen.iter().map(|it| all[*it]).collect());
             }
             _ => {}
@@ -730,6 +762,7 @@ mod tests {
             wanted: vec![],
             administrator: false,
             clipboard: false,
+            rings: false,
         });
         let phone = asked.sheet_on(false);
         assert_eq!(phone.choices.len(), 3);
@@ -742,6 +775,7 @@ mod tests {
                 wanted: vec![wanted],
                 administrator: false,
                 clipboard: false,
+                rings: false,
             });
             (
                 asked.sheet_on(true).warning.is_some(),

@@ -397,7 +397,10 @@ impl App {
     /// Send text to the clipboard of a paired device. **Not for pages:** the
     /// text comes from the clipboard here, after a person asked for that.
     pub async fn send_clipboard(&self, device: &str, copied: String) -> Result<String> {
-        let text = Text::new(copied)?;
+        self.send_text(device, Text::new(copied)?).await
+    }
+
+    pub(crate) async fn send_text(&self, device: &str, text: Text) -> Result<String> {
         let peer = Peer::from(&self.device(device).await?);
         // Keys repeat while somebody holds them.
         let same = |it: &crate::Entry| {
@@ -528,6 +531,7 @@ impl App {
         Ok(View {
             permissions: view.permissions,
             ports: ports.collect(),
+            battery: view.battery,
         })
     }
 
@@ -568,6 +572,7 @@ impl App {
             wanted,
             administrator: hosting_here().1,
             clipboard: self.0.options.clipboard.is_some(),
+            rings: self.0.options.ring.is_some(),
         };
         let Some(answer) = self.ask_here(Some(&device), ask).await? else {
             return Ok(false);
@@ -740,6 +745,10 @@ impl App {
                 let app = self.clone();
                 tokio::spawn(async move { app.take_copied(request).await });
             }
+            Incoming::Ring(request) => {
+                let app = self.clone();
+                tokio::spawn(async move { app.rung(request).await });
+            }
             Incoming::Clipboard(request) => {
                 self.begin(Kind::ReceiveClipboard, peer, move |run| {
                     run.take_text(request)
@@ -764,7 +773,7 @@ impl App {
         })
     }
 
-    async fn caller(&self, context: OperationContext) -> Result<Caller> {
+    pub(crate) async fn caller(&self, context: OperationContext) -> Result<Caller> {
         Ok(Caller {
             server: self.settings().server,
             devices: self.devices().await?,
@@ -1274,19 +1283,32 @@ impl Run {
             bytes: about.bytes,
             lines: about.lines,
             hidden: about.hidden,
+            opens: about.link.is_some() && self.app.0.options.open_link.is_some(),
+            link: about.link.clone(),
         };
-        match self.ask(ask, THEIR_QUESTION, request.gone()).await {
-            Answered::Yes(_) => {}
+        let open = match self.ask(ask, THEIR_QUESTION, request.gone()).await {
+            Answered::Yes(answer) => answer.open,
             answered => {
                 request.decline().await;
                 return Err(refusal(&answered));
             }
-        }
+        };
         self.met();
         self.state(State::Running);
         request
             .accept(|text| crate::work::put(put, text), &self.context)
-            .await
+            .await?;
+        // What arrived is exactly what the question showed.
+        let opener = self.app.0.options.open_link.clone().filter(|_| open);
+        if let (Some(opener), Some(link)) = (opener, about.link) {
+            let opening = tokio::task::spawn_blocking(move || opener(&link));
+            opening.await?.map_err(|error| {
+                tracing::warn!("the link cannot be opened: {error:#}");
+                let message = "The link is on your clipboard, but it could not be opened.";
+                Error::new(Code::Other, message)
+            })?;
+        }
+        Ok(())
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

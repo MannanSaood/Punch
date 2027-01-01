@@ -247,6 +247,7 @@ mod tests {
             sessions,
             questions: vec![],
             picked: vec![],
+            offered: None,
             online: false,
         };
         overview.notice()

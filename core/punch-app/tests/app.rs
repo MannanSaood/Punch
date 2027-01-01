@@ -5,6 +5,7 @@ mod common;
 use common::{setup, switchboard};
 
 use punch_app::*;
+use punch_core::devices::find::Battery;
 use punch_core::devices::terminal::End;
 use punch_core::devices::Permission;
 use punch_core::ForwardProtocol;
@@ -58,8 +59,19 @@ impl Side {
         std::fs::write(home.join("app.json"), settings).unwrap();
         let copied = folder.join("clipboard");
         let clipboard: Clipboard = Arc::new(move |text, _| Ok(std::fs::write(&copied, text)?));
+        let (opened, rang) = (folder.join("opened"), folder.join("rang"));
+        let battery = Battery {
+            percent: 80,
+            charging: true,
+        };
         let app = App::new(Options {
             clipboard: Some(clipboard),
+            open_link: Some(Arc::new(move |link| Ok(std::fs::write(&opened, link)?))),
+            ring: Some(Arc::new(move |name| {
+                let before = std::fs::read_to_string(&rang).unwrap_or_default();
+                Ok(std::fs::write(&rang, format!("{before}{name} "))?)
+            })),
+            battery: Some(Arc::new(move || Some(battery))),
             downloads: folder.join("downloads"),
             home: Some(home),
             ..options
@@ -512,7 +524,9 @@ async fn text_gets_to_the_clipboard_only_with_a_permission_and_a_yes() {
             Ask::Clipboard {
                 bytes,
                 lines,
-                hidden
+                hidden,
+                link: None,
+                opens: false,
             }
         );
         assert_eq!(phone.over(&sent).await.state, State::Done);
@@ -592,6 +606,85 @@ async fn share_clipboard(side: &mut Side, device: &str, yes: bool) -> Question {
     assert_eq!(asking.await.unwrap().unwrap(), yes);
     assert_eq!(side.app.shares_clipboard().await, yes);
     question
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_shows_where_it_leads_and_opens_only_then() {
+    within(async {
+        let server = switchboard().await;
+        let mut computer = Side::new(&server, "computer").await;
+        let mut phone = Side::new(&server, "phone").await;
+        let allowed = [Permission::Clipboard];
+        let (_, there) = pair(&mut computer, &mut phone, &allowed).await;
+        let opened = computer.folder.join("opened");
+        let link = "https://example.org/a?b=c";
+
+        for chosen in [vec![], vec![0]] {
+            // As if another app had shared it with this one.
+            phone.app.offer_text(link.into()).unwrap();
+            let offered = phone.app.overview().offered.unwrap();
+            assert_eq!(offered.link.as_deref(), Some(link));
+            let sent = phone.app.send_offered(&offered.id, &there).await.unwrap();
+            assert_eq!(phone.app.overview().offered, None);
+            let question = computer.question().await;
+            let sheet = question.sheet();
+            assert!(sheet.lines.contains(&link.to_string()), "{sheet:?}");
+            assert!(!opened.exists());
+            let open = !chosen.is_empty();
+            let answer = question.answer(&Reply { yes: true, chosen }).unwrap();
+            assert_eq!(answer.open, open);
+            computer.answer(answer).await;
+            assert_eq!(phone.over(&sent).await.state, State::Done);
+            let taken = computer.over(&question.session.unwrap()).await;
+            assert_eq!(taken.state, State::Done);
+            let copied = std::fs::read_to_string(computer.folder.join("clipboard"));
+            assert_eq!(copied.unwrap(), link);
+            assert_eq!(opened.exists(), open);
+        }
+        assert_eq!(std::fs::read_to_string(&opened).unwrap(), link);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_who_may_find_a_phone_makes_it_ring_and_sees_the_battery() {
+    within(async {
+        let server = switchboard().await;
+        let mut phone = Side::new(&server, "computer").await;
+        let mut computer = Side::new(&server, "phone").await;
+        let all = [Permission::Files, Permission::Clipboard];
+        let (known, there) = pair(&mut phone, &mut computer, &all).await;
+        let rung = phone.folder.join("rang");
+        let rang = || std::fs::read_to_string(&rung).unwrap_or_default();
+
+        let refused = computer.app.ring(&there).await.unwrap_err();
+        assert_eq!(refused.code, Code::NotAllowed);
+        assert_eq!(computer.app.look(&there).await.unwrap().battery, None);
+        assert_eq!(rang(), "");
+
+        let app = phone.app.clone();
+        let asking =
+            tokio::spawn(async move { app.ask_permissions(&known, vec![Permission::Find]).await });
+        let all = vec![Permission::Files, Permission::Clipboard, Permission::Find];
+        let answer = Answer {
+            permissions: Some(all),
+            ..yes()
+        };
+        let asked = phone.answer(answer).await;
+        assert!(matches!(asked.ask, Ask::Permissions { rings: true, .. }));
+        assert!(asking.await.unwrap().unwrap());
+        for _ in 0..3 {
+            computer.app.ring(&there).await.unwrap();
+        }
+        // Enough for a minute.
+        let refused = computer.app.ring(&there).await.unwrap_err();
+        assert_eq!(refused.code, Code::Declined);
+        assert_eq!(rang(), "phone phone phone ");
+        let battery = computer.app.look(&there).await.unwrap().battery;
+        assert_eq!(battery.map(|it| it.percent), Some(80));
+        assert!(phone.app.overview().questions.is_empty());
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -270,6 +270,19 @@ pub async fn show(server: String, name: String) -> anyhow::Result<()> {
     for port in view.ports {
         println!("    Port {} ({}): {}", port.port, port.protocol, port.name);
     }
+    if let Some(battery) = view.battery {
+        let charging = if battery.charging { ", charging" } else { "" };
+        println!("    Battery: {} %{charging}", battery.percent);
+    }
+    Ok(())
+}
+
+/// Handle `punch devices ring <device>`
+pub async fn ring(server: String, name: String) -> anyhow::Result<()> {
+    let caller = caller(server, OperationContext::default()).await?;
+    let device = caller.devices.find(&name)?;
+    caller.ring(&device.id).await?;
+    println!("{} rings for half a minute.", device.name);
     Ok(())
 }
 
@@ -782,6 +795,8 @@ async fn answer(
                 Ok(())
             });
         }
+        // For phones
+        Incoming::Ring(request) => request.turn_away().await,
         // It was only copied there, and this command has no clipboard.
         Incoming::Clipboard(request) if request.is_copied() => request.turn_away().await,
         Incoming::Clipboard(request) => {
@@ -790,6 +805,9 @@ async fn answer(
                 "\n{name} wants to send you text: {} lines, {} bytes.",
                 about.lines, about.bytes
             );
+            if let Some(link) = &about.link {
+                println!("It is a link: {link}");
+            }
             println!("It is shown here, because this command has no clipboard. It then stays in this window.");
             let accepted =
                 keyboard.ask("Accept? (yes/no)", "yes", QUESTION_TIMEOUT, request.gone());
