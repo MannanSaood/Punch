@@ -37,6 +37,7 @@ punch devices show "My laptop"             # what this device may do on the othe
 | `files` | Offer files | Every time |
 | `find` | Make this phone ring, and see its battery. Only phones can do that: `punch devices ring <device>` | Never |
 | `clipboard` | Send text for your clipboard. It never gets to read it, unless you share the clipboard with it in the app. `punch listen` has no clipboard and shows the text instead, and the command cannot send any | Every time |
+| `tv` | Look for TVs near this computer, and show its screen on them. Only the app does this, not `punch listen` | Never |
 | `ports` | Use the ports that you share with it | No, sharing the port was the answer |
 | `chat` | Start a chat | Every time |
 | `terminal` | Ask for a terminal | Every time, unless you allowed it without asking |

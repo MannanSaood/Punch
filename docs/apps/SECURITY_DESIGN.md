@@ -136,6 +136,7 @@ It can also refuse service. It cannot: learn public keys, names of devices, what
 | Clipboard | Send text or a link for the clipboard of this device. It can never read it | Yes, with the size and the number of lines, or with the whole link |
 | Find | Make this phone ring, and see how full its battery is | **No.** Nobody may be near it |
 | Notifications | Show its notifications on this computer | No |
+| TVs | Look for TVs in the network of this device, and show its screen on them | **No** |
 | Ports | Open ports that this device is sharing **with it** right now | No. Choosing the port and the device is the approval |
 | Chat | Start a chat | Yes |
 | Media | Play, pause, go to the next piece and change the volume of this computer | **No** |
@@ -368,7 +369,7 @@ Text that somebody copies on one device can then be pasted on the other. **This 
 
 ### The screen on a TV
 
-This has nothing to do with paired devices. The screen goes to a TV with Google Cast in the same network, and never over the internet. **This went ahead without the owner looking at this design.**
+The screen goes straight to a TV with Google Cast in the same network, without any paired device. For a TV in another network, see [below](#a-tv-in-another-network). **Both went ahead without the owner looking at this design.**
 
 - **A person chooses each time.** The web view asks what to show, and no page can answer that. Nothing goes to the TV before. Nobody can start it from another device. It ends with the window, a button, the TV, or when the TV says nothing for 15 seconds.
 - **A page of its own** (`tv.html`) has the commands for it, and nothing else of Punch. The main page can only open it.
@@ -377,6 +378,18 @@ This has nothing to do with paired devices. The screen goes to a TV with Google 
 - **Pictures and sound are encrypted** with AES-128 and keys that are new each time, and go to the TV through the checked connection. That is what Google Cast prescribes. **It does not notice if somebody in the network changes them on the way**, and they see how much is sent and when.
 - Only addresses of private networks are asked and used. What a TV sends is read in Rust without `unsafe`, with fixed limits.
 - The page gets the name and the model of the TV as text without hidden characters, and never its address.
+
+#### A TV in another network
+
+A paired device near that TV, the *helper*, looks for it and passes everything on. It needs the permission "TVs", which is off at first.
+
+- **The helper sees nothing.** The caller makes the same encrypted connection with the TV as if it were near, checks the same certificate, and agrees on the keys inside of it. The helper passes on bytes that it cannot read. It sees which TV it is, how much goes there, and when. A helper that pretends to be a TV fails the check, and the question of above says so.
+- **The caller cannot reach anything else there.** It names a TV from the list that the helper found itself, never an address. The helper connects to the port of Google Cast of that TV, and passes packets to one other port of the same TV from 1024 on. Nothing else in that network can be reached that way.
+- **But it can do everything with that TV that Google Cast allows**, and not only show its screen: also at night, loudly, and with what nobody wants to see there. Nobody is asked, because there may be nobody near the helper. So give it only to devices that are yours, or of people whom you would give the remote control.
+- It also learns the names and models of all TVs with Google Cast in that network.
+- **Only over a direct connection**, never through a relay. Whoever sees the traffic between the two networks sees that much is sent, and nothing of it.
+- It ends as soon as the permission is turned off or the device is removed on either side, when the connection breaks, and a minute after nobody uses it. A device that helps one caller can be called by others at the same time, within the limits for all calls.
+- **The pictures do not slow down for others like a file does.** They have a limit of their own, at most 8 Mbit/s, which goes down when they arrive late or get lost. What the TV and the helper send back stays within a small limit, whatever it is.
 
 ## The apps
 
@@ -460,6 +473,7 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Whoever sees the screen of the computer reads the messages of the phone, and codes for signing in. Somebody with both the computer and a password could sign in with them | Off at first, and the question says so. Android 15 and later hide many such codes from apps like Punch, which nobody tested. Turn it off for a computer that others use |
 | A phone that was taken over can show any text on the computer, for example "call this number" | It always starts with the name of the phone, and nothing opens |
 | Everybody who sees the TV sees what is on the screen, also codes, questions of Punch and messages that come in. The TV itself could keep it | The window says so. Show one window instead of the whole screen |
+| A device that may use the TVs near another one can show anything there at any time, and nobody is asked | Somebody near the TV may not have the helper in the hand. It is off at first, and ends with one switch |
 | Google Cast does not notice if somebody in the same network changes the pictures on the way | It is how Google Cast works. They cannot see them, but they could make them unreadable |
 | A link that somebody opens can lead to a harmful page | The question shows all of it before anything happens |
 | With a shared clipboard, a password without a mark goes to the other device, and so does anything else that is private | The question says so. Only text, only to a device that somebody chose, and it is off at first |
