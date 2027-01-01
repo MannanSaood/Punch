@@ -50,6 +50,7 @@ const scenes: Scene[] = [
   { ...at('ports-saved', { at: 'ports' }), make: `{ saved: ${SAVED} }` },
   { ...at('port-saved', { at: 'session', id: 's' }), make: `{ saved: ${SAVED}, sessions: [session({ ${USED} })] }` },
   { ...at('device-unasked', { at: 'device', id: 'pc' }), make: `{ answers: { devices: [{ ...devices[0], unasked_files: true }, devices[1]] } }` },
+  { ...at('device-clipboard', { at: 'device', id: 'pc' }), make: `{ answers: { devices: [{ ...devices[0], permissions: ['files', 'clipboard'], unasked_text: true }, devices[1]] } }` },
   s('received-unasked', `kind: 'receive', unasked: true, state: { is: 'done' }, saved: ['Beach.jpg'], files: [file('Beach.jpg', 2400000)]`),
   { ...at('history-unasked', { at: 'history' }), make: `{ answers: { history: [past({ kind: 'receive', unattended: true, files: [{ name: 'Beach.jpg', size: 2400000 }] }), past({ kind: 'use_port', port: 3000, files: [], traffic: 48200000 }), past({ kind: 'send_clipboard', files: [] })] } }` },
   { ...at('terminals-strict', { at: 'terminal' }), make: `{ answers: { look: { permissions: [], ports: [] } } }` },

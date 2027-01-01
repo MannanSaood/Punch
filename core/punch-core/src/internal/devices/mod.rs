@@ -161,6 +161,9 @@ pub(crate) struct Device {
     /// Pictures and the like are saved without asking. Missing in older lists.
     #[serde(default)]
     unasked: Option<Mark>,
+    /// Text that was copied there goes onto the clipboard here without asking.
+    #[serde(default)]
+    unasked_text: Option<Mark>,
 }
 
 impl Device {
@@ -224,6 +227,7 @@ impl List {
                 device.id == mark
                     || device.unattended().is_some_and(|it| it.mark == mark)
                     || device.unasked.as_deref() == Some(mark)
+                    || device.unasked_text.as_deref() == Some(mark)
                     || Permission::ALL
                         .iter()
                         .any(|it| device.grants.of(*it).as_deref() == Some(mark))
@@ -247,6 +251,7 @@ impl List {
         self.devices.retain(|device| !refused.contains(&device.id));
         for device in &mut self.devices {
             refuse(&mut device.unasked);
+            refuse(&mut device.unasked_text);
             for permission in Permission::ALL {
                 refuse(device.grants.of_mut(permission));
             }
@@ -286,6 +291,10 @@ pub struct DeviceInfo {
     /// being asked.
     #[serde(default)]
     pub unasked_files: bool,
+    /// Whether text that was copied there goes onto the clipboard here without
+    /// anyone being asked.
+    #[serde(default)]
+    pub unasked_text: bool,
 }
 
 impl From<&Device> for DeviceInfo {
@@ -302,6 +311,7 @@ impl From<&Device> for DeviceInfo {
             has_unlock: device.unlock.is_some(),
             unattended_until: device.unattended().map(|it| it.until),
             unasked_files: device.unasked.is_some(),
+            unasked_text: device.unasked_text.is_some(),
         }
     }
 }
@@ -672,7 +682,11 @@ impl Devices {
     pub async fn deny(&self, id: &str, permission: Permission) -> anyhow::Result<()> {
         let marks: Vec<_> = match self.device(id) {
             Ok(device) => {
-                let unasked = device.unasked.filter(|_| permission == Permission::Files);
+                let unasked = match permission {
+                    Permission::Files => device.unasked.clone(),
+                    Permission::Clipboard => device.unasked_text.clone(),
+                    _ => None,
+                };
                 let grant = device.grants.of(permission).clone();
                 grant.into_iter().chain(unasked).collect()
             }
@@ -687,6 +701,9 @@ impl Devices {
             }
             if permission == Permission::Files {
                 device.unasked = None;
+            }
+            if permission == Permission::Clipboard {
+                device.unasked_text = None;
             }
             Ok(())
         })
@@ -715,6 +732,33 @@ impl Devices {
         self.refuse(marks);
         self.change(|list| {
             list.device(id)?.unasked = None;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Let a device put what is copied there onto the clipboard here, without
+    /// anyone here being asked.
+    pub async fn allow_unasked_text(&self, id: &str) -> anyhow::Result<()> {
+        self.change(|list| {
+            let device = list.device(id)?;
+            anyhow::ensure!(
+                device.grants.clipboard.is_some(),
+                "allow {} to send text first",
+                device.name
+            );
+            device.unasked_text.get_or_insert_with(mark);
+            Ok(())
+        })
+        .await
+    }
+
+    /// Ask again. Ends what arrives because of it.
+    pub async fn deny_unasked_text(&self, id: &str) -> anyhow::Result<()> {
+        let marks = self.device(id).ok().and_then(|device| device.unasked_text);
+        self.refuse(marks);
+        self.change(|list| {
+            list.device(id)?.unasked_text = None;
             Ok(())
         })
         .await
@@ -808,6 +852,7 @@ impl Devices {
                 grants: Grants::default(),
                 unattended: None,
                 unasked: None,
+                unasked_text: None,
             };
             let info = DeviceInfo::from(&device);
             list.devices.push(device);
@@ -837,6 +882,7 @@ impl Devices {
                         marks.push(list.terminals.clone());
                     }
                     Need::UnaskedFiles => marks.push(device.unasked.clone()?),
+                    Need::UnaskedText => marks.push(device.unasked_text.clone()?),
                     Need::Unattended => marks.push(device.unattended()?.mark.clone()),
                 }
             }
@@ -856,6 +902,7 @@ pub(crate) enum Need {
     Hosting,
     Unattended,
     UnaskedFiles,
+    UnaskedText,
 }
 
 pub(crate) struct Changes(watch::Receiver<Snapshot>);

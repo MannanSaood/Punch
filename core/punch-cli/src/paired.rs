@@ -779,6 +779,8 @@ async fn answer(
                 Ok(())
             });
         }
+        // It was only copied there, and this command has no clipboard.
+        Incoming::Clipboard(request) if request.is_copied() => request.turn_away().await,
         Incoming::Clipboard(request) => {
             let (name, about) = (request.device().name, request.about());
             println!(

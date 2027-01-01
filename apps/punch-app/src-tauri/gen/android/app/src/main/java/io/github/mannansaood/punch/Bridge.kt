@@ -261,6 +261,28 @@ class Bridge(first: Activity) : Plugin(first) {
       value(text?.toString().orEmpty())
     }
 
+  private var shared = 0L
+
+  /**
+   * What was copied in the last minutes, once, for the devices that share the
+   * clipboard. Nothing if it is marked as secret, as by password managers, and by
+   * Punch for what came from another device. To look at the marks does not count
+   * as reading, so Android shows nothing until there is something to send.
+   */
+  @Command
+  fun newlyCopied(invoke: Invoke) =
+    answer(invoke) {
+      val clipboard = context.getSystemService(ClipboardManager::class.java)
+      val about = clipboard.primaryClipDescription
+      val age = about?.let { System.currentTimeMillis() - it.timestamp }
+      val secret = about?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") ?: false
+      if (about == null || age !in 0..NEWLY || about.timestamp == shared || secret) value(null)
+      else {
+        shared = about.timestamp
+        value(copiedText()?.takeIf { it.length <= MOST_TEXT }?.toString())
+      }
+    }
+
   /** Only text. What an address stands for would have to be read from its app. */
   private fun copiedText(): CharSequence? {
     val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
@@ -300,6 +322,9 @@ class Bridge(first: Activity) : Plugin(first) {
   companion object {
     /** More than the core takes, so that it can say so. */
     private const val MOST_TEXT = 1 shl 21
+
+    /** In milliseconds. Whoever opens Punch later did not copy it for this. */
+    private const val NEWLY = 2 * 60 * 1000L
 
     /** There is none before the first window. */
     var now: Bridge? = null

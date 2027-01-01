@@ -50,6 +50,8 @@ pub struct Desktop {
     /// The device that gets the clipboard with a shortcut, if that is on.
     pub clipboard_to: Option<String>,
     pub clipboard_shortcut: Shortcut,
+    /// Whether what is copied here can go to other devices by itself.
+    pub shares_copied: bool,
 }
 
 /// Whether this Punch can replace itself by a new one.

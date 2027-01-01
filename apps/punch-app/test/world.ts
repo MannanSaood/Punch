@@ -35,9 +35,9 @@ export function world(): World {
   return {
     overview: { sessions: [], questions: [], picked: [], online: true },
     devices: [
-      { ...pixel, platform: 'android', paired_at: '2026-12-02T10:00:00Z', permissions: ['files', 'chat'], has_unlock: true, unattended_until: null, unasked_files: false },
-      { id: 'd2', name: 'work-laptop', platform: 'linux', paired_at: '2026-11-20T10:00:00Z', permissions: ['files', 'clipboard', 'ports', 'chat', 'terminal'], has_unlock: false, unattended_until: null, unasked_files: false },
-      { id: 'd3', name: 'Studio', platform: 'macos', paired_at: '2026-10-01T10:00:00Z', permissions: [], has_unlock: false, unattended_until: null, unasked_files: false },
+      { ...pixel, platform: 'android', paired_at: '2026-12-02T10:00:00Z', permissions: ['files', 'chat'], has_unlock: true, unattended_until: null, unasked_files: false, unasked_text: false },
+      { id: 'd2', name: 'work-laptop', platform: 'linux', paired_at: '2026-11-20T10:00:00Z', permissions: ['files', 'clipboard', 'ports', 'chat', 'terminal'], has_unlock: false, unattended_until: null, unasked_files: false, unasked_text: false },
+      { id: 'd3', name: 'Studio', platform: 'macos', paired_at: '2026-10-01T10:00:00Z', permissions: [], has_unlock: false, unattended_until: null, unasked_files: false, unasked_text: false },
     ],
     online: ['d1', 'd2'],
     views: {
@@ -53,7 +53,7 @@ export function world(): World {
     ],
     here: { name: 'Desk', hosting: true, can_host: true, can_paste: true, administrator: false, idle_minutes: 10, max_minutes: 60 },
     settings: { server: 'wss://punch.example', relay: '', direct_only: false, chat_log: false, keep_history: true, warn_mobile_data: true, keep_running: true, look_for_updates: false, folder: null, clipboard_to: null, saved_ports: [], saved_in: 'C:\\Users\\Sam\\Downloads' },
-    desktop: { tray: true, autostart: false, shortcut: 'works', clipboard_to: null, clipboard_shortcut: 'works', updates: 'off', newer: null },
+    desktop: { tray: true, autostart: false, shortcut: 'works', clipboard_to: null, clipboard_shortcut: 'works', shares_copied: true, updates: 'off', newer: null },
     services: [
       { port: 3000, protocol: 'tcp', name: '', program: 'node.exe' },
       { port: 5432, protocol: 'tcp', name: 'PostgreSQL', program: 'postgres.exe' },

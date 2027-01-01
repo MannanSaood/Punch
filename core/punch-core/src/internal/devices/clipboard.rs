@@ -1,8 +1,9 @@
 //! Text from the clipboard of one paired device for that of another. A person
-//! sends it, and a person takes it, each time. It is not logged anywhere.
+//! sends it, and a person takes it, each time, unless people on both sides said
+//! that the two share what is copied. It is not logged anywhere.
 
 use super::reach::{Asked, Caller, Reply, Request, UNEXPECTED};
-use super::{wire, DeviceInfo};
+use super::{wire, DeviceInfo, Need};
 use crate::OperationContext;
 use anyhow::Context;
 use std::future::Future;
@@ -96,6 +97,9 @@ impl About {
 pub struct ClipboardRequest {
     pub(super) asked: Asked,
     pub(super) about: About,
+    pub(super) copied: bool,
+    /// Nobody is asked.
+    pub(super) unasked: bool,
 }
 
 impl ClipboardRequest {
@@ -105,6 +109,19 @@ impl ClipboardRequest {
 
     pub fn about(&self) -> About {
         self.about
+    }
+
+    /// Nobody sent it. It is here because it was copied there, and must not
+    /// lead to a question.
+    pub fn is_copied(&self) -> bool {
+        self.copied
+    }
+
+    /// Whether this device may put it on the clipboard without anybody being
+    /// asked. If so, the session ends when that is turned off.
+    pub async fn needs_no_answer(&mut self) -> bool {
+        self.unasked = self.asked.session.also_needs(&[Need::UnaskedText]).await;
+        self.unasked
     }
 
     pub async fn gone(&self) {
@@ -128,7 +145,10 @@ impl ClipboardRequest {
         R: Future<Output = anyhow::Result<()>>,
     {
         let about = self.about;
-        let mut session = self.asked.accept().await?;
+        let mut session = match self.unasked {
+            true => self.asked.let_in().await?,
+            false => self.asked.accept().await?,
+        };
         let (pass, connection) = (session.pass(), session.connection.clone());
         let ending = session.context.clone();
         let work = async {
@@ -161,6 +181,16 @@ impl ClipboardRequest {
 impl Caller {
     /// Offer text for the clipboard there, and send it once the person says yes.
     pub async fn send_text(&self, name: &str, text: &Text) -> anyhow::Result<()> {
+        self.send_clipboard(name, text, false).await
+    }
+
+    /// The same for text that was copied here and that nobody sent. It only gets
+    /// there if somebody there allowed exactly that before, and asks nobody.
+    pub async fn share_copied(&self, name: &str, text: &Text) -> anyhow::Result<()> {
+        self.send_clipboard(name, text, true).await
+    }
+
+    async fn send_clipboard(&self, name: &str, text: &Text, copied: bool) -> anyhow::Result<()> {
         let About {
             bytes,
             lines,
@@ -170,6 +200,7 @@ impl Caller {
             bytes,
             lines,
             hidden,
+            copied,
         };
         let mut called = self.call(name, request).await?;
         let sent = async {

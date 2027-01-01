@@ -74,6 +74,10 @@ pub(crate) enum Request {
         bytes: u32,
         lines: u32,
         hidden: bool,
+        /// Nobody sent it: it goes there because it was copied. So nobody there
+        /// is asked either, and without a permission for that the answer is no.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        copied: bool,
     },
 }
 
@@ -796,7 +800,12 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
             bytes,
             lines,
             hidden,
+            copied,
         } => {
+            if copied && !DeviceInfo::from(&session.device).unasked_text {
+                session.answer(Reply::NotAllowed).await;
+                return Ok(());
+            }
             let about = About {
                 bytes,
                 lines,
@@ -804,7 +813,12 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
             };
             anyhow::ensure!(about.is_possible(), UNEXPECTED);
             ask(&desk, session, Permission::Clipboard, |asked| {
-                Incoming::Clipboard(ClipboardRequest { asked, about })
+                Incoming::Clipboard(ClipboardRequest {
+                    asked,
+                    about,
+                    copied,
+                    unasked: false,
+                })
             })
             .await;
         }
@@ -1015,7 +1029,7 @@ impl Asked {
     }
 
     /// The same, but nobody was asked. So earlier refusals still count.
-    async fn let_in(mut self) -> anyhow::Result<Session> {
+    pub(super) async fn let_in(mut self) -> anyhow::Result<Session> {
         let session = &mut self.session;
         let refusal = if Instant::now() >= self.until {
             "it is too late to answer"

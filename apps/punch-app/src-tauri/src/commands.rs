@@ -394,6 +394,32 @@ pub async fn ask_permissions(
     app.ask_permissions(&device, wanted).await
 }
 
+/// Asks first. Then what is copied here goes to that device, and the other way
+/// round, if somebody turned it on there too.
+#[tauri::command]
+pub async fn ask_shared_clipboard(webview: Webview, app: App<'_>, device: String) -> Result<bool> {
+    only(Page::Main, &webview)?;
+    app.ask_shared_clipboard(&device).await
+}
+
+#[tauri::command]
+pub async fn deny_shared_clipboard(webview: Webview, app: App<'_>, device: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.stop_sharing_clipboard(&device).await
+}
+
+/// The window came to the front. Only then does Android let an app see what was
+/// copied. A computer notices it by itself.
+#[tauri::command]
+pub async fn share_copied(webview: Webview, handle: AppHandle) -> Result<()> {
+    only(Page::Main, &webview)?;
+    #[cfg(target_os = "android")]
+    pages::share_copied(&handle).await?;
+    #[cfg(not(target_os = "android"))]
+    let _ = handle;
+    Ok(())
+}
+
 /// Asks first. Then pictures and the like of that device are saved without a
 /// question for each of them.
 #[tauri::command]

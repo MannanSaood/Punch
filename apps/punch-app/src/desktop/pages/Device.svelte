@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    askPermissions, askRemove, askUnaskedFiles, askUnattended, chat, deny, denyUnaskedFiles, denyUnattended, openTerminal, sendClipboard, setClipboardKey,
+    askPermissions, askRemove, askSharedClipboard, askUnaskedFiles, askUnattended, chat, deny, denySharedClipboard, denyUnaskedFiles, denyUnattended, openTerminal, sendClipboard, setClipboardKey,
   } from '../../shared/api.ts'
   import type { Device, Permission } from '../../shared/types.ts'
   import Back from '../Back.svelte'
@@ -59,6 +59,11 @@
 
   async function unasked(on: boolean) {
     await desk.run<unknown>(() => (on ? askUnaskedFiles(device.id) : denyUnaskedFiles(device.id)))
+    await desk.run(() => desk.punch.loadDevices())
+  }
+
+  async function sharesClipboard(on: boolean) {
+    await desk.run<unknown>(() => (on ? askSharedClipboard(device.id) : denySharedClipboard(device.id)))
     await desk.run(() => desk.punch.loadDevices())
   }
 
@@ -135,6 +140,12 @@
     </Switch></div>
   {/if}
   {#if desk.desktop}
+    <div class="rows"><Switch label="Share the clipboard" on={device.unasked_text} change={sharesClipboard}>
+      {#if !desk.desktop.shares_copied}What is copied there can be pasted here. Linux does not tell Punch what is a password, so nothing that you copy here goes there by itself.
+      {:else if isPhone(device.platform)}What you copy here can be pasted there. What is copied there comes here when Punch is opened there.
+      {:else}Copy on one, paste on the other. Text only, and not what a password manager marks as secret.{/if}
+      Turn it on there too.
+    </Switch></div>
     <div class="rows"><Switch label="Send my clipboard here with {PASTE}" on={pastes} change={shortcut}>
       {#if pastes && desk.desktop.clipboard_shortcut === 'taken'}<b class="warn">This does not work now.</b> Another program uses {PASTE}.
       {:else if pastes && desk.desktop.clipboard_shortcut === 'unsupported'}<b class="warn">This does not work.</b> This desktop does not let Punch have a shortcut.

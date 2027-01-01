@@ -380,6 +380,47 @@ async fn only_a_yes_of_a_person_forgets_refusals() {
     .await;
 }
 
+/// To say that text was only copied must not be a way around a question, or a way
+/// to ask one.
+#[tokio::test(flavor = "multi_thread")]
+async fn copied_text_needs_its_own_permission_until_the_end() {
+    within(async {
+        let (mut scene, phone) = Scene::new(None).await;
+        let known = scene.computer.find("phone").unwrap().id;
+        let text = || super::clipboard::Text::new("copied".into()).unwrap();
+        // Text may be sent, but not without a question.
+        let clipboard = Permission::Clipboard;
+        scene.computer.allow(&known, clipboard).await.unwrap();
+        let refused = phone.share_copied("computer", &text()).await.unwrap_err();
+        assert_eq!(refused.downcast_ref(), Some(&CallError::NotAllowed));
+        assert!(scene.questions.try_recv().is_err(), "somebody was asked");
+
+        // Turned off while it is on its way.
+        scene.computer.allow_unasked_text(&known).await.unwrap();
+        let sharing = {
+            let phone = phone.clone();
+            tokio::spawn(async move { phone.share_copied("computer", &text()).await })
+        };
+        let Some(Incoming::Clipboard(mut request)) = scene.questions.recv().await else {
+            panic!("no text")
+        };
+        assert!(request.is_copied() && request.needs_no_answer().await);
+        scene.computer.deny_unasked_text(&known).await.unwrap();
+        let context = OperationContext::default();
+        let take = |_| async { panic!("it was taken") };
+        assert!(request.accept(take, &context).await.is_err());
+        assert!(sharing.await.unwrap().is_err());
+
+        // Without the permission for text there is none for this.
+        scene.computer.allow_unasked_text(&known).await.unwrap();
+        scene.computer.deny(&known, clipboard).await.unwrap();
+        assert!(scene.computer.allow_unasked_text(&known).await.is_err());
+        scene.computer.allow(&known, clipboard).await.unwrap();
+        assert!(!scene.computer.find("phone").unwrap().unasked_text);
+    })
+    .await;
+}
+
 #[test]
 fn damaged_messages_never_cause_a_panic() {
     let valid = [

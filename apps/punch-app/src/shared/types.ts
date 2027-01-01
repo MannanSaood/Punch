@@ -117,6 +117,8 @@ export type Device = {
   unattended_until: string | null
   /** Pictures and the like are saved without a question. */
   unasked_files: boolean
+  /** What is copied there goes onto the clipboard here, and the other way round. */
+  unasked_text: boolean
 }
 export type ThisDevice = {
   name: string
@@ -140,6 +142,8 @@ export type Desktop = {
   /** The device that gets the clipboard with a shortcut, if that is on. */
   clipboard_to: string | null
   clipboard_shortcut: Shortcut
+  /** Whether what is copied here can go to other devices by itself. */
+  shares_copied: boolean
 }
 /** `off`: this Punch has no key to check them with. `by_hand`: something else installed it. */
 export type Updates = 'off' | 'by_hand' | 'works'

@@ -381,6 +381,8 @@ pub enum Ask {
     UnaskedFiles {
         bytes_a_day: u64,
     },
+    /// Share everything that is copied with that device, both ways?
+    SharedClipboard,
     /// Let one session use a relay, although only direct connections are allowed?
     RelayOnce,
     /// Let terminals of this computer stay open longer?

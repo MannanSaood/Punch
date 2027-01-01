@@ -493,6 +493,22 @@ impl Question {
                 sheet.no = "Keep asking".into();
                 sheet.careful = true;
             }
+            Ask::SharedClipboard => {
+                sheet.title = format!("Share the clipboard with {who}?");
+                sheet.lines = vec![
+                    format!(
+                        "Text that you copy here goes to {who} by itself, and text that is \
+                         copied there replaces what is on your clipboard. Nobody is asked each time."
+                    ),
+                    "What a password manager marks as secret stays here. Everything else goes, \
+                     also passwords that you copy from somewhere else."
+                        .into(),
+                    "It starts once it is turned on there too.".into(),
+                ];
+                sheet.yes = "Share it".into();
+                sheet.no = "Do not share".into();
+                sheet.careful = true;
+            }
             Ask::RelayOnce => {
                 sheet.title = match &self.peer {
                     Some(_) => format!("Use a relay with {who} this one time?"),

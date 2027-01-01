@@ -229,6 +229,8 @@ export const say = {
     how: { files: 'Asks you every time', clipboard: 'Asks you every time', ports: 'Only ports that you share', chat: 'Asks you every time', terminal: 'Asks you every time' },
     unasked: 'Pictures and the like without asking',
     unaskedNote: 'Also sound, video and plain text, up to 1 GB a day. On mobile data it still asks.',
+    shared: 'Share the clipboard',
+    sharedNote: 'Turn it on there too. What is copied there can be pasted here. What you copy here goes there when you open Punch within two minutes. Android does not show it to apps before.',
     howUnasked: 'Asks you, except for what is below',
     more: 'About this device',
     compared: (date: string) => `You compared the words on ${date}.`,

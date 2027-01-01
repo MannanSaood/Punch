@@ -570,6 +570,94 @@ async fn text_gets_to_the_clipboard_only_with_a_permission_and_a_yes() {
     .await;
 }
 
+/// Waits until the clipboard of that side has this.
+async fn arrives(side: &Side, text: &str) {
+    let copied = side.folder.join("clipboard");
+    while std::fs::read_to_string(&copied).ok().as_deref() != Some(text) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_clipboard_is_shared_only_if_both_sides_want_it() {
+    within(async {
+        let server = switchboard().await;
+        let mut computer = Side::new(&server, "computer").await;
+        let mut phone = Side::new(&server, "phone").await;
+        let (known, there) = pair(&mut computer, &mut phone, &[]).await;
+        let copied = computer.folder.join("clipboard");
+
+        // It was off, and a no leaves it off.
+        for wanted in [false, true] {
+            let (app, id) = (phone.app.clone(), there.clone());
+            let asking = tokio::spawn(async move { app.ask_shared_clipboard(&id).await });
+            let answer = Answer {
+                yes: wanted,
+                ..Answer::default()
+            };
+            let question = phone.answer(answer).await;
+            assert_eq!(question.ask, Ask::SharedClipboard);
+            assert!(question.sheet().careful);
+            assert_eq!(asking.await.unwrap().unwrap(), wanted);
+            assert_eq!(phone.app.shares_clipboard().await, wanted);
+        }
+
+        // Nobody wanted it on the computer. So it does not get there, and nobody
+        // is asked either, not even if the phone may send text.
+        let (app, id) = (computer.app.clone(), known.clone());
+        let allowed = vec![Permission::Clipboard];
+        let asking = tokio::spawn(async move { app.ask_permissions(&id, allowed).await });
+        let answer = Answer {
+            permissions: Some(vec![Permission::Clipboard]),
+            ..yes()
+        };
+        computer.answer(answer).await;
+        asking.await.unwrap().unwrap();
+        assert!(!computer.app.shares_clipboard().await);
+        phone.app.copied("too early".into()).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert!(!copied.exists());
+        assert!(computer.app.overview().questions.is_empty());
+
+        // Then both ways, without a question, and only the latest counts.
+        let (app, id) = (computer.app.clone(), known.clone());
+        let asking = tokio::spawn(async move { app.ask_shared_clipboard(&id).await });
+        computer.yes().await;
+        assert!(asking.await.unwrap().unwrap());
+        phone.app.copied("the first".into()).await;
+        phone.app.copied("correct horse".into()).await;
+        arrives(&computer, "correct horse").await;
+        computer.app.copied("battery staple".into()).await;
+        arrives(&phone, "battery staple").await;
+        for side in [&computer, &phone] {
+            let past = side.app.history().await.unwrap();
+            let all = format!("{past:?}{:?}", side.app.overview());
+            assert!(!all.contains("Clipboard"), "{all}");
+        }
+
+        // Turned off on one side, nothing goes in either direction, and what
+        // somebody sends is asked about again.
+        std::fs::remove_file(&copied).unwrap();
+        let stopping = computer.app.stop_sharing_clipboard(&known);
+        stopping.await.unwrap();
+        phone.app.copied("too late".into()).await;
+        computer.app.copied("too late".into()).await;
+        tokio::time::sleep(Duration::from_secs(7)).await;
+        assert!(!copied.exists());
+        arrives(&phone, "battery staple").await;
+        let sent = phone.app.send_clipboard(&there, "asked".into());
+        let sent = sent.await.unwrap();
+        assert!(matches!(computer.yes().await.ask, Ask::Clipboard { .. }));
+        assert_eq!(phone.over(&sent).await.state, State::Done);
+        arrives(&computer, "asked").await;
+
+        // Taking the permission away takes this away too.
+        phone.app.deny(&there, Permission::Clipboard).await.unwrap();
+        assert!(!phone.app.shares_clipboard().await);
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn paired_devices_send_chat_and_share_ports() {
     within(async {

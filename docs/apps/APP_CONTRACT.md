@@ -53,6 +53,8 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `chat(to)`, `say(session, text)`, `messages(session)` | Chat. Kept in memory only |
 | `sendClipboard(device)` | Sends the text on the clipboard here to the clipboard there. Call it from a click: on computers it is refused while no window of Punch is in front. Rust reads the clipboard, so the page never gets the text. The session has the kind `send_clipboard`, and `receive_clipboard` on the other side, which is only reached if `Options.clipboard` can put text there. On Android it can, up to 512 KB, and the text is marked as sensitive. Where `thisDevice().can_paste` is `false`, do not offer the permission |
 | `setClipboardKey(device)` | Computers only: which device gets it with the shortcut. Choosing one opens a question, and `false` means that nothing was changed. `null` turns the shortcut off |
+| `askSharedClipboard(device)`, `denySharedClipboard(device)` | Copy on one, paste on the other. Turning it on opens a question, and `false` means that nothing was changed. It also allows text at all. `unasked_text` of the device says whether it is on. Computers notice what is copied by themselves, except on Linux, where `desktop().shares_copied` is `false` |
+| `shareCopied()` | Android only, when the window comes to the front: looks for text that was copied in the last two minutes. The page never gets it |
 | `pair()` | Makes a code to pair with. To type a code, use `openCode` |
 | `openTerminal(device)` | Opens the page of a terminal |
 | `stop(session)`, `stopAll()`, `stopTerminals()` | Always possible, without a question |

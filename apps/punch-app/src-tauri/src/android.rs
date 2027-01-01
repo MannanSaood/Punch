@@ -706,6 +706,19 @@ pub async fn send_clipboard(handle: &AppHandle, device: &str) -> Result<String> 
     app.send_clipboard(device, copied.value).await
 }
 
+/// For the devices that share the clipboard. Android says which text is secret,
+/// and the phone leaves that out, and what it told before.
+pub async fn share_copied(handle: &AppHandle) -> Result<()> {
+    let (app, bridge) = parts(handle);
+    if app.shares_clipboard().await {
+        let copied: Value<Option<String>> = bridge.call("newlyCopied", ()).await?;
+        if let Some(text) = copied.value {
+            app.copied(text).await;
+        }
+    }
+    Ok(())
+}
+
 /// Received files always go to Downloads/Punch, where other apps find them.
 pub async fn choose_folder(_: &AppHandle) -> Result<bool> {
     let message = "files are always saved in Downloads on this device";

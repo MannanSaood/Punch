@@ -579,7 +579,7 @@ impl App {
                 chosen.contains(&permission),
             ) {
                 (false, true) => devices.allow(&device.id, permission).await?,
-                (true, false) => devices.deny(&device.id, permission).await?,
+                (true, false) => self.deny(&device.id, permission).await?,
                 _ => {}
             }
         }
@@ -733,6 +733,11 @@ impl App {
             }
             Incoming::Chat(request) => {
                 self.begin(Kind::Chat, peer, move |run| run.join_chat(request));
+            }
+            // Many a day, and nobody waits for them, so they are not in any list.
+            Incoming::Clipboard(request) if request.is_copied() => {
+                let app = self.clone();
+                tokio::spawn(async move { app.take_copied(request).await });
             }
             Incoming::Clipboard(request) => {
                 self.begin(Kind::ReceiveClipboard, peer, move |run| {
@@ -1044,6 +1049,17 @@ impl App {
     }
 }
 
+/// Put text on the clipboard here, unless nobody waits for that any more.
+pub(crate) async fn put(put: crate::Clipboard, text: Text) -> anyhow::Result<()> {
+    // Dropped when somebody stops this. What was started goes on alone.
+    let wanted = Arc::new(());
+    let still = Arc::downgrade(&wanted);
+    let putting = move || put(text.reveal(), &|| still.strong_count() > 0);
+    let put = tokio::task::spawn_blocking(putting).await?;
+    drop(wanted);
+    put
+}
+
 async fn deliver_one(deliver: &crate::Deliver, path: PathBuf) -> anyhow::Result<String> {
     let deliver = Arc::clone(deliver);
     tokio::task::spawn_blocking(move || deliver(&path)).await?
@@ -1267,16 +1283,7 @@ impl Run {
         }
         self.met();
         self.state(State::Running);
-        let take = |text: Text| async move {
-            // Dropped when somebody stops this. What was started goes on alone.
-            let wanted = Arc::new(());
-            let still = Arc::downgrade(&wanted);
-            let putting = move || put(text.reveal(), &|| still.strong_count() > 0);
-            let put = tokio::task::spawn_blocking(putting).await?;
-            drop(wanted);
-            put
-        };
-        request.accept(take, &self.context).await
+        request.accept(|text| crate::work::put(put, text), &self.context).await
     }
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
