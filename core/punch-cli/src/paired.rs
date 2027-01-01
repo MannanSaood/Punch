@@ -5,7 +5,7 @@ use crate::console;
 use punch_core::devices::pair::{self, Introduction, PairingHost};
 use punch_core::devices::reach::{self, Caller, Incoming, Reachable, Shares, QUESTION_TIMEOUT};
 use punch_core::devices::screen::RESTORE;
-use punch_core::devices::shell::{self, ApprovedBy, Availability};
+use punch_core::devices::shell::{self, Access, ApprovedBy, Availability};
 use punch_core::devices::terminal::{End, TerminalInput};
 use punch_core::devices::{DeviceInfo, Devices, KeyProtection, Permission};
 use punch_core::safety::explain;
@@ -29,6 +29,10 @@ const FULL_CONTROL: &str = "\
 A terminal is full control of your account on this computer: every file, every
 saved password, and programs that keep running afterwards. Punch cannot limit
 what is done with it.";
+
+const FULL_CONTROL_BY_POINTER: &str = "\
+The pointer and the keyboard are full control of your account on this computer,
+like sitting in front of it. Punch cannot limit what is done with them.";
 
 const ADMINISTRATOR: &str = "\
 This account is an administrator. Whoever has a terminal can also take over the
@@ -298,6 +302,14 @@ pub async fn allow(name: String, permissions: Vec<Permission>) -> anyhow::Result
             return Ok(());
         }
     }
+    if permissions.contains(&Permission::Control) {
+        println!("{FULL_CONTROL_BY_POINTER}\n");
+        let question = format!("Allow {:?} to ask for the pointer?", device.name);
+        if !Keyboard::new().confirm(&question).await {
+            println!("Nothing was changed.");
+            return Ok(());
+        }
+    }
     for permission in permissions {
         devices.allow(&device.id, permission).await?;
     }
@@ -452,7 +464,7 @@ pub async fn history() -> anyhow::Result<()> {
         .filter_map(|it| it.ended.map(|end| (it, end)))
         .collect();
     if records.is_empty() {
-        println!("No device ever had a terminal here.");
+        println!("No device ever controlled this computer.");
     }
     for start in records.iter().filter(|it| it.ended.is_none()) {
         let time = start
@@ -467,7 +479,11 @@ pub async fn history() -> anyhow::Result<()> {
             Some((it, end)) => format!("{} seconds, {end}", it.seconds),
             None => "end unknown".into(),
         };
-        println!("{time}  {}  ({how}; {end})", start.device);
+        let what = match start.access {
+            Access::Terminal => "terminal",
+            Access::Pointer => "pointer and keyboard",
+        };
+        println!("{time}  {}  ({what}; {how}; {end})", start.device);
     }
     Ok(())
 }
@@ -477,7 +493,7 @@ pub async fn stop() -> anyhow::Result<()> {
     if Devices::exist()? {
         Devices::open().await?.stop_terminals().await?;
     }
-    println!("Every terminal that a paired device had open here is ended.");
+    println!("No paired device controls this computer any more.");
     Ok(())
 }
 
@@ -797,6 +813,8 @@ async fn answer(
         }
         // For phones
         Incoming::Ring(request) => request.turn_away().await,
+        // Only the app can press keys here.
+        Incoming::Control(request) => request.turn_away().await,
         // It was only copied there, and this command has no clipboard.
         Incoming::Clipboard(request) if request.is_copied() => request.turn_away().await,
         Incoming::Clipboard(request) => {

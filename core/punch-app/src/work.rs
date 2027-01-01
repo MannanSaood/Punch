@@ -25,7 +25,7 @@ use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::{broadcast, mpsc, watch, Semaphore};
 
 /// As long as the core lets a caller wait.
-const THEIR_QUESTION: Duration = Duration::from_secs(5 * 60);
+pub(crate) const THEIR_QUESTION: Duration = Duration::from_secs(5 * 60);
 /// How long a yes to a relay waits for the page of the next terminal.
 const NEXT_TERMINAL: Duration = Duration::from_secs(30);
 /// How long a session may take to end politely before it is cut off.
@@ -145,7 +145,7 @@ impl App {
                     .await?
             }
             Again::Chat(with) => self.chat_with(context, &with).await?,
-            Again::Terminal => {
+            Again::Page => {
                 self.with_entry(id, |it| {
                     it.relay_next = Some(Instant::now() + NEXT_TERMINAL)
                 });
@@ -156,10 +156,11 @@ impl App {
     }
 
     /// Whether somebody said yes to a relay for the next terminal of a device.
-    fn take_relay(&self, device: &str) -> bool {
+    pub(crate) fn take_relay(&self, device: &str, kind: Kind) -> bool {
         let mut list = self.list();
         let allowed = list.sessions.values_mut().find(|it| {
             it.relay_next.is_some()
+                && it.session.kind == kind
                 && it
                     .session
                     .peer
@@ -443,11 +444,11 @@ impl App {
     ) -> Result<String> {
         let peer = Peer::from(&self.device(device).await?);
         let device = peer.id.clone();
-        let context = match self.take_relay(&device) {
+        let context = match self.take_relay(&device, Kind::Terminal) {
             true => OperationContext::default().with_direct_only(false),
             false => self.context(),
         };
-        let again = Some(Again::Terminal);
+        let again = Some(Again::Page);
         Ok(self.begin_with(
             context,
             Kind::Terminal,
@@ -573,6 +574,7 @@ impl App {
             administrator: hosting_here().1,
             clipboard: self.0.options.clipboard.is_some(),
             rings: self.0.options.ring.is_some(),
+            controls: self.0.options.control.is_some(),
         };
         let Some(answer) = self.ask_here(Some(&device), ask).await? else {
             return Ok(false);
@@ -755,6 +757,11 @@ impl App {
                 });
             }
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Incoming::Control(request) => {
+                let app = self.clone();
+                tokio::spawn(async move { app.controlled(request).await });
+            }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Incoming::Terminal(request) => {
                 let context = self.context().with_watcher(watcher(&self.0));
                 self.begin_with(context, Kind::HostedTerminal, peer, None, move |run| {
@@ -805,7 +812,7 @@ impl App {
         self.begin_with(self.context(), kind, peer, None, work)
     }
 
-    fn begin_with<F, R>(
+    pub(crate) fn begin_with<F, R>(
         &self,
         context: OperationContext,
         kind: Kind,
@@ -1076,11 +1083,11 @@ async fn deliver_one(deliver: &crate::Deliver, path: PathBuf) -> anyhow::Result<
 }
 
 impl Run {
-    fn update(&self, change: impl FnOnce(&mut Session)) {
+    pub(crate) fn update(&self, change: impl FnOnce(&mut Session)) {
         self.app.update(&self.id, change);
     }
 
-    fn state(&self, state: State) {
+    pub(crate) fn state(&self, state: State) {
         self.update(|it| it.state = state);
     }
 
@@ -1096,12 +1103,17 @@ impl Run {
         self.state(State::Code { code });
     }
 
-    async fn caller(&self) -> Result<Caller> {
+    pub(crate) async fn caller(&self) -> Result<Caller> {
         self.app.caller(self.context.clone()).await
     }
 
     /// Ask the person here. Stopping the session counts as a no.
-    async fn ask(&self, ask: Ask, time: Duration, gone: impl Future<Output = ()>) -> Answered {
+    pub(crate) async fn ask(
+        &self,
+        ask: Ask,
+        time: Duration,
+        gone: impl Future<Output = ()>,
+    ) -> Answered {
         let app = &self.app;
         let peer = app.with_entry(&self.id, |it| it.session.peer.clone());
         let cancelled = self.context.cancellation_token();
@@ -1408,7 +1420,7 @@ fn left() -> anyhow::Error {
     Error::new(Code::OtherLeft, "The other device did not wait any longer.").into()
 }
 
-fn refusal(answered: &Answered) -> anyhow::Error {
+pub(crate) fn refusal(answered: &Answered) -> anyhow::Error {
     match answered {
         Answered::Gone => left(),
         _ => declined(),
@@ -1594,13 +1606,17 @@ impl App {
                 .ok_or_else(Error::unknown)?;
             entry.stopped = true;
             // Closing the keyboard is how one leaves a chat or a terminal.
-            let left = [entry.chat.take().is_some(), entry.terminal.take().is_some()];
+            let left = [
+                entry.chat.take().is_some(),
+                entry.terminal.take().is_some(),
+                entry.hands.take().is_some(),
+            ];
             entry.room.close();
             let running = entry.session.state == State::Running;
             let polite = running && left.contains(&true);
             (entry.session.kind, entry.context.clone(), polite)
         };
-        if kind == Kind::HostedTerminal {
+        if matches!(kind, Kind::HostedTerminal | Kind::HostedPointer) {
             self.stop_terminals().await?;
         }
         if polite {

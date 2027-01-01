@@ -160,6 +160,8 @@ fn options() -> anyhow::Result<Options> {
             phone::call("isMetered", ()).unwrap_or(true)
         })),
         delivered_to: Some("Downloads/Punch".into()),
+        // Nobody controls a phone.
+        control: None,
     })
 }
 
@@ -273,12 +275,12 @@ fn window(handle: &AppHandle, activity: Option<i32>) -> anyhow::Result<()> {
                 });
             }
             let secret = window.state::<Showing>().load(page);
-            // What the main page hears is not for the page of a terminal.
+            // What the main page hears is not for the page of a terminal or a pointer.
             window.state::<Listening>().next();
             // Going back leaves a terminal without a word, and so does loading its
             // page again.
             let terminals = window.state::<Terminals>();
-            if page != Some(Page::Terminal) || terminals.is_started(MAIN) {
+            if !page.is_some_and(Page::controls) || terminals.is_started(MAIN) {
                 terminals.end(MAIN, &window.state::<App>());
             }
             let tell = format!(
@@ -643,6 +645,14 @@ pub fn question_of(_: &Webview) -> Result<&str> {
 }
 
 pub async fn open_terminal(handle: &AppHandle, device: &str) -> Result<()> {
+    open_control(handle, Page::Terminal, device).await
+}
+
+pub async fn open_pointer(handle: &AppHandle, device: &str) -> Result<()> {
+    open_control(handle, Page::Pointer, device).await
+}
+
+async fn open_control(handle: &AppHandle, page: Page, device: &str) -> Result<()> {
     let (app, _) = parts(handle);
     let device = pages::device(&app, device).await?;
     let window = handle.get_webview_window(MAIN);
@@ -650,7 +660,7 @@ pub async fn open_terminal(handle: &AppHandle, device: &str) -> Result<()> {
     let own = window.url().map_err(pages::other)?;
     let terminals = handle.state::<Terminals>();
     terminals.end(MAIN, &app);
-    let page = terminals.expect(MAIN, device);
+    let page = terminals.expect(MAIN, page, device);
     let page = own.join(&format!("/{page}")).map_err(pages::other)?;
     window.navigate(page).map_err(pages::other)
 }

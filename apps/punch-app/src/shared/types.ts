@@ -28,7 +28,7 @@ export type Picked = { id: string; file: FileInfo }
 export type Protocol = 'tcp' | 'udp' | 'both'
 export type Port = { port: number; protocol: Protocol; name: string; local_port: number | null }
 export type SharedPort = { port: number; protocol: Protocol; name: string }
-export type Permission = 'files' | 'clipboard' | 'ports' | 'chat' | 'find' | 'terminal'
+export type Permission = 'files' | 'clipboard' | 'ports' | 'chat' | 'find' | 'media' | 'terminal' | 'control'
 export type Target = { with: 'code' } | { with: 'device'; id: string }
 export type SharePort = {
   port: number
@@ -52,7 +52,7 @@ export type ProblemCode =
 
 export type Kind =
   | 'open' | 'send' | 'receive' | 'share_port' | 'use_port' | 'chat' | 'send_clipboard' | 'receive_clipboard' | 'terminal'
-  | 'hosted_terminal' | 'pair'
+  | 'hosted_terminal' | 'media' | 'pointer' | 'hosted_pointer' | 'pair'
 export type SessionState =
   | { is: 'preparing' | 'calling' | 'asking' | 'trying' | 'running' }
   | { is: 'code'; code: string }
@@ -76,6 +76,8 @@ export type Session = {
   /** How many bytes went through the port, both ways. */
   traffic: number
   end: End | null
+  /** The other computer ignores the pointer, because Punch asks the person there something. */
+  paused: boolean
   since: string
   ended: string | null
   /** `relayOnce()` can try it again. Only then show a button for that. */
@@ -131,6 +133,8 @@ export type ThisDevice = {
   can_host: boolean
   /** Whether `clipboard` can be allowed here at all. */
   can_paste: boolean
+  /** Whether `media` and `control` can be allowed here at all. */
+  can_control: boolean
   administrator: boolean
   idle_minutes: number
   max_minutes: number
@@ -224,6 +228,21 @@ export type Sign = { controls: { name: string; since: string }[]; shortcut: Shor
 // ─── The page of a terminal ───
 
 export type FromTerminal = { is: 'output'; text: string } | { is: 'session'; session: Session }
+
+// ─── The remote ───
+
+export type MediaKey = 'play_pause' | 'next' | 'previous' | 'louder' | 'quieter' | 'mute'
+export type Button = 'left' | 'right' | 'middle'
+/** Keys that write nothing. */
+export type Key =
+  | 'enter' | 'backspace' | 'delete' | 'tab' | 'escape' | 'left' | 'right' | 'up' | 'down' | 'home' | 'end' | 'page_up' | 'page_down'
+/** Something that a hand does. Only whole numbers. */
+export type Action =
+  | { do: 'media'; key: MediaKey }
+  | { do: 'move' | 'scroll'; x: number; y: number }
+  | { do: 'press' | 'release'; button: Button }
+  | { do: 'key'; key: Key }
+  | { do: 'type'; text: string }
 
 /** Whether paired devices reach this phone while Punch is closed. */
 export type Reach = {

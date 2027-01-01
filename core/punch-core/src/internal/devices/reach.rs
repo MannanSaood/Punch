@@ -86,6 +86,10 @@ pub(crate) enum Request {
     },
     /// Make a sound there, to find it.
     Ring,
+    /// Use the keys for media there, or the pointer and the keyboard as well.
+    Control {
+        pointer: bool,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -353,6 +357,8 @@ pub enum Incoming {
     Ring(RingRequest),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Terminal(super::shell::TerminalRequest),
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    Control(super::controlled::ControlRequest),
 }
 
 impl Incoming {
@@ -364,6 +370,8 @@ impl Incoming {
             Self::Ring(request) => &request.asked,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Self::Terminal(request) => request.asked(),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Self::Control(request) => &request.asked,
         }
     }
 
@@ -806,6 +814,8 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
         Request::Terminal { .. } => Some(Permission::Terminal),
         Request::Clipboard { .. } => Some(Permission::Clipboard),
         Request::Ring => Some(Permission::Find),
+        Request::Control { pointer: false } => Some(Permission::Media),
+        Request::Control { pointer: true } => Some(Permission::Control),
     };
     let needs: Vec<_> = permission.map(Need::Permission).into_iter().collect();
     desk.devices.refresh().await;
@@ -932,8 +942,32 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
                 }
             }
         }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        Request::Control { pointer } => {
+            use super::controlled::{check, ControlRequest};
+            match check(&mut session, pointer).await {
+                Err(reply) => session.answer(reply).await,
+                Ok(checked) if pointer => {
+                    ask(&desk, session, Permission::Control, |asked| {
+                        Incoming::Control(ControlRequest { asked, checked })
+                    })
+                    .await;
+                }
+                Ok(checked) => {
+                    let Some(place) = Place::unasked(&desk, session.device.id()) else {
+                        session.answer(Reply::Busy).await;
+                        return Ok(());
+                    };
+                    let asked = Asked::new(session, Permission::Media, place);
+                    let request = ControlRequest { asked, checked };
+                    let _ = desk.questions.try_send(Incoming::Control(request));
+                }
+            }
+        }
         #[cfg(any(target_os = "android", target_os = "ios"))]
-        Request::Terminal { .. } => session.answer(Reply::NotAllowed).await,
+        Request::Terminal { .. } | Request::Control { .. } => {
+            session.answer(Reply::NotAllowed).await
+        }
     }
     Ok(())
 }
@@ -1075,6 +1109,13 @@ impl Session {
 
     pub async fn close(self) {
         self.hosting.close().await;
+    }
+
+    /// The other side hears why.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub async fn end(self, end: super::terminal::End) {
+        self.connection.close(end.code(), b"ended");
+        self.close().await;
     }
 }
 
@@ -1518,6 +1559,24 @@ impl Called {
         let signing = tokio::task::spawn_blocking(move || key.sign(&message, &computer));
         let signature = Some(signing.await??);
         wire::send(&mut self.send, &Unlocked { signature }).await
+    }
+
+    /// Wait for a yes, and prove that a person is here if the other side wants
+    /// that first.
+    pub async fn agreed(
+        &mut self,
+        context: &OperationContext,
+        key: Option<Arc<dyn UnlockKey>>,
+    ) -> anyhow::Result<()> {
+        match self.reply(context).await? {
+            Reply::Accepted => Ok(()),
+            Reply::Unlock { challenge } => {
+                let unlocking = self.unlock(key, challenge);
+                context.cancellable(unlocking).await?;
+                self.accepted(context).await
+            }
+            _ => anyhow::bail!(UNEXPECTED),
+        }
     }
 
     pub async fn close(self) {

@@ -6,9 +6,10 @@ libfuzzer_sys::fuzz_target!(|data: &[u8]| {
     let Some((kind, data)) = data.split_first() else {
         return;
     };
-    match kind % 3 {
+    match kind % 4 {
         0 => punch_core::devices::reach::fuzz_messages(data),
         1 => punch_core::devices::terminal::fuzz_frames(data),
+        2 => punch_core::devices::remote::fuzz_actions(data),
         _ => punch_core::peer::fuzz_introductions(data),
     }
 });
