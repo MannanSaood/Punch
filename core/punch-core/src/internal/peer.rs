@@ -408,6 +408,15 @@ fn lab_config(
     if let Some(time) = read("NAT_LAB_TIME").and_then(|it| it.parse().ok()) {
         config = config.time_threshold(time);
     }
+    // Packets, milliseconds and packets out of order, as in "32,5,0"
+    if let Some(ack) = read("NAT_LAB_ACK") {
+        let all: Vec<u32> = ack.split(',').filter_map(|it| it.parse().ok()).collect();
+        let mut ack = iroh::endpoint::AckFrequencyConfig::default();
+        ack.ack_eliciting_threshold(all[0].into())
+            .max_ack_delay(Some(Duration::from_millis(all[1].into())))
+            .reordering_threshold(all[2].into());
+        config = config.ack_frequency_config(Some(ack));
+    }
     if read("NAT_LAB_CUBIC").is_some() {
         let cubic = noq_proto::congestion::CubicConfig::default();
         config = config.congestion_controller_factory(Arc::new(cubic));
