@@ -60,6 +60,10 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    lint {
+        // What an older Android does not have would end the app there.
+        checkOnly += "NewApi"
+    }
 }
 
 kotlin {

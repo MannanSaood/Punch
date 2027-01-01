@@ -53,6 +53,9 @@ object Phone {
   @JvmStatic
   external fun happened(what: String)
 
+  /** A notification of another app, for `Mirror`. */
+  external fun notified(what: String)
+
   /** On the main thread, right before Tauri hears about the activity. */
   fun opened(by: MainActivity) {
     prepare(by)
@@ -183,6 +186,7 @@ object Phone {
     // Notifications for a computer
     "isMirrorNeeded" -> onMain { Mirror.isNeeded(context) }
     "setMirror" -> onMain { Mirror.set(context, args.getBoolean("on")) }
+    "stayAwake" -> Mirror.stayAwake(context, args.getLong("millis"))
     "mayMirror" -> Mirror.isAllowed(context)
     "openMirror" -> onMain {
       activity?.startActivity(Mirror.settings(context))

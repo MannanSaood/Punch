@@ -29,8 +29,9 @@ pub fn show(title: &str, text: &str) -> anyhow::Result<()> {
     }
     #[cfg(target_os = "linux")]
     {
-        let known = notify_rust::get_capabilities().unwrap_or_default();
-        match known.iter().any(|it| it == "body-markup") {
+        let known = notify_rust::get_capabilities();
+        // If nobody knows, rather `&lt;` than a link.
+        match known.map_or(true, |all| all.iter().any(|it| it == "body-markup")) {
             true => it.body(&without_markup(text)),
             false => it.body(text),
         };

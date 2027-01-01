@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 /// Whoever is away does not get it later: by then, something else is there.
 const TIME: Duration = Duration::from_secs(20);
-/// How many go out in a minute, to all devices together, notifications included. Each is a connection of
-/// its own, and the server takes only 20 in a minute from one address.
+/// How many go out in a minute, to all devices together, notifications included.
+/// Each is a connection of its own, and the server takes only 20 in a minute from
+/// one address.
 const OUT: usize = 8;
 /// How many a device gets in. So none can keep others from using their own
 /// clipboard all the time.
