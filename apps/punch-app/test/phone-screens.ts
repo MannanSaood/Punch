@@ -298,10 +298,10 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
   },
   async 'a paired device gets another name'(tab) {
     await tab.show({ name: 'name', screen: { at: 'device', id: 'pc' } })
-    await tab.press('Studio PC. Change the name')
+    await tab.tap('Studio PC. Change the name')
     await tab.title('Your name for it')
     await tab.type('#edit input', 'My computer')
-    await tab.press('Save')
+    await tab.tap('Save')
     await tab.title('Device')
     assert.deepEqual(await tab.calls('rename_device'), [{ device: 'pc', name: 'My computer' }])
   },
