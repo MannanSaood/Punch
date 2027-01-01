@@ -17,8 +17,11 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { Browser } from './browser.ts'
+import { encoded } from './drawn.ts'
+import { helpers } from './in-page.ts'
 
 const { values: args } = parseArgs({
   options: {
@@ -87,9 +90,10 @@ class Command {
   ended: number | undefined
   args: string[]
 
-  constructor(args: string[], tool: string[] = []) {
+  /** `file` is the command itself, or another program with the same devices. */
+  constructor(args: string[], tool: string[] = [], file = punch) {
     this.args = args
-    const all = [...tool, punch, '--server', server, ...args]
+    const all = file === punch ? [...tool, punch, '--server', server, ...args] : [file, server, ...args]
     this.child = spawn(all[0]!, all.slice(1), {
       cwd: arrived,
       env: { ...process.env, PUNCH_HOME: join(work, 'command'), PUNCH_KEY_STORE: 'file', PUNCH_RELAY: 'disabled' },
@@ -647,6 +651,7 @@ async function devices() {
 async function restart() {
   await test('after a new start, a paired command still reaches the app', async () => {
     await invoke('set_name', { name: 'Desk' })
+    await quick('devices', 'name', 'Box')
     const id = await invoke('pair')
     const guest = command('pair', await codeOf(id))
     await guest.see('calls itself "Desk"')
@@ -667,6 +672,49 @@ async function restart() {
     await asked(/^Box sends you a file/, 'Accept')
     await sender.ends()
     await same('one.bin', saved)
+  })
+
+  await test('the screen of a phone is seen and used in a window', async () => {
+    // Nobody films a phone here, so these are drawn.
+    const film = await main.run(`(${encoded})(20).then((all) => all.map((it) => btoa(String.fromCharCode(...it))))`)
+    writeFileSync(join(work, 'film'), Buffer.concat(film.flatMap((it: string) => {
+      const data = Buffer.from(it, 'base64')
+      const length = Buffer.alloc(4)
+      length.writeUInt32BE(data.length)
+      return [length, data]
+    })))
+    await quick('devices', 'allow', 'Desk', 'phone')
+    const phone = new Command(['be', join(work, 'film')], [], join(punch, '..', 'examples', 'phone.exe'))
+    await phone.see('ready')
+    const device = (await invoke('devices'))[0].id
+    await until('the phone', async () => (await invoke('online')).includes(device))
+    await invoke('open_phone', { device })
+    const window = await attach('/phone.html')
+    await phone.see('shown to Desk')
+    const color = (y: number) => window.run(`[...document.querySelector('canvas').getContext('2d').getImageData(180, ${y}, 1, 1).data].map((it) => it > 120).join()`)
+    await until('the picture', async () => (await color(200)) === 'true,false,false,true' && (await color(600)) === 'false,false,true,true')
+    if (args.shots) writeFileSync(join(args.shots, 'both-phone.png'), await window.picture())
+    const first = await window.run('document.querySelector("canvas").getBoundingClientRect().toJSON()')
+    const mouse = (type: string, y: number) =>
+      window.call('Input.dispatchMouseEvent', { type, x: first.x + first.width / 2, y: first.y + first.height * y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
+    await mouse('mousePressed', 0.75)
+    await mouse('mouseReleased', 0.75)
+    await phone.see(/hears {"do":"touch","phase":"down","x":3\d{4},"y":49\d{3}}/)
+    await phone.see('"up"')
+    await window.type('hi')
+    await phone.see('hears {"do":"type","text":"hi"}')
+    await window.run(`(${helpers})(); press('Home')`)
+    await phone.see('hears {"do":"key","key":"home"}')
+    const now = (await invoke('overview')).sessions.find((it: any) => it.kind === 'phone')
+    assert.deepEqual([now.state.is, now.connection, now.touches, now.paused], ['running', 'direct', true, false])
+    // Nothing else is open to this window, and nobody else may use the phone.
+    for (const [page, name, more] of [[window, 'overview', {}], [window, 'open_phone', { device }], [main, 'phone_act', { input: { do: 'key', key: 'home' } }]] as const)
+      assert.match(await page.run(`window.__TAURI_INTERNALS__.invoke('${name}', ${JSON.stringify(more)}).then(() => 'it worked', (it) => it.message ?? String(it))`), /not allowed|may not|not found/i, name)
+    // A person closes the window.
+    execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fileURLToPath(new URL('windows.ps1', import.meta.url)), '-do', 'close-phone', '-id', String(app.pid)])
+    await phone.see('not shown any more')
+    await state(now.id, 'stopped').catch(() => state(now.id, 'done'))
+    await phone.kill()
   })
 }
 

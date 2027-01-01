@@ -162,6 +162,8 @@ class Page {
 const command = (home: string, ...rest: string[]) => program(home, punch, '--server', server, ...rest)
 /** The command has no clipboard, but this example of the core has one. */
 const clipboard = (home: string, ...rest: string[]) => program(home, join(dirname(punch), 'examples', 'clipboard'), server, ...rest)
+/** Sees the screen of a paired phone, like the desktop app. */
+const seeing = (home: string, ...rest: string[]) => program(home, join(dirname(punch), 'examples', 'phone'), server, 'see', ...rest)
 /** Looks for TVs through paired devices, like the desktop app. */
 const farTv = (home: string) => program(home, join(dirname(punch), 'examples', 'far_tv'), server)
 const serve = (...rest: string[]) => void started.push(spawn('adb', ['shell', ...rest], { stdio: 'ignore' }))
@@ -333,7 +335,12 @@ async function attach() {
 const pages = async (): Promise<number> =>
   (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).filter((it: Target) => it.type === 'page').length
 
-const tools = { PACKAGE, work, adb, until, step, shot, tap, answer, command, clipboard, open, attach, pages }
+const keep = (name: string, png: Buffer) => {
+  if (!args.shots) return
+  mkdirSync(args.shots, { recursive: true })
+  writeFileSync(join(args.shots, `${name}.png`), png)
+}
+const tools = { PACKAGE, work, adb, until, step, shot, keep, tap, answer, command, clipboard, seeing, open, attach, pages }
 
 async function main() {
   if (args.scan) return scan(tools, args.scan)

@@ -27,7 +27,7 @@ export const file = (name: string, size = 2_400_000, more: Partial<T.FileInfo> =
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
 export const session = (change: Partial<T.Session>): T.Session => ({
   id: 's1', kind: 'send', peer: null, state: { is: 'running' }, connection: null, files: [], progress: null, saved: [],
-  port: null, streams: 0, traffic: 0, can_relay: false, unasked: false, paused: false, end: null, since: ago(3), ended: null, ...change,
+  port: null, streams: 0, traffic: 0, can_relay: false, unasked: false, paused: false, touches: false, end: null, since: ago(3), ended: null, ...change,
 })
 export const pixel = { id: 'd1', name: 'Pixel' }
 
@@ -100,6 +100,14 @@ export function install(all: World) {
     terminal_start: (args) => {
       setTimeout(() => heard.get(args.channel.id)!({ index: 0, message: { is: 'session', session: all.overview.sessions[0] } }), 20)
       return { id: 'd2', name: 'work-laptop' }
+    },
+    phone_start: ({ session, pictures }) => {
+      const now = () => all.overview.sessions[0]
+      const tell = [0, 0]
+      setTimeout(() => heard.get(session.id)!({ index: tell[0]!++, message: now() }), 20)
+      // For the tests, which make the pictures.
+      Object.assign(window, { phoneShows: (it: ArrayBuffer) => heard.get(pictures.id)!({ index: tell[1]!++, message: it }) })
+      return now()!.peer
     },
   }
   Object.assign(window, {

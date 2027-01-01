@@ -153,11 +153,11 @@
   .lead { max-width: 20rem; text-wrap: balance; }
   .buttons { justify-content: center; margin-top: 0.5rem; }
   .buttons > button { min-height: 3rem; padding-inline: 1.5rem; border-radius: 1.5rem; }
-  .shows { padding: 0.75rem; gap: 0.5rem; overflow: hidden; align-content: stretch; grid-template-rows: auto minmax(0, 1fr) auto; }
+  .shows { padding: 0.75rem; gap: 0.5rem; overflow: hidden; align-content: stretch; grid-template-rows: minmax(0, 1fr) auto; }
   .place { position: relative; width: 100%; height: 100%; min-height: 0; overflow: hidden; display: grid; place-items: center; }
   canvas { border-radius: 1.25rem; touch-action: none; }
   textarea { position: absolute; inset: auto auto 0 0; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; resize: none; }
   .place:has(textarea:focus-visible) canvas { box-shadow: 0 0 0 2px var(--line); }
   .over { position: absolute; inset: auto 0 1rem; margin: auto; width: fit-content; max-width: 90%; padding: 0.75rem 1.25rem; border-radius: 1.5rem; background: var(--text); color: var(--bg); }
-  .bar { display: flex; gap: 1.5rem; justify-content: center; }
+  .bar { display: flex; gap: min(1.5rem, 6vw); justify-content: center; }
 </style>
