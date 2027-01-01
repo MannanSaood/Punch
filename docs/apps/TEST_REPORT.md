@@ -73,6 +73,7 @@ Both on one computer with Windows. The person's part, such as every click on a q
 | Notifications of a phone: nothing without a yes on both sides, several become one call, and they stop when one side turns it off | Passed on Windows, with a list in place of the screen |
 | Notifications that Windows, macOS or Linux really shows, and those of a real phone | **Not tested** |
 | The screen on a TV: starting, pictures and sound, 8 % of all packets lost, ending it on either side | Passed on Windows with a pretended TV on the same computer, and a drawn picture. 352 pictures in 12 seconds arrived and could be decoded in order |
+| The same with the receiver that Google publishes itself (Open Screen), built on a computer of GitHub | Passed. It proved who it is, took H.264 at 1920 × 1080 with sound, and never asked for a whole picture again in 12 seconds. It threw away the first packets, because Punch told it the time too late. That is changed |
 | The screen on a real TV, a real screen for longer than some seconds, and the sound of the computer | **Not tested** |
 | Vibration: which touch asks for which one, and each part can be turned off | Passed in a browser, with a list in place of the phone |
 | How that feels on a real phone | **Not tested** |

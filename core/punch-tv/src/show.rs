@@ -365,7 +365,7 @@ impl Running {
     ) -> End {
         let mut steps = tokio::time::interval(STEP);
         steps.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut reported: Option<Instant> = None;
+        let (mut reported, mut begun) = (Instant::now(), 0);
         let (mut stepped, mut allowed) = (Instant::now(), 0.0);
         let mut packet = vec![0; 2048];
         loop {
@@ -389,12 +389,14 @@ impl Running {
                     let since = now.duration_since(stepped).as_secs_f64();
                     stepped = now;
                     allowed = (allowed + since * PACKETS).min(BURST);
+                    // A TV drops what comes before the first report of a stream.
+                    let has = self.streams().filter(|it| it.has_begun()).count();
+                    if has > begun || now.duration_since(reported) >= REPORTS {
+                        (reported, begun) = (now, has);
+                        self.report(now).await;
+                    }
                     while allowed >= 1.0 && self.send(now).await {
                         allowed -= 1.0;
-                    }
-                    if reported.is_none_or(|it| now.duration_since(it) >= REPORTS) && self.start.is_some() {
-                        reported = Some(now);
-                        self.report(now).await;
                     }
                 }
             }
@@ -452,8 +454,12 @@ impl Running {
         true
     }
 
+    fn streams(&self) -> impl Iterator<Item = &Stream> {
+        self.sound.iter().chain([&self.pictures])
+    }
+
     async fn report(&self, now: Instant) {
-        for stream in self.sound.iter().chain([&self.pictures]) {
+        for stream in self.streams() {
             if let Some(packet) = stream.report(now, clock()) {
                 let _ = self.socket.send(&packet).await;
             }
