@@ -45,7 +45,8 @@ The owner gave the test builds to people. On 1 January 2027 they chose this orde
 | Speed | Slow over Wi-Fi to mobile data and 5G, and does not fill a fast line | [Pull request](https://github.com/MannanSaood/Punch/pull/61) |
 | Entering a code under Ports and Chat too | People did not look for it under "Receive" | Built. Any code works in each field |
 | Offering "Stay reachable" after pairing | People expect the phone to be there like an iPhone for a Mac | Built. It stays off until somebody turns it on |
-| Shared clipboard, links, battery, ringing the phone, controlling media and the pointer, notifications, media on a TV | Asked for, to take the place of what Apple does between its own devices | Not started |
+| Shared clipboard | "Ctrl+C and Ctrl+V" across devices | Built. Off until both sides turn it on. **The owner has not looked at its [design](SECURITY_DESIGN.md#a-shared-clipboard)** |
+| Links, battery, ringing the phone, controlling media and the pointer, notifications, media on a TV | Asked for, to take the place of what Apple does between its own devices | Not started |
 
 ## Rules
 

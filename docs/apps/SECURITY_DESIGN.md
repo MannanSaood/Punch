@@ -277,15 +277,28 @@ v1 does not confine the shell and does not claim to.
 
 ### Clipboard
 
-- **Only a person sends it**: with a button, or with a shortcut that is off at first and goes to the one device that was chosen for it, in a question that Rust opens. Removing that device turns it off. If it was removed with the command, the next press does. Nothing watches the clipboard, and nothing is sent when it changes. The button only works while a window of Punch is in front, and Rust reads the clipboard itself, so the main page never sees the text.
+- **Only a person sends it**, unless the clipboard is [shared](#a-shared-clipboard): with a button, or with a shortcut that is off at first and goes to the one device that was chosen for it, in a question that Rust opens. Removing that device turns it off. If it was removed with the command, the next press does. Without a shared clipboard, nothing watches it, and nothing is sent when it changes. The button only works while a window of Punch is in front, and Rust reads the clipboard itself, so the main page never sees the text.
 - A device can never ask for the clipboard of another one. There is no message for that.
 - **Only text, up to 512 KB.** Android does not take much more at once. Pictures, files and formatted text are not sent. Control characters are removed before sending, and text that contains some is refused on arrival, because a terminal could take them as commands.
-- **The receiver is asked each time.** The question says how many bytes and lines it is, before the text is sent, and warns that a terminal can run each line. If the text has characters that nobody can see, it says so. It does not show the text, because that could be a password and others may see the screen. What arrives has to be exactly what was announced. Nothing gets onto the clipboard after somebody stopped it.
+- **The receiver is asked each time** for text that a person sent. The question says how many bytes and lines it is, before the text is sent, and warns that a terminal can run each line. If the text has characters that nobody can see, it says so. It does not show the text, because that could be a password and others may see the screen. What arrives has to be exactly what was announced. Nothing gets onto the clipboard after somebody stopped it.
 - **Never kept or logged.** The history says that text was sent, to whom and when. Punch wipes its own copies afterwards. Those of the libraries for the network and the clipboard are not wiped, and on Linux Punch holds the text for as long as it is on the clipboard.
 - What arrives is marked so that the clipboard history of Windows, its shared clipboard, and programs on macOS and Linux that respect such a mark do not keep it.
 - **On Android**, the system only lets the app in front read the clipboard, and says on the screen that Punch did (Android 12 and later). Only text is taken: Punch never opens an address that another app copied. What arrives is marked as sensitive, so Android does not show it on the screen, and keyboards should not keep it.
 - `punch listen` has no clipboard. It shows the text after a yes, where it stays until the window is cleared.
 - One at a time for each device, so a key that is held down sends once.
+
+### A shared clipboard
+
+Text that somebody copies on one device can then be pasted on the other. **This went ahead without the owner looking at this design**: they asked for the feature and for the work to continue without them. It changes the rule that only a person sends the clipboard, so it is the first thing to look at.
+
+- **Off at first, for each device, and only on if a person on each side said so.** Neither side sends or takes anything without its own permission. The question is opened by Rust and says what it means. One switch on a device does two things there: what is copied goes to the other one, and text from the other one replaces what is on the clipboard without a question. If only one side wants it, the other one refuses, and nobody is asked.
+- It ends with one click, at once and both ways, also if `punch devices` or another program does it while text is on its way. Taking away the permission for text, or removing the device, ends it as well. The question also allows the device to send text at all, and that stays allowed when sharing is turned off.
+- **What is marked as secret stays.** Password managers do that, and so does Punch with everything that came from another device, so text does not go on to a third device or back. On Windows these are the marks that keep text out of the clipboard history and the shared clipboard of Windows, and on macOS those of nspasteboard.org. A mark that is there counts, whatever its value is. **Without a mark, Punch cannot know that something is a password**, and sends it.
+- Punch waits until the clipboard has been the same for a moment, and looks at the marks before and after reading. What was copied before it was turned on is not sent.
+- **Linux only receives.** The library that Punch uses for the clipboard does not say what is marked there, so what is copied on Linux does not go anywhere by itself.
+- **A phone gives only what was copied in the last two minutes, when Punch comes to the front.** Android lets no app in the background read the clipboard. Punch looks at the mark and the time first, which does not count as reading.
+- The same limits as for other text: 512 KB, no control characters, nothing in the log or the history. At most 10 texts a minute are taken from a device, and 8 go out to all devices together, because the server takes only 20 connections a minute from one address. If more is copied, only the latest counts, and it can come up to a minute late. Whoever cannot be reached within 20 seconds does not get it later.
+- Such text does not count as a yes of a person, and cannot lead to a question. It does not wait for open questions or refusals, and does not keep the device from asking something else. `punch listen` refuses it.
 
 ## The apps
 
@@ -363,9 +376,11 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Such a device can also find out whether a file that it has is in the folder for received files, because Punch does not fetch it again | Otherwise a transfer that broke off would leave copies when it is tried again |
 | Files that never arrive completely leave a part behind, also those that nobody was asked about | It is needed to go on later. It counts for the 1 GB a day |
 | Text that was accepted for the clipboard can be a harmful command | The question says how many lines it is, and warns. Punch cannot know what somebody pastes where |
+| With a shared clipboard, a password without a mark goes to the other device, and so does anything else that is private | The question says so. Only text, only to a device that somebody chose, and it is off at first |
+| With a shared clipboard, the other device can replace what is on the clipboard here at any time, such as an address or a command right before somebody pastes it | Nobody can be asked each time without making it useless. The question says that it is replaced. Only turn it on for your own devices |
 | Other programs of the same user can read the clipboard, and some keep what was on it | That is how clipboards work. Punch only asks them not to |
 | On Android, the text also passes through memory that Punch cannot wipe, until the system reuses it | Texts of Java cannot be overwritten. Other apps cannot read that memory |
-| Script in the main page can send the clipboard to a paired device that allows it, while a window of Punch is in front | It never sees the text, and cannot make another device allow it. The page loads nothing from outside and runs no added script |
+| Script in the main page can send the clipboard to a paired device that allows it, while a window of Punch is in front. It cannot turn on sharing, but turn it off | It never sees the text, and cannot make another device allow it. The page loads nothing from outside and runs no added script |
 | Power that fails right after a folder arrived can damage small files in it | Waiting for the disk after each of thousands of files would take too long. A single file is written safely |
 | People tap "They match" without comparing | Making one side pick the right words from three would help. It changes the approved mockups, so it is a suggestion for the owner |
 | Whoever has the key for updates, or the account on GitHub together with the secrets, can run programs on every computer that installs an update | That is what an updater is. The key belongs into an environment that asks the owner each time, and in an offline copy. Installed apps cannot be told to stop trusting a stolen key |

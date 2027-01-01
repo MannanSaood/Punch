@@ -74,6 +74,10 @@ pub(crate) enum Request {
         bytes: u32,
         lines: u32,
         hidden: bool,
+        /// Nobody sent it: it goes there because it was copied. So nobody there
+        /// is asked either, and without a permission for that the answer is no.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        copied: bool,
     },
 }
 
@@ -362,7 +366,7 @@ impl Reachable {
         shares: Shares,
         context: OperationContext,
     ) -> (Self, mpsc::Receiver<Incoming>) {
-        let (questions, receiver) = mpsc::channel(MAX_QUESTIONS);
+        let (questions, receiver) = mpsc::channel(2 * MAX_QUESTIONS);
         let (online, watching) = watch::channel(false);
         let desk = Arc::new(Desk {
             devices,
@@ -429,6 +433,8 @@ struct Open {
     sessions: HashMap<String, usize>,
     /// The devices that somebody is being asked about.
     questions: Vec<String>,
+    /// The devices that copied text is arriving from.
+    copied: Vec<String>,
     /// Devices whose calls led to nothing.
     strikes: HashMap<String, Strikes>,
     /// When port guessing was started for a device.
@@ -468,7 +474,16 @@ impl Desk {
 struct Place {
     desk: Arc<Desk>,
     device: String,
-    question: bool,
+    kind: Kind,
+}
+
+#[derive(PartialEq)]
+enum Kind {
+    Session,
+    Question,
+    /// Text that was only copied. It neither waits for questions nor keeps
+    /// anybody from asking one.
+    Copied,
 }
 
 impl Place {
@@ -482,7 +497,7 @@ impl Place {
         Some(Self {
             desk: Arc::clone(desk),
             device: device.to_string(),
-            question: false,
+            kind: Kind::Session,
         })
     }
 
@@ -495,7 +510,20 @@ impl Place {
         Some(Self {
             desk: Arc::clone(desk),
             device: device.to_string(),
-            question: true,
+            kind: Kind::Question,
+        })
+    }
+
+    fn copied(desk: &Arc<Desk>, device: &str) -> Option<Self> {
+        let mut open = desk.open();
+        if open.copied.len() >= MAX_QUESTIONS || open.copied.iter().any(|it| it == device) {
+            return None;
+        }
+        open.copied.push(device.to_string());
+        Some(Self {
+            desk: Arc::clone(desk),
+            device: device.to_string(),
+            kind: Kind::Copied,
         })
     }
 }
@@ -503,7 +531,9 @@ impl Place {
 impl Drop for Place {
     fn drop(&mut self) {
         let mut open = self.desk.open();
-        if self.question {
+        if self.kind == Kind::Copied {
+            open.copied.retain(|device| *device != self.device);
+        } else if self.kind == Kind::Question {
             open.questions.retain(|device| *device != self.device);
         } else if let Some(count) = open.sessions.get_mut(&self.device) {
             *count -= 1;
@@ -796,15 +826,40 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
             bytes,
             lines,
             hidden,
+            copied,
         } => {
+            if copied && !DeviceInfo::from(&session.device).unasked_text {
+                session.answer(Reply::NotAllowed).await;
+                return Ok(());
+            }
             let about = About {
                 bytes,
                 lines,
                 hidden,
             };
             anyhow::ensure!(about.is_possible(), UNEXPECTED);
+            if copied {
+                let Some(place) = Place::copied(&desk, session.device.id()) else {
+                    session.answer(Reply::Busy).await;
+                    return Ok(());
+                };
+                let asked = Asked::new(session, Permission::Clipboard, place);
+                let request = ClipboardRequest {
+                    asked,
+                    about,
+                    copied,
+                    unasked: false,
+                };
+                let _ = desk.questions.try_send(Incoming::Clipboard(request));
+                return Ok(());
+            }
             ask(&desk, session, Permission::Clipboard, |asked| {
-                Incoming::Clipboard(ClipboardRequest { asked, about })
+                Incoming::Clipboard(ClipboardRequest {
+                    asked,
+                    about,
+                    copied: false,
+                    unasked: false,
+                })
             })
             .await;
         }
@@ -912,12 +967,7 @@ async fn ask(
     let Some(place) = Place::question(desk, session.device.id()) else {
         return session.answer(Reply::Busy).await;
     };
-    let asked = Asked {
-        session,
-        wanted,
-        _question: place,
-        until: Instant::now() + QUESTION_TIMEOUT,
-    };
+    let asked = Asked::new(session, wanted, place);
     // There is room for every question that got a place. If nobody listens any
     // more, dropping it tells the caller.
     let _ = desk.questions.try_send(question(asked));
@@ -1014,8 +1064,17 @@ impl Asked {
         self.let_in().await
     }
 
+    fn new(session: Session, wanted: Permission, place: Place) -> Self {
+        Self {
+            session,
+            wanted,
+            _question: place,
+            until: Instant::now() + QUESTION_TIMEOUT,
+        }
+    }
+
     /// The same, but nobody was asked. So earlier refusals still count.
-    async fn let_in(mut self) -> anyhow::Result<Session> {
+    pub(super) async fn let_in(mut self) -> anyhow::Result<Session> {
         let session = &mut self.session;
         let refusal = if Instant::now() >= self.until {
             "it is too late to answer"
@@ -1056,6 +1115,12 @@ impl Asked {
     /// short and does not grow. It only keeps a program from asking without end.
     pub(super) async fn turn_away(self) {
         pause(self.session.device.id(), self.wanted);
+        self.no().await;
+    }
+
+    /// For what nobody there sent either, so it says nothing about what comes
+    /// next.
+    pub(super) async fn no(self) {
         self.session.answer(Reply::Declined).await;
     }
 }
@@ -1289,10 +1354,22 @@ impl Called {
         context: &OperationContext,
     ) -> anyhow::Result<Self> {
         let device = devices.device(name)?;
+        // What goes there by itself also stops when that is turned off here, as
+        // by another program.
+        let copied = matches!(request, Request::Clipboard { copied: true, .. });
+        let needs: &[Need] = match copied {
+            true => &[Need::UnaskedText],
+            false => &[],
+        };
+        if copied {
+            devices.refresh().await;
+        }
         let pass = devices
-            .admit(device.id(), &[])
+            .admit(device.id(), needs)
             .context(CallError::Removed)?;
-        let joined = reach(server, &device, context).await?;
+        // Something newer may have been copied until then.
+        let retries = if copied { 2 } else { BUSY_RETRIES };
+        let joined = reach(server, &device, retries, context).await?;
         let connection = joined.connect(context).await?;
         let greeting = async {
             let (mut send, mut recv) = connection.accept_bi().await?;
@@ -1397,6 +1474,7 @@ impl Called {
 pub(super) async fn reach(
     server: &str,
     device: &Device,
+    retries: u32,
     context: &OperationContext,
 ) -> anyhow::Result<Joined<()>> {
     let point = meeting_point(device.link(), &device.key);
@@ -1418,7 +1496,7 @@ pub(super) async fn reach(
         if !busy {
             return Err(error);
         }
-        if attempt > BUSY_RETRIES {
+        if attempt > retries {
             return Err(CallError::Busy.into());
         }
         let pause = Duration::from_millis(400 * u64::from(attempt));

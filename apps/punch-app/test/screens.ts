@@ -118,6 +118,8 @@ const scenes: Scene[] = [
   { name: 'home-unasked', set: one({ kind: 'receive', files: [photo], saved: ['sunset.jpg'], peer: pixel, unasked: true, state: { is: 'done' } }) },
   { name: 'home-many-unasked', set: (all) => { all.overview.sessions = [1, 2, 3, 4].map((it) => session({ id: `u${it}`, kind: 'receive', files: [photo], saved: ['sunset.jpg'], peer: pixel, unasked: true, state: { is: it === 4 ? 'stopped' : 'done' } })) } },
   { name: 'device-away', open: ['press("Devices")', 'press("Studio")'] },
+  { name: 'device-clipboard', set: (all) => { all.devices[1]!.unasked_text = true }, open: ['press("Devices")', 'press("work-laptop")'] },
+  { name: 'device-clipboard-linux', set: (all) => { all.desktop.shares_copied = false }, open: ['press("Devices")', 'press("Pixel")'] },
   { name: 'device-shortcut', set: (all) => { all.desktop.clipboard_to = 'd1'; all.desktop.clipboard_shortcut = 'taken' }, open: ['press("Devices")', 'press("Pixel")', 'press("More about this device")'] },
   { name: 'clipboard-sent', set: show({ kind: 'send_clipboard', peer: pixel, connection: 'direct', state: { is: 'done' } }), open: start },
   { name: 'clipboard-asking', set: show({ kind: 'send_clipboard', peer: pixel, state: { is: 'asking' } }), open: start },

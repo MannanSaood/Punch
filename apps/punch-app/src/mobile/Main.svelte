@@ -32,6 +32,7 @@
     const stops = [nav.start(), watchTextSize(), watchEdges()]
     void run(() => punch.start())
     void loadHere()
+    shareCopied()
     return () => stops.forEach((stop) => stop())
   })
 
@@ -67,6 +68,9 @@
     }
   })
 
+  // Nobody asked for it, so nobody has to hear that it did not work.
+  const shareCopied = () => void api.shareCopied().catch(() => {})
+
   function escape(event: KeyboardEvent) {
     if (event.key !== 'Escape') return
     if (ui.data) ui.data = null
@@ -78,7 +82,7 @@
   const known = (id: string) => punch.devices.some((it) => it.id === id)
 </script>
 
-<svelte:window onkeydown={escape} />
+<svelte:window onkeydown={escape} onfocus={shareCopied} />
 
 <main class={nav.way}>
   {#if nav.isTab}<div class="fx"></div>{/if}

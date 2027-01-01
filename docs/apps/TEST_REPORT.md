@@ -64,6 +64,9 @@ Both on one computer with Windows. The person's part, such as every click on a q
 | Send two files and a whole folder to a paired device | Passed. The folder was a small one |
 | Text for the clipboard of the other device: only after a yes, by button and by shortcut | Passed in CI only. On a computer that somebody uses, the test skips it, so that it does not replace what is on the clipboard |
 | Two programs want the shortcut for the clipboard, and the second one says so | Passed in CI only |
+| A shared clipboard between two apps on one computer: only if both sides turned it on, the latest text arrives, and nothing after it is turned off on either side | Passed on Windows, with a file in place of the clipboard |
+| Noticing what somebody copies, and leaving out what is marked as secret | **Not tested with a real password manager.** A test in CI only checks the mark that Punch itself sets, on Windows and macOS |
+| A shared clipboard with a phone | **Not tested.** Neither the two minutes nor the mark of Android |
 | Save a port with a name, and open it again with one click | Passed. The other device was asked nothing new, because it allowed ports |
 | A picture of a chosen device comes without a question, after a yes to that | Passed. Files that still need a question, the limits for a day, and files after a refusal: in `core` only |
 | Use the relay once, for a file and for a terminal | Tested in a browser with a pretended Rust, and in `core`. With two real devices and a relay: **not tested** |

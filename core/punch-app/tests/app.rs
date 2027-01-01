@@ -570,6 +570,88 @@ async fn text_gets_to_the_clipboard_only_with_a_permission_and_a_yes() {
     .await;
 }
 
+/// Somebody copied these there, one right after the other. Waits until all of it
+/// has arrived or was refused.
+async fn copy(side: &Side, texts: &[&str]) {
+    for text in texts {
+        side.app.copied((*text).into()).await;
+    }
+    while side.app.is_sharing_text() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn share_clipboard(side: &mut Side, device: &str, yes: bool) -> Question {
+    let (app, id) = (side.app.clone(), device.to_string());
+    let asking = tokio::spawn(async move { app.ask_shared_clipboard(&id).await });
+    let answer = Answer {
+        yes,
+        ..Answer::default()
+    };
+    let question = side.answer(answer).await;
+    assert_eq!(asking.await.unwrap().unwrap(), yes);
+    assert_eq!(side.app.shares_clipboard().await, yes);
+    question
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_clipboard_is_shared_only_if_both_sides_want_it() {
+    within(async {
+        let server = switchboard().await;
+        let mut computer = Side::new(&server, "computer").await;
+        let mut phone = Side::new(&server, "phone").await;
+        let allowed = [Permission::Clipboard];
+        let (known, there) = pair(&mut computer, &mut phone, &allowed).await;
+        let on = |side: &Side| std::fs::read_to_string(side.folder.join("clipboard")).ok();
+
+        // Not without a yes here, and not without one there, although the phone
+        // may send text. Nobody is asked about it either.
+        copy(&phone, &["nobody wanted it"]).await;
+        for yes in [false, true] {
+            let question = share_clipboard(&mut phone, &there, yes).await;
+            assert!(matches!(question.ask, Ask::SharedClipboard { .. }));
+            assert!(question.sheet().careful);
+            copy(&phone, &["one wanted it"]).await;
+        }
+        assert_eq!(on(&computer), None);
+        assert!(computer.app.overview().questions.is_empty());
+
+        // Then both ways, and without a question.
+        share_clipboard(&mut computer, &known, true).await;
+        let many = ["first", "second", "third", "fourth", "correct horse"];
+        copy(&phone, &many).await;
+        assert_eq!(on(&computer).as_deref(), Some("correct horse"));
+        copy(&computer, &["battery staple"]).await;
+        assert_eq!(on(&phone).as_deref(), Some("battery staple"));
+        for side in [&computer, &phone] {
+            let past = side.app.history().await.unwrap();
+            // Other tests write there too, so only the text counts.
+            assert!(!format!("{past:?}").contains("horse"), "{past:?}");
+            let all = format!("{:?}", side.app.overview());
+            assert!(!all.contains("Clipboard"), "{all}");
+        }
+
+        // Turned off on one side, nothing goes in either direction, and what
+        // somebody sends is asked about again.
+        let stopping = computer.app.stop_sharing_clipboard(&known);
+        stopping.await.unwrap();
+        copy(&phone, &["too late"]).await;
+        copy(&computer, &["too late"]).await;
+        assert_eq!(on(&computer).as_deref(), Some("correct horse"));
+        assert_eq!(on(&phone).as_deref(), Some("battery staple"));
+        let sent = phone.app.send_clipboard(&there, "asked".into());
+        let sent = sent.await.unwrap();
+        assert!(matches!(computer.yes().await.ask, Ask::Clipboard { .. }));
+        assert_eq!(phone.over(&sent).await.state, State::Done);
+        assert_eq!(on(&computer).as_deref(), Some("asked"));
+
+        // Taking the permission away takes this away too.
+        phone.app.deny(&there, Permission::Clipboard).await.unwrap();
+        assert!(!phone.app.shares_clipboard().await);
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn paired_devices_send_chat_and_share_ports() {
     within(async {

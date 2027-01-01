@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    askPermissions, askRemove, askUnaskedFiles, askUnattended, chat, deny, denyUnaskedFiles, denyUnattended, openTerminal, sendClipboard, setClipboardKey,
+    askPermissions, askRemove, askSharedClipboard, askUnaskedFiles, askUnattended, chat, deny, denySharedClipboard, denyUnaskedFiles, denyUnattended, openTerminal, sendClipboard, setClipboardKey,
   } from '../../shared/api.ts'
   import type { Device, Permission } from '../../shared/types.ts'
   import Back from '../Back.svelte'
@@ -30,7 +30,7 @@
   const alone = $derived(!!device.unattended_until && new Date(device.unattended_until) > new Date())
   const permissions: [Permission, string, string][] = $derived([
     ['files', 'Send files to this computer', device.unasked_files ? 'Asks you, except for pictures and the like' : 'Asks you every time'],
-    ['clipboard', 'Send you text to paste', 'Asks you every time. It never reads your clipboard'],
+    ['clipboard', 'Send you text to paste', device.unasked_text ? 'Does not ask. You share the clipboard' : 'Asks you every time. It never reads your clipboard'],
     ['ports', 'Open ports that you share', 'Only those that you choose'],
     ['chat', 'Start a chat', 'Asks you every time'],
     ['terminal', 'Open a terminal here', alone ? 'Does not ask now' : 'Asks you every time'],
@@ -62,6 +62,11 @@
     await desk.run(() => desk.punch.loadDevices())
   }
 
+  async function sharesClipboard(on: boolean) {
+    await desk.run<unknown>(() => (on ? askSharedClipboard(device.id) : denySharedClipboard(device.id)))
+    await desk.run(() => desk.punch.loadDevices())
+  }
+
   async function remove() {
     if (!(await desk.run(() => askRemove(device.id)))) return
     await desk.run(() => desk.punch.loadDevices())
@@ -90,6 +95,16 @@
 </div>
 </div>
 <div class="stack">
+
+{#if desk.desktop}
+  <div class="rows"><Switch label="Share the clipboard" on={device.unasked_text} change={sharesClipboard}>
+    {#if !desk.desktop.shares_copied}What is copied there can be pasted here. Linux does not tell Punch what is a password, so nothing that you copy here goes there by itself.
+    {:else if device.platform === 'linux'}What you copy here can be pasted there. Linux does not tell Punch what is a password, so nothing that is copied there comes here by itself.
+    {:else if isPhone(device.platform)}What you copy here can be pasted there. What is copied there comes here when Punch is opened there.
+    {:else}Copy on one, paste on the other. Text only, and not what a password manager marks as secret.{/if}
+    Turn it on there too.
+  </Switch></div>
+{/if}
 
 <section class="stack tight">
   <h2>What <Name text={name} /> may do here</h2>

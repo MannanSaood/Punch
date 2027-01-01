@@ -3,6 +3,7 @@
 
 mod autostart;
 mod clipboard;
+mod copied;
 mod seen;
 #[cfg(target_os = "macos")]
 mod service;
@@ -112,6 +113,7 @@ pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
 
     let (handle, app) = (handle.clone(), app(handle));
     tauri::async_runtime::spawn(updates::watch(handle.clone(), app.clone()));
+    tauri::async_runtime::spawn(copied::watch(app.clone()));
     tauri::async_runtime::spawn(watch(handle, app, tray.ok()));
     Ok(())
 }
@@ -427,6 +429,7 @@ pub fn desktop(handle: &AppHandle) -> Result<Desktop> {
         updates: updates::state(handle),
         newer: updates::newer(handle),
         clipboard_to: app(handle).settings().clipboard_to,
+        shares_copied: copied::WORKS,
         clipboard_shortcut: *lock(&handle.state::<Keys>().clipboard),
     })
 }

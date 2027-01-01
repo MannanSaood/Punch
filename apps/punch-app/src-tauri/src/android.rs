@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tauri::plugin::PluginHandle;
@@ -704,6 +705,44 @@ pub async fn send_clipboard(handle: &AppHandle, device: &str) -> Result<String> 
     // Android refuses this while no window of Punch is in front.
     let copied: Value<String> = bridge.call("copied", ()).await?;
     app.send_clipboard(device, copied.value).await
+}
+
+static ASKING: AtomicBool = AtomicBool::new(false);
+
+/// What was copied before somebody turned on sharing is not meant for anybody.
+/// Nothing is shared until this is dropped, and nothing older after that.
+pub struct Forget(AppHandle);
+
+pub fn forget_copied(handle: &AppHandle) -> Forget {
+    ASKING.store(true, Ordering::SeqCst);
+    Forget(handle.clone())
+}
+
+impl Drop for Forget {
+    fn drop(&mut self) {
+        let handle = self.0.clone();
+        tauri::async_runtime::spawn(async move {
+            let forgotten: Result<Value<Option<String>>> =
+                parts(&handle).1.call("forgetCopied", ()).await;
+            // Otherwise nothing goes until Punch starts again.
+            if forgotten.is_ok() {
+                ASKING.store(false, Ordering::SeqCst);
+            }
+        });
+    }
+}
+
+/// For the devices that share the clipboard. Android says which text is secret,
+/// and the phone leaves that out, and what it told before.
+pub async fn share_copied(handle: &AppHandle) -> Result<()> {
+    let (app, bridge) = parts(handle);
+    if app.shares_clipboard().await && !ASKING.load(Ordering::SeqCst) {
+        let copied: Value<Option<String>> = bridge.call("newlyCopied", ()).await?;
+        if let Some(text) = copied.value {
+            app.copied(text).await;
+        }
+    }
+    Ok(())
 }
 
 /// Received files always go to Downloads/Punch, where other apps find them.

@@ -362,6 +362,7 @@ impl Question {
             Ask::Permissions {
                 now,
                 unasked_files,
+                unasked_text,
                 wanted,
                 administrator,
                 clipboard,
@@ -372,6 +373,9 @@ impl Question {
                     let (text, mut detail) = sentence(permission);
                     if permission == Permission::Files && *unasked_files {
                         detail = "You accept each time, except for pictures and the like.";
+                    }
+                    if permission == Permission::Clipboard && *unasked_text {
+                        detail = "You share the clipboard with it, so nobody is asked.";
                     }
                     sheet.choices.push(Choice {
                         text: text.into(),
@@ -491,6 +495,32 @@ impl Question {
                 ];
                 sheet.yes = "Do not ask".into();
                 sheet.no = "Keep asking".into();
+                sheet.careful = true;
+            }
+            Ask::SharedClipboard { sends, phone } => {
+                sheet.title = format!("Share the clipboard with {who}?");
+                sheet.lines = vec![format!(
+                    "Text that is copied on {who} replaces what is on your clipboard. Nobody is \
+                     asked each time."
+                )];
+                if *sends {
+                    let when = match phone {
+                        true => ", when you open Punch within two minutes",
+                        false => "",
+                    };
+                    sheet.lines.push(format!(
+                        "Text that you copy here goes to {who} by itself{when}. What a password \
+                         manager marks as secret stays here. Everything else goes, also passwords \
+                         that you copy from somewhere else."
+                    ));
+                }
+                sheet.lines.push(
+                    "It starts once it is turned on there too. This also allows that device to \
+                     send you text, which stays allowed when you turn this off."
+                        .into(),
+                );
+                sheet.yes = "Share it".into();
+                sheet.no = "Do not share".into();
                 sheet.careful = true;
             }
             Ask::RelayOnce => {
@@ -696,6 +726,7 @@ mod tests {
         let asked = question(Ask::Permissions {
             now: vec![Permission::Chat],
             unasked_files: false,
+            unasked_text: false,
             wanted: vec![],
             administrator: false,
             clipboard: false,
@@ -707,6 +738,7 @@ mod tests {
             let asked = question(Ask::Permissions {
                 now: vec![],
                 unasked_files: false,
+                unasked_text: false,
                 wanted: vec![wanted],
                 administrator: false,
                 clipboard: false,

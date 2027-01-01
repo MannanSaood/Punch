@@ -10,6 +10,7 @@
 //! A page never names a file or a folder. It gets numbers for files that a
 //! person chose in a system dialog, dropped, or shared from another app.
 
+mod copied;
 mod error;
 mod history;
 mod model;
@@ -112,6 +113,8 @@ struct Inner {
     watched: Mutex<work::Watched>,
     /// What each device sent without anybody being asked.
     unasked: Mutex<unasked::Allowance>,
+    /// Text on its way because it was copied.
+    copied: copied::Copied,
     /// Files of an earlier run that could only be saved now.
     late: watch::Sender<Vec<String>>,
 }
@@ -223,6 +226,7 @@ impl App {
             turn: AtomicU64::new(0),
             watched: Mutex::default(),
             unasked: Mutex::default(),
+            copied: copied::Copied::default(),
             late: watch::Sender::default(),
         })))
     }
@@ -554,7 +558,12 @@ impl App {
 
     /// Taking something away needs no question, and works at once.
     pub async fn deny(&self, device: &str, permission: Permission) -> Result<()> {
-        Ok(self.devices().await?.deny(device, permission).await?)
+        // It counts at once, also if it cannot be saved.
+        let denied = self.devices().await?.deny(device, permission).await;
+        if permission == Permission::Clipboard {
+            self.stop_copied(device);
+        }
+        Ok(denied?)
     }
 
     /// Ask about every file of that device again.

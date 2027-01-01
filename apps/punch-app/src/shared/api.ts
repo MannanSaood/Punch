@@ -122,6 +122,12 @@ export const askPermissions = (device: string, wanted: T.Permission[] = []) =>
  * are saved without asking, up to a limit for each day. */
 export const askUnaskedFiles = (device: string) => invoke<boolean>('ask_unasked_files', { device })
 export const denyUnaskedFiles = (device: string) => invoke<void>('deny_unasked_files', { device })
+/** Opens a question. Then what is copied on one of the two goes to the other,
+ * once it is turned on there too. */
+export const askSharedClipboard = (device: string) => invoke<boolean>('ask_shared_clipboard', { device })
+export const denySharedClipboard = (device: string) => invoke<void>('deny_shared_clipboard', { device })
+/** A phone only sees what was copied while Punch is in front. */
+export const shareCopied = () => invoke<void>('share_copied')
 export const askUnattended = (device: string, hours: number) =>
   invoke<boolean>('ask_unattended', { device, hours })
 export const askHosting = () => invoke<boolean>('ask_hosting')

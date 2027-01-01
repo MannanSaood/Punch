@@ -1,5 +1,6 @@
-//! The clipboard of the system. It is only read when a person sends it, and
-//! only written when a person accepts what another device sent.
+//! The clipboard of the system. It is read when a person sends it, and written
+//! when a person accepts what another device sent. `copied.rs` is for devices
+//! that share it.
 
 use super::app;
 use crate::pages;
@@ -58,7 +59,7 @@ impl Drop for Reading {
 }
 const LONGEST_READ: Duration = Duration::from_secs(5);
 
-async fn read() -> Result<std::result::Result<String, arboard::Error>> {
+pub async fn read() -> Result<std::result::Result<String, arboard::Error>> {
     if READING.swap(true, Ordering::SeqCst) {
         let message = "the clipboard is being read already";
         return Err(Error::new(Code::Other, message));
@@ -127,6 +128,10 @@ pub fn pressed(handle: &AppHandle) {
     });
 }
 
+/// There is only one, and tests run at the same time.
+#[cfg(test)]
+pub static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,6 +142,7 @@ mod tests {
         if std::env::var_os("CI").is_none() || cfg!(target_os = "linux") {
             return;
         }
+        let _alone = ALONE.blocking_lock();
         put("from Punch", &|| true).unwrap();
         put("too late", &|| false).unwrap();
         assert_eq!(with(arboard::Clipboard::get_text).unwrap(), "from Punch");
