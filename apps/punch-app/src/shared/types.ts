@@ -126,6 +126,8 @@ export type Device = {
   unasked_files: boolean
   /** What is copied there goes onto the clipboard here, and the other way round. */
   unasked_text: boolean
+  /** What it called itself when it was paired, if it has another name here. */
+  called_itself: string | null
 }
 export type ThisDevice = {
   name: string

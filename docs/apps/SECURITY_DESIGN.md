@@ -21,7 +21,7 @@ Nothing here is unbreakable. [What remains](#what-remains) lists what this desig
 | T4 | Malicious or taken-over signalling server | Sees random names and addresses. Cannot read, alter or start a session. Can refuse service and see who is online when |
 | T5 | Malicious relay, or someone on the network path | Carries encrypted QUIC. Sees temporary keys, never the permanent one. Can tell that it is Punch, and whether two devices are pairing or already paired |
 | T6 | Paired device that was taken over | Has only what it was allowed. Every request is checked again in Rust. Remove it |
-| T7 | Taken-over screen (the app's web view) | Approvals happen outside the main page: see [The apps](#the-apps). It can still misuse what is already open, such as a terminal on another computer |
+| T7 | Taken-over screen (the app's web view) | Approvals happen outside the main page: see [The apps](#the-apps). It can still misuse what is already open, such as a terminal on another computer, and give paired devices other names |
 | T8 | Replayed, reordered or altered messages | Fresh keys for every session, counters, and signatures tied to one connection |
 | T9 | Downgrade to an older, weaker protocol | There is one version. No negotiation |
 | T10 | Flooding, or repeated requests until someone taps Approve | Limits, one question at a time, and a pause after each refusal |
@@ -95,7 +95,7 @@ words = first 44 bits of H("punch pairing words 1", export("punch words"),
 - **They do not help if you pair with the attacker on purpose.** The screen says so, and asks "Did you start this?"
 - If only one side stores the other because the connection broke at the last moment, nothing opens: the other side does not know it. The app says so and suggests pairing again.
 - Pairing again with the same device replaces the old entry and **turns every permission off**.
-- The name is fixed at pairing and unique in this device's list: a second "Pixel" becomes "Pixel 2". The other device cannot rename itself later.
+- The name is fixed at pairing and unique in this device's list: a second "Pixel" becomes "Pixel 2". The other device cannot rename itself later. The person here can, which changes nothing else: names stay unique, permissions and the key belong to the same entry, and "More about this device" still says what it called itself. Nobody is asked, so a taken-over page could swap the names of two devices. What they may do does not move with the names.
 - Approval waits at most 5 minutes.
 
 ### What both keep

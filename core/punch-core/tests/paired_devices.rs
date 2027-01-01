@@ -271,6 +271,42 @@ async fn pairing_again_starts_from_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_device_can_get_another_name_here() {
+    within(async {
+        let pair = paired().await;
+        let computer = &pair.computer;
+        // Folders may not differ only in capitals everywhere.
+        let other = pair.folder.device("other").await;
+        other.set_name("Phone").await.unwrap();
+        self::pair(&pair.url, computer, &other).await;
+        let second = computer.find("Phone 2").unwrap();
+        assert_eq!(second.called_itself.as_deref(), Some("Phone"));
+
+        pair.allow(Permission::Files).await;
+        let renamed = computer.rename(&pair.id, " My  phone ").await.unwrap();
+        assert_eq!(renamed.name, "My phone");
+        assert_eq!(renamed.called_itself.as_deref(), Some("phone"));
+        // It is still the same one, and may do what it could do before.
+        assert_eq!(computer.find("my phone").unwrap().id, pair.id);
+        assert_eq!(renamed.permissions, [Permission::Files]);
+        assert!(computer.find("phone").is_err());
+        // Nobody can be taken for somebody else.
+        for taken in ["my PHONE", "", "a\u{202e}b"] {
+            assert!(computer.rename(&second.id, taken).await.is_err());
+        }
+        // The phone keeps its own name, and the one here outlasts a new pairing.
+        assert_eq!(pair.phone.settings().unwrap().name, "phone");
+        self::pair(&pair.url, computer, &pair.phone).await;
+        let again = computer.find("My phone").unwrap();
+        assert_ne!(again.id, pair.id);
+        assert!(again.permissions.is_empty());
+        let back = computer.rename(&again.id, "phone").await.unwrap();
+        assert_eq!(back.called_itself, None);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn files_go_where_the_person_says() {
     within(async {
         let mut pair = paired().await;

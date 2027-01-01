@@ -309,6 +309,7 @@
         <Tick size={7} />
         <p class="name large">{name}</p>
         <p class="t2">{say.pair.doneNote}</p>
+        {#if session.peer}<button class="btn quiet" onclick={() => session.peer && nav.go({ at: 'edit', what: 'device', id: session.peer.id })}><Icon name="edit" />{say.pair.name}</button>{/if}
         <StayReachable offer />
       </div>
     </div>

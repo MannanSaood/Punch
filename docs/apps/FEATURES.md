@@ -35,6 +35,7 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 | S21 | Find a phone | v1 | A paired device makes it ring and sees its battery. Needs a permission |
 | S22 | Control music and video on a computer | v1 | From a phone. Needs a permission, and nobody is asked each time. Not on Wayland |
 | S23 | Use the phone as touchpad and keyboard of a computer | v1 | The computer asks each time, and shows a sign while it lasts. Not on Wayland. There is no picture of the screen |
+| S24 | Your own name for a paired device | v1 | Like "My phone". Only on the device where it was given. It stays when the device is paired again |
 | S17 | Saved connections, such as "Jellyfin on the home server" | v1 | In the app. A name for a port of a paired device, which still decides each time |
 | S18 | Accept low-risk files from chosen devices without asking | v1 | Only pictures, sound, video and plain text, up to 1 GB a day. Off at first. |
 
