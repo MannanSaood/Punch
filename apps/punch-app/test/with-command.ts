@@ -469,7 +469,7 @@ async function devices() {
     await it.see('Ready.')
     await until('the device', async () => (await invoke('online')).includes(box))
     const view = await invoke('look', { device: box })
-    assert.deepEqual(view, { permissions: [], ports: [] })
+    assert.deepEqual(view, { permissions: [], ports: [], battery: null })
     const id = await send('denied.bin', { with: 'device', id: box })
     const end = await until('the end', async () => { const now = await session(id); return now.state.is === 'failed' && now })
     assert.match(end.state.error.code, /needs_permission|not_allowed/)
