@@ -64,7 +64,7 @@ const scenes: Scene[] = [
   { ...at('history-none', { at: 'history' }), make: '{ answers: { history: [] } }' },
   at('device', { at: 'device', id: 'pc' }), { ...at('device-strict', { at: 'device', id: 'pc' }), make: `{ sessions: [session({ kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 } })], answers: { look: { permissions: [], ports: [{ port: 3000, protocol: 'tcp', name: 'Web server' }] } } }` }, at('device-away', { at: 'device', id: 'phone' }),
   { ...at('settings-reach', { at: 'settings' }), make: '{ answers: { reach: { on: true, limited: true } } }' },
-  at('edit-name', { at: 'edit', what: 'name' }), at('edit-server', { at: 'edit', what: 'server' }),
+  at('edit-name', { at: 'edit', what: 'name' }), at('edit-device', { at: 'edit', what: 'device', id: 'phone' }), at('edit-server', { at: 'edit', what: 'server' }),
   s('preparing', `kind: 'send', peer: null, state: { is: 'preparing' }`),
   s('code-send', `kind: 'send', peer: null, connection: null, state: ${CODE}`),
   s('code-pair', `kind: 'pair', files: [], peer: null, state: ${CODE}`),
@@ -301,6 +301,15 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     assert.equal(await tab.run('document.activeElement.tagName'), 'H1')
     await tab.run('history.back()')
     await tab.title('Punch')
+  },
+  async 'a paired device gets another name'(tab) {
+    await tab.show({ name: 'name', screen: { at: 'device', id: 'pc' } })
+    await tab.press('Studio PC. Change the name')
+    await tab.title('Your name for it')
+    await tab.type('#edit input', 'My computer')
+    await tab.press('Save')
+    await tab.title('Device')
+    assert.deepEqual(await tab.calls('rename_device'), [{ device: 'pc', name: 'My computer' }])
   },
   async 'a code is typed, wrong, and typed again'(tab) {
     await tab.show({ name: 'home' })

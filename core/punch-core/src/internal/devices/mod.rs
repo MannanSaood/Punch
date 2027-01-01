@@ -205,6 +205,10 @@ pub(crate) struct Device {
     /// Notifications of this device go there. Missing in older lists.
     #[serde(default)]
     notified: Option<Mark>,
+    /// The name it gave itself when it was paired. The person here can give it
+    /// another one. Missing in older lists.
+    #[serde(default)]
+    called_itself: Option<String>,
 }
 
 impl Device {
@@ -341,6 +345,9 @@ pub struct DeviceInfo {
     /// Whether it gets the notifications of this device.
     #[serde(default)]
     pub notified: bool,
+    /// The name it gave itself when it was paired, if it has another one here.
+    #[serde(default)]
+    pub called_itself: Option<String>,
 }
 
 impl From<&Device> for DeviceInfo {
@@ -359,6 +366,7 @@ impl From<&Device> for DeviceInfo {
             unasked_files: device.unasked.is_some(),
             unasked_text: device.unasked_text.is_some(),
             notified: device.notified.is_some(),
+            called_itself: device.called_itself.clone().filter(|it| *it != device.name),
         }
     }
 }
@@ -689,6 +697,24 @@ impl Devices {
         .await
     }
 
+    /// Call a paired device something else, only here. It does not learn that.
+    /// Whatever runs with it goes on.
+    pub async fn rename(&self, id: &str, name: &str) -> anyhow::Result<DeviceInfo> {
+        let name = checked_name(name)?;
+        self.change(|list| {
+            let others = list.devices.iter().filter(|it| it.id != id);
+            anyhow::ensure!(
+                !others.into_iter().any(|it| same_name(&it.name, &name)),
+                "another device already has this name"
+            );
+            let device = list.device(id)?;
+            let before = std::mem::replace(&mut device.name, name);
+            device.called_itself.get_or_insert(before);
+            Ok(DeviceInfo::from(&*device))
+        })
+        .await
+    }
+
     /// Turn the switch "paired devices may ask for a terminal here" on or off.
     pub async fn set_hosting(&self, on: bool) -> anyhow::Result<()> {
         if !on {
@@ -898,11 +924,13 @@ impl Devices {
     }
 
     /// Keep a device that both people approved. Pairing again replaces the old
-    /// entry and turns everything off.
+    /// entry and turns everything off. Only a name that a person here gave it stays.
     pub(crate) async fn add(&self, new: NewDevice) -> anyhow::Result<DeviceInfo> {
         let old = self.all()?;
-        let old = old.iter().filter(|device| device.key == new.key);
+        let old = old.iter().find(|device| device.key == new.key);
         self.refuse(old.map(|device| device.id.clone()));
+        let given = old.map(DeviceInfo::from);
+        let given = given.and_then(|it| it.called_itself.and(Some(it.name)));
         self.change(|list| {
             list.devices.retain(|device| device.key != new.key);
             anyhow::ensure!(
@@ -911,7 +939,7 @@ impl Devices {
             );
             let device = Device {
                 id: mark(),
-                name: free_name(&new.name, &list.devices),
+                name: free_name(given.as_ref().unwrap_or(&new.name), &list.devices),
                 platform: new.platform,
                 key: new.key,
                 link: *new.link,
@@ -922,6 +950,7 @@ impl Devices {
                 unasked: None,
                 unasked_text: None,
                 notified: None,
+                called_itself: Some(new.name),
             };
             let info = DeviceInfo::from(&device);
             list.devices.push(device);

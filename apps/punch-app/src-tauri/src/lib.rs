@@ -98,6 +98,7 @@ pub fn run() {
             commands::send,
             commands::services,
             commands::set_autostart,
+            commands::rename_device,
             commands::set_name,
             commands::set_reach,
             commands::set_terminal_limits,

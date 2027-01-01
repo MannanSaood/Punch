@@ -542,6 +542,17 @@ pub async fn update(webview: Webview, handle: AppHandle, app: App<'_>) -> Result
 }
 
 #[tauri::command]
+pub async fn rename_device(
+    webview: Webview,
+    app: App<'_>,
+    device: String,
+    name: String,
+) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.rename_device(&device, &name).await
+}
+
+#[tauri::command]
 pub async fn set_name(webview: Webview, app: App<'_>, name: String) -> Result<()> {
     only(Page::Main, &webview)?;
     app.set_name(&name).await

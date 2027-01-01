@@ -192,6 +192,8 @@ enum DevicesAction {
         #[arg(required = true, value_enum)]
         permissions: Vec<Permission>,
     },
+    /// Call a paired device something else, only on this one
+    Rename { device: String, name: String },
     /// Forget a device and end everything it is doing here
     Remove { device: String },
     /// Let a device open terminals here without asking, for a limited time
@@ -427,6 +429,7 @@ async fn manage(server: String, action: Option<DevicesAction>) -> anyhow::Result
             device,
             permissions,
         }) => paired::deny(device, core(permissions)).await,
+        Some(DevicesAction::Rename { device, name }) => paired::rename(device, name).await,
         Some(DevicesAction::Remove { device }) => paired::remove(device).await,
         Some(DevicesAction::Unattended { device, hours, .. }) => {
             paired::unattended(device, hours).await
@@ -436,7 +439,7 @@ async fn manage(server: String, action: Option<DevicesAction>) -> anyhow::Result
             idle_minutes,
             max_minutes,
         }) => paired::terminals(state == Switch::On, idle_minutes, max_minutes).await,
-        Some(DevicesAction::Name { name }) => paired::rename(name).await,
+        Some(DevicesAction::Name { name }) => paired::set_name(name).await,
         Some(DevicesAction::History) => paired::history().await,
         Some(DevicesAction::Reset) => paired::reset().await,
     }

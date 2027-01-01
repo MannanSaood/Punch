@@ -12,6 +12,7 @@ export type Screen =
   | { at: 'chat' | 'terminal' | 'ports' | 'pair' | 'network' | 'guide' | 'text' }
   | { at: 'session' | 'device' | 'remote'; id: string }
   | { at: 'edit'; what: 'name' | 'server' | 'relay' }
+  | { at: 'edit'; what: 'device'; id: string }
 
 type Entry = { screen: Screen; depth: number }
 

@@ -147,6 +147,7 @@ export const askRemove = (device: string) => invoke<boolean>('ask_remove', { dev
 export const askClearHistory = () => invoke<boolean>('ask_clear_history')
 
 export const thisDevice = () => invoke<T.ThisDevice>('this_device')
+export const renameDevice = (device: string, name: string) => invoke<void>('rename_device', { device, name })
 export const setName = (name: string) => invoke<void>('set_name', { name })
 /** Asks first if they can stay open longer than before. False if nothing was changed. */
 export const setTerminalLimits = (idleMinutes: number, maxMinutes: number) =>

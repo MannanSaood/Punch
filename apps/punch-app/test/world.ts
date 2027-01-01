@@ -35,9 +35,9 @@ export function world(): World {
   return {
     overview: { sessions: [], questions: [], picked: [], offered: null, online: true },
     devices: [
-      { ...pixel, platform: 'android', paired_at: '2026-12-02T10:00:00Z', permissions: ['files', 'chat'], has_unlock: true, unattended_until: null, unasked_files: false, unasked_text: false },
-      { id: 'd2', name: 'work-laptop', platform: 'linux', paired_at: '2026-11-20T10:00:00Z', permissions: ['files', 'clipboard', 'ports', 'chat', 'terminal'], has_unlock: false, unattended_until: null, unasked_files: false, unasked_text: false },
-      { id: 'd3', name: 'Studio', platform: 'macos', paired_at: '2026-10-01T10:00:00Z', permissions: [], has_unlock: false, unattended_until: null, unasked_files: false, unasked_text: false },
+      { ...pixel, platform: 'android', paired_at: '2026-12-02T10:00:00Z', permissions: ['files', 'chat'], has_unlock: true, unattended_until: null, unasked_files: false, unasked_text: false, called_itself: null },
+      { id: 'd2', name: 'work-laptop', platform: 'linux', paired_at: '2026-11-20T10:00:00Z', permissions: ['files', 'clipboard', 'ports', 'chat', 'terminal'], has_unlock: false, unattended_until: null, unasked_files: false, unasked_text: false, called_itself: null },
+      { id: 'd3', name: 'Studio', platform: 'macos', paired_at: '2026-10-01T10:00:00Z', permissions: [], has_unlock: false, unattended_until: null, unasked_files: false, unasked_text: false, called_itself: null },
     ],
     online: ['d1', 'd2'],
     views: {
