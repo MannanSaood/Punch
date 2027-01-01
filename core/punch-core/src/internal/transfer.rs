@@ -1633,6 +1633,12 @@ async fn fetch_chunks(
         .await;
     if joined.is_err() {
         handles.shutdown().await;
+        drop(fetching);
+        // What a stream began to read or write goes on without it. Until that is
+        // over, nobody could open the file to continue.
+        while Arc::strong_count(&partial_file) > 1 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
     // Before the note is written for the last time, or removed.
     saver.stop().await;
