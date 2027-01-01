@@ -153,7 +153,8 @@ With the desktop app, one more measurement: the app removed the command in under
 | The notification about pictures that came without a question stayed after a tap, if Android had put it together with "Punch stays reachable" | Fixed: it is on its own |
 | When Android replaced the window of the app, the page in the old one went on unseen | Fixed: it ends with its window |
 | Guessing a port works by chance. It made 244 of 245 connections in the lab direct, half of them within 2.4 seconds, and the slowest took 5.4. The other one stayed on the relay | Expected. The lab now tries a second time, and says so |
-| Debug builds send about 5 MB/s on one computer | Not a measurement of the product: builds for people are optimised. Measure it with the installers |
+| Debug builds send about 5 MB/s on one computer | Not a measurement of the product: builds for people are optimised, and the Android app for testers is now as well. Measure it with the installers |
+| Transfers over Wi-Fi and mobile data were slow | Changed. Between simulated networks they are [several times as fast](CONNECTIVITY.md). **Not measured on real Wi-Fi, 4G or 5G**, and not how much battery it takes |
 
 ## What the owner has to test
 
@@ -186,7 +187,7 @@ This needs an Android phone and a second computer. **About an hour.** Write "yes
 9. In the dark and in daylight, scan the code on the screen of the computer. Is it read within a second or two?
 10. Turn on "Stay reachable", close the app, and leave the phone alone for a night. Can the computer still send it a file in the morning? How much battery did Punch use?
 11. Send a folder from a cloud storage app, if you have one.
-12. On the computer, allow the phone to use "Play, pause and change the volume" and "the pointer and the keyboard". Play some music, and use the keys on the page of the computer. Then open the touchpad: move, click, scroll with two fingers, drag a window, type a few words. Is it quick enough? Press Ctrl+Alt+K on the computer. Does it end at once?
+12. On the computer, allow the phone to use "Play, pause and change the volume" and "the pointer and the keyboard". On the phone, open the computer and then "Remote". Play some music, press the keys and turn the ring of dots. Is the volume easy to set? Then open the touchpad: move, click, scroll with two fingers, drag a window, type a few words. Is it quick enough? Press Ctrl+Alt+K on the computer. Does it end at once?
 
 More steps for the phone, if you have the time, are in the [contract](APP_CONTRACT.md#test-on-a-real-phone).
 

@@ -308,7 +308,7 @@ v1 does not confine the shell and does not claim to.
 ### Media keys
 
 - **A permission of its own, off at first, and only for computers.** Nobody is asked each time, and the question for the permission says so.
-- Only six keys: play or pause, next, previous, louder, quieter and mute. With this permission alone, the computer refuses every other action and ends the session, whatever the page of the other device sends.
+- Only the keys for play or pause, next, previous, louder, quieter and mute. With this permission alone, the computer refuses every other action and ends the session, whatever the page of the other device sends.
 - It is not listed while it runs, and not in the history. Taking the permission away ends it within a second.
 
 ### Pointer and keyboard
@@ -318,14 +318,15 @@ v1 does not confine the shell and does not claim to.
 - A permission of its own, off at first, with the same warnings. A person at the computer says yes **each time**. There is no access without a person for this.
 - If the other device can prove that a person is there, it has to do that each time.
 - Not while Punch runs as root, as Administrator or as a service.
-- Only one device at a time. It ends after the same times as a terminal: 10 minutes without use, 60 minutes in total, unless the owner changed that.
+- Only one device at a time has the pointer. Another one may have a terminal meanwhile. It ends after the same times as a terminal: 10 minutes without use, 60 minutes in total, unless the owner changed that.
 - The sign that stays on top, the bar in the window, the tray, the shortcut, `punch stop` and every Stop button end it. So do taking the permission away and removing the device. After that, nothing that was still on its way is done, and a button that was held is let go.
 - The log keeps who, when, how long and how it ended. Never what was typed or clicked.
 - The switch "Paired devices may ask for a terminal here" does not count for it.
 
 What is different:
 
-- **The other device cannot answer Punch.** While Punch has any question open on this computer, everything from the other device is dropped, and its person is told why. Otherwise it could give itself more, such as a terminal or a second device. This is checked before every single action. **It only covers questions of Punch.** It can press "yes" in every other program, and it can use the main window of Punch like a person: send picked files, or write in an open chat.
+- **The other device cannot answer the questions of the app.** While one is open on this computer, everything from the other device is dropped, and its person is told why. So it cannot click on "Allow" there. This is checked before every single action.
+- **That does not keep it from giving itself more.** It can press "yes" in every other program, and in dialogs of the system such as the one for the download folder. It can use the main window of Punch like a person. **Where the `punch` command is installed, it can open a terminal on the screen and use that to allow itself a terminal without questions, which lasts longer than this session.** Look at the permissions afterwards if you do not trust whoever had it.
 - **Windows keeps it out of windows of programs that run as Administrator,** and out of the question for administrator rights if that has a screen of its own, which is usual. Nothing like that was checked on macOS and Linux.
 - **The other device does not see the screen.** Punch sends no picture.
 - **Not on Wayland:** it lets no program do that. The app does not offer the two permissions there. On macOS, the system asks for "Accessibility" first, and a person has to turn it on in the settings. Once it is on, every part of Punch could use it.

@@ -98,6 +98,8 @@ const scenes: Scene[] = [
   { name: 'terminal', page: 'terminal.html' },
   { name: 'terminal-asking', page: 'terminal.html', make: `{ terminal: { state: { is: 'asking' } } }` },
   { name: 'terminal-over', page: 'terminal.html', make: `{ terminal: { state: { is: 'done' }, end: 'idle' } }` },
+  at('remote', { at: 'remote', id: 'pc' }),
+  { ...at('remote-locked', { at: 'remote', id: 'pc' }), make: `{ answers: { look: { permissions: ['media'], ports: [] } } }` },
   { name: 'pointer', page: 'pointer.html' },
   { name: 'pointer-asking', page: 'pointer.html', make: `{ pointer: { state: { is: 'asking' } } }` },
   { name: 'pointer-paused', page: 'pointer.html', make: `{ pointer: { paused: true } }` },
@@ -796,7 +798,6 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await sleep(100)
     const moved = (await acts()).slice(2) as { do: string; x: number; y: number }[]
     assert(moved.length && moved.every((it) => it.do === 'move' && it.x > 0 && it.y === 0), JSON.stringify(moved))
-    await tab.tap('Louder')
     await tab.tap('Right')
     await tab.tap('Use the keyboard')
     await tab.until('the field', `document.activeElement.matches('input.field')`)
@@ -804,12 +805,12 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.tap('Tab')
     await sleep(100)
     assert.deepEqual((await acts()).slice(2 + moved.length), [
-      { do: 'media', key: 'louder' }, { do: 'press', button: 'right' }, { do: 'release', button: 'right' }, { do: 'type', text: 'hé' }, { do: 'key', key: 'tab' },
+      { do: 'press', button: 'right' }, { do: 'release', button: 'right' }, { do: 'type', text: 'hé' }, { do: 'key', key: 'tab' },
     ])
   },
   async 'keys for media connect with the first one'(tab) {
-    await tab.show({ name: 'media', screen: { at: 'devices' } })
-    await tab.tap('Studio PC')
+    await tab.show({ name: 'media', screen: { at: 'device', id: 'pc' } })
+    await tab.tap('Remote')
     await tab.tap('Play or pause')
     await tab.tap('Louder')
     await sleep(100)
@@ -817,7 +818,23 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     assert.deepEqual(await tab.calls('press_media'), [])
     await tab.run(`fakeSession({ id: 'm', kind: 'media', files: [], progress: null })`)
     await sleep(100)
-    assert.deepEqual((await tab.calls('press_media')).map((it: { key: string }) => it.key), ['play_pause', 'louder'])
+    const pressed = async () => (await tab.calls('press_media')).map((it: { key: string }) => it.key)
+    assert.deepEqual(await pressed(), ['play_pause', 'louder'])
+    // The ring around them can be turned, and only the ring.
+    const ring = await tab.run(`(() => { const it = document.querySelector('.dial').getBoundingClientRect(); return { x: it.x + it.width / 2, y: it.y + it.height / 2, r: it.width * 0.455 } })()`)
+    const turn = async (from: number, to: number, far = 1) => {
+      const mouse = (type: string, angle: number) => tab.do('Input.dispatchMouseEvent', { type, x: ring.x + ring.r * far * Math.sin(angle), y: ring.y - ring.r * far * Math.cos(angle), button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
+      await mouse('mousePressed', from)
+      for (const part of [0.25, 0.5, 0.75, 1]) await mouse('mouseMoved', from + (to - from) * part)
+      await mouse('mouseReleased', to)
+      await sleep(100)
+    }
+    await turn(0, 0.5)
+    assert.deepEqual((await pressed()).slice(2), ['louder', 'louder', 'louder'])
+    await turn(0, -0.35)
+    assert.deepEqual((await pressed()).slice(5), ['quieter', 'quieter'])
+    await turn(0.8, 1.2, 0.7)
+    assert.equal((await pressed()).length, 7)
     await tab.run('history.back()')
     await sleep(200)
     assert.deepEqual(await tab.calls('stop'), [{ id: 'm' }])

@@ -59,7 +59,7 @@
 {/if}
 
 <div class="here">
-  {#if desk.hosted?.kind === 'hosted_terminal'}<button class="warn" onclick={() => desk.go('watch')}>Somebody controls this computer. Watch</button>
+  {#if desk.hosted}<button class="warn" onclick={() => desk.go('watch')}>Somebody controls this computer. Watch</button>
   {:else if desk.here}<button class="link note" onclick={() => desk.go('settings')}>{desk.here.hosting ? 'Who may open a terminal here' : 'Nobody may open a terminal here'}</button>{/if}
 </div>
 

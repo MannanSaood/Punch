@@ -86,13 +86,32 @@ More situations, three rounds each:
 
 **Speed.** A guessed path goes through a small tunnel on each device. With an optimised build and files in memory, a 256 MB file ran at 14 to 15 MB/s through it and at 14 to 19 MB/s without it (two transfers each, over 40 ms round trips).
 
+**Speed over Wi-Fi and mobile data.** `cargo test --release -p punch-core --features nat-lab --test nat_lab -- speed` copies a file between simulated networks. This is the better of two runs each, in MB/s, on one computer of GitHub on 1 January 2027:
+
+| From and to | Possible | Before | Now | Before, in order | Now, in order |
+|---|---|---|---|---|---|
+| Ethernet to Ethernet | 125 | 62.7 | 56.0 | 60.0 | 56.3 |
+| Wi-Fi to Wi-Fi | 25 | 2.0 | 18.1 | 7.3 | 18.6 |
+| Wi-Fi to 4G | 5 | 0.5 | 3.8 | 1.5 | 4.2 |
+| 4G to Wi-Fi | 5 | 0.8 | 4.0 | 4.4 | 4.3 |
+| Wi-Fi to 5G | 25 | 0.5 | 6.8 | 3.7 | 19.5 |
+| 5G to Wi-Fi | 6 | 0.9 | 5.5 | 5.6 | 5.3 |
+| Ethernet to 5G | 37 | 0.0 | 7.4 | 2.5 | 29.5 |
+| Ethernet to 5G, nothing lost | 37 | 1.5 | 17.8 | 30.6 | 29.7 |
+| Bad Wi-Fi to Ethernet | 3 | 0.5 | 2.7 | 1.6 | 2.5 |
+
+- **What was slow:** QUIC takes a packet for lost when three later ones have arrived before it, and then slows down. Wi-Fi and mobile data let packets overtake each other. Now only time counts. Without that change, nothing else made a clear difference.
+- **BBR instead of CUBIC** does not take each lost packet for a full line.
+- **"In order" means that no packet overtakes another.** In the other columns nearly all of them do, which is far more than in real networks. A real one is somewhere between the two.
+- **Ethernet to Ethernet is not faster**, rather a little slower, and nowhere near its limit. Both sides, the network and the encryption share the processor of one computer there, so this does not show what two real ones reach.
+
 **What this shows**
 
 - The gap that was left is mostly closed: a hard router against a normal one becomes direct, in a few seconds.
 - Two hard routers over IPv4 stay on the relay unless one of them opens a port. IPv6 on both sides avoids the question.
 - `punch doctor` described all six kinds of network correctly.
 
-**What it does not show.** The simulated routers follow the rules exactly, pick ports at random, and lose no packets. Real routers do odd things, and guessing depends on them most of all. Only the tests between real networks below count as proof.
+**What it does not show.** The simulated routers follow the rules exactly, pick ports at random, and lose no packets, except when the speed is measured. Real routers do odd things, and guessing depends on them most of all. Only the tests between real networks below count as proof.
 
 ### Records on each device
 

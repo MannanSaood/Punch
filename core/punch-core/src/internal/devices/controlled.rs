@@ -20,7 +20,7 @@ use tokio::sync::{mpsc, watch};
 const OPENING_TIMEOUT: Duration = Duration::from_secs(10);
 /// Nobody holds a remote for longer without pressing a key.
 const MEDIA_IDLE: Duration = Duration::from_secs(10 * 60);
-/// So that nobody turns the volume all the way up at once.
+/// More than a person presses.
 const BETWEEN_KEYS: Duration = Duration::from_millis(50);
 
 /// What was checked before a person is asked.
@@ -33,6 +33,10 @@ pub(super) struct Checked {
 /// The error is what the caller is told, which is less than the log here says.
 pub(super) async fn check(session: &mut Session, pointer: bool) -> Result<Checked, Reply> {
     if !pointer {
+        // Not again at once if this computer could not do it.
+        if !may_ask(session.device.id(), Permission::Media) {
+            return Err(Reply::Busy);
+        }
         return Ok(Checked {
             pointer,
             unlocked: false,
@@ -208,6 +212,9 @@ async fn serve(
     let (mut send, mut recv) = opened
         .await
         .context("the other device did not begin to control")??;
+    let beginning = tokio::time::timeout(OPENING_TIMEOUT, wire::recv(&mut recv)).await;
+    let beginning = beginning.context("the other device did not begin to control")??;
+    anyhow::ensure!(matches!(beginning, FromCaller::Begin), UNEXPECTED);
     let telling = async move {
         loop {
             let now = FromHost {
@@ -226,7 +233,7 @@ async fn serve(
                 return Ok(End::Idle);
             };
             let action = match next? {
-                FromCaller::Begin => continue,
+                FromCaller::Begin => anyhow::bail!(UNEXPECTED),
                 FromCaller::Act { action } => action,
                 FromCaller::Leave => return Ok(End::Left),
             };

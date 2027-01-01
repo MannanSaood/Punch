@@ -118,7 +118,7 @@ Paste one message into each fork.
 - **Tested:** only between simulated networks, through Punch's own code. A normal router against a hard one now becomes direct by guessing a port. Two hard routers need IPv6 or an opened port.
 - **Not tested:** any connection between two real networks, and changing networks during a session. The CI job `NAT lab` has not run on GitHub yet, only on Ubuntu under WSL. The optional address server in `deploy/discovery` starts, but has never been deployed.
 - **Next:** the owner approves a pull request to `main`, which A2 waits for. Then N4.
-- **Seen on the way, not changed:** the receiver saves its progress to disk after every 512 KB of a file. On a slow disk that limits the speed. In the lab, an optimised build reached 14 to 19 MB/s with files in memory, and far less on the disk of WSL.
+- **Seen on the way, changed later:** the receiver saved its progress to disk after every 512 KB of a file, and waited for that. Now it does so once a second, next to the transfer. In the lab, an optimised build reached 14 to 19 MB/s with files in memory, and far less on the disk of WSL.
 
 For other tracks:
 

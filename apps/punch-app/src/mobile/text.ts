@@ -230,8 +230,10 @@ export const say = {
     chat: 'Chat',
     terminal: 'Terminal',
     clipboardLabel: 'Send what you copied to the clipboard there',
-    locked: (name: string, terminal: boolean, pointer: boolean) =>
-      `${name} does not let this phone ${[terminal && 'open a terminal', pointer && 'use its pointer'].filter(Boolean).join(' or ')}. That can only be changed there.`,
+    locked: (name: string, ...what: (string | false)[]) => `${name} does not let this phone ${what.filter(Boolean).join(' or ')}. That can only be changed there.`,
+    shell: 'open a terminal',
+    control: 'control it',
+    point: 'use its pointer',
     ports: 'Ports',
     portOpen: 'Open on this phone',
     portOffered: 'Tap to open it here',
@@ -241,6 +243,7 @@ export const say = {
     how: { files: 'Asks you every time', clipboard: 'Asks you every time', ports: 'Only ports that you share', chat: 'Asks you every time', find: 'Rings also when silent, and shows the battery. Does not ask', media: 'Does not ask', terminal: 'Asks you every time', control: 'Asks you every time' },
     ring: 'Ring',
     touchpad: 'Touchpad',
+    remote: 'Remote',
     rings: 'It rings',
     battery: (it: { percent: number; charging: boolean }) => `battery ${it.percent} %${it.charging ? ', charging' : ''}`,
     unasked: 'Pictures and the like without asking',
@@ -296,7 +299,7 @@ export const say = {
     end: 'End terminal',
   },
 
-  media: { title: 'Music and video there', play_pause: 'Play or pause', next: 'Next', previous: 'Previous', louder: 'Louder', quieter: 'Quieter', mute: 'Mute' },
+  media: { title: (name: string) => `Music and video on ${name}`, use: 'control music and video', play_pause: 'Play or pause', next: 'Next', previous: 'Previous', louder: 'Louder', quieter: 'Quieter', mute: 'Mute' },
 
   remote: {
     running: (time: string) => `You control it, ${time}`,
@@ -320,7 +323,7 @@ export const say = {
     stay: 'Stay',
     end: 'End touchpad',
     pad: 'Touchpad',
-    how: 'One finger moves the pointer, and a tap clicks. Two fingers scroll, and a tap with two is the right button. Tap and then drag to move something.',
+    how: 'Tap to click. Two fingers scroll.',
     paused: 'Punch asks something on the computer. Someone there has to answer it.',
     button: { left: 'Left', right: 'Right' },
     write: 'Use the keyboard',

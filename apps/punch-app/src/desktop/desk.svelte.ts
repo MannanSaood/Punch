@@ -50,7 +50,9 @@ export class Desk {
 
   session = (id = this.place.id) => this.punch.sessions.find((it) => it.id === id)
   device = (id = this.place.id) => this.punch.devices.find((it) => it.id === id)
-  hosted = $derived(this.punch.sessions.find((it) => (it.kind === 'hosted_terminal' || it.kind === 'hosted_pointer') && it.state.is === 'running'))
+  /** Whoever controls this computer now: at most one with a terminal and one with the pointer. */
+  controllers = $derived(this.punch.sessions.filter((it) => (it.kind === 'hosted_terminal' || it.kind === 'hosted_pointer') && it.state.is === 'running'))
+  hosted = $derived(this.controllers.find((it) => it.kind === 'hosted_terminal'))
   active = $derived(this.punch.sessions.filter((it) => !isOver(it)))
   /** The page above this one, or this one if there is none. */
   above = $derived.by((): Page => {

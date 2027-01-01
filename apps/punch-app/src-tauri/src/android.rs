@@ -160,6 +160,8 @@ fn options() -> anyhow::Result<Options> {
             phone::call("isMetered", ()).unwrap_or(true)
         })),
         delivered_to: Some("Downloads/Punch".into()),
+        // Nobody controls a phone.
+        control: None,
     })
 }
 
