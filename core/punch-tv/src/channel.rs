@@ -1,6 +1,7 @@
 //! The connection that starts and ends it: messages in JSON over TLS.
 
 use crate::message::{Body, Message};
+use crate::way::{Both, Far, Way};
 use crate::{real, Tv};
 use anyhow::{bail, ensure, Context};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -94,7 +95,7 @@ impl ServerCertVerifier for Any {
 
 /// A TV that nothing was shown on yet.
 pub struct Connected {
-    write: WriteHalf<TlsStream<TcpStream>>,
+    write: WriteHalf<TlsStream<Box<dyn Both>>>,
     /// Ends when the connection does.
     heard: mpsc::Receiver<Message>,
     reading: JoinHandle<()>,
@@ -103,7 +104,8 @@ pub struct Connected {
     app: Option<(String, String)>,
     /// Google vouches for it. If not, **ask a person before anything is shown.**
     pub is_real: bool,
-    pub address: std::net::SocketAddr,
+    /// Nothing once something is shown.
+    pub(crate) way: Option<Way>,
 }
 
 impl Drop for Connected {
@@ -112,7 +114,7 @@ impl Drop for Connected {
     }
 }
 
-async fn read(mut from: ReadHalf<TlsStream<TcpStream>>, to: mpsc::Sender<Message>) {
+async fn read(mut from: ReadHalf<TlsStream<Box<dyn Both>>>, to: mpsc::Sender<Message>) {
     loop {
         match Message::receive(&mut from).await {
             Ok(message) => {
@@ -127,22 +129,34 @@ async fn read(mut from: ReadHalf<TlsStream<TcpStream>>, to: mpsc::Sender<Message
 
 impl Connected {
     pub async fn to(tv: &Tv) -> anyhow::Result<Self> {
-        let connecting = timeout(TIME, Self::connect(tv)).await;
+        let connecting = async {
+            let tcp = TcpStream::connect(tv.address).await?;
+            tcp.set_nodelay(true)?;
+            Self::connect(Box::new(tcp), Way::Near(tv.address)).await
+        };
+        let connecting = timeout(TIME, connecting).await;
         connecting.context("the TV does not answer")?
     }
 
-    async fn connect(tv: &Tv) -> anyhow::Result<Self> {
+    /// The device in between can end it, and nothing else: it is the TV that has
+    /// to prove that it is [one](Self::is_real).
+    pub async fn through(far: Far) -> anyhow::Result<Self> {
+        let connecting = Self::connect(far.stream, Way::Far(far.packets));
+        let connecting = timeout(TIME * 2, connecting).await;
+        connecting.context("the TV does not answer")?
+    }
+
+    async fn connect(stream: Box<dyn Both>, way: Way) -> anyhow::Result<Self> {
         let provider = provider();
         let config = ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()?
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(Any(provider)))
             .with_no_client_auth();
-        let tcp = TcpStream::connect(tv.address).await?;
-        tcp.set_nodelay(true)?;
-        let name = ServerName::IpAddress(tv.address.ip().into());
+        // An address as the name is not sent, and nobody checks it.
+        let name = ServerName::IpAddress(std::net::Ipv4Addr::UNSPECIFIED.into());
         let tls = TlsConnector::from(Arc::new(config))
-            .connect(name, tcp)
+            .connect(name, stream)
             .await?;
         let own = tls.get_ref().1.peer_certificates();
         let own = own
@@ -158,7 +172,7 @@ impl Connected {
             next: 1,
             app: None,
             is_real: false,
-            address: tv.address,
+            way: Some(way),
         };
         let nonce: [u8; 16] = rand::random();
         let asked = Body::Bytes(real::challenge(&nonce));

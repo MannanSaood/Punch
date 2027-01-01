@@ -2,15 +2,36 @@
 //! into packets, and sends again what did not arrive. It neither waits nor sends
 //! by itself, so that it can be tested without a network.
 
-use crate::packets::{self, Part, ALL, PAYLOAD};
+use crate::packets::{self, Part, ALL, FAR_PAYLOAD, PAYLOAD};
 use aes::Aes128;
 use ctr::cipher::{KeyIvInit, StreamCipher};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-/// Until a picture is shown there. What is lost on the way has that long to be
-/// sent again.
-pub const DELAY: Duration = Duration::from_millis(400);
+/// What is different if the TV is in another network.
+#[derive(Debug, Clone, Copy)]
+pub struct Way {
+    /// Until a picture is shown there. What is lost on the way has that long to be
+    /// sent again.
+    pub delay: Duration,
+    /// Bytes of a picture in one packet.
+    payload: usize,
+    /// Bits a second to start with.
+    bits: u32,
+}
+
+pub const NEAR: Way = Way {
+    delay: Duration::from_millis(400),
+    payload: PAYLOAD,
+    bits: 5_000_000,
+};
+/// Through the internet, and often through two Wi-Fis.
+pub const FAR: Way = Way {
+    delay: Duration::from_millis(800),
+    payload: FAR_PAYLOAD,
+    bits: 3_000_000,
+};
+
 /// The TV only says the last 8 bits of a number.
 const MOST: usize = 120;
 const MAX_PACKETS: usize = 10_000;
@@ -39,6 +60,7 @@ pub struct Stream {
     /// Steps of the time in a second.
     pub rate: u32,
     secret: Secret,
+    way: Way,
     sequence: u16,
     /// The last frame that was added.
     latest: i64,
@@ -59,13 +81,14 @@ pub struct Stream {
 }
 
 impl Stream {
-    pub fn new(ssrc: u32, theirs: u32, kind: u8, rate: u32, secret: Secret) -> Self {
+    pub fn new(ssrc: u32, theirs: u32, kind: u8, rate: u32, secret: Secret, way: Way) -> Self {
         Self {
             ssrc,
             theirs,
             kind,
             rate,
             secret,
+            way,
             sequence: rand::random(),
             latest: -1,
             until: -1,
@@ -92,8 +115,7 @@ impl Stream {
 
     /// Whether there is so much on the way that more would only come late.
     pub fn is_full(&self, now: Instant) -> bool {
-        let least = Duration::from_millis(100);
-        let most = (self.round_trip * 2).clamp(least, DELAY * 2 / 3);
+        let most = (self.round_trip * 2).clamp(self.way.delay / 4, self.way.delay * 2 / 3);
         self.behind(now) > most
     }
 
@@ -106,8 +128,8 @@ impl Stream {
         taken: Instant,
         now: Instant,
     ) {
-        let count = data.len().div_ceil(PAYLOAD).max(1);
-        let late = self.behind(now) > DELAY * 2 && !is_key;
+        let count = data.len().div_ceil(self.way.payload).max(1);
+        let late = self.behind(now) > self.way.delay * 2 && !is_key;
         if self.pending.len() >= MOST || count > MAX_PACKETS || late {
             self.needs_key = true;
             return;
@@ -162,8 +184,8 @@ impl Stream {
         if frame.sent[number].replace(now).is_some() {
             self.again += 1;
         }
-        let from = number * PAYLOAD;
-        let until = frame.data.len().min(from + PAYLOAD);
+        let from = number * self.way.payload;
+        let until = frame.data.len().min(from + self.way.payload);
         let packet = Part {
             kind: self.kind,
             ssrc: self.ssrc,
@@ -192,7 +214,7 @@ impl Stream {
         if self.known >= last.number {
             return None;
         }
-        let pause = (DELAY / 20).max(self.round_trip * 2);
+        let pause = (self.way.delay / 20).max(self.round_trip * 2);
         let sent = (*last.sent.last()?)?;
         (now >= sent + pause).then(|| self.pending.len() - 1)
     }
@@ -225,7 +247,7 @@ impl Stream {
             // A clock that was set says nothing.
             let took = Duration::from_secs_f64(f64::from(took) / 65536.0);
             if took < Duration::from_secs(5) {
-                let took = took.min(DELAY);
+                let took = took.min(self.way.delay);
                 self.round_trip = match self.round_trip {
                     Duration::ZERO => took,
                     before if took > before => (before + took) / 2,
@@ -278,10 +300,10 @@ pub struct Pace {
 const LEAST: u32 = 500_000;
 
 impl Pace {
-    pub fn new(most: u32, now: Instant) -> Self {
+    pub fn new(most: u32, way: Way, now: Instant) -> Self {
         let most = most.clamp(LEAST, 12_000_000);
         Self {
-            now: most.min(5_000_000),
+            now: most.min(way.bits),
             most,
             changed: now,
         }

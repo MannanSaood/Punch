@@ -1,9 +1,11 @@
 //! What goes over UDP: RTP and RTCP, with the additions of Cast.
 
 /// So that a packet fits into one of Ethernet, also with IPv6.
-pub const LONGEST: usize = 1500 - 40 - 8;
+const LONGEST: usize = 1500 - 40 - 8;
 const HEADER: usize = 12 + 7;
 pub const PAYLOAD: usize = LONGEST - HEADER;
+/// So that one also fits into a packet of QUIC, on any way.
+pub const FAR_PAYLOAD: usize = 1100 - HEADER;
 /// Of a frame, if all of them are missing.
 pub const ALL: u16 = 0xffff;
 
