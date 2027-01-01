@@ -11,6 +11,7 @@ pub mod clipboard;
 pub mod controlled;
 pub mod find;
 pub mod keystore;
+pub mod mirror;
 pub mod pair;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod process;
@@ -75,6 +76,8 @@ pub enum Permission {
     Clipboard,
     /// Make this device ring, and see how full its battery is. Nobody is asked.
     Find,
+    /// Show its notifications here. Nobody is asked.
+    Notifications,
     /// Press the keys for music and video. Nobody is asked.
     Media,
     /// Ask for the pointer and the keyboard, which is full control of this
@@ -84,12 +87,13 @@ pub enum Permission {
 
 impl Permission {
     /// In the order in which people see them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Files,
         Self::Clipboard,
         Self::Ports,
         Self::Chat,
         Self::Find,
+        Self::Notifications,
         Self::Media,
         Self::Control,
         Self::Terminal,
@@ -105,6 +109,7 @@ impl std::fmt::Display for Permission {
             Self::Terminal => "terminal",
             Self::Clipboard => "clipboard",
             Self::Find => "find",
+            Self::Notifications => "notifications",
             Self::Media => "media",
             Self::Control => "control",
         })
@@ -132,6 +137,8 @@ struct Grants {
     #[serde(default)]
     find: Option<Mark>,
     #[serde(default)]
+    notifications: Option<Mark>,
+    #[serde(default)]
     media: Option<Mark>,
     #[serde(default)]
     control: Option<Mark>,
@@ -146,6 +153,7 @@ impl Grants {
             Permission::Terminal => &self.terminal,
             Permission::Clipboard => &self.clipboard,
             Permission::Find => &self.find,
+            Permission::Notifications => &self.notifications,
             Permission::Media => &self.media,
             Permission::Control => &self.control,
         }
@@ -159,6 +167,7 @@ impl Grants {
             Permission::Terminal => &mut self.terminal,
             Permission::Clipboard => &mut self.clipboard,
             Permission::Find => &mut self.find,
+            Permission::Notifications => &mut self.notifications,
             Permission::Media => &mut self.media,
             Permission::Control => &mut self.control,
         }
@@ -193,6 +202,9 @@ pub(crate) struct Device {
     /// Text that was copied there goes onto the clipboard here without asking.
     #[serde(default)]
     unasked_text: Option<Mark>,
+    /// Notifications of this device go there. Missing in older lists.
+    #[serde(default)]
+    notified: Option<Mark>,
     /// The name it gave itself when it was paired. The person here can give it
     /// another one. Missing in older lists.
     #[serde(default)]
@@ -261,6 +273,7 @@ impl List {
                     || device.unattended().is_some_and(|it| it.mark == mark)
                     || device.unasked.as_deref() == Some(mark)
                     || device.unasked_text.as_deref() == Some(mark)
+                    || device.notified.as_deref() == Some(mark)
                     || Permission::ALL
                         .iter()
                         .any(|it| device.grants.of(*it).as_deref() == Some(mark))
@@ -285,6 +298,7 @@ impl List {
         for device in &mut self.devices {
             refuse(&mut device.unasked);
             refuse(&mut device.unasked_text);
+            refuse(&mut device.notified);
             for permission in Permission::ALL {
                 refuse(device.grants.of_mut(permission));
             }
@@ -328,6 +342,9 @@ pub struct DeviceInfo {
     /// anyone being asked.
     #[serde(default)]
     pub unasked_text: bool,
+    /// Whether it gets the notifications of this device.
+    #[serde(default)]
+    pub notified: bool,
     /// The name it gave itself when it was paired, if it has another one here.
     #[serde(default)]
     pub called_itself: Option<String>,
@@ -348,6 +365,7 @@ impl From<&Device> for DeviceInfo {
             unattended_until: device.unattended().map(|it| it.until),
             unasked_files: device.unasked.is_some(),
             unasked_text: device.unasked_text.is_some(),
+            notified: device.notified.is_some(),
             called_itself: device.called_itself.clone().filter(|it| *it != device.name),
         }
     }
@@ -819,6 +837,26 @@ impl Devices {
         .await
     }
 
+    /// Send the notifications of this device to another one.
+    pub async fn send_notifications(&self, id: &str) -> anyhow::Result<()> {
+        self.change(|list| {
+            list.device(id)?.notified.get_or_insert_with(mark);
+            Ok(())
+        })
+        .await
+    }
+
+    /// No more of them. Ends what is on its way.
+    pub async fn stop_notifications(&self, id: &str) -> anyhow::Result<()> {
+        let marks = self.device(id).ok().and_then(|device| device.notified);
+        self.refuse(marks);
+        self.change(|list| {
+            list.device(id)?.notified = None;
+            Ok(())
+        })
+        .await
+    }
+
     /// Let a device open terminals for a while without asking anyone here.
     pub async fn allow_unattended(&self, id: &str, time: Duration) -> anyhow::Result<()> {
         self.change(|list| {
@@ -911,6 +949,7 @@ impl Devices {
                 unattended: None,
                 unasked: None,
                 unasked_text: None,
+                notified: None,
                 called_itself: Some(new.name),
             };
             let info = DeviceInfo::from(&device);
@@ -943,6 +982,7 @@ impl Devices {
                     Need::Control => marks.push(list.terminals.clone()),
                     Need::UnaskedFiles => marks.push(device.unasked.clone()?),
                     Need::UnaskedText => marks.push(device.unasked_text.clone()?),
+                    Need::Notified => marks.push(device.notified.clone()?),
                     Need::Unattended => marks.push(device.unattended()?.mark.clone()),
                 }
             }
@@ -965,6 +1005,8 @@ pub(crate) enum Need {
     Unattended,
     UnaskedFiles,
     UnaskedText,
+    /// It was chosen here to get the notifications of this device.
+    Notified,
 }
 
 pub(crate) struct Changes(watch::Receiver<Snapshot>);

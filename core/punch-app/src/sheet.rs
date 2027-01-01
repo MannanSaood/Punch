@@ -75,6 +75,10 @@ fn sentence(permission: Permission) -> (&'static str, &'static str) {
             "Can find this phone",
             "It can make it ring, also when it is silent, and sees the battery. Nobody is asked.",
         ),
+        Permission::Notifications => (
+            "Can show its notifications here",
+            "Nobody is asked. They start with the name of that device.",
+        ),
         Permission::Media => (
             "Can play, pause and change the volume here",
             "Nobody is asked.",
@@ -143,11 +147,13 @@ impl Question {
         clipboard: bool,
         rings: bool,
         controls: bool,
+        notifies: bool,
     ) -> Vec<Permission> {
         let possible = |it: &Permission| match it {
             Permission::Terminal => can_host,
             Permission::Clipboard => clipboard,
             Permission::Find => rings,
+            Permission::Notifications => notifies,
             Permission::Media => controls,
             Permission::Control => controls && can_host,
             _ => true,
@@ -430,10 +436,13 @@ impl Question {
                 clipboard,
                 rings,
                 controls,
+                notifies,
             } => {
                 sheet.title = format!("What may {who} do?");
                 sheet.lines = vec!["You can change this at any time.".into()];
-                for permission in Self::permissions(can_host, *clipboard, *rings, *controls) {
+                for permission in
+                    Self::permissions(can_host, *clipboard, *rings, *controls, *notifies)
+                {
                     let (text, mut detail) = sentence(permission);
                     if permission == Permission::Files && *unasked_files {
                         detail = "You accept each time, except for pictures and the like.";
@@ -587,6 +596,27 @@ impl Question {
                 sheet.no = "Do not share".into();
                 sheet.careful = true;
             }
+            Ask::Notifications => {
+                sheet.title = format!("Show the notifications of this phone on {who}?");
+                sheet.lines = vec![
+                    "What an app shows with a sound goes there: who wrote, and what. That \
+                     includes messages, and codes for signing in unless Android hides them."
+                        .into(),
+                    "That is also what a locked phone shows without its text. Only what an app \
+                     keeps off that screen completely stays here, and everything from a work \
+                     profile."
+                        .into(),
+                    "Everybody who sees that screen can read it, also while this phone is \
+                     locked. Punch keeps none of it, but that computer may."
+                        .into(),
+                    "It starts once that computer allows it too, and Android lets Punch read \
+                     notifications."
+                        .into(),
+                ];
+                sheet.yes = "Show them there".into();
+                sheet.no = "Do not show".into();
+                sheet.careful = true;
+            }
             Ask::RelayOnce => {
                 sheet.title = match &self.peer {
                     Some(_) => format!("Use a relay with {who} this one time?"),
@@ -691,9 +721,10 @@ impl Question {
                 clipboard,
                 rings,
                 controls,
+                notifies,
                 ..
             } => {
-                let all = Self::permissions(can_host, *clipboard, *rings, *controls);
+                let all = Self::permissions(can_host, *clipboard, *rings, *controls, *notifies);
                 answer.permissions = Some(reply.chosen.iter().map(|it| all[*it]).collect());
             }
             _ => {}
@@ -801,6 +832,7 @@ mod tests {
             administrator: false,
             clipboard: false,
             rings: false,
+            notifies: false,
             controls: false,
         });
         let phone = asked.sheet_on(false);
@@ -815,6 +847,7 @@ mod tests {
                 administrator: false,
                 clipboard: false,
                 rings: false,
+                notifies: false,
                 controls: false,
             });
             (

@@ -28,6 +28,8 @@
     <string name="reach_stop">Turn off</string>
     <string name="reach_lost">Punch is not reachable</string>
     <string name="reach_lost_note">Android ended it. Open Punch to go on.</string>
+    <!-- In the settings of Android, where it may read notifications -->
+    <string name="mirror">Punch: show notifications on a computer</string>
     <!-- Somebody looks for this phone with a paired device -->
     <string name="ring_title">Here I am</string>
     <string name="ring_text">%s makes this phone ring.</string>

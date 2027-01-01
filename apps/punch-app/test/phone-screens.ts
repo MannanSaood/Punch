@@ -51,6 +51,7 @@ const scenes: Scene[] = [
   { ...at('port-saved', { at: 'session', id: 's' }), make: `{ saved: ${SAVED}, sessions: [session({ ${USED} })] }` },
   { ...at('device-unasked', { at: 'device', id: 'pc' }), make: `{ answers: { devices: [{ ...devices[0], unasked_files: true }, devices[1]] } }` },
   { ...at('device-clipboard', { at: 'device', id: 'pc' }), make: `{ answers: { devices: [{ ...devices[0], permissions: ['files', 'clipboard'], unasked_text: true }, devices[1]] } }` },
+  { ...at('device-notices', { at: 'device', id: 'pc' }), make: `{ answers: { devices: [{ ...devices[0], notified: true }, devices[1]] } }` },
   s('received-unasked', `kind: 'receive', unasked: true, state: { is: 'done' }, saved: ['Beach.jpg'], files: [file('Beach.jpg', 2400000)]`),
   { ...at('history-unasked', { at: 'history' }), make: `{ answers: { history: [past({ kind: 'receive', unattended: true, files: [{ name: 'Beach.jpg', size: 2400000 }] }), past({ kind: 'use_port', port: 3000, files: [], traffic: 48200000 }), past({ kind: 'send_clipboard', files: [] })] } }` },
   { ...at('terminals-strict', { at: 'terminal' }), make: `{ answers: { look: { permissions: [], ports: [] } } }` },
@@ -310,6 +311,12 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.tap('Save')
     await tab.title('Device')
     assert.deepEqual(await tab.calls('rename_device'), [{ device: 'pc', name: 'My computer' }])
+  },
+  async 'notifications need a yes, and then Android'(tab) {
+    await tab.show({ name: 'notices', screen: { at: 'device', id: 'pc' } })
+    await tab.tap('Show my notifications')
+    await tab.until('the settings of Android', `fakeCalls.some(([name]) => name === 'open_notifications')`)
+    assert.deepEqual(await tab.calls('ask_notifications'), [{ device: 'pc' }])
   },
   async 'a code is typed, wrong, and typed again'(tab) {
     await tab.show({ name: 'home' })

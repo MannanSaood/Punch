@@ -70,6 +70,8 @@ Both on one computer with Windows. The person's part, such as every click on a q
 | A link between two apps on one computer: the question shows it, and it opens only with the tick | Passed on Windows, with a file in place of the browser |
 | Ringing and the battery: refused without the permission, three times a minute with it | Passed on Windows, with a file in place of the sound |
 | A phone that really rings, also when silent, and the battery that it tells | **Not tested** |
+| Notifications of a phone: nothing without a yes on both sides, several become one call, and they stop when one side turns it off | Passed on Windows, with a list in place of the screen |
+| Notifications that Windows, macOS or Linux really shows, and those of a real phone | **Not tested** |
 | Media keys between two apps on one computer: refused without the permission, no question with it, nothing else possible, and over when it is taken away | Passed on Windows, with a list in place of the real keys |
 | The pointer between two apps on one computer: asked each time, nothing is done while Punch asks something, and the shortcut's command ends it and lets go of the button | Passed on Windows, with a list in place of the real pointer. Skipped in CI on Windows, where tests run as Administrator |
 | The real pointer moves | Only in CI, on Windows and Linux with X11, by a test that moves it itself. **Not tested** on a Mac, and never from a phone |

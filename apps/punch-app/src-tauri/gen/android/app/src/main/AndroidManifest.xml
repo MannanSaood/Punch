@@ -59,6 +59,17 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <!-- Reads notifications for a computer, if somebody turned that on, and
+             also allowed it in the settings of Android. -->
+        <service
+            android:exported="true"
+            android:label="@string/mirror"
+            android:name=".Mirror"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
         <!-- Ends the sound that helps to find this phone. -->
         <receiver
             android:exported="false"

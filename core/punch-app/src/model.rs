@@ -387,6 +387,8 @@ pub enum Ask {
         rings: bool,
         /// Other devices can control this one.
         controls: bool,
+        /// Notifications of other devices can be shown here.
+        notifies: bool,
     },
     /// Let paired devices ask for a terminal at all?
     Hosting {
@@ -415,6 +417,8 @@ pub enum Ask {
         sends: bool,
         phone: bool,
     },
+    /// Show the notifications of this phone on that computer?
+    Notifications,
     /// Let one session use a relay, although only direct connections are allowed?
     RelayOnce,
     /// Let terminals of this computer stay open longer?

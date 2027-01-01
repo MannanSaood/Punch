@@ -28,7 +28,7 @@ export type Picked = { id: string; file: FileInfo }
 export type Protocol = 'tcp' | 'udp' | 'both'
 export type Port = { port: number; protocol: Protocol; name: string; local_port: number | null }
 export type SharedPort = { port: number; protocol: Protocol; name: string }
-export type Permission = 'files' | 'clipboard' | 'ports' | 'chat' | 'find' | 'media' | 'terminal' | 'control'
+export type Permission = 'files' | 'clipboard' | 'ports' | 'chat' | 'find' | 'notifications' | 'media' | 'terminal' | 'control'
 export type Target = { with: 'code' } | { with: 'device'; id: string }
 export type SharePort = {
   port: number
@@ -126,6 +126,8 @@ export type Device = {
   unasked_files: boolean
   /** What is copied there goes onto the clipboard here, and the other way round. */
   unasked_text: boolean
+  /** It gets the notifications of this phone. */
+  notified: boolean
   /** What it called itself when it was paired, if it has another name here. */
   called_itself: string | null
 }
