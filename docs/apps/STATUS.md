@@ -53,7 +53,7 @@ The owner gave the test builds to people. On 1 January 2027 they chose this orde
 | Vibration | The owner asked for it, with a switch for each part | Built, **never felt on a real phone**: how strong each one is still has to be judged with a hand |
 | The same on a TV in another network | The owner asked for it, and to leave it out if it is not reliable | Built, through a paired computer near the TV. [Measured](CONNECTIVITY.md) in simulated networks, **never tried with two real ones or a real TV**. **The owner has not looked at its [design](SECURITY_DESIGN.md#a-tv-in-another-network)** |
 | Punch on Android TV, so that no other device is needed there | The owner asked for it | Built. Driven in an emulator of a TV with the keys of a remote control. Never on a real TV |
-| The phone on the computer: see and use its screen | Asked for, to take the place of what Apple does between its own devices | Not started |
+| The phone on the computer: see and use its screen | Asked for, to take the place of what Apple does between its own devices | Built for Android. Driven with the real app on Windows and a pretended phone. **Never with a real phone, a Mac or Linux.** **The owner has not looked at its [design](SECURITY_DESIGN.md#the-screen-of-a-phone)** |
 
 ## Rules
 

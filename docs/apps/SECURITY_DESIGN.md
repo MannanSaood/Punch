@@ -137,6 +137,7 @@ It can also refuse service. It cannot: learn public keys, names of devices, what
 | Find | Make this phone ring, and see how full its battery is | **No.** Nobody may be near it |
 | Notifications | Show its notifications on this computer | No |
 | TVs | Look for TVs in the network of this device, and show its screen on them | **No** |
+| This screen | Ask to see and use the screen of this phone | Yes, always, and Android asks as well |
 | Ports | Open ports that this device is sharing **with it** right now | No. Choosing the port and the device is the approval |
 | Chat | Start a chat | Yes |
 | Media | Play, pause, go to the next piece and change the volume of this computer | **No** |
@@ -400,6 +401,20 @@ The Android app is also the one for Android TV. On a TV it is such a helper for 
 - Pairing, that permission and staying reachable are questions of the system, as on a phone. The remote control starts at the title of a question, and comes to the safe answer before the other one.
 - **Whoever holds the remote control can answer them.** A TV has no lock. So everybody in that room can pair a device, and then show something there. They cannot reach anything on your computer that way.
 - On Android 11, another app on the TV can cover a part of a question, for example the warning. On a phone, a touch then does not count. There is no such protection for a remote control. From Android 12 on, no other app can cover it.
+
+### The screen of a phone
+
+A paired computer sees the screen of an Android phone and uses it with its mouse and keyboard. **This is as powerful as holding the unlocked phone**: it sees messages, codes for signing in and what is typed, and can open and change what the person could. It went ahead without the owner looking at this design.
+
+- **Two questions, each time.** The permission "This screen" is off at first and only lets a device ask. Then Punch asks who it is for and says what it means, and after that Android asks in its own dialog. Neither can be left out, also not while the phone stays reachable, and no answer means no.
+- **Seeing and touching are apart.** Android lets Punch touch the screen only after a person turned that on once under Accessibility. Without it, the computer can only look. Punch asks Android for gestures and for writing in a field, and **not** for the contents of the screen or the events of other apps. Android still warns that such a service could do more, and everybody who installs Punch has to trust it with that.
+- **That switch stays on** until somebody turns it off. Punch touches nothing without a session that a person allowed.
+- **Nobody far away can answer Punch.** While Punch asks anything, touches and keys are thrown away and a finger that is down is lifted. The same does not hold for other apps and for Android: a question of theirs can be answered from the computer, for example one for a permission or a payment without a fingerprint.
+- Apps can hide from it. Banks often do, and then that part is black, for Android as for Punch. Android 15 hides one-time codes in notifications while the screen is shown.
+- **It ends** when the phone is locked, with "Stop" on the phone, its notification or the sign of Android in the status bar, when the window is closed, when the permission or the device is removed on either side, when the connection breaks, after 30 minutes without use, and after two hours.
+- **Only over a direct connection**, never through a relay, encrypted like everything else. Nothing is recorded on either side, and nothing of it is in a log.
+- **The window on the computer** has only the commands for that one phone. The main page can open it, and cannot use the phone. The pictures come from the phone, so a phone that somebody took over could send pictures that are made to break the decoder of the web view. That decoder is the one that plays videos of every web page.
+- What the computer sends is read with fixed limits: places on the screen, ten keys, and text of a limited length without control characters.
 
 ## The apps
 
