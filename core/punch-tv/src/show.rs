@@ -12,11 +12,6 @@ use tokio::sync::{mpsc, watch};
 
 /// How often packets go out. Windows is often later than that.
 const STEP: Duration = Duration::from_millis(5);
-/// How many packets go out in a second. That is 46 Mbit/s, so that a large picture
-/// does not fill the Wi-Fi all at once.
-const PACKETS: f64 = 4000.0;
-/// Whatever was not used can not be used later, apart from this many.
-const BURST: f64 = 40.0;
 const REPORTS: Duration = Duration::from_millis(500);
 const AFTER_REPORT: Duration = Duration::from_millis(20);
 /// A TV that is there says something several times a second.
@@ -386,7 +381,9 @@ impl Running {
                     }
                     let since = now.duration_since(stepped).as_secs_f64();
                     stepped = now;
-                    allowed = (allowed + since * PACKETS).min(BURST);
+                    let most = self.pictures.most_packets(self.pace.bits());
+                    // Whatever was not used can not be used later, apart from some.
+                    allowed = (allowed + since * most).min((most / 100.0).max(4.0));
                     // A TV drops what comes before the first report of a stream.
                     let has = self.streams().filter(|it| it.has_begun()).count();
                     // It may get lost, so there are more until the TV has something.

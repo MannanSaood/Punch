@@ -23,7 +23,13 @@ pub struct Way {
     /// What is sent again goes out twice, that long apart. Otherwise each loss of
     /// it costs another way there and back.
     twice: Option<Duration>,
+    /// How much faster than usual a large picture may go out.
+    haste: Option<u32>,
 }
+
+/// How many packets go out in a second. That is 46 Mbit/s, so that a large picture
+/// does not fill the Wi-Fi all at once.
+const PACKETS: f64 = 4000.0;
 
 pub const NEAR: Way = Way {
     delay: Duration::from_millis(400),
@@ -31,6 +37,7 @@ pub const NEAR: Way = Way {
     bits: 5_000_000,
     guess: Duration::from_millis(30),
     twice: None,
+    haste: None,
 };
 /// Through the internet, and often through two Wi-Fis.
 pub const FAR: Way = Way {
@@ -39,6 +46,9 @@ pub const FAR: Way = Way {
     bits: 2_000_000,
     guess: Duration::from_millis(200),
     twice: Some(Duration::from_millis(15)),
+    // Somewhere on the way there is a line that takes much less than a Wi-Fi, and
+    // throws away what comes all at once.
+    haste: Some(5),
 };
 
 /// The TV only says the last 8 bits of a number.
@@ -137,6 +147,13 @@ impl Stream {
             needs_key: true,
             again: 0,
         }
+    }
+
+    /// In a second, if the pictures have that many bits.
+    pub fn most_packets(&self, bits: u32) -> f64 {
+        let packet = self.way.payload as f64 * 8.0;
+        let haste = self.way.haste.map(|it| f64::from(bits) * f64::from(it));
+        haste.map_or(PACKETS, |it| (it / packet).min(PACKETS))
     }
 
     pub fn has_begun(&self) -> bool {

@@ -14,8 +14,14 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::Instant;
 
-/// Enough for 8 Mbit/s with 120 ms to the other side and back.
-const MOST: u64 = 128 * 1024;
+/// Bytes a second that may always be on the way: 16 Mbit/s, twice of what pictures
+/// have at most, because some are much larger than others. With a fixed number of
+/// bytes, those filled a way to the other side of the world, and what was lost had
+/// to wait behind them.
+const RATE: f64 = 2_000_000.0;
+/// Near the other side it takes less than that.
+const USUAL: u64 = 128 * 1024;
+const MOST: u64 = 640 * 1024;
 const LEAST: u64 = 24 * 1024;
 
 #[derive(Debug, Default)]
@@ -29,7 +35,8 @@ impl ControllerFactory for Config {
         Box::new(Control {
             flow: self.flow.clone().build(now, mtu),
             is_live: self.is_live.clone(),
-            window: MOST,
+            window: USUAL,
+            most: USUAL,
         })
     }
 }
@@ -51,6 +58,8 @@ struct Control {
     flow: Box<dyn Controller>,
     is_live: Arc<AtomicBool>,
     window: u64,
+    /// What it grows to on this way.
+    most: u64,
 }
 
 impl Controller for Control {
@@ -75,7 +84,9 @@ impl Controller for Control {
         app_limited: bool,
         rtt: &RttEstimator,
     ) {
-        self.window = (self.window + bytes / 4).min(MOST);
+        // The least, or a line that is full would look like one that is long.
+        self.most = ((rtt.min().as_secs_f64() * RATE) as u64).clamp(USUAL, MOST);
+        self.window = (self.window + bytes / 4).min(self.most);
         self.flow.on_ack(now, sent, bytes, number, app_limited, rtt);
     }
 
@@ -139,6 +150,7 @@ impl Controller for Control {
             flow: self.flow.clone_box(),
             is_live: self.is_live.clone(),
             window: self.window,
+            most: self.most,
         })
     }
 
