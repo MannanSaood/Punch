@@ -123,6 +123,22 @@ More situations, three rounds each:
 - **BBR alone was not enough for them.** A film sends less than the line can take, and after each lost packet BBR took the little that there was for the limit. A piece of 3 seconds then took up to 5. So Punch remembers what really arrived in a short time, and lowers it only if more than a tenth gets lost or packets wait in a full line.
 - **Not tested with a real Jellyfin server.** If it has to change a film for a device first, its own computer may be too slow, and Punch cannot help with that.
 
+**The screen on a TV in another network.** `-- tv` shows pictures of the size that they should have, 30 in a second, and sound for three minutes, on a pretended TV behind a paired device. The owner wanted this only if it is reliable. The bar: on a line to another continent, with 160 ms there and back and 3 % of all packets lost, no picture may stand still for more than half a second, several times in a row. The worst of three rounds in a row on 2 January 2027, on a laptop:
+
+| Line | Longest time with the same picture | Pictures that came, of 5401 | Mbit/s, middle |
+|---|---|---|---|
+| Fiber to fiber | 0.04 s | all | 6.0 |
+| Wi-Fi to Wi-Fi | 0.04 s | all | 6.0 |
+| To another continent, 3 % lost | 0.27 s | 5390 | 6.0 |
+| Mobile data to Wi-Fi | 0.04 s | all | 6.0 |
+| Bad Wi-Fi to fiber | 0.04 s | 5400 | 6.0 |
+| Slow upload (3 Mbit/s) to Wi-Fi | 0.40 s | 5354 | 1.3 |
+
+- More than 6 Mbit/s was not asked for. The connection did not break once.
+- **What had made it stop, for up to 5 seconds:** QUIC allowed only so much on the way at a time. Far away, a few large pictures filled that, and when a Wi-Fi was gone for a moment, all of it was lost and QUIC waited longer and longer before it tried again. Now `punch-tv` alone decides how much goes out: less when packets get lost or arrive late, and nothing new while it is stuck.
+- A picture is on the TV 0.8 seconds after it was taken, and 0.4 in the same network. That is fine for films and slides, and too late for games.
+- **Never tried between two real networks, or with a real TV.**
+
 **What this shows**
 
 - The gap that was left is mostly closed: a hard router against a normal one becomes direct, in a few seconds.

@@ -971,7 +971,8 @@ async fn show(through: Through) -> Result<String> {
         // Some show a lot that is new, as when somebody scrolls.
         let usual = now.bits as usize / 8 / 30;
         let size = match (now.key, rand::random_range(0..30)) {
-            (true, _) => usual * 8,
+            // A whole screen with text is large, however few bits there should be.
+            (true, _) => (usual * 8).max(150_000),
             (_, 0) => usual * 4,
             _ => usual * 8 / 10,
         };

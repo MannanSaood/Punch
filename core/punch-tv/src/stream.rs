@@ -48,7 +48,7 @@ pub const FAR: Way = Way {
     twice: Some(Duration::from_millis(15)),
     // Somewhere on the way there is a line that takes much less than a Wi-Fi, and
     // throws away what comes all at once.
-    haste: Some(5),
+    haste: Some(3),
 };
 
 /// The TV only says the last 8 bits of a number.
@@ -183,7 +183,9 @@ impl Stream {
     /// A part of a picture waits for a long time to go out at all.
     fn cannot_leave(&self, now: Instant) -> bool {
         let first = self.pending.iter().find(|it| it.sent.contains(&None));
-        first.is_some_and(|it| now.saturating_duration_since(it.since) > self.way.delay / 4)
+        // A whole picture takes a while if it must not go out in haste.
+        let usual = self.way.delay / if self.way.haste.is_some() { 2 } else { 4 };
+        first.is_some_and(|it| now.saturating_duration_since(it.since) > usual)
     }
 
     /// Whether the way takes less than what goes out. A single packet that is

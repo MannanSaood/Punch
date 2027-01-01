@@ -383,7 +383,7 @@ impl Running {
                     stepped = now;
                     let most = self.pictures.most_packets(self.pace.bits());
                     // Whatever was not used can not be used later, apart from some.
-                    allowed = (allowed + since * most).min((most / 100.0).max(4.0));
+                    allowed = (allowed + since * most).min((most / 50.0).max(4.0));
                     // A TV drops what comes before the first report of a stream.
                     let has = self.streams().filter(|it| it.has_begun()).count();
                     // It may get lost, so there are more until the TV has something.
