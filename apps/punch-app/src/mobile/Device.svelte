@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
   import * as api from '../shared/api.ts'
   import { visible } from '../shared/format.ts'
   import type { Permission } from '../shared/types.ts'
@@ -8,8 +7,6 @@
   import Shape from '../shared/alive/Shape.svelte'
   import Icon, { type IconName } from './Icon.svelte'
   import { Looks } from './look.svelte.ts'
-  import { Remote } from '../shared/remote.svelte.ts'
-  import MediaKeys from './MediaKeys.svelte'
   import More from './More.svelte'
   import { nav } from './nav.svelte.ts'
   import Row from './Row.svelte'
@@ -48,11 +45,7 @@
     })
   let rung = $state(false)
   const allowed = $derived(view?.permissions.includes('terminal') ?? false)
-  const controls = $derived(view?.permissions.includes('control') ?? false)
-  // svelte-ignore state_referenced_locally
-  const remote = new Remote(punch, id)
-  $effect(() => remote.watch())
-  onDestroy(() => remote.end())
+  const controls = $derived(view?.permissions.some((it) => it === 'control' || it === 'media') ?? false)
 
   // Turning something on opens a question. Turning it off works at once.
   let busy = $state(false)
@@ -90,19 +83,12 @@
           <button aria-label={say.device.clipboardLabel} onclick={() => start(() => api.sendClipboard(id), 'list')}><Icon name="clipboard" />{say.clipboard}</button>
           {#if computer}
             <button disabled={!allowed} aria-describedby={allowed ? undefined : 'locked'} onclick={() => run(() => api.openTerminal(id))}><Icon name={allowed ? 'terminal' : 'lock'} />{say.device.terminal}</button>
-            <button disabled={!controls} aria-describedby={controls ? undefined : 'locked'} onclick={() => run(() => api.openPointer(id))}><Icon name={controls ? 'pointer' : 'lock'} />{say.device.touchpad}</button>
+            <button disabled={!controls} aria-describedby={controls ? undefined : 'locked'} onclick={() => nav.go({ at: 'remote', id })}><Icon name={controls ? 'remote' : 'lock'} />{say.device.remote}</button>
           {:else if rings}
             <button disabled={ringing} onclick={ring}><Icon name="ring" />{rung ? say.device.rings : say.device.ring}</button>
           {/if}
         </div>
-        {#if computer && near && view?.permissions.includes('media')}
-          <section>
-            <h2 class="lab">{say.media.title}</h2>
-            <MediaKeys press={(key) => remote.press(key)} />
-            {#if remote.error}<p class="n w" role="alert">{remote.error}</p>{/if}
-          </section>
-        {/if}
-        {#if computer && view && !(allowed && controls)}<p class="n t2 mid-text" id="locked">{say.device.locked(name, !allowed, !controls)}</p>{/if}
+        {#if computer && view && !(allowed && controls)}<p class="n t2 mid-text" id="locked">{say.device.locked(name, !allowed && say.device.shell, !controls && say.device.control)}</p>{/if}
         {#if open.length || offers.length}
           <section>
             <h2 class="lab">{say.device.ports}</h2>

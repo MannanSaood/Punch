@@ -3,10 +3,10 @@
   import { onMount } from 'svelte'
   import { pointer, problem } from '../shared/api.ts'
   import type { Action, Key, Session } from '../shared/types.ts'
+  import Dots from '../shared/alive/Dots.svelte'
   import Control from './Control.svelte'
   import Icon, { type IconName } from './Icon.svelte'
   import { changed } from './keys.ts'
-  import MediaKeys from './MediaKeys.svelte'
   import { say } from './text.ts'
   import { Hands, Touch, typed } from './touch.ts'
 
@@ -21,13 +21,21 @@
 
   const hands = new Hands((action) => pointer.act(action))
   const touch = new Touch()
-  const finger = (what: (id: number, x: number, y: number, time: number) => Action[]) => (event: PointerEvent) => {
+  let dots = $state<Dots>()
+  type Finger = (id: number, x: number, y: number, time: number) => Action[]
+  const finger = (what: Finger, seen: (id: number, x: number, y: number, clicks: boolean) => void) => (event: PointerEvent & { currentTarget: HTMLElement }) => {
     used = true
-    hands.do(...what(event.pointerId, event.clientX, event.clientY, event.timeStamp))
+    const actions = what(event.pointerId, event.clientX, event.clientY, event.timeStamp)
+    hands.do(...actions)
+    const place = event.currentTarget.getBoundingClientRect()
+    seen(event.pointerId, event.clientX - place.x, event.clientY - place.y, actions.some((it) => it.do === 'press'))
   }
-  const down = finger((id, x, y, time) => touch.down(id, x, y, time))
-  const move = finger((id, x, y, time) => touch.move(id, x, y, time))
-  const up = finger((id, _x, _y, time) => touch.up(id, time))
+  const down = finger((id, x, y, time) => touch.down(id, x, y, time), (id, x, y) => dots?.touch(id, x, y))
+  const move = finger((id, x, y, time) => touch.move(id, x, y, time), (id, x, y) => dots?.touch(id, x, y))
+  const up = finger((id, _x, _y, time) => touch.up(id, time), (id, x, y, clicks) => {
+    dots?.lift(id)
+    if (clicks) dots?.ring(x, y)
+  })
 
   // What the field says now, compared with what it said before.
   let written = ''
@@ -93,14 +101,23 @@
 
 <svelte:window onkeydowncapture={keyed} onpointerdown={() => (moved = false)} />
 
-<Control words={say.remote} way={pointer} {name} {session} bind:error bind:leaving>
+{#snippet click(button: 'left' | 'right')}
+  <button
+    onpointerdown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); hold(button) }}
+    onpointerup={() => release(button)} onpointercancel={() => release(button)}
+    onclick={(event) => event.detail || hands.do({ do: 'press', button }, { do: 'release', button })}>{say.remote.button[button]}</button>
+{/snippet}
+
+<Control calm words={say.remote} way={pointer} {name} {session} bind:error bind:leaving>
   <!-- Somebody who cannot see it has the keys below. -->
   <div
     class={['pad', { paused }]} role="application" aria-label={say.remote.pad}
     onpointerdown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); down(event) }}
-    onpointermove={move} onpointerup={up} onpointercancel={() => hands.do(...touch.stop())}>
+    onpointermove={(event) => event.currentTarget.hasPointerCapture(event.pointerId) && move(event)} onpointerup={up}
+    onpointercancel={(event) => { dots?.lift(event.pointerId); hands.do(...touch.stop()) }}>
+    <Dots bind:this={dots} invites={!used} quiet={paused} />
     {#if paused}<p class="b" role="status">{say.remote.paused}</p>
-    {:else if !used}<p class="n t2">{say.remote.how}</p>{/if}
+    {:else if !used}<p class="n t2 how">{say.remote.how}</p>{/if}
   </div>
   <div class="under">
     {#if writes}
@@ -122,27 +139,29 @@
         {/each}
       </div>
     {:else}
-      <div class="row">
-        {#each ['left', 'right'] as const as button (button)}
-          <button
-            class="btn s g" onpointerdown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); hold(button) }}
-            onpointerup={() => release(button)} onpointercancel={() => release(button)}
-            onclick={(event) => event.detail || hands.do({ do: 'press', button }, { do: 'release', button })}>{say.remote.button[button]}</button>
-        {/each}
-        <button class="ib" aria-label={say.remote.write} onclick={() => { release('left', 'right'); writes = true }}><Icon name="keyboard" /></button>
+      <div class="bar">
+        {@render click('left')}
+        <button class="write" aria-label={say.remote.write} onclick={() => { release('left', 'right'); writes = true }}><Icon name="keyboard" /></button>
+        {@render click('right')}
       </div>
-      <MediaKeys press={(key) => hands.do({ do: 'media', key })} />
     {/if}
   </div>
 </Control>
 
 <style>
-  .pad { flex: 1; min-height: 96px; margin: 0 12px; padding: 20px; display: grid; place-items: center; text-align: center; overflow: auto; border-radius: 32px; background: var(--card); touch-action: none; user-select: none; -webkit-user-select: none; }
-  .pad p { max-width: 22rem; font-size: .9375rem; }
-  .paused { background: none; border: 2px solid var(--warn); color: var(--warn); }
+  .pad { flex: 1; min-height: 96px; position: relative; display: grid; place-items: center; text-align: center; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+  /* The words stand in front of the dots. */
+  .pad p { position: relative; max-width: min(20rem, 100% - 40px); padding: 6px 14px; border-radius: 18px; background: var(--bg); font-size: .9375rem; }
+  .pad .how { align-self: end; margin-bottom: 12px; }
+  .paused { color: var(--warn); }
   .under { flex: none; display: grid; gap: 8px; padding: 8px 12px 12px; }
   .row { gap: 8px; }
-  .row .btn { touch-action: none; min-height: 52px; font-size: .9375rem; }
+  /* Like the bar at the bottom of the first screen. */
+  .bar { display: grid; grid-template-columns: 1fr 76px 1fr; gap: 4px; padding: 6px; border-radius: 34px; background: var(--card); }
+  .bar button { min-height: 56px; display: grid; place-items: center; border-radius: 28px; font-weight: 600; touch-action: none; transition: border-radius .5s var(--spring), background .15s; }
+  .bar button:active { background: var(--raised-2); border-radius: 18px; }
+  .bar .write { background: var(--text); color: var(--bg); touch-action: manipulation; }
+  .bar .write:active { background: var(--text); }
   .ib { background: var(--card); }
   .keys { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
   .keys button { min-height: 48px; border-radius: 12px; background: var(--card); text-align: center; font-size: calc(.8125rem * min(var(--s), 1.05) / var(--s)); font-weight: 700; touch-action: manipulation; }

@@ -33,6 +33,8 @@
     quieter: 'M4 9h4l5-4v14l-5-4H4zM17 12h4',
     louder: 'M4 9h4l5-4v14l-5-4H4zM19 10v4M17 12h4',
     keyboard: 'M2 6h20v12H2zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10',
+    mute: 'M4 9h4l5-4v14l-5-4H4zM17 9.5l5 5M22 9.5l-5 5',
+    remote: 'M8 2.5h8v19H8zM12 6.5v.1M10.5 11h3M10.5 15h3',
     pointer: 'M6 3l13 9-6 1.5L10 20z',
     play: 'M8 5l11 7-11 7z',
     ring: 'M6 17v-6a6 6 0 0 1 12 0v6l2 2H4zM10.5 21.5h3',

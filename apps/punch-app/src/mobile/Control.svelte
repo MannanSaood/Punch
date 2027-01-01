@@ -21,9 +21,11 @@
     /** Somebody went back while it was open. */
     leaving: boolean
     stay?: () => void
+    /** Only who it is, and not how long. */
+    calm?: boolean
     children: Snippet
   }
-  let { words, way, name, session, error = $bindable(), leaving = $bindable(), stay, children }: Props = $props()
+  let { words, way, name, session, error = $bindable(), leaving = $bindable(), stay, calm = false, children }: Props = $props()
   let now = $state(Date.now())
   let began = $state(0)
 
@@ -95,11 +97,11 @@
 
 <main>
   <h1 class="sr" tabindex="-1">{words.title(other)}</h1>
-  <div class="live">
+  <div class={['live', { calm }]}>
     <span class="pulse"></span>
     <div class="g">
       <p class="b name">{other}</p>
-      <p class="n">{words.running(lasted)}{session && connection(session) ? `, ${connection(session)}` : ''}</p>
+      <p class={calm && session?.connection !== 'relay' ? 'sr' : 'n'}>{words.running(lasted)}{session && connection(session) ? `, ${connection(session)}` : ''}</p>
     </div>
     <button class="btn warn s" onclick={close}>{say.stop}</button>
   </div>
@@ -151,6 +153,9 @@
 
 <style>
   .live { display: flex; align-items: center; gap: 10px; background: var(--card); color: var(--warn); border-radius: 26px; margin: 8px 12px; padding: 4px 4px 4px 16px; flex: none; }
+  .calm { background: none; padding: 4px 2px 4px 10px; margin-bottom: 0; }
+  .calm .name { color: var(--text); font: 700 calc(1.25rem * min(var(--s), 1.4) / var(--s))/1.25 var(--display); }
+  .calm .btn { background: var(--raised); color: var(--text); }
   /* Large text goes to what is below first. */
   .live p, .live .btn { font-size: calc(.9375rem * min(var(--s), 1.4) / var(--s)); }
   .live .g { flex: 1; min-width: 0; }
