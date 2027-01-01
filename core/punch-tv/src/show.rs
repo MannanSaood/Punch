@@ -709,7 +709,7 @@ mod tests {
             .collect()
     }
 
-    /// `cast_receiver` of the Open Screen project, which has to be in this network.
+    /// `cast_receiver` of the Open Screen project, at `PUNCH_TEST_TV`.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs the receiver of Open Screen"]
     async fn the_receiver_of_open_screen() {
