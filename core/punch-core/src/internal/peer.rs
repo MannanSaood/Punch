@@ -14,15 +14,10 @@ use anyhow::Context;
 use data_encoding::BASE64;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use iroh::endpoint::{
-    presets, Builder, Connection, ConnectionError, Endpoint, PortmapperConfig, QuicTransportConfig,
-    RelayMode,
+    presets, AckFrequencyConfig, Builder, Connection, ConnectionError, Endpoint, PortmapperConfig,
+    QuicTransportConfig, RelayMode,
 };
 use iroh::{EndpointAddr, EndpointId, RelayMap, RelayUrl, TransportAddr, Watcher};
-use noq_proto::congestion::Bbr3Config;
-#[cfg(feature = "nat-lab")]
-use noq_proto::congestion::{Controller, ControllerFactory, ControllerMetrics};
-#[cfg(feature = "nat-lab")]
-use noq_proto::RttEstimator;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::convert::Infallible;
 use std::future::Future;
@@ -375,166 +370,30 @@ pub(crate) fn make_room(connection: &Connection, streams: usize) {
 }
 
 /// The usual way, CUBIC, takes each lost packet as a sign of a full line and slows
-/// down a lot. Wi-Fi and mobile data lose some all the time. BBR goes by how fast
-/// packets arrive instead.
+/// down a lot. Wi-Fi and mobile data lose some all the time. So `flow` goes by how
+/// fast packets arrive instead.
 fn transport() -> QuicTransportConfig {
     #[cfg(feature = "nat-lab")]
     if std::env::var_os("NAT_LAB_OLD").is_some() {
         return QuicTransportConfig::default();
     }
-    let config = QuicTransportConfig::builder()
+    // One answer for ten packets instead of two leaves more of the air and of the
+    // processor for the file. None waits longer than 5 ms, and packets that overtake
+    // others cause no extra answers.
+    let mut answers = AckFrequencyConfig::default();
+    answers
+        .ack_eliciting_threshold(10u32.into())
+        .max_ack_delay(Some(Duration::from_millis(5)))
+        .reordering_threshold(0u32.into());
+    QuicTransportConfig::builder()
         .stream_receive_window(STREAM_WINDOW.into())
         .receive_window(WINDOW.into())
         .send_window(WINDOW.into())
         .packet_threshold(u32::MAX)
         .time_threshold(LOST_AFTER)
-        .congestion_controller_factory(Arc::new(Bbr3Config::default()));
-    #[cfg(feature = "nat-lab")]
-    let config = lab_config(config);
-    config.build()
-}
-
-/// To try other settings in the lab.
-#[cfg(feature = "nat-lab")]
-fn lab_config(
-    mut config: iroh::endpoint::QuicTransportConfigBuilder,
-) -> iroh::endpoint::QuicTransportConfigBuilder {
-    let read = |name: &str| std::env::var(name).ok();
-    if let Some(window) = read("NAT_LAB_WINDOW").and_then(|it| it.parse::<u32>().ok()) {
-        config = config
-            .stream_receive_window(window.into())
-            .receive_window((8 * window).into())
-            .send_window(8 * u64::from(window));
-    }
-    if let Some(packets) = read("NAT_LAB_PACKETS").and_then(|it| it.parse().ok()) {
-        config = config.packet_threshold(packets);
-    }
-    if let Some(time) = read("NAT_LAB_TIME").and_then(|it| it.parse().ok()) {
-        config = config.time_threshold(time);
-    }
-    // Packets, milliseconds and packets out of order, as in "32,5,0"
-    if let Some(ack) = read("NAT_LAB_ACK") {
-        let all: Vec<u32> = ack.split(',').filter_map(|it| it.parse().ok()).collect();
-        let mut ack = iroh::endpoint::AckFrequencyConfig::default();
-        ack.ack_eliciting_threshold(all[0].into())
-            .max_ack_delay(Some(Duration::from_millis(all[1].into())))
-            .reordering_threshold(all[2].into());
-        config = config.ack_frequency_config(Some(ack));
-    }
-    if read("NAT_LAB_UNPACED").is_some() {
-        config = config
-            .congestion_controller_factory(Arc::new(Unpaced(Arc::new(Bbr3Config::default()))));
-    }
-    if read("NAT_LAB_CUBIC").is_some() {
-        let cubic = noq_proto::congestion::CubicConfig::default();
-        config = config.congestion_controller_factory(Arc::new(cubic));
-    }
-    config
-}
-
-/// Bbr3 that only limits what is under way, and not how fast it goes out.
-#[cfg(feature = "nat-lab")]
-struct Unpaced(Arc<Bbr3Config>);
-#[cfg(feature = "nat-lab")]
-#[derive(Debug)]
-struct UnpacedNow(Box<dyn Controller>);
-
-#[cfg(feature = "nat-lab")]
-impl ControllerFactory for Unpaced {
-    fn build(self: Arc<Self>, now: Instant, current_mtu: u16) -> Box<dyn Controller> {
-        Box::new(UnpacedNow(self.0.clone().build(now, current_mtu)))
-    }
-}
-
-#[cfg(feature = "nat-lab")]
-impl Controller for UnpacedNow {
-    fn on_sent(&mut self, now: Instant, bytes: u64, pn: u64) {
-        self.0.on_sent(now, bytes, pn);
-    }
-    fn on_packet_sent(&mut self, now: Instant, bytes: u16, pn: u64) {
-        self.0.on_packet_sent(now, bytes, pn);
-    }
-    fn on_cwnd_limited(&mut self) {
-        self.0.on_cwnd_limited();
-    }
-    fn on_ack(
-        &mut self,
-        now: Instant,
-        sent: Instant,
-        bytes: u64,
-        pn: u64,
-        app: bool,
-        rtt: &RttEstimator,
-    ) {
-        self.0.on_ack(now, sent, bytes, pn, app, rtt);
-    }
-    fn on_end_acks(&mut self, now: Instant, in_flight: u64, app: bool, pn: Option<u64>) {
-        self.0.on_end_acks(now, in_flight, app, pn);
-    }
-    fn on_congestion_event(
-        &mut self,
-        now: Instant,
-        sent: Instant,
-        persistent: bool,
-        ecn: bool,
-        lost: u64,
-        pn: u64,
-    ) {
-        self.0
-            .on_congestion_event(now, sent, persistent, ecn, lost, pn);
-    }
-    fn on_packet_lost(&mut self, lost: u16, pn: u64, now: Instant) {
-        self.0.on_packet_lost(lost, pn, now);
-    }
-    fn on_spurious_congestion_event(&mut self) {
-        self.0.on_spurious_congestion_event();
-    }
-    fn on_mtu_update(&mut self, mtu: u16) {
-        self.0.on_mtu_update(mtu);
-    }
-    fn on_ack_frequency_update(&mut self, packets: u64, delay: Duration) {
-        self.0.on_ack_frequency_update(packets, delay);
-    }
-    fn window(&self) -> u64 {
-        self.0.window()
-    }
-    fn metrics(&self) -> ControllerMetrics {
-        let mut all = self.0.metrics();
-        all.pacing_rate = None;
-        all
-    }
-    fn clone_box(&self) -> Box<dyn Controller> {
-        Box::new(Self(self.0.clone_box()))
-    }
-    fn initial_window(&self) -> u64 {
-        self.0.initial_window()
-    }
-    fn into_any(self: Box<Self>) -> Box<dyn std::any::Any> {
-        self.0.into_any()
-    }
-}
-
-/// Where the time of a transfer went.
-#[cfg(feature = "nat-lab")]
-pub(crate) fn lab_report(side: &str, conn: &Connection) {
-    let all = conn.stats();
-    let used = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
-    let used: Vec<u64> = used.split(' ').filter_map(|it| it.parse().ok()).collect();
-    eprintln!(
-        "    {side}: processor {:?} (1/100 s, from place 10), sent {}, got {}, {} lost",
-        used.get(9..13),
-        all.udp_tx.datagrams,
-        all.udp_rx.datagrams,
-        all.lost_packets,
-    );
-    for path in &conn.paths() {
-        let it = path.stats();
-        eprintln!(
-            "      {:?}: rtt {:?}, window {}, estimate {:?} Mbit/s, {} sent, {} lost, {} jams ({} wrong), MTU {}",
-            path.remote_addr(), it.rtt, it.cwnd, it.bandwidth_estimate.map(|it| it / 1_000_000),
-            it.sent_packets, it.lost_packets, it.congestion_events, it.spurious_congestion_events, it.current_mtu
-        );
-    }
+        .ack_frequency_config(Some(answers))
+        .congestion_controller_factory(Arc::new(super::flow::Config::default()))
+        .build()
 }
 
 async fn open_endpoint(

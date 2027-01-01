@@ -36,16 +36,17 @@ use punch_core::devices::pair::{self, PairingHost};
 use punch_core::devices::reach::{Caller, Incoming, Reachable, Shares};
 use punch_core::devices::{Devices, Permission};
 use punch_core::doctor::{self, Diagnosis, Nat, PortMapping};
+use punch_core::forward::{ForwardGuest, ForwardHost, ForwardProtocol};
 use punch_core::path::{self, IpVersion, PathRecord, Reach, RelayReason};
 use punch_core::peer::PORT_VARIABLE;
 use punch_core::transfer::{FileReceiver, FileSender};
 use punch_core::{ConnectionKind, OperationContext, SessionEvent, DIRECT_ONLY_VARIABLE};
-use std::net::{Ipv6Addr, SocketAddr, SocketAddrV4};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncBufReadExt, BufReader, Lines};
-use tokio::net::UdpSocket;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -211,6 +212,26 @@ async fn run_device(arguments: &[String]) -> Result<()> {
                 }
                 Err(_) => last_record().await?,
             }
+        }
+        ["film-host", server] => {
+            let port = serve_films().await?;
+            let context = OperationContext::default();
+            let tcp = ForwardProtocol::Tcp;
+            let host = ForwardHost::open(server, port, tcp, 1, context).await?;
+            println!("{}", *host.code().reveal());
+            host.run().await?;
+            String::new()
+        }
+        ["film-guest", server, code, mbit] => {
+            let context = OperationContext::default();
+            let stop = context.cancellation_token();
+            let guest = ForwardGuest::open(server, code, context).await?;
+            let bound = guest.bind(None).await?;
+            let port = bound.local_port();
+            tokio::spawn(bound.run());
+            let answer = watch(port, mbit.parse()?).await?;
+            stop.cancel();
+            answer
         }
         ["paired-host", server] => {
             let devices = devices().await?;
@@ -813,6 +834,7 @@ async fn run_lab(only: &str) -> Result<()> {
     std::fs::create_dir(&homes)?;
     let result = match only {
         "speed" => measure_speed(&homes).await,
+        "films" => measure_films(&homes).await,
         _ => measure(&homes, only).await,
     };
     let _ = std::fs::remove_dir_all(&homes);
@@ -836,6 +858,137 @@ async fn build_internet() -> Result<(Lab, patchbay::Router)> {
         relay(&lab, &internet, name).await?;
     }
     Ok((lab, internet))
+}
+
+/// How long a piece of a film is.
+const PIECE: Duration = Duration::from_secs(3);
+const PIECES: u32 = 20;
+
+/// A server for films, like those that people have at home. Each request says how
+/// many bytes, and how many of them a second at most.
+async fn serve_films() -> Result<u16> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    tokio::spawn(async move {
+        while let Ok((mut player, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let (size, most) = (player.read_u64().await?, player.read_u64().await?);
+                let (began, mut sent) = (Instant::now(), 0);
+                let part = vec![7; 50_000];
+                while sent < size {
+                    let due = Duration::from_secs_f64(sent as f64 / most as f64);
+                    tokio::time::sleep_until((began + due).into()).await;
+                    player.write_all(&part).await?;
+                    sent += part.len() as u64;
+                }
+                anyhow::Ok(())
+            });
+        }
+    });
+    Ok(port)
+}
+
+/// Plays a film through a forwarded port, first in pieces and then in one go. How
+/// late something came, in milliseconds.
+async fn watch(port: u16, mbit: u64) -> Result<String> {
+    let bytes = mbit * 125_000;
+    let ask = |size: u64, most: u64| async move {
+        let mut server = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await?;
+        server.write_u64(size).await?;
+        server.write_u64(most).await?;
+        anyhow::Ok(server)
+    };
+    let mut buffer = vec![0; 50_000];
+    let mut pieces = vec![];
+    for _ in 0..PIECES {
+        let began = Instant::now();
+        let mut server = ask(bytes * PIECE.as_secs(), u64::MAX).await?;
+        while server.read(&mut buffer).await? > 0 {}
+        pieces.push(began.elapsed().as_millis() as u64);
+        tokio::time::sleep(PIECE.saturating_sub(began.elapsed())).await;
+    }
+    let size = bytes * 30;
+    let mut server = ask(size, bytes).await?;
+    let (began, mut got) = (Instant::now(), 0);
+    let mut late = vec![0; 30];
+    while got < size {
+        let count = server.read(&mut buffer).await? as u64;
+        ensure!(count > 0, "the film ended early");
+        got += count;
+        let due = got as f64 / bytes as f64;
+        let second = (due as usize).min(29);
+        let now = ((began.elapsed().as_secs_f64() - due) * 1000.0).max(0.0) as u64;
+        late[second] = now.max(late[second]);
+    }
+    eprintln!("    pieces {pieces:?}");
+    eprintln!("    in one go, late {late:?}");
+    Ok(format!("{} {}", spread(pieces), spread(late)))
+}
+
+/// Whether films play well through a forwarded port.
+async fn measure_films(homes: &Path) -> Result<()> {
+    let wifi = LinkCondition::wifi();
+    let fiber = LinkCondition::new().latency_ms(5).buffer_ms(40);
+    let late = LinkCondition::new().rate_mbit(300).latency_ms(15);
+    let to_5g = late.jitter_ms(4).buffer_ms(300);
+    let cases = [
+        ("fiber to Wi-Fi", fiber.rate_mbit(100), wifi, 20),
+        ("fiber to Wi-Fi", fiber.rate_mbit(300), wifi, 80),
+        ("slow upload to Wi-Fi", fiber.rate_mbit(20), wifi, 8),
+        (
+            "fiber to mobile data",
+            fiber.rate_mbit(100),
+            LinkCondition::mobile_4g(),
+            8,
+        ),
+        ("fiber to 5G", fiber.rate_mbit(300), to_5g, 40),
+        (
+            "fiber to fiber",
+            fiber.rate_mbit(300),
+            fiber.rate_mbit(300),
+            80,
+        ),
+    ];
+    let steady = std::env::var_os("NAT_LAB_STEADY").is_some();
+    let only = std::env::var("NAT_LAB_ONLY").unwrap_or_default();
+    let named = |name: &str, mbit: u64| format!("{name} {mbit}").contains(&only);
+    let cases: Vec<_> = cases.into_iter().filter(|it| named(it.0, it.3)).collect();
+    let (lab, internet) = build_internet().await?;
+    let network = Network::V4(Router::Moderate);
+    let mut sites = vec![];
+    for (id, (_, host, guest, _)) in cases.iter().copied().enumerate() {
+        let even = |it: LinkCondition| if steady { it.jitter_ms(0) } else { it };
+        let routers = [
+            network.build(&lab, &format!("r{id}h")).await?,
+            network.build(&lab, &format!("r{id}g")).await?,
+        ];
+        let host = device_on(&lab, &routers[0], &format!("d{id}h"), even(host)).await?;
+        let guest = device_on(&lab, &routers[1], &format!("d{id}g"), even(guest)).await?;
+        let signal = lab.add_device(&format!("s{id}")).uplink(internet.id());
+        sites.push((host, guest, signal.build().await?));
+    }
+    println!("\nms, least / middle / most: for 3 s of a film, and late if it flows");
+    let sites = cases.iter().zip(&sites).enumerate();
+    let all = sites.map(|(id, ((name, _, _, mbit), site))| async move {
+        let honest: common::Tamper = Box::new(|_, payload| vec![payload]);
+        let server = site
+            .2
+            .spawn(async move |_| common::server_at("0.0.0.0:80", honest).await.0)?;
+        let address = site.2.ip().context("the server has no address")?;
+        let server = server.await?.replace("0.0.0.0", &address.to_string());
+        let homes = homes.join(id.to_string());
+        let (one, other) = (homes.join("host"), homes.join("guest"));
+        let mut host = Program::start(&site.0, &one, &["film-host", &server], &[])?;
+        let code = host.line().await.context("the host")?;
+        let arguments = ["film-guest", &server, &code, &mbit.to_string()];
+        let mut guest = Program::start(&site.1, &other, &arguments, &[])?;
+        let answer = guest.line().await;
+        anyhow::Ok(format!("  {name:<22} {mbit:>3} Mbit/s: {}", answer?))
+    });
+    for line in futures_util::future::join_all(all).await {
+        println!("{}", line.unwrap_or_else(|error| format!("{error:#}")));
+    }
+    Ok(())
 }
 
 /// How fast a file arrives, one transfer at a time.

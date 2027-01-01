@@ -5,6 +5,7 @@ pub mod dashboard_server;
 pub mod devices;
 pub(crate) mod direct;
 pub mod doctor;
+pub(crate) mod flow;
 pub mod folder;
 pub mod forward;
 pub(crate) mod guess;

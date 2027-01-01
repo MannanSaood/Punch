@@ -835,8 +835,6 @@ async fn serve_requests(
             },
             Some(ended) = streams.join_next() => match ended.context("Task panicked")? {
                 Ok(StreamEnd::TransferComplete) => {
-                    #[cfg(feature = "nat-lab")]
-                    super::peer::lab_report("sender", conn);
                     let bar = &serving.total_bar;
                     bar.set_position(bar.total.load(Ordering::Relaxed));
                     return Ok(Delivery::Delivered);
@@ -1138,8 +1136,6 @@ pub(crate) async fn fetch_files(
     let result = fetch_each(wanted, conn, context).await;
     match &result {
         Ok((_, control)) => {
-            #[cfg(feature = "nat-lab")]
-            super::peer::lab_report("receiver", conn);
             // Everything is safely stored, so trouble here is not a failure.
             let goodbye = async {
                 let mut control = control.lock().await;
