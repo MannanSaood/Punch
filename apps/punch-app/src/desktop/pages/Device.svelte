@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import {
     askPermissions, askRemove, askSharedClipboard, askUnaskedFiles, askUnattended, chat, deny, denySharedClipboard, denyUnaskedFiles, denyUnattended, openTerminal, ring, sendClipboard, setClipboardKey,
   } from '../../shared/api.ts'
@@ -6,8 +7,10 @@
   import Back from '../Back.svelte'
   import { PASTE, useDesk } from '../desk.svelte.ts'
   import DeviceShape from '../DeviceShape.svelte'
+  import Icon from '../Icon.svelte'
   import More from '../More.svelte'
   import Name from '../Name.svelte'
+  import NameField from '../NameField.svelte'
   import Switch from '../Switch.svelte'
   import { date, isPhone, moment, system, trouble } from '../words.ts'
 
@@ -20,6 +23,12 @@
       : view && 'battery' in view && view.battery ? `Battery ${view.battery.percent} %${view.battery.charging ? ', charging' : ''}` : '',
   )
   let hours = $state(1)
+  let naming = $state(false)
+  async function named() {
+    naming = false
+    await tick()
+    document.getElementById('rename')?.focus()
+  }
 
   // The device is a new object after every change to any of them.
   const id = $derived(device.id)
@@ -93,7 +102,13 @@
 <div class="spread fill">
 <div class="who touch">
   <DeviceShape {device} size={19} />
-  <h1 id="title" tabindex="-1"><Name text={name} /></h1><p class="lead">{reach}</p>
+  {#if naming}<NameField {id} {name} done={named} />
+  {:else}
+    <div class="named">
+      <h1 id="title" tabindex="-1"><Name text={name} /></h1>
+      <button class="square" id="rename" aria-label="Change the name" title="Change the name" onclick={() => (naming = true)}><Icon name="edit" /></button>
+    </div>
+  <p class="lead">{reach}</p>
 <div class="buttons">
   <button class="main large" onclick={() => desk.pick(device.id)}>Send files</button>
   <button class="large" onclick={() => desk.begin(() => chat({ with: 'device', id: device.id }))}>Chat</button>
@@ -104,6 +119,7 @@
     <button class="large" onclick={makeRing}>Ring</button>
   {/if}
 </div>
+  {/if}
 </div>
 <div class="stack">
 
@@ -148,7 +164,7 @@
 </section>
 
 <More title="More about this device">
-  <p>{system(device.platform)}. You compared the words on {date(device.paired_at)}.</p>
+  <p>{system(device.platform)}. {#if device.called_itself}It called itself <Name text={device.called_itself} /> when you paired it. {/if}You compared the words on {date(device.paired_at)}.</p>
   <p>
     {#if view && 'permissions' in view}{sentence(view.permissions)}
     {:else if view}{trouble(view)}.
@@ -173,8 +189,10 @@
 </div>
 
 <style>
-  .who { display: grid; justify-items: center; gap: 0.75rem; text-align: center; min-width: 0; }
+  .who { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 0.75rem; text-align: center; min-width: 0; }
   .who > * { max-width: 100%; }
   .who > :global(.shape) { max-width: none; margin-bottom: 0.75rem; }
+  .named { display: flex; align-items: center; justify-content: center; gap: 0.5rem; }
+  .named h1 { min-width: 0; }
   .who .buttons { justify-content: center; margin-top: 0.75rem; }
 </style>

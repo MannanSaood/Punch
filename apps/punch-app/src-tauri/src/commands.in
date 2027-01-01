@@ -51,6 +51,7 @@
     "send",
     "services",
     "set_autostart",
+    "rename_device",
     "set_name",
     "set_reach",
     "set_terminal_limits",

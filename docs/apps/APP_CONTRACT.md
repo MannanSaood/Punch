@@ -57,6 +57,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `setClipboardKey(device)` | Computers only: which device gets it with the shortcut. Choosing one opens a question, and `false` means that nothing was changed. `null` turns the shortcut off |
 | `askSharedClipboard(device)`, `denySharedClipboard(device)` | Copy on one, paste on the other. Turning it on opens a question, and `false` means that nothing was changed. It also allows text at all. `unasked_text` of the device says whether it is on. Computers notice what is copied by themselves, except on Linux, where `desktop().shares_copied` is `false` |
 | `shareCopied()` | Android only, when the window comes to the front: looks for text that was copied in the last two minutes. The page never gets it |
+| `renameDevice(device, name)` | Calls a paired device something else, only here. Nobody is asked. Fails if another one has this name. `called_itself` of a device says what it called itself, if that is different |
 | `pair()` | Makes a code to pair with. To type a code, use `openCode` |
 | `openTerminal(device)` | Opens the page of a terminal |
 | `stop(session)`, `stopAll()`, `stopTerminals()` | Always possible, without a question |

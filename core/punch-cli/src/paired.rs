@@ -341,6 +341,18 @@ pub async fn deny(name: String, permissions: Vec<Permission>) -> anyhow::Result<
     Ok(())
 }
 
+/// Handle `punch devices rename <device> <name>`
+pub async fn rename(name: String, new: String) -> anyhow::Result<()> {
+    let devices = known().await?;
+    let device = devices.find(&name)?;
+    let renamed = devices.rename(&device.id, &new).await?;
+    println!(
+        "{} is now called {} on this device.",
+        device.name, renamed.name
+    );
+    Ok(())
+}
+
 /// Handle `punch devices remove <device>`
 pub async fn remove(name: String) -> anyhow::Result<()> {
     let devices = known().await?;
@@ -424,7 +436,7 @@ pub async fn terminals(
 }
 
 /// Handle `punch devices name <name>`
-pub async fn rename(name: String) -> anyhow::Result<()> {
+pub async fn set_name(name: String) -> anyhow::Result<()> {
     let devices = Devices::open().await?;
     devices.set_name(&name).await?;
     println!("This device is now called {:?}.", devices.settings()?.name);

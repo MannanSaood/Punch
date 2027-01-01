@@ -224,6 +224,10 @@ export const say = {
 
   device: {
     title: 'Device',
+    name: 'Your name for it',
+    nameNote: 'Only you see this name.',
+    rename: (name: string) => `${name}. Change the name`,
+    calledItself: (name: string) => `It called itself ${name} when you paired it.`,
     send: 'Send',
     chat: 'Chat',
     terminal: 'Terminal',
@@ -258,6 +262,7 @@ export const say = {
     show: 'Show a code instead',
     done: 'Paired',
     doneNote: 'No more codes between these two.',
+    name: 'Give it your own name',
     open: 'Open this device',
     failed: 'Not paired',
     declined: 'One of the two sides said no. Nothing was stored.',

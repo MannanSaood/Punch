@@ -22,6 +22,7 @@
     copy: 'M8 8h12v12H8zM16 8V4H4v12h4',
     share: 'M12 15V4M7 9l5-5 5 5M5 13v7h14v-7',
     scan: 'M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 9h6v6H9z',
+    edit: 'M4 20l1-5L16 4l4 4L9 19zM13 7l4 4',
     x: 'M5 5l14 14M19 5L5 19',
     ok: 'M4 13l5 5L20 7',
     warn: 'M12 3l10 18H2zM12 10v5M12 17.5v1',

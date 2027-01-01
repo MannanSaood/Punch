@@ -783,6 +783,11 @@ async fn paired_devices_send_chat_and_share_ports() {
         assert_eq!(received.saved, ["photo (7).jpg"]);
         assert_eq!(moved.lock().unwrap().len(), 1);
 
+        // Another name shows at once, also where it is over already.
+        computer.app.rename_device(&known, "Mine").await.unwrap();
+        let named = computer.session(&receiving, |it| it.peer.as_ref().unwrap().name == "Mine");
+        assert_eq!(named.await.state, State::Done);
+
         // The other direction was not allowed.
         let picked = computer.pick("b.txt", b"no").await;
         let (picked, to) = ([picked], device(&known));

@@ -244,8 +244,11 @@ fn two_devices_pair_and_one_controls_the_other() {
     let mut history = on(&computer, &["devices", "history"]);
     history.see("phone  (approved here;");
     history.see("phone  (approved here;");
-    let mut removing = on(&computer, &["devices", "remove", "phone"]);
-    removing.see("phone is removed");
+    let mut renaming = on(&computer, &["devices", "rename", "phone", "My phone"]);
+    renaming.see("phone is now called My phone on this device");
+    assert!(renaming.ends());
+    let mut removing = on(&computer, &["devices", "remove", "my phone"]);
+    removing.see("My phone is removed");
     assert!(removing.ends());
     let mut sending = on(
         &phone,

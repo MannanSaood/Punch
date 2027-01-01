@@ -549,6 +549,22 @@ impl App {
         Ok(self.devices().await?.set_name(name).await?)
     }
 
+    /// Call a paired device something else, only on this one.
+    pub async fn rename_device(&self, device: &str, name: &str) -> Result<()> {
+        let device = self.device(device).await?;
+        let renamed = self.devices().await?.rename(&device.id, name).await?;
+        // Also those that are over, which the person may look at just now.
+        for entry in self.list().sessions.values_mut() {
+            let peer = entry.session.peer.as_mut();
+            if let Some(peer) = peer.filter(|peer| peer.id == renamed.id) {
+                peer.name.clone_from(&renamed.name);
+                let session = entry.session.clone();
+                self.tell(Event::Session { session });
+            }
+        }
+        Ok(())
+    }
+
     /// Asks first if terminals can stay open longer than before. `false` if
     /// nothing was changed.
     pub async fn set_terminal_limits(&self, idle: u32, max: u32) -> Result<bool> {

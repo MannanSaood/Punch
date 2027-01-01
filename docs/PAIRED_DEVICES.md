@@ -103,6 +103,14 @@ sudo useradd --create-home punch
 sudo -iu punch punch pair
 ```
 
+## Give a device your own name
+
+```bash
+punch devices rename "Pixel 9" "My phone"
+```
+
+In the apps, press the pencil next to its name. Only this device uses the name, and the other one does not learn it. Two devices cannot have the same name. What the device called itself stays visible under its details, and pairing it again keeps your name.
+
 ## Remove a device
 
 ```bash

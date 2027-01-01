@@ -105,7 +105,7 @@
       {:else if it.at === 'pair'}<Pair />
       {:else if it.at === 'guide'}<Guide />
       {:else if it.at === 'network'}<Network />
-      {:else if it.at === 'edit'}<Edit what={it.what} />
+      {:else if it.at === 'edit'}<Edit what={it.what} id={it.what === 'device' ? it.id : ''} />
       {:else if it.at === 'devices'}<Devices />
       {:else if it.at === 'history'}<History />
       {:else if it.at === 'settings'}<Settings />
