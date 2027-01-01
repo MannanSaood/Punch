@@ -6,6 +6,7 @@
   import Back from '../Back.svelte'
   import Conversation from '../Conversation.svelte'
   import { useDesk } from '../desk.svelte.ts'
+  import HaveCode from '../HaveCode.svelte'
   import Icon from '../Icon.svelte'
   import { isPhone, status, who } from '../words.ts'
 
@@ -40,6 +41,7 @@
     {#each open.filter((it) => !it.peer) as it (it.id)}
       <div><button class="link" onclick={() => desk.go('session', it.id)}>Chat with {who(it, 'someone with a code')}</button> <span class="note">{status(it)}</span></div>
     {/each}
+    <HaveCode button="Join the chat" />
   </div>
 
   {#if session && (talking || isOver(session))}

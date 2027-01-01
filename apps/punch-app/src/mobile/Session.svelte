@@ -18,6 +18,7 @@
   import { nav } from './nav.svelte.ts'
   import Problem from './Problem.svelte'
   import { Rate } from './rate.svelte.ts'
+  import StayReachable from './StayReachable.svelte'
   import Step from './Step.svelte'
   import Talk from './Talk.svelte'
   import { say } from './text.ts'
@@ -165,7 +166,7 @@
       <div class="stack">
         <div>
           {@render theCode()}
-          <p class="mid-text" style="margin-top:12px">{session.kind === 'pair' ? say.code.howPair : say.code.how}</p>
+          <p class="mid-text" style="margin-top:12px">{session.kind === 'pair' ? say.code.howPair : session.kind === 'share_port' ? say.code.howPort : session.kind === 'chat' ? say.code.howChat : say.code.how}</p>
         </div>
         <div>
           <Wall {...drawing(session)} />
@@ -308,6 +309,7 @@
         <Tick size={7} />
         <p class="name large">{name}</p>
         <p class="t2">{say.pair.doneNote}</p>
+        <StayReachable offer />
       </div>
     </div>
     {#snippet foot()}

@@ -371,6 +371,19 @@ const tasks: Task[] = [
     await browser.until('calls.some(([it]) => it === "open_code")')
     assert.deepEqual((await calls(browser))[0], ['open_code', { code: '7421-K7M-Q2X' }])
   }],
+  ['a code can be entered where the port or the chat is expected', (all) => { all.answers.open_code = { code: 'invalid_code', message: 'a code looks like 1234-ABC-DEF' } }, async (browser) => {
+    for (const [page, name] of [['Ports', 'Share a port'], ['Chat', 'Chat']]) {
+      await browser.run(`press("${page}")`)
+      await browser.until(title(name!))
+      await browser.run('document.querySelector("#code").focus()')
+      await browser.type('7421-K7M-Q2X')
+      await browser.key('Enter')
+      await browser.until('document.querySelector("#code-note[role=alert]")')
+      await browser.key('Escape')
+      await browser.until('document.querySelector(".two")')
+    }
+    assert.equal((await calls(browser)).filter(([it]) => it === 'open_code').length, 2)
+  }],
   ['the shapes at home can be turned, and only a click opens something', (all) => { all.answers.choose_files = [] }, async (browser) => {
     const mouse = (type: string, x: number, y: number) =>
       browser.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
