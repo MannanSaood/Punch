@@ -81,6 +81,8 @@ const scenes: Scene[] = [
   s('sent', `kind: 'send', state: { is: 'done' }`),
   s('declined', `kind: 'send', state: { is: 'declined' }`),
   s('declined-here', `state: { is: 'declined' }`),
+  s('screen-seen', `kind: 'hosted_phone', files: [], progress: null, touches: false`),
+  s('screen-used', `kind: 'hosted_phone', files: [], progress: null, touches: true`),
   s('failed', `kind: 'send', state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`),
   s('failed-partly', `kind: 'receive', unasked: true, saved: ['Beach.jpg', 'Sunset.jpg'], files: [file('Beach.jpg', 2400000), file('Sunset.jpg', 2400000), file('Long.mp4', 900000000)], state: { is: 'failed', error: { code: 'lost', message: 'x' } }`),
   s('failed-relay', `kind: 'send', can_relay: true, state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`),
