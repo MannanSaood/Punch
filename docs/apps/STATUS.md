@@ -2,7 +2,7 @@
 
 Shared memory for all tracks. **Read the version on the latest `origin/main` before starting any phase.** Your own copy may be old.
 
-Last updated: 30 December 2026
+Last updated: 1 January 2027
 
 ## Gates
 
@@ -35,6 +35,17 @@ On 29 December 2026 the owner chose **"No stops"**: the recommended security des
 | C: desktop | `feat/desktop` | `docs/apps/mockups/desktop/`, then `apps/punch-app/src/desktop` and desktop files | C1 approved (D1). C2 is built ([shared parts](https://github.com/MannanSaood/Punch/pull/32), [app](https://github.com/MannanSaood/Punch/pull/33)). Everything that was marked "Later" for computers is built too. Signing and updates wait for the owner: [DESKTOP_RELEASE.md](DESKTOP_RELEASE.md) |
 
 After A4, `apps/punch-app/src/shared` and `core/` change only through small separate pull requests.
+
+## After the first testers
+
+The owner gave the test builds to people. On 1 January 2027 they chose this order, and to go on without them. Releases, tags, certificates, secrets and stores still wait for them.
+
+| What | Why | Now |
+|---|---|---|
+| Speed | Slow over Wi-Fi to mobile data and 5G, and does not fill a fast line | [Pull request](https://github.com/MannanSaood/Punch/pull/61) |
+| Entering a code under Ports and Chat too | People did not look for it under "Receive" | Built. Any code works in each field |
+| Offering "Stay reachable" after pairing | People expect the phone to be there like an iPhone for a Mac | Built. It stays off until somebody turns it on |
+| Shared clipboard, links, battery, ringing the phone, controlling media and the pointer, notifications, media on a TV | Asked for, to take the place of what Apple does between its own devices | Not started |
 
 ## Rules
 

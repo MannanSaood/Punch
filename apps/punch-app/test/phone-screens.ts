@@ -42,7 +42,7 @@ const USED = `kind: 'use_port', files: [], progress: null, port: { port: 3000, p
 const scenes: Scene[] = [
   { name: 'first', make: '{ answers: { devices: [], history: [] } }' },
   { name: 'home', make: over('') },
-  at('receive'), at('pair'), at('guide'), at('network'), at('devices'), at('history'), at('settings'),
+  at('receive'), at('receive-port', { at: 'receive', for: 'ports' }), at('pair'), at('guide'), at('network'), at('devices'), at('history'), at('settings'),
   at('send'), at('chats', { at: 'chat' }), at('terminals', { at: 'terminal' }), at('ports'),
   ...['chat', 'terminal', 'ports'].map((it) => ({ ...at(`${it}-none`, { at: it }), make: '{ answers: { devices: [] } }' })),
   { ...at('chats-open', { at: 'chat' }), make: over(`kind: 'chat', files: [], progress: null`) },
@@ -88,6 +88,7 @@ const scenes: Scene[] = [
   s('text-taken', `kind: 'receive_clipboard', files: [], progress: null, state: { is: 'done' }`),
   s('text-declined', `kind: 'receive_clipboard', files: [], progress: null, state: { is: 'declined' }`),
   s('paired', `kind: 'pair', files: [], state: { is: 'done' }`),
+  { ...s('paired-reach', `kind: 'pair', files: [], state: { is: 'done' }`), make: `{ sessions: [session({ kind: 'pair', files: [], state: { is: 'done' } })], answers: { reach: { on: true, limited: true } } }` },
   { name: 'chat', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'chat', files: [], progress: null })], answers: { messages: [{ mine: false, text: 'Is the file there?', time: '2026-06-15T10:00:00Z' }, { mine: true, text: 'Yes. https://example.org/a/very/long/address/that/does/not/fit/into/one/line', time: '2026-06-15T10:01:00Z' }] } }` },
   { name: 'chat-over', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'chat', files: [], state: { is: 'done' } })], answers: { messages: [{ mine: false, text: 'Bye', time: '2026-06-15T10:00:00Z' }] } }` },
   { name: 'terminal', page: 'terminal.html' },
@@ -505,6 +506,29 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.tap('Share with a code')
     await sleep(100)
     assert.equal((await tab.calls('share_port'))[0].share.protocol, 'udp')
+  },
+  async 'a code can be entered where the port or the chat is expected'(tab) {
+    for (const [at, title] of [['ports', 'Ports'], ['chat', 'Chat']]) {
+      await tab.show({ name: `code-${at}`, screen: { at } })
+      await tab.tap('Have a code?')
+      await tab.title('Enter a code')
+      await tab.type('input', '7421K7MQ2X')
+      await tab.tap('Continue')
+      await sleep(100)
+      assert.deepEqual(await tab.calls('open_code'), [{ code: '7421-K7M-Q2X' }], title)
+    }
+  },
+  async 'staying reachable is offered after pairing, unless it is on'(tab) {
+    const paired = `sessions: [session({ kind: 'pair', files: [], state: { is: 'done' } })]`
+    const screen = { at: 'session', id: 's' }
+    await tab.show({ name: 'offer', screen, make: `{ ${paired} }` })
+    await tab.tap('Stay reachable')
+    await tab.until('the switch', `document.querySelector('[role=switch]')?.getAttribute('aria-checked') === 'true'`)
+    assert.deepEqual(await tab.calls('set_reach'), [{ on: true }])
+    await tab.show({ name: 'on', screen, make: `{ ${paired}, answers: { reach: { on: true, limited: false } } }` })
+    await tab.says('No more codes')
+    await sleep(100)
+    assert.equal(await tab.run(`!!document.querySelector('[role=switch]')`), false)
   },
   async 'a port that is opened often gets a name, and loses it again'(tab) {
     await tab.show({ name: 'keep', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ ${USED} })] }` })

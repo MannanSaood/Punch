@@ -77,6 +77,13 @@ export const say = {
   receive: {
     title: 'Receive',
     text: 'Scan the QR code on the other device, or type its code.',
+    have: 'Have a code?',
+    haveNote: 'Scan it, or type it',
+    code: 'Enter a code',
+    from: {
+      ports: 'Scan the QR code on the device that shares the port, or type its code.',
+      chat: 'Scan the QR code of the person who started the chat, or type the code.',
+    },
     short: 'A code has ten characters',
     shortNote: 'Check it and type the rest.',
     checking: 'Checking the code',
@@ -120,6 +127,8 @@ export const say = {
     chat: 'For a chat',
     pair: 'To pair another device with this phone',
     how: 'Scan or type it on the other device, under Receive.',
+    howPort: 'Scan or type it on the other device, under Receive or Ports.',
+    howChat: 'Scan or type it on the other device, under Receive or Chat.',
     howPair: 'Scan or type it on the other device, under Devices, Pair.',
     once: 'It works once, and stops working when you cancel.',
     waiting: 'Waiting for the other device',

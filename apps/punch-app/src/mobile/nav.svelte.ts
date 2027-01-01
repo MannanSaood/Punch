@@ -7,7 +7,9 @@ export type Tab = 'home' | 'devices' | 'history' | 'settings'
 export type Screen =
   | { at: Tab }
   | { at: 'send'; to?: string }
-  | { at: 'receive' | 'chat' | 'terminal' | 'ports' | 'pair' | 'network' | 'guide' }
+  /** What the code is for, if the person came from there. Any code works. */
+  | { at: 'receive'; for?: 'chat' | 'ports' }
+  | { at: 'chat' | 'terminal' | 'ports' | 'pair' | 'network' | 'guide' }
   | { at: 'session' | 'device'; id: string }
   | { at: 'edit'; what: 'name' | 'server' | 'relay' }
 

@@ -5,6 +5,7 @@
   import type { Target } from '../shared/types.ts'
   import { active, punch, start, subject, who } from './app.svelte.ts'
   import Icon from './Icon.svelte'
+  import HaveCode from './HaveCode.svelte'
   import { Looks } from './look.svelte.ts'
   import { nav } from './nav.svelte.ts'
   import Row from './Row.svelte'
@@ -21,6 +22,7 @@
 <Step title={say.chat.title}>
   <div class="scroll">
     <div class="stack">
+      <HaveCode what="chat" />
       {#if open.length}
         <section>
           <h2 class="lab">{say.home.running}</h2>

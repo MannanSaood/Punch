@@ -4,6 +4,7 @@
   import { visible } from '../shared/format.ts'
   import type { Protocol, SavedPort, Target } from '../shared/types.ts'
   import { active, punch, run, start, stopping, subject, who } from './app.svelte.ts'
+  import HaveCode from './HaveCode.svelte'
   import { Looks } from './look.svelte.ts'
   import { nav } from './nav.svelte.ts'
   import Row from './Row.svelte'
@@ -48,6 +49,7 @@
 <Step title={say.ports.title}>
   <div class="scroll">
     <div class="stack">
+      <HaveCode what="ports" />
       {#if open.length}
         <section>
           <h2 class="lab">{say.home.running}</h2>
