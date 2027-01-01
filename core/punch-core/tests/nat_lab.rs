@@ -176,12 +176,28 @@ async fn run_device(arguments: &[String]) -> Result<()> {
             let folder = home()?.join("received");
             std::fs::create_dir_all(&folder)?;
             let began = tokio::spawn(async move {
+                let (mut began, mut tenths) = (None, vec![]);
                 loop {
                     match events.recv().await {
                         Ok(SessionEvent::TransferProgress(it)) if it.transferred > 0 => {
-                            return Some(Instant::now());
+                            let began = *began.get_or_insert_with(Instant::now);
+                            while tenths.len() < 11
+                                && it.transferred * 10 >= it.total * tenths.len() as u64
+                            {
+                                tenths.push(began.elapsed().as_millis());
+                            }
+                            if it.transferred >= it.total {
+                                eprintln!("    ms for each tenth: {tenths:?}");
+                                return Some(began);
+                            }
                         }
-                        Err(RecvError::Closed) => return None,
+                        Ok(SessionEvent::ConnectionEstablished { connection }) => {
+                            eprintln!(
+                                "    {connection:?} after {:?}",
+                                began.map(|it: Instant| it.elapsed())
+                            );
+                        }
+                        Err(RecvError::Closed) => return began,
                         _ => {}
                     }
                 }
@@ -840,7 +856,14 @@ async fn measure_speed(homes: &Path) -> Result<()> {
     // Mobile networks repeat what gets lost on the air themselves. So mostly,
     // packets come late instead, and wait in long queues.
     let late = to_5g.loss_pct(0.0).jitter_ms(4).buffer_ms(300);
+    let fast_wifi = wifi.rate_mbit(1_000);
+    let fast_5g = late.rate_mbit(1_000).buffer_ms(100);
+    let faster = ethernet.rate_mbit(2_500);
     let cases = [
+        ("fast Wi-Fi to fast Wi-Fi", fast_wifi, fast_wifi, 512 * MB),
+        ("Ethernet to fast 5G", ethernet, fast_5g, 512 * MB),
+        ("2.5 Gbit Ethernet", faster, faster, 1024 * MB),
+        ("Ethernet, large file", ethernet, ethernet, 1024 * MB),
         ("Ethernet to Ethernet", ethernet, ethernet, 128 * MB),
         ("Wi-Fi to Wi-Fi", wifi, wifi, 64 * MB),
         ("Wi-Fi to mobile data", wifi, mobile, 24 * MB),

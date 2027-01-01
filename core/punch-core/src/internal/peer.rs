@@ -357,6 +357,9 @@ pub(crate) fn endpoint_builder(purpose: Purpose, mode: RelayMode) -> Builder {
 /// as in the TCP of Linux: twice the time to the other side and back.
 const LOST_AFTER: f32 = 2.0;
 
+/// How much of one stream can be on the way. There are up to eight.
+const WINDOW: u32 = 1_250_000;
+
 /// The usual way, CUBIC, takes each lost packet as a sign of a full line and slows
 /// down a lot. Wi-Fi and mobile data lose some all the time. BBR goes by how fast
 /// packets arrive instead.
@@ -365,7 +368,13 @@ fn transport() -> QuicTransportConfig {
     if std::env::var_os("NAT_LAB_OLD").is_some() {
         return QuicTransportConfig::default();
     }
+    #[cfg(feature = "nat-lab")]
+    let window = std::env::var("NAT_LAB_WINDOW").map_or(WINDOW, |it| it.parse().unwrap());
+    #[cfg(not(feature = "nat-lab"))]
+    let window = WINDOW;
     QuicTransportConfig::builder()
+        .stream_receive_window(window.into())
+        .send_window(8 * u64::from(window))
         .packet_threshold(u32::MAX)
         .time_threshold(LOST_AFTER)
         .congestion_controller_factory(Arc::new(Bbr3Config::default()))
