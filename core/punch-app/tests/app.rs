@@ -908,10 +908,13 @@ async fn paired_devices_send_chat_and_share_ports() {
         assert_eq!(error.code, Code::NeedsPermission);
 
         let past = computer.app.history().await.unwrap();
-        for kind in [Kind::Receive, Kind::Chat, Kind::SharePort] {
-            let found = past
-                .iter()
-                .any(|it| it.kind == kind && it.device == "phone");
+        // With the name that it had at that time.
+        for (kind, name) in [
+            (Kind::Receive, "phone"),
+            (Kind::Chat, "Mine"),
+            (Kind::SharePort, "Mine"),
+        ] {
+            let found = past.iter().any(|it| it.kind == kind && it.device == name);
             assert!(found, "{kind:?}: {past:?}");
         }
 
