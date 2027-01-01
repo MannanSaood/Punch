@@ -20,6 +20,8 @@
 //! NAT_LAB_OLD=1 uses the settings of Iroh instead of those of Punch. What did not
 //! arrive within three minutes counts as 0. Many more packets overtake each other
 //! there than in most real networks, so this shows what helps, and not how much.
+//! `-- films` plays films through a forwarded port over such lines, as a media
+//! server sends them: in pieces of three seconds with pauses, and then in one go.
 #![cfg(target_os = "linux")]
 
 mod common;

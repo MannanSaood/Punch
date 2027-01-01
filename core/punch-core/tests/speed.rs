@@ -5,10 +5,8 @@
 mod common;
 
 use iroh::endpoint::{presets, Connection, Endpoint, QuicTransportConfig, RelayMode};
-use noq_proto::congestion::Bbr3Config;
 use punch_core::transfer::{FileReceiver, FileSender};
 use punch_core::{OperationContext, SessionEvent};
-use std::sync::Arc;
 use std::time::Instant;
 
 const MB: u64 = 1024 * 1024;
@@ -133,33 +131,11 @@ async fn speed() {
     (0..2048).for_each(|_| sha2::Digest::update(&mut hasher, &piece));
     std::hint::black_box(sha2::Digest::finalize(hasher));
     show("SHA-512, one core", 512 * MB, began);
-    let config = QuicTransportConfig::builder;
-    let bbr = || config().congestion_controller_factory(Arc::new(Bbr3Config::default()));
-    let (packets, time) = (u32::MAX, 2.0);
-    let large = || {
-        bbr()
-            .stream_receive_window(4_000_000u32.into())
-            .receive_window(32_000_000u32.into())
-            .send_window(32_000_000)
-    };
-    let rounds = if std::env::var_os("NO_RAW").is_some() {
-        0
-    } else {
-        2
-    };
-    for _ in 0..rounds {
-        raw("QUIC alone, CUBIC", config().build()).await;
-        raw("  BBR", bbr().build()).await;
-        let it = bbr().packet_threshold(packets);
-        raw("  BBR, no limit of packets", it.build()).await;
-        let it = bbr().time_threshold(time);
-        raw("  BBR, later", it.build()).await;
-        let it = bbr().packet_threshold(packets).time_threshold(time);
-        raw("  BBR, both", it.build()).await;
-        raw("  BBR, large windows", large().build()).await;
-        let it = large().packet_threshold(packets).time_threshold(time);
-        raw("  BBR, all, as Punch has it", it.build()).await;
-    }
+    raw(
+        "QUIC alone, as Iroh sets it up",
+        QuicTransportConfig::default(),
+    )
+    .await;
     for size in [128 * MB, 1024 * MB] {
         files(size).await;
     }
