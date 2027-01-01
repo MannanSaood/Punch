@@ -13,7 +13,7 @@ jobs:
   speed:
     name: Speed
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       CARGO_INCREMENTAL: '0'
     steps:
@@ -47,11 +47,8 @@ jobs:
       - name: Measure
         run: |
           nproc
-          for round in 1 2; do
-            echo "##### old, files in memory"; TMPDIR=/dev/shm /tmp/lab-old speed || true
-            echo "##### new receiver, CUBIC, files in memory"; TMPDIR=/dev/shm NAT_LAB_CUBIC=1 /tmp/lab-new speed || true
-            echo "##### new receiver, BBR, files in memory"; TMPDIR=/dev/shm /tmp/lab-new speed || true
-          done
-          mkdir -p "$HOME/tmp"
-          echo "##### old, files on disk"; TMPDIR="$HOME/tmp" /tmp/lab-old speed || true
-          echo "##### new, files on disk"; TMPDIR="$HOME/tmp" /tmp/lab-new speed || true
+          export NAT_LAB_ROUNDS=2 TMPDIR=/dev/shm
+          echo "##### old"; /tmp/lab-old speed || true
+          echo "##### new"; /tmp/lab-new speed || true
+          echo "##### new, no packet overtakes another"; NAT_LAB_STEADY=1 /tmp/lab-new speed || true
+          echo "##### old, no packet overtakes another"; NAT_LAB_STEADY=1 /tmp/lab-old speed || true

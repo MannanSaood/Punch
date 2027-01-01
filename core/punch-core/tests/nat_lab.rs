@@ -15,7 +15,11 @@
 //! `-- speed` measures how fast a large file arrives over simulated Ethernet,
 //! Wi-Fi and mobile data instead. It needs an optimised build (`--release`) to
 //! mean anything, and a folder in memory (`TMPDIR=/dev/shm`) unless the disk is
-//! what should be measured.
+//! what should be measured. NAT_LAB_ONLY="to 5G" runs only the lines with that in
+//! their name, NAT_LAB_STEADY=1 lets no packet overtake another one, and
+//! NAT_LAB_OLD=1 uses the settings of Iroh instead of those of Punch. What did not
+//! arrive within three minutes counts as 0. Many more packets overtake each other
+//! there than in most real networks, so this shows what helps, and not how much.
 #![cfg(target_os = "linux")]
 
 mod common;
@@ -833,6 +837,9 @@ async fn measure_speed(homes: &Path) -> Result<()> {
         .loss_burst_pkts(6)
         .buffer_ms(80);
     let from_5g = to_5g.rate_mbit(50);
+    // Mobile networks repeat what gets lost on the air themselves. So mostly,
+    // packets come late instead, and wait in long queues.
+    let late = to_5g.loss_pct(0.0).jitter_ms(4).buffer_ms(300);
     let cases = [
         ("Ethernet to Ethernet", ethernet, ethernet, 128 * MB),
         ("Wi-Fi to Wi-Fi", wifi, wifi, 64 * MB),
@@ -841,6 +848,7 @@ async fn measure_speed(homes: &Path) -> Result<()> {
         ("Ethernet to 5G", ethernet, to_5g, 128 * MB),
         ("Wi-Fi to 5G", wifi, to_5g, 64 * MB),
         ("5G to Wi-Fi", from_5g, wifi, 24 * MB),
+        ("Ethernet to 5G, no loss", ethernet, late, 128 * MB),
         (
             "bad Wi-Fi to Ethernet",
             LinkCondition::wifi_bad(),
@@ -848,6 +856,17 @@ async fn measure_speed(homes: &Path) -> Result<()> {
             12 * MB,
         ),
     ];
+    // Only some of them, and without packets that overtake each other.
+    let only = std::env::var("NAT_LAB_ONLY").unwrap_or_default();
+    let steady = std::env::var_os("NAT_LAB_STEADY").is_some();
+    let cases: Vec<_> = cases
+        .into_iter()
+        .filter(|it| it.0.contains(&only))
+        .map(|(name, host, guest, size)| match steady {
+            true => (name, host.jitter_ms(0), guest.jitter_ms(0), size),
+            false => (name, host, guest, size),
+        })
+        .collect();
     let (lab, internet) = build_internet().await?;
     let network = Network::V4(Router::Moderate);
     let mut sites = vec![];
@@ -886,8 +905,14 @@ async fn measure_speed(homes: &Path) -> Result<()> {
             let code = host.line().await.context("the host")?;
             let arguments = ["receive", &server, &code];
             let mut guest = Program::start(&site.1, &receiving, &arguments, &variables)?;
-            let millis: u64 = guest.line().await.context("the guest")?.parse()?;
-            speeds.push(size.parse::<u64>()? as f64 / 1_000.0 / millis.max(1) as f64);
+            // The slowest way still says something: it did not arrive in time.
+            speeds.push(match guest.line().await {
+                Ok(millis) => {
+                    let millis: u64 = millis.parse()?;
+                    size.parse::<u64>()? as f64 / 1_000.0 / millis.max(1) as f64
+                }
+                Err(_) => 0.0,
+            });
             drop((host, guest));
             std::fs::remove_dir_all(&homes)?;
         }
