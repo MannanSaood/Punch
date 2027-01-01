@@ -14,11 +14,10 @@ use anyhow::Context;
 use data_encoding::BASE64;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use iroh::endpoint::{
-    presets, Builder, Connection, ConnectionError, Endpoint, PortmapperConfig, QuicTransportConfig,
-    RelayMode,
+    presets, AckFrequencyConfig, Builder, Connection, ConnectionError, Endpoint, PortmapperConfig,
+    QuicTransportConfig, RelayMode,
 };
 use iroh::{EndpointAddr, EndpointId, RelayMap, RelayUrl, TransportAddr, Watcher};
-use noq_proto::congestion::Bbr3Config;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::convert::Infallible;
 use std::future::Future;
@@ -84,11 +83,11 @@ impl Purpose {
     fn alpn(self) -> &'static [u8] {
         match self {
             Self::Chat => b"punch/chat/3",
-            Self::File => b"punch/file/5",
+            Self::File => b"punch/file/6",
             Self::Forward => b"punch/forward/3",
             Self::Pipe => b"punch/pipe/3",
             Self::Pair => b"punch/pair/1",
-            Self::Paired => b"punch/paired/2",
+            Self::Paired => b"punch/paired/3",
         }
     }
 
@@ -109,7 +108,7 @@ const KNOCK_ALPN: &[u8] = b"punch/knock";
 
 /// Goes up with every change of what two devices say to each other. Nothing
 /// older is understood, because each fallback would be one more thing to attack.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 /// The version of a message, which every version of Punch can read. Before this
 /// existed, there was none.
@@ -357,18 +356,43 @@ pub(crate) fn endpoint_builder(purpose: Purpose, mode: RelayMode) -> Builder {
 /// as in the TCP of Linux: twice the time to the other side and back.
 const LOST_AFTER: f32 = 2.0;
 
+/// How much one stream can have on the way, and so how much of it this device
+/// keeps if nobody reads it.
+const STREAM_WINDOW: u32 = 2_500_000;
+/// The same for all streams of a connection. A file comes in up to eight. That
+/// fills a line of 1 Gbit/s for a sixth of a second.
+const WINDOW: u32 = 8 * STREAM_WINDOW;
+
+/// Each of so many streams can be stuck without the others having to wait.
+pub(crate) fn make_room(connection: &Connection, streams: usize) {
+    let streams = u32::try_from(streams).unwrap_or(u32::MAX);
+    connection.set_receive_window(STREAM_WINDOW.saturating_mul(streams).into());
+}
+
 /// The usual way, CUBIC, takes each lost packet as a sign of a full line and slows
-/// down a lot. Wi-Fi and mobile data lose some all the time. BBR goes by how fast
-/// packets arrive instead.
+/// down a lot. Wi-Fi and mobile data lose some all the time. So `flow` goes by how
+/// fast packets arrive instead.
 fn transport() -> QuicTransportConfig {
     #[cfg(feature = "nat-lab")]
     if std::env::var_os("NAT_LAB_OLD").is_some() {
         return QuicTransportConfig::default();
     }
+    // One answer for ten packets instead of two leaves more of the air and of the
+    // processor for the file. None waits longer than 5 ms, and packets that overtake
+    // others cause no extra answers.
+    let mut answers = AckFrequencyConfig::default();
+    answers
+        .ack_eliciting_threshold(10u32.into())
+        .max_ack_delay(Some(Duration::from_millis(5)))
+        .reordering_threshold(0u32.into());
     QuicTransportConfig::builder()
+        .stream_receive_window(STREAM_WINDOW.into())
+        .receive_window(WINDOW.into())
+        .send_window(WINDOW.into())
         .packet_threshold(u32::MAX)
         .time_threshold(LOST_AFTER)
-        .congestion_controller_factory(Arc::new(Bbr3Config::default()))
+        .ack_frequency_config(Some(answers))
+        .congestion_controller_factory(Arc::new(super::flow::Config::default()))
         .build()
 }
 

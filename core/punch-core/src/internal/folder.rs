@@ -25,7 +25,7 @@ const MAX_PATH: usize = 512;
 /// How many of the riskiest files are named.
 const EXAMPLES: usize = 3;
 /// The longest list that the limits above allow is smaller.
-pub(crate) const MAX_LIST: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_LIST: usize = 10 * 1024 * 1024;
 
 /// What a person gets to know about a folder before saying yes. The receiver
 /// checks it against the list.
@@ -91,7 +91,7 @@ pub(crate) struct FolderEntry {
     /// Below the folder, with `/` in between on every system.
     pub path: String,
     pub size: u64,
-    pub sha256: String,
+    pub sha512: String,
 }
 
 /// Everything in a folder. Its hash is the fingerprint of the folder.
@@ -168,7 +168,7 @@ impl FolderEntry {
     /// The file on its own, with only the last part of its path.
     pub fn meta(&self) -> TransferMeta {
         let name = self.path.rsplit('/').next().unwrap_or_default();
-        TransferMeta::new(name.into(), self.size, self.sha256.clone())
+        TransferMeta::new(name.into(), self.size, self.sha512.clone())
     }
 
     /// Where it belongs. Only for a path that was checked.
@@ -513,7 +513,7 @@ mod tests {
         let files = paths.iter().map(|path| FolderEntry {
             path: path.to_string(),
             size: 1,
-            sha256: "0".repeat(64),
+            sha512: "0".repeat(super::super::hash::LENGTH),
         });
         FolderList {
             files: files.collect(),
@@ -523,7 +523,11 @@ mod tests {
 
     fn announced(list: &FolderList) -> TransferMeta {
         let size = list.files.iter().map(|it| it.size).sum();
-        let mut meta = TransferMeta::new("folder".into(), size, "0".repeat(64));
+        let mut meta = TransferMeta::new(
+            "folder".into(),
+            size,
+            "0".repeat(super::super::hash::LENGTH),
+        );
         meta.folder = Some(list.describe());
         meta
     }

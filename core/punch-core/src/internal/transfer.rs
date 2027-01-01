@@ -11,7 +11,7 @@
 //! An item of the list can also be a whole folder. Then the number of a file in
 //! it follows, or [`LIST`] for the list of all of them. See [`super::folder`].
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -20,7 +20,6 @@ use std::time::Duration;
 
 use anyhow::Context;
 
-use data_encoding::HEXLOWER;
 use futures_util::{FutureExt, StreamExt, TryStreamExt};
 use iroh::endpoint::Connection;
 use serde::{Deserialize, Serialize};
@@ -31,6 +30,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex, Notify};
 
 use super::folder::{self, Folder, FolderEntry, FolderFile, FolderList, FolderMeta, MAX_FOLDERS};
+use super::hash;
 use super::peer::{
     check_uses, Hosting, Joined, Patience, Purpose, CLOSE_DECLINED, CLOSE_DONE, CLOSE_FAILED,
 };
@@ -150,7 +150,7 @@ const LIST: u32 = u32::MAX;
 /// Files of a folder up to this size are fetched whole, many at a time.
 const SMALL_FILE: u64 = 1024 * 1024;
 const PARALLEL_FILES: usize = 32;
-/// Files of a folder that are read at the same time to describe it.
+/// Files of a folder, and parts of a file, that are read at the same time.
 const PARALLEL_READS: usize = 4;
 const MAX_SERVED_STREAMS: usize = 2 * MAX_TRANSFER_STREAMS as usize;
 const GOODBYE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -196,7 +196,7 @@ pub struct TransferMeta {
 pub(crate) struct FileOffer {
     name: String,
     size: u64,
-    sha256: String,
+    sha512: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     folder: Option<FolderMeta>,
 }
@@ -205,7 +205,7 @@ pub(crate) fn offer(files: &[TransferMeta]) -> Vec<FileOffer> {
     let offer = |meta: &TransferMeta| FileOffer {
         name: meta.filename.clone(),
         size: meta.total_size,
-        sha256: meta.file_checksum.clone(),
+        sha512: meta.file_checksum.clone(),
         folder: meta.folder.clone(),
     };
     files.iter().map(offer).collect()
@@ -223,7 +223,7 @@ pub(crate) fn check_offer(offers: Vec<FileOffer>) -> anyhow::Result<Vec<Transfer
         "the other device offered too many folders"
     );
     let metas = offers.into_iter().map(|offer| {
-        let mut meta = TransferMeta::new(offer.name, offer.size, offer.sha256);
+        let mut meta = TransferMeta::new(offer.name, offer.size, offer.sha512);
         meta.folder = offer.folder;
         meta.validate().map(|()| meta)
     });
@@ -298,12 +298,12 @@ impl TransferMeta {
             "invalid transfer stream count"
         );
         anyhow::ensure!(
-            self.file_checksum.len() == 64
+            self.file_checksum.len() == hash::LENGTH
                 && self
                     .file_checksum
                     .bytes()
                     .all(|byte| byte.is_ascii_hexdigit()),
-            "invalid SHA-256 checksum"
+            "invalid checksum"
         );
         Ok(())
     }
@@ -375,6 +375,9 @@ pub struct ChunkState {
     pub checksum: String,
     pub done: bool,
 }
+
+/// The first version had other checksums.
+const MANIFEST: u8 = 2;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct ResumeManifest {
@@ -454,24 +457,25 @@ async fn describe_folder(
     source: Folder,
     context: &OperationContext,
 ) -> anyhow::Result<(TransferMeta, OfferedFolder)> {
-    let read = |file: FolderFile| {
-        let cancelled = context.cancellation_token();
-        tokio::task::spawn_blocking(move || {
-            let failed = || format!("Could not read: {}", file.path);
-            let opened = (file.open)().with_context(failed)?;
-            let (size, sha256) =
-                checksum_blocking(opened, || cancelled.check()).with_context(failed)?;
-            anyhow::Ok(FolderEntry {
-                path: file.path,
-                size,
-                sha256,
-            })
+    let read = async |file: FolderFile| {
+        let failed = || format!("Could not read: {}", file.path);
+        let opening = file.open;
+        let reading = async {
+            let opened = tokio::task::spawn_blocking(move || opening()).await??;
+            let size = opened.metadata()?.len();
+            let sha512 = checksum_of(&Arc::new(opened), size).await?;
+            anyhow::Ok((size, sha512))
+        };
+        let (size, sha512) = reading.await.with_context(failed)?;
+        anyhow::Ok(FolderEntry {
+            path: file.path,
+            size,
+            sha512,
         })
     };
     let reading = futures_util::stream::iter(source.files().to_vec())
         .map(read)
-        .buffered(PARALLEL_READS)
-        .map(|read| read.context("Task panicked")?);
+        .buffered(PARALLEL_READS);
     let files: Vec<_> = context.cancellable(reading.try_collect()).await?;
     let list = FolderList {
         files,
@@ -482,7 +486,7 @@ async fn describe_folder(
         .files
         .iter()
         .try_fold(0u64, |sum, it| sum.checked_add(it.size));
-    let hash = HEXLOWER.encode(&Sha256::digest(&bytes));
+    let hash = hash::of(&bytes);
     let size = size.context("the folder is too large")?;
     let mut meta = TransferMeta::new(source.name().into(), size, hash);
     meta.folder = Some(list.describe());
@@ -496,25 +500,6 @@ async fn describe_folder(
         bytes,
     };
     Ok((meta, offered))
-}
-
-fn checksum_blocking(
-    mut file: std::fs::File,
-    check: impl Fn() -> anyhow::Result<()>,
-) -> anyhow::Result<(u64, String)> {
-    use std::io::Read;
-    let (mut size, mut hasher) = (0, Sha256::new());
-    let mut buffer = vec![0; IO_COPY_BUFFER];
-    loop {
-        check()?;
-        match file.read(&mut buffer)? {
-            0 => return Ok((size, HEXLOWER.encode(&hasher.finalize()))),
-            count => {
-                hasher.update(&buffer[..count]);
-                size += count as u64;
-            }
-        }
-    }
 }
 
 impl Outgoing {
@@ -543,12 +528,13 @@ impl Outgoing {
                 }
             };
             let size = file.metadata().await?.len();
-            let mut meta = TransferMeta::new(name, size, "0".repeat(64));
+            let mut meta = TransferMeta::new(name, size, "0".repeat(hash::LENGTH));
             // Every receiver would refuse a bad name, so say so before hashing.
             meta.validate()
                 .with_context(|| format!("cannot send {:?}", meta.filename))?;
-            meta.file_checksum = context.cancellable(checksum_handle(&file)).await?;
-            let content = Content::File(Arc::new(file.into_std().await));
+            let file = Arc::new(file.into_std().await);
+            meta.file_checksum = context.cancellable(checksum_of(&file, size)).await?;
+            let content = Content::File(file);
             files.push(Offered { meta, content });
         }
         Ok(Self(files))
@@ -779,7 +765,7 @@ impl Served<'_> {
             return Ok(true);
         }
         let intact = now.size == self.size
-            && checksum_range_handle(&self.file, 0, self.size).await? == self.checksum
+            && checksum_of(&self.file, self.size).await? == self.checksum
             && Stamp::of(&self.file)? == now;
         *seen = intact.then_some(now);
         Ok(intact)
@@ -904,7 +890,7 @@ async fn serve_stream(
             let source = folder.source.files().get(number).context(UNKNOWN)?;
             // Only now: there can be more files than a program may have open.
             let file = item.states[number].open(Arc::clone(&source.open)).await;
-            (number, &entry.path, entry.size, &entry.sha256, file.ok())
+            (number, &entry.path, entry.size, &entry.sha512, file.ok())
         }
     };
     let Some(file) = file else {
@@ -978,64 +964,29 @@ async fn serve_chunk_stream(
         pb.set_length(remaining);
         pb.set_position(0);
 
-        // Chunk hash is always over [chunk_start, chunk_end). On resume, hash the prefix from disk
-        // without sending, then send and hash the rest in one pass.
-        let mut hasher = Sha256::new();
-        if resume_offset > 0 {
-            let mut prefix_left = resume_offset;
-            let mut pbuf = vec![0u8; IO_COPY_BUFFER];
-            while prefix_left > 0 {
-                let take = (prefix_left as usize).min(pbuf.len());
-                pbuf[..take].copy_from_slice(
-                    &read_at(&source, chunk_start + resume_offset - prefix_left, take).await?,
-                );
-                hasher.update(&pbuf[..take]);
-                prefix_left -= take as u64;
-            }
-        }
-
-        let mut buf = vec![0u8; IO_COPY_BUFFER];
+        // Always of the whole chunk, also if its start is there already.
+        let mut part = hash_range(&source, chunk_start, resume_offset).await?;
         let mut sent = 0u64;
-
         while sent < remaining {
-            let to_read = ((remaining - sent) as usize).min(buf.len());
-            let data = read_at(&source, file_offset + sent, to_read).await?;
-            let n = data.len();
-            buf[..n].copy_from_slice(&data);
-            if n == 0 {
-                break;
-            }
+            let count = (remaining - sent).min(IO_COPY_BUFFER as u64) as usize;
+            let (data, hashed) = read_hashed(&source, part, file_offset + sent, count).await?;
+            part = hashed;
             // Somebody may write into it while it is sent.
             if !matches!(served.is_intact().await, Ok(true)) {
                 return changed();
             }
-            hasher.update(&buf[..n]);
-            pb.cancellable(async {
-                send.write_all(&buf[..n]).await?;
-                Ok(())
-            })
-            .await?;
-            sent += n as u64;
-            pb.inc(n as u64);
+            pb.cancellable(async { Ok(send.write_chunk(data.into()).await?) })
+                .await?;
+            sent += count as u64;
+            pb.inc(count as u64);
             pb.check_cancelled()?;
-            let total = bytes_sent.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
+            let total = bytes_sent.fetch_add(count as u64, Ordering::Relaxed) + count as u64;
             total_bar.set_position(total.min(total_bar.total.load(Ordering::Relaxed)));
         }
-
-        let cs = HEXLOWER.encode(&hasher.finalize());
-        pb.cancellable(async {
-            send.write_u32(cs.len() as u32).await?;
-            send.write_all(cs.as_bytes()).await?;
-            Ok(())
-        })
-        .await?;
-
+        let hash = part.finish();
+        pb.cancellable(async { Ok(send.write_all(&hash).await?) })
+            .await?;
         pb.finish_with_message(format!("chunk {} done", chunk_index));
-
-        let ack = pb.cancellable(async { Ok(recv.read_u8().await?) }).await?;
-        if ack != 1 {
-            tracing::warn!("Chunk {} rejected", chunk_index);
-        }
     }
 }
 
@@ -1279,7 +1230,8 @@ async fn is_same(path: &Path, meta: &TransferMeta) -> anyhow::Result<bool> {
         return Ok(false);
     };
     Ok(file.metadata().await?.len() == meta.total_size
-        && checksum_handle(&file).await? == meta.file_checksum)
+        && checksum_of(&Arc::new(file.into_std().await), meta.total_size).await?
+            == meta.file_checksum)
 }
 
 /// Whether this very folder is there already, with nothing else in it.
@@ -1330,7 +1282,7 @@ async fn fetch_list(
     };
     let bytes = fetching.await.map_err(|error| lost(conn, error))?;
     anyhow::ensure!(
-        HEXLOWER.encode(&Sha256::digest(&bytes)) == meta.file_checksum,
+        hash::of(&bytes) == meta.file_checksum,
         "the folder is not what the other device announced"
     );
     let meta = meta.clone();
@@ -1490,9 +1442,7 @@ async fn fetch_small(
             // At most SMALL_FILE, and checked against what was announced.
             let mut content = vec![0; usize::try_from(entry.size)?];
             recv.read_exact(&mut content).await?;
-            let mut rest = [0; 4 + 64];
-            recv.read_exact(&mut rest).await?;
-            send.write_u8(1).await?;
+            recv.read_exact(&mut [0; size_of::<hash::Hash>()]).await?;
             send.finish()?;
             anyhow::Ok(content)
         };
@@ -1510,12 +1460,10 @@ async fn fetch_small(
         });
         tokio::time::sleep(RETRY_DELAY).await;
     };
-    let (place, expected) = (entry.place(work), entry.sha256.clone());
+    let (place, expected) = (entry.place(work), entry.sha512.clone());
     tokio::task::spawn_blocking(move || {
         anyhow::ensure!(
-            HEXLOWER
-                .encode(&Sha256::digest(&content))
-                .eq_ignore_ascii_case(&expected),
+            checksum_of_small(&content) == expected,
             "a file of the folder arrived damaged"
         );
         let mut file = std::fs::OpenOptions::new()
@@ -1524,7 +1472,13 @@ async fn fetch_small(
             .open(&place)
             .context("a file of the folder cannot be created")?;
         std::io::Write::write_all(&mut file, &content)
-            .context("Disk write failed; check the available space")
+            .context("Disk write failed; check the available space")?;
+        drop(file);
+        anyhow::ensure!(
+            std::fs::read(&place)? == content,
+            "a file of the folder was saved damaged"
+        );
+        Ok(())
     })
     .await?
 }
@@ -1649,48 +1603,24 @@ async fn fetch_chunks(
     let partial_file = Arc::new(partial_file.into_std().await);
 
     let mp = ProgressGroup::with_context(operation_context.clone());
-    let total_bar = Arc::new(total_bar);
-
-    {
-        let states = chunk_states.lock().await;
-        total_bar.set_position(bytes_completed(&states).min(meta.total_size));
-    }
+    let arrived = bytes_completed(&chunk_states.lock().await);
+    total_bar.set_position(arrived);
 
     let saver = Saver::start(&partial, &meta.file_checksum, Arc::clone(&chunk_states));
-    let n_streams = meta.parallel_streams.max(1);
-    let chunks_per_stream = meta.chunk_count.div_ceil(n_streams);
+    let fetching = Arc::new(Fetching {
+        conn: conn.clone(),
+        file: (place.index, place.inside),
+        meta: meta.clone(),
+        partial: Arc::clone(&partial_file),
+        states: Arc::clone(&chunk_states),
+        next: AtomicU64::new(0),
+        arrived: AtomicU64::new(arrived),
+        total_bar: total_bar.clone(),
+    });
     let mut handles = tokio::task::JoinSet::new();
-
-    for stream_id in 0..n_streams {
-        let start_chunk = stream_id * chunks_per_stream;
-        let end_chunk = ((stream_id + 1) * chunks_per_stream).min(meta.chunk_count);
-        if start_chunk >= meta.chunk_count {
-            break;
-        }
-
-        let conn = conn.clone();
-        let partial_file = Arc::clone(&partial_file);
-        let chunk_states = Arc::clone(&chunk_states);
-        let total_bar = Arc::clone(&total_bar);
+    for _ in 0..meta.parallel_streams.clamp(1, meta.chunk_count) {
         let pb = mp.add(ProgressTracker::new(0));
-        pb.set_prefix(format!("Stream {}", stream_id));
-        let meta = meta.clone();
-        let file = (place.index, place.inside);
-
-        handles.spawn(async move {
-            receive_chunk_stream(
-                conn,
-                file,
-                start_chunk,
-                end_chunk,
-                partial_file,
-                chunk_states,
-                pb,
-                total_bar,
-                meta,
-            )
-            .await
-        });
+        handles.spawn(Arc::clone(&fetching).fetch(pb));
     }
 
     let joined = operation_context
@@ -1703,6 +1633,12 @@ async fn fetch_chunks(
         .await;
     if joined.is_err() {
         handles.shutdown().await;
+        drop(fetching);
+        // What a stream began to read or write goes on without it. Until that is
+        // over, nobody could open the file to continue.
+        while Arc::strong_count(&partial_file) > 1 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
     // Before the note is written for the last time, or removed.
     saver.stop().await;
@@ -1718,19 +1654,18 @@ async fn fetch_chunks(
         return Err(error);
     }
 
-    {
-        let states = chunk_states.lock().await;
-        let completed = bytes_completed(&states);
-        total_bar.set_position(completed.min(meta.total_size));
-    }
+    total_bar.set_position(meta.total_size);
     total_bar.finish_with_message("Verifying...");
 
-    tracing::debug!("\n Verifying file integrity... ");
-    partial_file.sync_all()?;
-    let verification_file = tokio::fs::File::from_std(partial_file.try_clone()?);
-    let final_checksum = operation_context
-        .cancellable(checksum_handle(&verification_file))
-        .await?;
+    // Each part was hashed as it arrived and again from the disk. The checksum of
+    // the file follows from them.
+    let parts: Option<Vec<hash::Hash>> = {
+        let states = chunk_states.lock().await;
+        let part = |it: &ChunkState| hash::read(&it.checksum);
+        states.iter().map(part).collect()
+    };
+    let parts = parts.context("a part of the file has no checksum")?;
+    let final_checksum = hash::text(&hash::whole(&parts, meta.chunk_size, meta.total_size));
     if final_checksum != meta.file_checksum {
         // Every chunk was verified, so continuing would fail the same way.
         let _ = tokio::fs::remove_file(partial.with_extension("punch_state")).await;
@@ -1741,6 +1676,8 @@ async fn fetch_chunks(
         );
     }
     tracing::debug!(" Verified.");
+    let file = Arc::clone(&partial_file);
+    tokio::task::spawn_blocking(move || file.sync_all()).await??;
 
     let dest = finalize_received_file(&partial, &dest, &meta.file_checksum, place.conflict).await?;
     let _ = tokio::fs::remove_file(partial.with_extension("punch_state")).await;
@@ -1750,270 +1687,215 @@ async fn fetch_chunks(
     Ok(dest)
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn receive_chunk_stream(
+/// The next chunk is asked for before this one has arrived, or the line would be
+/// empty for the time that it takes to ask.
+const ASKED_AHEAD: usize = 2;
+
+/// What the streams that fetch the same file share.
+struct Fetching {
     conn: Connection,
-    (index, inside): (u32, Option<u32>),
-    start_chunk: u64,
-    end_chunk: u64,
-    partial_file: Arc<std::fs::File>,
-    chunk_states: Arc<Mutex<Vec<ChunkState>>>,
-    pb: ProgressTracker,
-    total_bar: Arc<ProgressTracker>,
+    /// Its number, and that in the folder.
+    file: (u32, Option<u32>),
     meta: TransferMeta,
-) -> anyhow::Result<()> {
-    let mut attempt = 0;
+    partial: Arc<std::fs::File>,
+    states: Arc<Mutex<Vec<ChunkState>>>,
+    /// The first chunk that no stream has taken.
+    next: AtomicU64,
+    arrived: AtomicU64,
+    total_bar: ProgressTracker,
+}
 
-    'retry: loop {
-        attempt += 1;
-        if attempt > RETRY_ATTEMPTS {
-            anyhow::bail!("Too many retries for chunks {}-{}", start_chunk, end_chunk);
-        }
+/// A chunk that the other device was asked for.
+struct Asked {
+    index: u64,
+    offset: u64,
+    size: u64,
+    received: u64,
+    /// Of what was received.
+    part: hash::Part,
+}
 
-        if attempt > 1 {
-            // Progress is saved. A new connection needs the code again.
-            anyhow::ensure!(
-                conn.close_reason().is_none(),
-                Failure::new(FailureKind::Lost, LOST)
-            );
-            pb.retrying(attempt);
-            tracing::debug!(
-                "\n Retrying stream (attempt {}/{})...",
-                attempt,
-                RETRY_ATTEMPTS
-            );
-            pb.wait_retry().await?;
-        }
+/// How a stream ended. Errors that are not here end the whole transfer.
+enum Stream {
+    Done,
+    Broken(anyhow::Error),
+}
 
-        let (mut send, mut recv) = match pb
-            .cancellable(async {
-                let (mut send, recv) = conn.open_bi().await?;
-                send.write_u32(index).await?;
-                if let Some(number) = inside {
-                    send.write_u32(number).await?;
-                }
-                Ok((send, recv))
-            })
-            .await
-        {
-            Ok(s) => s,
-            Err(e) => {
-                pb.check_cancelled()?;
-                tracing::warn!("Failed to open QUIC stream: {}", e);
-                tracing::debug!("  Stream failed — retrying (data preserved)");
-                continue 'retry;
+impl Fetching {
+    /// Fetch chunks until none is left.
+    async fn fetch(self: Arc<Self>, pb: ProgressTracker) -> anyhow::Result<()> {
+        // Those that this stream has to fetch, in order.
+        let mut mine = VecDeque::new();
+        for attempt in 1..=RETRY_ATTEMPTS {
+            if attempt > 1 {
+                // Progress is saved. A new connection needs the code again.
+                anyhow::ensure!(
+                    self.conn.close_reason().is_none(),
+                    Failure::new(FailureKind::Lost, LOST)
+                );
+                pb.retrying(attempt);
+                pb.wait_retry().await?;
             }
-        };
-
-        for chunk_index in start_chunk..end_chunk {
-            let (done, mut resume_from, saved_checksum) = {
-                let states = chunk_states.lock().await;
-                let s = &states[chunk_index as usize];
-                (s.done, s.received, s.checksum.clone())
-            };
-
-            if done {
-                let chunk_start = chunk_index * meta.chunk_size;
-                let chunk_end = (chunk_start + meta.chunk_size).min(meta.total_size);
-                if !saved_checksum.is_empty()
-                    && checksum_range_handle(&partial_file, chunk_start, chunk_end)
-                        .await
-                        .is_ok_and(|actual| actual == saved_checksum)
-                {
-                    sync_total_progress(&total_bar, &chunk_states, meta.total_size).await;
-                    continue;
-                }
-                let mut states = chunk_states.lock().await;
-                states[chunk_index as usize].done = false;
-                states[chunk_index as usize].received = 0;
-                states[chunk_index as usize].checksum.clear();
-                resume_from = 0;
-            }
-
-            let chunk_start = chunk_index * meta.chunk_size;
-            let chunk_end = (chunk_start + meta.chunk_size).min(meta.total_size);
-            let chunk_size = chunk_end - chunk_start;
-
-            // Idempotent check — skip if already verified on disk
-            if resume_from == chunk_size {
-                if let Ok(on_disk_cs) =
-                    checksum_range_handle(&partial_file, chunk_start, chunk_end).await
-                {
-                    tracing::debug!("Chunk {} fully on disk — skipping", chunk_index);
-                    let mut states = chunk_states.lock().await;
-                    states[chunk_index as usize].done = true;
-                    states[chunk_index as usize].received = chunk_size;
-                    states[chunk_index as usize].checksum = on_disk_cs;
-                    drop(states);
-                    sync_total_progress(&total_bar, &chunk_states, meta.total_size).await;
-                    continue;
-                }
-            }
-
-            let remaining = chunk_size - resume_from;
-            pb.set_prefix(format!("Chunk {}", chunk_index));
-            pb.set_length(remaining);
-            pb.set_position(0);
-
-            // Request chunk — connection drop handled by stream error
-            if let Err(e) = pb
-                .cancellable(async {
-                    send.write_u64(chunk_index).await?;
-                    Ok(())
-                })
-                .await
-            {
-                pb.check_cancelled()?;
-                tracing::warn!("Write failed (connection drop): {}", e);
-                tracing::debug!("  Connection dropped — data preserved, retrying");
-                continue 'retry;
-            }
-            if let Err(e) = pb
-                .cancellable(async {
-                    send.write_u64(resume_from).await?;
-                    Ok(())
-                })
-                .await
-            {
-                pb.check_cancelled()?;
-                tracing::warn!("Write failed: {}", e);
-                continue 'retry;
-            }
-
-            let mut received = resume_from;
-
-            let mut buf = vec![0u8; IO_COPY_BUFFER];
-
-            let mut hasher = Sha256::new();
-            if resume_from > 0 {
-                let mut left = resume_from;
-                let mut hbuf = vec![0u8; IO_COPY_BUFFER];
-                while left > 0 {
-                    let take = (left as usize).min(hbuf.len());
-                    hbuf[..take].copy_from_slice(
-                        &read_at(&partial_file, chunk_start + resume_from - left, take).await?,
-                    );
-                    hasher.update(&hbuf[..take]);
-                    left -= take as u64;
-                }
-            }
-
-            while received < chunk_size {
-                let to_read = ((chunk_size - received) as usize).min(buf.len());
-
-                // Ok(Some(n)) = got n bytes, Ok(None) = stream closed
-                let n = match pb
-                    .cancellable(read_arrived(&mut recv, &mut buf[..to_read]))
-                    .await
-                {
-                    Ok(Some(0)) | Ok(None) => {
-                        // Stream ended mid-chunk = connection drop
-                        tracing::debug!(
-                            "  Stream closed at {}/{} bytes — resuming",
-                            received,
-                            chunk_size
-                        );
-                        continue 'retry;
-                    }
-                    Ok(Some(n)) => n,
-                    Err(e) => {
-                        pb.check_cancelled()?;
-                        tracing::warn!("Read error (connection drop): {}", e);
-                        tracing::debug!("  Connection error — data preserved, retrying");
-                        continue 'retry;
-                    }
-                };
-
-                if let Err(e) = write_at(&partial_file, chunk_start + received, &buf[..n]).await {
-                    anyhow::bail!("Disk write failed: {} — check available space", e);
-                }
-
-                hasher.update(&buf[..n]);
-                received += n as u64;
-                pb.inc(n as u64);
-                pb.check_cancelled()?;
-                {
-                    let mut states = chunk_states.lock().await;
-                    states[chunk_index as usize].received = received;
-                    let pos = bytes_completed(&states);
-                    total_bar.set_position(pos.min(meta.total_size));
-                }
-            }
-
-            // read_u32 returns Result<u32> — NOT Result<Option<u32>>
-            let cs_len = match pb.cancellable(async { Ok(recv.read_u32().await?) }).await {
-                Ok(64) => 64,
-                Ok(_) => anyhow::bail!("invalid chunk checksum length"),
-                Err(e) => {
+            match self.fetch_on_a_stream(&mut mine, &pb).await? {
+                Stream::Done => return Ok(()),
+                Stream::Broken(error) => {
                     pb.check_cancelled()?;
-                    tracing::warn!("Lost connection reading checksum: {}", e);
-                    tracing::debug!("  Lost connection before checksum — will re-verify on retry");
-                    continue 'retry;
+                    tracing::warn!(
+                        "a stream broke (attempt {attempt}/{RETRY_ATTEMPTS}): {error:#}"
+                    );
                 }
-            };
-
-            let mut cs_buf = vec![0u8; cs_len];
-            if let Err(e) = pb
-                .cancellable(async {
-                    recv.read_exact(&mut cs_buf).await?;
-                    Ok(())
-                })
-                .await
-            {
-                pb.check_cancelled()?;
-                tracing::warn!("Lost connection reading checksum bytes: {}", e);
-                continue 'retry;
             }
-
-            let expected_cs = String::from_utf8(cs_buf)?;
-            let actual_cs = HEXLOWER.encode(&hasher.finalize());
-
-            if actual_cs != expected_cs {
-                // DATA corruption — reset chunk
-                tracing::warn!("Chunk {} DATA corrupt — resetting", chunk_index);
-                tracing::debug!("  Chunk {} data corrupt — resetting", chunk_index);
-                let _ = send.write_u8(0).await; // NAK
-                {
-                    let mut states = chunk_states.lock().await;
-                    states[chunk_index as usize].received = 0;
-                    states[chunk_index as usize].done = false;
-                }
-                continue 'retry;
-            }
-
-            // ACK — connection drop here is safe, idempotent check handles it
-            if let Err(e) = pb
-                .cancellable(async {
-                    send.write_u8(1).await?;
-                    Ok(())
-                })
-                .await
-            {
-                pb.check_cancelled()?;
-                tracing::warn!("Lost connection sending ACK: {}", e);
-                let mut states = chunk_states.lock().await;
-                states[chunk_index as usize].done = true;
-                states[chunk_index as usize].received = chunk_size;
-                states[chunk_index as usize].checksum = actual_cs;
-                tracing::debug!("  Connection dropped after verify — chunk safe, retrying");
-                continue 'retry;
-            }
-
-            {
-                let mut states = chunk_states.lock().await;
-                states[chunk_index as usize].done = true;
-                states[chunk_index as usize].received = chunk_size;
-                states[chunk_index as usize].checksum = actual_cs;
-            }
-            sync_total_progress(&total_bar, &chunk_states, meta.total_size).await;
-
-            pb.finish_with_message(format!("chunk {}", chunk_index));
         }
-
-        break 'retry;
+        anyhow::bail!("Too many retries")
     }
 
-    Ok(())
+    async fn fetch_on_a_stream(
+        &self,
+        mine: &mut VecDeque<u64>,
+        pb: &ProgressTracker,
+    ) -> anyhow::Result<Stream> {
+        let opening = async {
+            let (mut send, recv) = self.conn.open_bi().await?;
+            send.write_u32(self.file.0).await?;
+            if let Some(number) = self.file.1 {
+                send.write_u32(number).await?;
+            }
+            Ok((send, recv))
+        };
+        let (mut send, mut recv) = match pb.cancellable(opening).await {
+            Ok(opened) => opened,
+            Err(error) => return Ok(Stream::Broken(error)),
+        };
+        // First what an earlier stream did not finish.
+        let mut left = mine.clone();
+        let mut asked = VecDeque::new();
+        loop {
+            while asked.len() < ASKED_AHEAD {
+                let index = match left.pop_front() {
+                    Some(index) => index,
+                    None => {
+                        let index = self.next.fetch_add(1, Ordering::Relaxed);
+                        if index >= self.meta.chunk_count {
+                            break;
+                        }
+                        mine.push_back(index);
+                        index
+                    }
+                };
+                let Some(chunk) = pb.cancellable(self.prepare(index)).await? else {
+                    mine.retain(|it| *it != index);
+                    continue;
+                };
+                let asking = async {
+                    send.write_u64(index).await?;
+                    Ok(send.write_u64(chunk.received).await?)
+                };
+                if let Err(error) = pb.cancellable(asking).await {
+                    return Ok(Stream::Broken(error));
+                }
+                asked.push_back(chunk);
+            }
+            let Some(chunk) = asked.pop_front() else {
+                let _ = send.finish();
+                return Ok(Stream::Done);
+            };
+            let index = chunk.index;
+            if let Stream::Broken(error) = self.receive(chunk, &mut recv, pb).await? {
+                return Ok(Stream::Broken(error));
+            }
+            mine.retain(|it| *it != index);
+        }
+    }
+
+    /// Find out how much of a chunk is there from an earlier time. Nothing if
+    /// that is all of it.
+    async fn prepare(&self, index: u64) -> anyhow::Result<Option<Asked>> {
+        let state = self.states.lock().await[index as usize].clone();
+        let (offset, size) = (state.offset, state.size);
+        let part = hash_range(&self.partial, offset, state.received).await?;
+        let mut chunk = Asked {
+            index,
+            offset,
+            size,
+            received: state.received,
+            part,
+        };
+        if chunk.received < size {
+            return Ok(Some(chunk));
+        }
+        // It was written, but perhaps not checked. Then the checksum of the whole
+        // file shows whether it is right.
+        let checksum = hash::text(&chunk.part.finish());
+        if !state.done || state.checksum == checksum {
+            self.finished(index, checksum).await;
+            return Ok(None);
+        }
+        self.start_again(&chunk).await;
+        (chunk.received, chunk.part) = (0, hash::Part::default());
+        Ok(Some(chunk))
+    }
+
+    async fn receive(
+        &self,
+        mut chunk: Asked,
+        recv: &mut iroh::endpoint::RecvStream,
+        pb: &ProgressTracker,
+    ) -> anyhow::Result<Stream> {
+        let mut buffer = vec![0u8; IO_COPY_BUFFER];
+        while chunk.received < chunk.size {
+            let room = (chunk.size - chunk.received).min(IO_COPY_BUFFER as u64) as usize;
+            let count = match pb
+                .cancellable(read_arrived(recv, &mut buffer[..room]))
+                .await
+            {
+                Ok(Some(count)) if count > 0 => count,
+                Ok(_) => return Ok(Stream::Broken(anyhow::anyhow!("it ended too early"))),
+                Err(error) => return Ok(Stream::Broken(error)),
+            };
+            let at = chunk.offset + chunk.received;
+            (buffer, chunk.part) = write_hashed(&self.partial, chunk.part, at, buffer, count)
+                .await
+                .context("Disk write failed; check the available space")?;
+            chunk.received += count as u64;
+            self.states.lock().await[chunk.index as usize].received = chunk.received;
+            let arrived = self.arrived.fetch_add(count as u64, Ordering::Relaxed) + count as u64;
+            self.total_bar
+                .set_position(arrived.min(self.meta.total_size));
+            pb.check_cancelled()?;
+        }
+        let mut expected = [0; size_of::<hash::Hash>()];
+        let reading = async { Ok(recv.read_exact(&mut expected).await?) };
+        if let Err(error) = pb.cancellable(reading).await {
+            return Ok(Stream::Broken(error));
+        }
+        let hash = chunk.part.finish();
+        if hash != expected {
+            self.start_again(&chunk).await;
+            return Ok(Stream::Broken(anyhow::anyhow!("a part arrived damaged")));
+        }
+        // And this is what the disk has of it, before the file gets its name.
+        let there = hash_range(&self.partial, chunk.offset, chunk.size).await?;
+        if there.finish() != hash {
+            self.start_again(&chunk).await;
+            return Ok(Stream::Broken(anyhow::anyhow!("a part was saved damaged")));
+        }
+        self.finished(chunk.index, hash::text(&hash)).await;
+        Ok(Stream::Done)
+    }
+
+    async fn finished(&self, index: u64, checksum: String) {
+        let state = &mut self.states.lock().await[index as usize];
+        state.done = true;
+        state.checksum = checksum;
+    }
+
+    async fn start_again(&self, chunk: &Asked) {
+        let state = &mut self.states.lock().await[chunk.index as usize];
+        state.done = false;
+        state.received = 0;
+        state.checksum.clear();
+        self.arrived.fetch_sub(chunk.received, Ordering::Relaxed);
+    }
 }
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
@@ -2029,18 +1911,6 @@ fn bytes_completed(states: &[ChunkState]) -> u64 {
             }
         })
         .sum()
-}
-
-async fn sync_total_progress(
-    total_bar: &ProgressTracker,
-    chunk_states: &Arc<Mutex<Vec<ChunkState>>>,
-    total_size: u64,
-) {
-    let pos = {
-        let states = chunk_states.lock().await;
-        bytes_completed(&states)
-    };
-    total_bar.set_position(pos.min(total_size));
 }
 
 /// Wait for data, and then take everything that has arrived already. On a fast
@@ -2126,7 +1996,7 @@ async fn load_or_create_chunk_states(
             );
             if let Ok(manifest) = serde_json::from_str::<ResumeManifest>(&content) {
                 let states = manifest.chunks;
-                if manifest.version == 1
+                if manifest.version == MANIFEST
                     && manifest.file_checksum == meta.file_checksum
                     && valid_chunk_states(&states, meta)
                 {
@@ -2177,7 +2047,7 @@ fn valid_chunk_states(states: &[ChunkState], meta: &TransferMeta) -> bool {
                 && state.received <= size
                 && (!state.done || state.received == size)
                 && (state.checksum.is_empty()
-                    || (state.checksum.len() == 64
+                    || (state.checksum.len() == hash::LENGTH
                         && state.checksum.bytes().all(|byte| byte.is_ascii_hexdigit())))
         })
 }
@@ -2191,7 +2061,7 @@ async fn save_chunk_states(
 ) -> anyhow::Result<()> {
     let state_file = partial.with_extension("punch_state");
     let manifest = ResumeManifest {
-        version: 1,
+        version: MANIFEST,
         file_checksum: file_checksum.to_string(),
         chunks: states.to_vec(),
     };
@@ -2271,13 +2141,22 @@ async fn finalize_received_file(
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
         _ => {}
     }
-    let verified = match open_regular_no_follow(&place, true, false, false).await {
-        Ok(file) => checksum_handle(&file).await? == expected_checksum,
-        Err(_) => false,
+    // All parts were right when they were written. Once more for what has the
+    // name now.
+    let reading = async {
+        let file = open_regular_no_follow(&place, true, false, false).await?;
+        let file = Arc::new(file.into_std().await);
+        let size = file.metadata()?.len();
+        let checksum = checksum_of(&file, size).await?;
+        anyhow::ensure!(
+            checksum == expected_checksum,
+            "receive work file changed before finalization"
+        );
+        anyhow::Ok(())
     };
-    if !verified {
+    if let Err(error) = reading.await {
         let _ = tokio::fs::remove_file(&place).await;
-        anyhow::bail!("receive work file changed before finalization");
+        return Err(error);
     }
     Ok(place)
 }
@@ -2478,82 +2357,126 @@ pub(crate) fn open_no_follow(
     Ok(file)
 }
 
-async fn checksum_handle(file: &tokio::fs::File) -> anyhow::Result<String> {
-    let file = file.try_clone().await?.into_std().await;
-    checksum_range_handle(&file, 0, file.metadata()?.len()).await
+/// All parts are read again, several at a time.
+async fn checksum_of(file: &Arc<std::fs::File>, size: u64) -> anyhow::Result<String> {
+    let part_size = chunk_size_for(size);
+    let count = size.div_ceil(part_size).max(1);
+    let read = async |index: u64| {
+        let start = index * part_size;
+        let part = hash_range(file, start, part_size.min(size - start)).await?;
+        anyhow::Ok(part.finish())
+    };
+    let parts: Vec<_> = futures_util::stream::iter(0..count)
+        .map(read)
+        .buffered(PARALLEL_READS)
+        .try_collect()
+        .await?;
+    Ok(hash::text(&hash::whole(&parts, part_size, size)))
 }
 
-async fn checksum_range_handle(
-    file: &std::fs::File,
-    start: u64,
-    end: u64,
-) -> anyhow::Result<String> {
-    let mut offset = start;
-    let mut hasher = Sha256::new();
+/// Of a file with only one part.
+fn checksum_of_small(content: &[u8]) -> String {
+    let mut part = hash::Part::default();
+    part.update(content);
+    let size = content.len() as u64;
+    hash::text(&hash::whole(&[part.finish()], chunk_size_for(size), size))
+}
+
+/// What is in a file from `offset` on.
+async fn hash_range(
+    file: &Arc<std::fs::File>,
+    mut offset: u64,
+    size: u64,
+) -> anyhow::Result<hash::Part> {
+    // Often enough that somebody who stops it does not wait.
+    const AT_ONCE: u64 = 16 * 1024 * 1024;
+    let end = offset + size;
+    let mut part = hash::Part::default();
     while offset < end {
-        let count = ((end - offset) as usize).min(IO_COPY_BUFFER);
-        let data = read_at(file, offset, count).await?;
-        hasher.update(&data);
-        offset += count as u64;
-    }
-    Ok(HEXLOWER.encode(&hasher.finalize()))
-}
-
-// File::try_clone shares the file cursor. Every parallel operation must supply
-// its own offset, including checksums of completed chunks during resume.
-async fn read_at(file: &std::fs::File, offset: u64, count: usize) -> anyhow::Result<Vec<u8>> {
-    let file = file.try_clone()?;
-    Ok(
-        tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
-            let mut data = vec![0u8; count];
+        let (file, count) = (Arc::clone(file), (end - offset).min(AT_ONCE));
+        part = tokio::task::spawn_blocking(move || -> std::io::Result<hash::Part> {
+            let mut buffer = vec![0u8; IO_COPY_BUFFER.min(count as usize)];
             let mut done = 0;
             while done < count {
-                #[cfg(unix)]
-                let size = {
-                    use std::os::unix::fs::FileExt;
-                    file.read_at(&mut data[done..], offset + done as u64)?
-                };
-                #[cfg(windows)]
-                let size = {
-                    use std::os::windows::fs::FileExt;
-                    file.seek_read(&mut data[done..], offset + done as u64)?
-                };
-                if size == 0 {
-                    return Err(std::io::ErrorKind::UnexpectedEof.into());
-                }
-                done += size;
+                let piece = ((count - done) as usize).min(buffer.len());
+                read_at(&file, offset + done, &mut buffer[..piece])?;
+                part.update(&buffer[..piece]);
+                done += piece as u64;
             }
-            Ok(data)
+            Ok(part)
         })
-        .await??,
-    )
+        .await??;
+        offset += count;
+    }
+    Ok(part)
 }
 
-async fn write_at(file: &std::fs::File, offset: u64, data: &[u8]) -> anyhow::Result<()> {
-    let file = file.try_clone()?;
-    let data = data.to_vec();
-    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+async fn read_hashed(
+    file: &Arc<std::fs::File>,
+    mut part: hash::Part,
+    offset: u64,
+    count: usize,
+) -> anyhow::Result<(Vec<u8>, hash::Part)> {
+    let file = Arc::clone(file);
+    Ok(tokio::task::spawn_blocking(move || {
+        let mut data = vec![0u8; count];
+        read_at(&file, offset, &mut data)?;
+        part.update(&data);
+        std::io::Result::Ok((data, part))
+    })
+    .await??)
+}
+
+/// Write the first bytes of the buffer, and give it back.
+async fn write_hashed(
+    file: &Arc<std::fs::File>,
+    mut part: hash::Part,
+    offset: u64,
+    buffer: Vec<u8>,
+    count: usize,
+) -> anyhow::Result<(Vec<u8>, hash::Part)> {
+    let file = Arc::clone(file);
+    Ok(tokio::task::spawn_blocking(move || {
+        write_at(&file, offset, &buffer[..count])?;
+        part.update(&buffer[..count]);
+        std::io::Result::Ok((buffer, part))
+    })
+    .await??)
+}
+
+// All streams share the cursor of the file, so each says where it reads.
+fn read_at(file: &std::fs::File, offset: u64, data: &mut [u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::FileExt::read_exact_at(file, data, offset);
+    #[cfg(windows)]
+    {
         let mut done = 0;
         while done < data.len() {
-            #[cfg(unix)]
-            let size = {
-                use std::os::unix::fs::FileExt;
-                file.write_at(&data[done..], offset + done as u64)?
-            };
-            #[cfg(windows)]
-            let size = {
-                use std::os::windows::fs::FileExt;
-                file.seek_write(&data[done..], offset + done as u64)?
-            };
-            if size == 0 {
-                return Err(std::io::ErrorKind::WriteZero.into());
+            let more = &mut data[done..];
+            match std::os::windows::fs::FileExt::seek_read(file, more, offset + done as u64)? {
+                0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+                size => done += size,
             }
-            done += size;
         }
         Ok(())
-    })
-    .await??;
-    Ok(())
+    }
+}
+
+fn write_at(file: &std::fs::File, offset: u64, data: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::FileExt::write_all_at(file, data, offset);
+    #[cfg(windows)]
+    {
+        let mut done = 0;
+        while done < data.len() {
+            let more = &data[done..];
+            match std::os::windows::fs::FileExt::seek_write(file, more, offset + done as u64)? {
+                0 => return Err(std::io::ErrorKind::WriteZero.into()),
+                size => done += size,
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -2565,7 +2488,7 @@ mod metadata_tests {
     async fn a_work_file_has_one_writer_and_one_name() {
         let folder = std::env::temp_dir().join(format!("punch-work-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&folder).unwrap();
-        let mut meta = TransferMeta::new("report.pdf".into(), 3, "a".repeat(64));
+        let mut meta = TransferMeta::new("report.pdf".into(), 3, "a".repeat(hash::LENGTH));
         let place = work_file(&folder, &meta, &[1; 32]);
         assert_ne!(place, work_file(&folder, &meta, &[2; 32]));
         meta.filename = "ü".repeat(127);
@@ -2631,11 +2554,10 @@ mod metadata_tests {
                 let payload = vec![index as u8; IO_COPY_BUFFER];
                 let offset = index * IO_COPY_BUFFER as u64;
                 for _ in 0..4 {
-                    write_at(&file, offset, &payload).await.unwrap();
-                    assert_eq!(
-                        read_at(&file, offset, payload.len()).await.unwrap(),
-                        payload
-                    );
+                    write_at(&file, offset, &payload).unwrap();
+                    let mut read = vec![0; payload.len()];
+                    read_at(&file, offset, &mut read).unwrap();
+                    assert_eq!(read, payload);
                 }
             }));
         }
@@ -2751,9 +2673,10 @@ mod metadata_tests {
         // must remain idempotent when the transfer restarts.
         states[2].received = states[2].size;
         states[2].done = true;
-        states[2].checksum = HEXLOWER.encode(&Sha256::digest(
-            &payload[2 * meta.chunk_size as usize..3 * meta.chunk_size as usize],
-        ));
+        let size = meta.chunk_size;
+        let mut part = hash::Part::default();
+        part.update(&payload[2 * size as usize..3 * size as usize]);
+        states[2].checksum = hash::text(&part.finish());
         tokio::fs::write(&partial, &payload[..3 * meta.chunk_size as usize])
             .await
             .unwrap();
@@ -2784,9 +2707,8 @@ mod metadata_tests {
                 send.write_u32(0).await.unwrap();
                 send.write_u64(0).await.unwrap();
                 send.write_u64(0).await.unwrap();
-                let mut all = vec![0u8; 100_000 + 4 + 64];
+                let mut all = vec![0u8; 100_000 + size_of::<hash::Hash>()];
                 recv.read_exact(&mut all).await.unwrap();
-                send.write_u8(1).await.unwrap();
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 conn.close(CLOSE_DONE.into(), b"");
             })
@@ -3190,13 +3112,12 @@ mod metadata_tests {
             for expected in [Some(b"notes"), None] {
                 send.write_u64(0).await.unwrap();
                 send.write_u64(0).await.unwrap();
-                let mut content = [0; 5 + 4 + 64];
+                let mut content = [0; 5 + size_of::<hash::Hash>()];
                 let read = recv.read_exact(&mut content).await;
                 match expected {
                     Some(notes) => assert_eq!(&content[..5], notes),
                     None => assert!(read.is_err() && !content.starts_with(b"diary")),
                 }
-                let _ = send.write_u8(1).await;
                 // In place, and as long as before.
                 let mut file = std::fs::OpenOptions::new()
                     .write(true)
@@ -3257,7 +3178,7 @@ mod metadata_tests {
             total_size: 5,
             chunk_count: 1,
             chunk_size: chunk_size_for(5),
-            file_checksum: "a".repeat(64),
+            file_checksum: "a".repeat(hash::LENGTH),
             parallel_streams: PARALLEL_STREAMS,
             folder: None,
         }
@@ -3312,7 +3233,7 @@ mod metadata_tests {
             offset: 0,
             size: 5,
             received: 5,
-            checksum: "b".repeat(64),
+            checksum: "b".repeat(hash::LENGTH),
             done: true,
         }];
         assert!(valid_chunk_states(&good, &meta));
@@ -3333,14 +3254,14 @@ mod metadata_tests {
             offset: 0,
             size: 5,
             received: 5,
-            checksum: "b".repeat(64),
+            checksum: "b".repeat(hash::LENGTH),
             done: true,
         }];
         save_chunk_states(&partial, &meta.file_checksum, &states)
             .await
             .unwrap();
         let mut different_transfer = meta;
-        different_transfer.file_checksum = "c".repeat(64);
+        different_transfer.file_checksum = "c".repeat(hash::LENGTH);
         let loaded = load_or_create_chunk_states(&partial, &different_transfer)
             .await
             .unwrap();
@@ -3387,7 +3308,7 @@ mod metadata_tests {
         let destination = directory.join("file");
         tokio::fs::write(&partial, b"new").await.unwrap();
         tokio::fs::write(&destination, b"existing").await.unwrap();
-        let expected = HEXLOWER.encode(&Sha256::digest(b"new"));
+        let expected = checksum_of_small(b"new");
         assert!(
             finalize_received_file(&partial, &destination, &expected, OnConflict::Refuse)
                 .await

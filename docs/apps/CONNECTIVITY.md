@@ -86,24 +86,42 @@ More situations, three rounds each:
 
 **Speed.** A guessed path goes through a small tunnel on each device. With an optimised build and files in memory, a 256 MB file ran at 14 to 15 MB/s through it and at 14 to 19 MB/s without it (two transfers each, over 40 ms round trips).
 
-**Speed over Wi-Fi and mobile data.** `cargo test --release -p punch-core --features nat-lab --test nat_lab -- speed` copies a file between simulated networks. This is the better of two runs each, in MB/s, on one computer of GitHub on 1 January 2027:
+**Speed over simulated lines.** `cargo test --release -p punch-core --features nat-lab --test nat_lab -- speed` copies a file between simulated networks. This is in MB/s, the better of two runs each, on computers of GitHub on 1 and 2 January 2027. "Before" has the settings of Iroh:
 
 | From and to | Possible | Before | Now | Before, in order | Now, in order |
 |---|---|---|---|---|---|
-| Ethernet to Ethernet | 125 | 62.7 | 56.0 | 60.0 | 56.3 |
-| Wi-Fi to Wi-Fi | 25 | 2.0 | 18.1 | 7.3 | 18.6 |
-| Wi-Fi to 4G | 5 | 0.5 | 3.8 | 1.5 | 4.2 |
-| 4G to Wi-Fi | 5 | 0.8 | 4.0 | 4.4 | 4.3 |
-| Wi-Fi to 5G | 25 | 0.5 | 6.8 | 3.7 | 19.5 |
-| 5G to Wi-Fi | 6 | 0.9 | 5.5 | 5.6 | 5.3 |
-| Ethernet to 5G | 37 | 0.0 | 7.4 | 2.5 | 29.5 |
-| Ethernet to 5G, nothing lost | 37 | 1.5 | 17.8 | 30.6 | 29.7 |
-| Bad Wi-Fi to Ethernet | 3 | 0.5 | 2.7 | 1.6 | 2.5 |
+| Ethernet to Ethernet | 125 | 62.7 | 69.9 | 60.0 | 71.0 |
+| Wi-Fi to Wi-Fi | 25 | 2.0 | 22.2 | 7.3 | 22.1 |
+| Wi-Fi to 4G | 5 | 0.5 | 4.2 | 1.5 | 4.3 |
+| 4G to Wi-Fi | 5 | 0.8 | 4.3 | 4.4 | 4.4 |
+| Wi-Fi to 5G | 25 | 0.5 | 6.7 | 3.7 | 20.5 |
+| 5G to Wi-Fi | 6 | 0.9 | 5.6 | 5.6 | 5.6 |
+| Ethernet to 5G | 37 | 0.0 | 7.6 | 2.5 | 30.4 |
+| Ethernet to 5G, nothing lost | 37 | 1.5 | 17.5 | 30.6 | 30.3 |
+| Bad Wi-Fi to Ethernet | 3 | 0.5 | 2.8 | 1.6 | 2.8 |
+| Fast Wi-Fi to fast Wi-Fi | 125 | | 18.9 | | 79.9 |
+| Ethernet to fast 5G | 125 | | 15.8 | | 68.2 |
+| Ethernet with 2.5 Gbit/s | 312 | | 80.7 | | 73.6 |
 
 - **What was slow:** QUIC takes a packet for lost when three later ones have arrived before it, and then slows down. Wi-Fi and mobile data let packets overtake each other. Now only time counts. Without that change, nothing else made a clear difference.
-- **BBR instead of CUBIC** does not take each lost packet for a full line.
-- **"In order" means that no packet overtakes another.** In the other columns nearly all of them do, which is far more than in real networks. A real one is somewhere between the two.
-- **Ethernet to Ethernet is not faster**, rather a little slower, and nowhere near its limit. Both sides, the network and the encryption share the processor of one computer there, so this does not show what two real ones reach.
+- **BBR instead of CUBIC** does not take each lost packet for a full line. `flow.rs` adds what it is missing, see below.
+- **"In order" means that no packet overtakes another.** In the other columns nearly all of them do, which is far more than in real networks. A real one is somewhere between the two. On 5G and fast Wi-Fi, that makes the largest difference, and there is still something to gain.
+- **About 70 to 80 MB/s is the limit of the lab and not of Punch.** Both sides, the network and the encryption share four processors of one computer there. Without simulated networks, the same computer sends a file of 1 GB to itself at 280 MB/s, including every check. A cable with 1 Gbit/s takes about 118. **Nobody has measured two real computers yet.**
+- Up to 20 MB are on the way at a time, and 2.5 MB for each stream. A device keeps that much at most if a program does not read.
+
+**Films through a forwarded port.** `-- films` plays them like a media server does, for example Jellyfin: twenty pieces of 3 seconds, each after a pause, and then 30 seconds in one go. A film goes on as long as each piece takes less than 3 seconds. The time in seconds for the slowest of the twenty, the worst of eight runs now, and of two before:
+
+| Line | Film | Before | Now |
+|---|---|---|---|
+| Fiber to Wi-Fi | 20 Mbit/s | 3.9 | 0.8 |
+| Fiber to Wi-Fi | 80 Mbit/s (4K) | did not finish | 1.7 |
+| Slow upload (20 Mbit/s) to Wi-Fi | 8 Mbit/s | 1.9 | 2.2 |
+| Fiber to mobile data | 8 Mbit/s | did not finish | 1.5 |
+| Fiber to 5G | 40 Mbit/s | did not finish | 1.7 |
+| Fiber to fiber | 80 Mbit/s | 1.0 | 1.0 |
+
+- **BBR alone was not enough for them.** A film sends less than the line can take, and after each lost packet BBR took the little that there was for the limit. A piece of 3 seconds then took up to 5. So Punch remembers what really arrived in a short time, and lowers it only if more than a tenth gets lost or packets wait in a full line.
+- **Not tested with a real Jellyfin server.** If it has to change a film for a device first, its own computer may be too slow, and Punch cannot help with that.
 
 **What this shows**
 
