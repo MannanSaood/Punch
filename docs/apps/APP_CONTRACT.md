@@ -30,7 +30,7 @@ Set `PUNCH_HOME` to a temporary folder and `PUNCH_KEY_STORE` to `file` first, so
 4. **Every new command** has to be in `commands.in`, `commands.rs`, `lib.rs` and one file in `capabilities/`, and starts with `only(Page::…)`. A test fails otherwise.
 5. **Names, file names, messages and output are text from strangers.** Show names only through `visible()` or `ending()`. Never use `{@html}`, `innerHTML` or an attribute that takes a link or code.
 6. **Nothing is loaded from the network.** The content security policy blocks it. Do not loosen it. Fonts and icons are packaged.
-7. **A terminal has a page of its own** (`terminal.html`). Do not show anything else from another device there, and do not put a terminal into the main page.
+7. **A terminal and the touchpad have pages of their own** (`terminal.html` and `pointer.html`, which only Android has). Do not show anything else from another device there, and do not put a terminal into the main page.
 8. **Use the words of [DESIGN.md](DESIGN.md)** for connections. `connection()` in `format.ts` has them.
 9. **A question never puts the focus on yes**, keeps the warning directly below the title, and waits 0.7 seconds each time it gets to the front. Keep all three when you design it.
 10. Closing, timing out or losing a question always means no.
@@ -59,7 +59,9 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `shareCopied()` | Android only, when the window comes to the front: looks for text that was copied in the last two minutes. The page never gets it |
 | `pair()` | Makes a code to pair with. To type a code, use `openCode` |
 | `openTerminal(device)` | Opens the page of a terminal |
-| `stop(session)`, `stopAll()`, `stopTerminals()` | Always possible, without a question |
+| `openPointer(device)` | Android only: opens the page with the touchpad of a computer that gave the permission `control`. Only that page has `pointer.start()` and `pointer.act(action)`. `paused` of the session means that Punch asks something there and ignores everything until then |
+| `openMedia(device)`, `pressMedia(session, key)` | The keys for music and video of a computer that gave the permission `media`. Use `Remote` in `remote.svelte.ts`, which connects with the first key. These sessions are in `Punch.media`, and not in `Punch.sessions` |
+| `stop(session)`, `stopAll()`, `stopTerminals()` | Always possible, without a question. The last one also ends the control of the pointer |
 | `retry(session)` | Sends the same files again to the same device |
 | `relayOnce(session)` | For a session with `can_relay`: a native question, and then the same starts again with a relay allowed for that session only. The setting stays. `null` means that the person said no. Terminals only have it on their own page: `terminal.relay()`, which tells the page that takes its place |
 | `dismiss(session)` | Takes something that is over off the list |

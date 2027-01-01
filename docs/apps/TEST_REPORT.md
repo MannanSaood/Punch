@@ -69,6 +69,9 @@ Both on one computer with Windows. The person's part, such as every click on a q
 | A link between two apps on one computer: the question shows it, and it opens only with the tick | Passed on Windows, with a file in place of the browser |
 | Ringing and the battery: refused without the permission, three times a minute with it | Passed on Windows, with a file in place of the sound |
 | A phone that really rings, also when silent, and the battery that it tells | **Not tested** |
+| Media keys between two apps on one computer: refused without the permission, no question with it, nothing else possible, and over when it is taken away | Passed on Windows, with a list in place of the real keys |
+| The pointer between two apps on one computer: asked each time, nothing is done while Punch asks something, and the shortcut's command ends it and lets go of the button | Passed on Windows, with a list in place of the real pointer. Skipped in CI on Windows, where tests run as Administrator |
+| The real pointer moves | Only in CI, on Windows and Linux with X11, by a test that moves it itself. **Not tested** on a Mac, and never from a phone |
 | "Share" in another Android app, with text or a link | **Not tested** |
 | A shared clipboard with a phone | **Not tested.** Neither the two minutes nor the mark of Android |
 | Save a port with a name, and open it again with one click | Passed. The other device was asked nothing new, because it allowed ports |
@@ -183,6 +186,7 @@ This needs an Android phone and a second computer. **About an hour.** Write "yes
 9. In the dark and in daylight, scan the code on the screen of the computer. Is it read within a second or two?
 10. Turn on "Stay reachable", close the app, and leave the phone alone for a night. Can the computer still send it a file in the morning? How much battery did Punch use?
 11. Send a folder from a cloud storage app, if you have one.
+12. On the computer, allow the phone to use "Play, pause and change the volume" and "the pointer and the keyboard". Play some music, and use the keys on the page of the computer. Then open the touchpad: move, click, scroll with two fingers, drag a window, type a few words. Is it quick enough? Press Ctrl+Alt+K on the computer. Does it end at once?
 
 More steps for the phone, if you have the time, are in the [contract](APP_CONTRACT.md#test-on-a-real-phone).
 

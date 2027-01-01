@@ -53,7 +53,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev xvfb
 
       - name: Check and build the pages
         working-directory: apps/punch-app
@@ -78,9 +78,10 @@ jobs:
         working-directory: apps/punch-app/src-tauri
         run: cargo clippy --locked --all-targets -- -D warnings
 
+      # On Linux with a screen that nobody sees, where the test may move a pointer.
       - name: Test
         working-directory: apps/punch-app/src-tauri
-        run: cargo test --locked
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} cargo test --locked
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: runner.os == 'Windows'
