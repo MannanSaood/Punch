@@ -139,7 +139,7 @@ export async function phone(tools: Tools, camera: boolean) {
     await open()
     page = await attach()
     await answer('Accept')
-    await until('the end of the command', () => sender.ended !== undefined, 120_000)
+    await until('the end of the command', () => sender.ended !== undefined, 120_000).catch((error) => { throw new Error(`${error.message}. It said: ${sender.said}`) })
     assert.equal(sender.ended, 0, sender.said)
     // The page goes there by itself, which would undo what comes next.
     await title('Received')
@@ -1169,7 +1169,7 @@ export async function phone(tools: Tools, camera: boolean) {
     await sleep(3000)
     const send = async (file: string) => {
       const sender = command('pc', 'send', file, '--to', device!.phone)
-      await until('the end of the command', () => sender.ended !== undefined, 120_000)
+      await until('the end of the command', () => sender.ended !== undefined, 120_000).catch((error) => { throw new Error(`${error.message}. It said: ${sender.said}`) })
       assert.equal(sender.ended, 0, sender.said)
       await until('the picture', () => shell('ls', '/sdcard/Download/Punch').includes(basename(file)))
     }
