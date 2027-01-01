@@ -639,6 +639,80 @@ mod tests {
         }
     }
 
+    /// Cuts a file where ffmpeg put a mark before each picture.
+    fn pictures_of(file: &str) -> Vec<Vec<u8>> {
+        let all = std::fs::read(file).unwrap();
+        let mark = [0, 0, 0, 1, 9];
+        let marks: Vec<_> = (0..all.len())
+            .filter(|it| all[*it..].starts_with(&mark))
+            .collect();
+        let ends = marks[1..].iter().copied().chain([all.len()]);
+        marks
+            .iter()
+            .zip(ends)
+            .map(|(from, to)| all[*from..to].to_vec())
+            .collect()
+    }
+
+    /// `cast_receiver` of the Open Screen project, which has to be in this network.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs the receiver of Open Screen"]
+    async fn the_receiver_of_open_screen() {
+        let found = crate::find(Duration::from_secs(4)).await;
+        println!("found {found:#?}");
+        let tv = Connected::to(&found[0]).await.unwrap();
+        println!("real: {}", tv.is_real);
+        assert_eq!(tv.is_real, std::env::var_os("PUNCH_TEST_ROOT").is_some());
+        let codecs = vec![Codec::H264, Codec::Vp8];
+        let show = Show::start(tv, &Offer { codecs, ..offer() }).await.unwrap();
+        println!("{:?}", show.chosen);
+        assert!(show.chosen.sound && show.chosen.codec == Codec::H264);
+        let pictures = pictures_of(&std::env::var("PUNCH_TEST_FILE").unwrap());
+        let (mut waits, mut keys, mut number) = (0, 0, 0);
+        let start = tokio::time::Instant::now();
+        for (at, data) in pictures.iter().enumerate() {
+            let time = at as i64 * 33_333;
+            tokio::time::sleep_until(start + Duration::from_micros(time as u64)).await;
+            let now = show.now();
+            assert_eq!(now.end, None, "after {at} pictures");
+            waits += usize::from(now.wait);
+            keys += usize::from(now.key && at > 30);
+            let is_key = data
+                .windows(5)
+                .any(|it| it[..4] == [0, 0, 0, 1] && it[4] & 31 == 5)
+                || data
+                    .windows(4)
+                    .any(|it| it[..3] == [0, 0, 1] && it[3] & 31 == 5);
+            let piece = Piece {
+                kind: Kind::Picture,
+                is_key,
+                time,
+                data: data.clone(),
+            };
+            show.add(piece).await;
+            // 20 ms of silence each
+            while number * 20_000 <= time {
+                let data = vec![0xfc, 0xff, 0xfe];
+                let piece = Piece {
+                    kind: Kind::Sound,
+                    is_key: true,
+                    time: number * 20_000,
+                    data,
+                };
+                show.add(piece).await;
+                number += 1;
+            }
+        }
+        println!(
+            "{} pictures, {waits} times too much, {keys} asked for a whole one",
+            pictures.len()
+        );
+        sleep(Duration::from_secs(2)).await;
+        // All of it arrived.
+        assert!(!show.now().wait && show.now().end.is_none());
+        assert!(waits < pictures.len() / 10 && keys < 3);
+    }
+
     #[test]
     fn how_many_pictures() {
         for (said, is) in [("30", 30), ("30000/1001", 30), ("60/1", 60)] {

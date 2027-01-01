@@ -29,6 +29,12 @@ pub fn challenge(nonce: &[u8]) -> Vec<u8> {
 
 pub fn check(answer: &[u8], nonce: &[u8], connection: &[u8]) -> anyhow::Result<()> {
     let roots = ROOTS.map(CertificateDer::from);
+    #[cfg(test)]
+    let roots = {
+        let own = std::env::var("PUNCH_TEST_ROOT").ok();
+        let own = own.map(|it| CertificateDer::from(std::fs::read(it).unwrap()));
+        roots.into_iter().chain(own).collect::<Vec<_>>()
+    };
     let anchors = roots
         .iter()
         .map(anchor_from_trusted_cert)
