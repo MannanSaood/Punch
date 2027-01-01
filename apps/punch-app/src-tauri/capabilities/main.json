@@ -59,6 +59,7 @@
     "allow-send",
     "allow-services",
     "allow-set-autostart",
+    "allow-rename-device",
     "allow-set-name",
     "allow-set-reach",
     "allow-set-terminal-limits",

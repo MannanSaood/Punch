@@ -74,7 +74,9 @@
       <div class="stack">
         <div class="who touch">
           <Shape is={formOf(name)} size={6} look={near ? 'full' : 'line'} alive={near}><Icon name={computer ? 'devices' : 'phone'} size={40} weight={1.4} /></Shape>
-          <p class="name large">{name}</p>
+          <button class="named" aria-label={say.device.rename(name)} onclick={() => nav.go({ at: 'edit', what: 'device', id })}>
+            <span class="name large">{name}</span><Icon name="edit" size={18} weight={1.8} />
+          </button>
           <p class="n t2" role="status">{looks.reach(id)}{near && view?.battery ? `, ${say.device.battery(view.battery)}` : ''}</p>
         </div>
         <div class={['does', { four: rings, five: computer }]}>
@@ -115,6 +117,7 @@
           {/each}
         </section>
         <More title={say.device.more}>
+          {#if device.called_itself}<p>{say.device.calledItself(visible(device.called_itself))}</p>{/if}
           <p>{say.device.compared(date.format(new Date(device.paired_at)))}</p>
           <p>{view ? say.device.there(view.permissions.map((it) => say.device.may[it])) : view === null ? say.device.thereAway : say.devices.looking}</p>
         </More>
@@ -128,5 +131,9 @@
   .four button { flex-basis: 40%; }
   .five button { flex-basis: 30%; }
   .who { display: grid; justify-items: center; gap: 4px; text-align: center; }
+  .named { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 48px; padding: 0 12px; border-radius: 24px; transition: border-radius .5s var(--spring), background .15s; }
+  .named .name { min-width: 0; }
+  .named :global(svg) { flex: none; color: var(--text-2); }
+  .named:active { background: var(--raised-2); border-radius: 14px; }
   .who :global(.shape) { margin-bottom: 10px; }
 </style>

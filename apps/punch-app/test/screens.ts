@@ -117,6 +117,7 @@ const scenes: Scene[] = [
   { name: 'receive-unasked', set: show({ kind: 'receive', files: [photo], saved: ['sunset.jpg'], peer: pixel, unasked: true, state: { is: 'done' } }), open: start },
   { name: 'home-unasked', set: one({ kind: 'receive', files: [photo], saved: ['sunset.jpg'], peer: pixel, unasked: true, state: { is: 'done' } }) },
   { name: 'home-many-unasked', set: (all) => { all.overview.sessions = [1, 2, 3, 4].map((it) => session({ id: `u${it}`, kind: 'receive', files: [photo], saved: ['sunset.jpg'], peer: pixel, unasked: true, state: { is: it === 4 ? 'stopped' : 'done' } })) } },
+  { name: 'device-naming', set: (all) => { all.devices[0]!.called_itself = 'SM-S931B' }, open: ['press("Devices")', 'press("Pixel")', 'press("Change the name")'] },
   { name: 'device-away', open: ['press("Devices")', 'press("Studio")'] },
   { name: 'device-clipboard', set: (all) => { all.devices[1]!.unasked_text = true }, open: ['press("Devices")', 'press("work-laptop")'] },
   { name: 'device-clipboard-linux', set: (all) => { all.desktop.shares_copied = false }, open: ['press("Devices")', 'press("Pixel")'] },

@@ -12,6 +12,7 @@
   import Icon from '../Icon.svelte'
   import More from '../More.svelte'
   import Name from '../Name.svelte'
+  import NameField from '../NameField.svelte'
   import Path from '../Path.svelte'
   import Progress from '../Progress.svelte'
   import { checking, files, portName, protocols, sentence, title, trouble, who } from '../words.ts'
@@ -243,6 +244,7 @@
             <b class="name">{visible(session.peer.name)}</b> is paired. No more codes between these two. It may only do here what you
             allow.
           </p>
+          <NameField id={session.peer.id} name={session.peer.name} />
           <div><button class="main" onclick={() => { const id = session.peer!.id; desk.leave(session); desk.go('device', id) }}>See this device</button></div>
         {:else}
           <p class="lead">The other device left. {@render traffic()}</p>

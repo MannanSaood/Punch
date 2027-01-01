@@ -17,6 +17,7 @@ export const icons = {
   file: 'M4 2h8l4 4v12H4zM12 2v4h4',
   folder: 'M2 4h6l2 2.5h8V16H2z',
   offline: 'M3 3l14 14M4 9a9 9 0 0 1 3-2M10 6a9 9 0 0 1 6 3M7 12.5a4 4 0 0 1 5 0M10 16v.5',
+  edit: 'M3 17l1-4L13.5 3.5l3 3L7 16zM11 6l3 3',
   close: 'M4 4l12 12M16 4L4 16',
   plus: 'M10 3v14M3 10h14',
   back: 'M12 4l-6 6 6 6',
