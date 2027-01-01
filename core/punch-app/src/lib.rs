@@ -130,6 +130,7 @@ struct Inner {
     copied: copied::Copied,
     rung: nearby::Rung,
     /// Devices that use the keys for media here.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     media: Mutex<HashMap<String, OperationContext>>,
     /// Files of an earlier run that could only be saved now.
     late: watch::Sender<Vec<String>>,
@@ -250,6 +251,7 @@ impl App {
             unasked: Mutex::default(),
             copied: copied::Copied::default(),
             rung: nearby::Rung::default(),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             media: Mutex::default(),
             late: watch::Sender::default(),
         })))
