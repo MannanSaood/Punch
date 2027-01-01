@@ -29,7 +29,7 @@ pub const NEAR: Way = Way {
 pub const FAR: Way = Way {
     delay: Duration::from_millis(800),
     payload: FAR_PAYLOAD,
-    bits: 3_000_000,
+    bits: 2_000_000,
 };
 
 /// The TV only says the last 8 bits of a number.
@@ -51,6 +51,19 @@ struct Frame {
     /// Which ones are still to send.
     waits: Vec<bool>,
     since: Instant,
+    /// Something of it went out twice, so nobody knows which one arrived.
+    is_repeated: bool,
+}
+
+/// What a second shows about the way to the TV.
+struct Look {
+    began: Instant,
+    /// Until the TV said that it has a picture of which nothing was missing.
+    least: Option<Duration>,
+    sent: u32,
+    missing: u32,
+    /// The least of any second. It grows a little, because a way can change.
+    fastest: Duration,
 }
 
 pub struct Stream {
@@ -74,6 +87,7 @@ pub struct Stream {
     packets: u32,
     bytes: u32,
     round_trip: Duration,
+    look: Look,
     /// Nothing helps but a whole picture.
     needs_key: bool,
     /// Packets that were sent again.
@@ -98,6 +112,13 @@ impl Stream {
             packets: 0,
             bytes: 0,
             round_trip: Duration::ZERO,
+            look: Look {
+                began: Instant::now(),
+                least: None,
+                sent: 0,
+                missing: 0,
+                fastest: Duration::MAX,
+            },
             needs_key: true,
             again: 0,
         }
@@ -105,6 +126,11 @@ impl Stream {
 
     pub fn has_begun(&self) -> bool {
         self.mark.is_some()
+    }
+
+    /// The TV has at least one.
+    pub fn has_arrived(&self) -> bool {
+        self.until >= 0
     }
 
     pub fn needs_key(&self) -> bool {
@@ -118,9 +144,55 @@ impl Stream {
     }
 
     /// Whether there is so much on the way that more would only come late.
-    pub fn is_full(&self, now: Instant) -> bool {
-        let most = (self.round_trip * 2).clamp(self.way.delay / 4, self.way.delay * 2 / 3);
-        self.behind(now) > most
+    pub fn is_stuck(&self, now: Instant) -> bool {
+        self.cannot_leave(now) || self.behind(now) > self.way.delay * 2 / 3
+    }
+
+    /// A part of a picture waits for a long time to go out at all.
+    fn cannot_leave(&self, now: Instant) -> bool {
+        let first = self.pending.iter().find(|it| it.sent.contains(&None));
+        first.is_some_and(|it| now.saturating_duration_since(it.since) > self.way.delay / 4)
+    }
+
+    /// Whether the way takes less than what goes out. A single packet that is
+    /// missing says nothing, because on Wi-Fi and far away some always are. But
+    /// if many are, or all take longer than before, a line is full.
+    pub fn is_full(&mut self, now: Instant) -> bool {
+        let stuck = self.cannot_leave(now) || self.behind(now) > self.way.delay;
+        let look = &mut self.look;
+        if now.saturating_duration_since(look.began) < Duration::from_secs(1) {
+            return stuck;
+        }
+        let many = look.missing > 3 && look.missing * 10 > look.sent;
+        let slow = look.least.is_some_and(|least| {
+            let waits = least.saturating_sub(look.fastest) > self.way.delay / 6;
+            look.fastest = (look.fastest.saturating_add(Duration::from_millis(2))).min(least);
+            self.round_trip = least;
+            waits
+        });
+        (look.began, look.least, look.sent, look.missing) = (now, None, 0, 0);
+        many || slow || stuck
+    }
+
+    /// The TV has it.
+    fn arrived(&mut self, which: impl Fn(&Frame) -> bool, now: Instant) {
+        let all = self
+            .pending
+            .iter()
+            .filter(|it| which(it) && !it.is_repeated);
+        if let Some(sent) = all.filter_map(|it| *it.sent.last()?).max() {
+            self.took(now.saturating_duration_since(sent));
+        }
+        self.pending.retain(|it| !which(it));
+    }
+
+    /// Something went there and back in this time. Most of it waits for others
+    /// on top of that, so the least counts.
+    fn took(&mut self, took: Duration) {
+        self.look.least = Some(self.look.least.map_or(took, |it| it.min(took)));
+        if self.round_trip.is_zero() || took < self.round_trip {
+            self.round_trip = took;
+        }
     }
 
     /// Nothing happens if it would come too late, or needs something that is lost.
@@ -158,6 +230,7 @@ impl Stream {
             sent: vec![None; count],
             waits: vec![true; count],
             since: now,
+            is_repeated: false,
         });
     }
 
@@ -187,6 +260,9 @@ impl Stream {
         frame.waits[number] = false;
         if frame.sent[number].replace(now).is_some() {
             self.again += 1;
+            frame.is_repeated = true;
+        } else {
+            self.look.sent += 1;
         }
         let from = number * self.way.payload;
         let until = frame.data.len().min(from + self.way.payload);
@@ -251,24 +327,24 @@ impl Stream {
             // A clock that was set says nothing.
             let took = Duration::from_secs_f64(f64::from(took) / 65536.0);
             if took < Duration::from_secs(5) {
-                let took = took.min(self.way.delay);
-                self.round_trip = match self.round_trip {
-                    Duration::ZERO => took,
-                    before if took > before => (before + took) / 2,
-                    before => (before * 7 + took) / 8,
-                };
+                self.took(took);
             }
         }
         let about = heard.until.is_some() || heard.is_lost || heard.answers.is_some();
         if let Some(until) = heard.until.filter(|it| *it > self.until) {
             self.until = until;
-            self.pending.retain(|it| it.number > until);
+            self.arrived(|it| it.number <= until, now);
         }
         self.known = self.known.max(self.until);
         if heard.also.iter().all(|it| *it <= self.latest) {
-            self.pending.retain(|it| !heard.also.contains(&it.number));
+            self.arrived(|it| heard.also.contains(&it.number), now);
             self.known = self.known.max(heard.also.last().copied().unwrap_or(-1));
         }
+        // Until something arrived, nobody knows how long that takes.
+        let usual = match self.round_trip {
+            Duration::ZERO => self.way.delay / 4,
+            took => took,
+        };
         for (number, packet) in heard.missing {
             let Some(frame) = self.pending.iter_mut().find(|it| it.number == number) else {
                 continue;
@@ -281,9 +357,10 @@ impl Stream {
             };
             for at in which {
                 // What just went out may still arrive.
-                let recent = |it: Instant| now.saturating_duration_since(it) < self.round_trip;
-                if frame.sent[at].is_some_and(|it| !recent(it)) {
+                let recent = |it: Instant| now.saturating_duration_since(it) < usual;
+                if frame.sent[at].is_some_and(|it| !recent(it)) && !frame.waits[at] {
                     frame.waits[at] = true;
+                    self.look.missing += 1;
                 }
             }
         }
@@ -299,6 +376,8 @@ pub struct Pace {
     now: u32,
     most: u32,
     changed: Instant,
+    /// It was too much once.
+    knows: bool,
 }
 
 const LEAST: u32 = 500_000;
@@ -310,6 +389,7 @@ impl Pace {
             now: most.min(way.bits),
             most,
             changed: now,
+            knows: false,
         }
     }
 
@@ -319,9 +399,11 @@ impl Pace {
 
     pub fn update(&mut self, is_full: bool, now: Instant) {
         let since = now.saturating_duration_since(self.changed);
+        let pause = Duration::from_secs(if self.knows { 2 } else { 1 });
         if is_full && since >= Duration::from_millis(500) {
             self.now = (self.now / 4 * 3).max(LEAST);
-        } else if !is_full && since >= Duration::from_secs(2) {
+            self.knows = true;
+        } else if !is_full && since >= pause {
             self.now = (self.now / 20 * 21).min(self.most);
         } else {
             return;

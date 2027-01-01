@@ -18,6 +18,7 @@ const PACKETS: f64 = 4000.0;
 /// Whatever was not used can not be used later, apart from this many.
 const BURST: f64 = 80.0;
 const REPORTS: Duration = Duration::from_millis(500);
+const AFTER_REPORT: Duration = Duration::from_millis(20);
 /// A TV that is there says something several times a second.
 const SILENCE: Duration = Duration::from_secs(15);
 const SOUND: u32 = 48_000;
@@ -332,7 +333,7 @@ struct Running {
 impl Running {
     fn now(&self) -> Now {
         Now {
-            wait: self.pictures.is_full(Instant::now()),
+            wait: self.pictures.is_stuck(Instant::now()),
             key: self.pictures.needs_key(),
             bits: self.pace.bits(),
             end: None,
@@ -364,6 +365,8 @@ impl Running {
         let mut steps = tokio::time::interval(STEP);
         steps.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let (mut reported, mut begun) = (Instant::now(), 0);
+        // Nothing of a stream may overtake its first report.
+        let mut after = reported;
         let (mut stepped, mut allowed) = (Instant::now(), 0.0);
         let mut packet = Vec::new();
         loop {
@@ -386,11 +389,17 @@ impl Running {
                     allowed = (allowed + since * PACKETS).min(BURST);
                     // A TV drops what comes before the first report of a stream.
                     let has = self.streams().filter(|it| it.has_begun()).count();
-                    if has > begun || now.duration_since(reported) >= REPORTS {
+                    // It may get lost, so there are more until the TV has something.
+                    let knows = self.streams().all(|it| it.has_arrived());
+                    let pause = if knows { REPORTS } else { REPORTS / 10 };
+                    if has > begun || now.duration_since(reported) >= pause {
+                        if has > begun {
+                            after = now + AFTER_REPORT;
+                        }
                         (reported, begun) = (now, has);
                         self.report(now).await;
                     }
-                    while allowed >= 1.0 && self.packets.has_room() && self.send(now).await {
+                    while now >= after && allowed >= 1.0 && self.packets.has_room() && self.send(now).await {
                         allowed -= 1.0;
                     }
                 }
@@ -505,6 +514,7 @@ mod tests {
     }
 
     async fn show_on(mut fake: Fake, tv: Connected) -> (Vec<Vec<u8>>, Vec<Shown>) {
+        let is_far = matches!(tv.way, Some(crate::way::Way::Far(_)));
         let show = Show::start(tv, &offer()).await.unwrap();
         let chosen = Chosen {
             codec: Codec::H264,
@@ -516,6 +526,7 @@ mod tests {
         assert_eq!(show.chosen, chosen);
         let (mut sent, mut now) = (Vec::new(), show.now());
         assert!(now.key, "it starts with a whole picture");
+        let bits = now.bits;
         for number in 0..90 {
             let time = number as i64 * 33_333;
             if !now.wait {
@@ -539,6 +550,8 @@ mod tests {
             };
             now = show.add(piece).await;
             assert_eq!(now.end, None);
+            // Single lost packets are no reason for worse pictures.
+            assert!(!is_far || now.bits > bits / 2, "{} of {bits}", now.bits);
             sleep(Duration::from_millis(33)).await;
             now = Now {
                 key: show.now().key,
@@ -556,7 +569,10 @@ mod tests {
         let _ = timeout(Duration::from_millis(500), read).await;
         let mut said = Vec::new();
         while let Ok(it) = fake.said.try_recv() {
-            said.push(it);
+            // Far away, packets change places.
+            if !is_far || it != "too early" {
+                said.push(it);
+            }
         }
         let all = "CONNECT LAUNCH PONG CONNECT OFFER STOP CLOSE CLOSE";
         assert_eq!(said.join(" "), all);
