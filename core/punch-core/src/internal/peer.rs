@@ -415,12 +415,10 @@ pub(crate) fn lab_report(side: &str, conn: &Connection) {
     let used = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
     let used: Vec<u64> = used.split(' ').filter_map(|it| it.parse().ok()).collect();
     eprintln!(
-        "    {side}: processor {:?} (1/100 s, from place 10), sent {} in {} calls, got {} in {} calls, {} lost",
+        "    {side}: processor {:?} (1/100 s, from place 10), sent {}, got {}, {} lost",
         used.get(9..13),
         all.udp_tx.datagrams,
-        all.udp_tx.ios,
         all.udp_rx.datagrams,
-        all.udp_rx.ios,
         all.lost_packets,
     );
     for path in &conn.paths() {

@@ -1,9 +1,9 @@
-# Temporary: compares the old and the new way to transfer files.
+# Temporary: finds out where the time of a transfer goes.
 name: Speed
 on:
   push:
     branches: [perf/ethernet]
-    paths: ['core/punch-core/**']
+    paths: ['core/punch-core/**', '.github/workflows/speed.yml']
 permissions:
   contents: read
 defaults:
@@ -11,21 +11,17 @@ defaults:
     shell: bash
 jobs:
   speed:
-    name: Speed
+    name: ${{ matrix.what }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        settings:
-          - A=now
-          - NAT_LAB_STEADY=1
-          - NAT_LAB_STEADY=1 NAT_LAB_CUBIC=1 NAT_LAB_PACKETS=3 NAT_LAB_TIME=1.125
-          - NAT_LAB_STEADY=1 NAT_LAB_PACKETS=3 NAT_LAB_TIME=1.125
-          - NAT_LAB_STEADY=1 NAT_LAB_TIME=1.125
-          - NAT_LAB_TIME=4
+        what: [computer, lab]
     env:
       CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      CARGO_PROFILE_RELEASE_STRIP: none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,23 +33,33 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             core/target
-          key: speed-${{ github.sha }}
-          restore-keys: speed-
-      - name: Allow user namespaces
+          key: speed-${{ matrix.what }}-${{ github.sha }}
+          restore-keys: speed-${{ matrix.what }}-
+      - name: Prepare
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends iproute2 nftables
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get install -y --no-install-recommends iproute2 nftables linux-tools-common linux-tools-$(uname -r) sysstat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          nproc; lscpu | grep -E "Model name|sha_ni" -o | sort -u; grep -m1 "model name" /proc/cpuinfo
       - name: Build
         working-directory: core
         run: |
-          cargo test --release -p punch-core --features nat-lab --test nat_lab --no-run 2>&1 | tee /tmp/out
-          cp "$(grep -o 'Executable.*(\(.*\))' /tmp/out | sed 's/.*(\(.*\))/\1/')" /tmp/lab
+          cargo test --release -p punch-core --features nat-lab --test nat_lab --test speed --no-run 2>&1 | tee /tmp/out
+          cp "$(grep -o 'target/release/deps/nat_lab-[0-9a-f]*' /tmp/out | tail -1)" /tmp/lab
+          cp "$(grep -o 'target/release/deps/speed-[0-9a-f]*' /tmp/out | tail -1)" /tmp/speed
       - name: This computer alone
-        working-directory: core
-        run: cargo test --release -p punch-core --test speed -- --ignored --nocapture
-      - name: Measure
+        if: matrix.what == 'computer'
+        working-directory: core/punch-core
         run: |
-          nproc
-          export NAT_LAB_ROUNDS=2 TMPDIR=/dev/shm ${{ matrix.settings }}
-          timeout 900 /tmp/lab speed || true
+          export TMPDIR=/dev/shm
+          /tmp/speed --ignored --nocapture
+          NO_RAW=1 perf record -F 499 -g -o /tmp/perf /tmp/speed --ignored --nocapture || true
+          perf report -i /tmp/perf --no-children --percent-limit 0.7 -g none --stdio 2>/dev/null | head -80
+      - name: The lab
+        if: matrix.what == 'lab'
+        run: |
+          export TMPDIR=/dev/shm NAT_LAB_ROUNDS=2 NAT_LAB_ONLY="large file"
+          vmstat 3 > /tmp/load & 
+          perf record -a -F 199 -g -o /tmp/perf /tmp/lab speed || true
+          cat /tmp/load
+          perf report -i /tmp/perf --no-children --percent-limit 0.7 -g none --sort comm,dso,symbol --stdio 2>/dev/null | head -80

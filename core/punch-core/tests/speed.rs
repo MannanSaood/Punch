@@ -42,7 +42,7 @@ async fn connected(config: QuicTransportConfig) -> (Endpoint, Endpoint, Connecti
 /// Without files and checksums.
 async fn raw(name: &str, config: QuicTransportConfig) {
     const STREAMS: u64 = 8;
-    let bytes = 1024 * MB;
+    let bytes = 512 * MB;
     let (one, two, here, there) = connected(config).await;
     let began = Instant::now();
     let receiving = tokio::spawn(async move {
@@ -133,14 +133,33 @@ async fn speed() {
     (0..2048).for_each(|_| sha2::Digest::update(&mut hasher, &piece));
     std::hint::black_box(sha2::Digest::finalize(hasher));
     show("SHA-512, one core", 512 * MB, began);
-    raw("QUIC alone, CUBIC", QuicTransportConfig::default()).await;
-    let bbr = || {
-        QuicTransportConfig::builder()
-            .congestion_controller_factory(Arc::new(Bbr3Config::default()))
+    let config = QuicTransportConfig::builder;
+    let bbr = || config().congestion_controller_factory(Arc::new(Bbr3Config::default()));
+    let (packets, time) = (u32::MAX, 2.0);
+    let large = || {
+        bbr()
+            .stream_receive_window(4_000_000u32.into())
+            .receive_window(32_000_000u32.into())
+            .send_window(32_000_000)
     };
-    raw("QUIC alone, BBR", bbr().build()).await;
-    let now = bbr().packet_threshold(u32::MAX).time_threshold(2.0);
-    raw("QUIC alone, as Punch has it", now.build()).await;
+    let rounds = if std::env::var_os("NO_RAW").is_some() {
+        0
+    } else {
+        2
+    };
+    for _ in 0..rounds {
+        raw("QUIC alone, CUBIC", config().build()).await;
+        raw("  BBR", bbr().build()).await;
+        let it = bbr().packet_threshold(packets);
+        raw("  BBR, no limit of packets", it.build()).await;
+        let it = bbr().time_threshold(time);
+        raw("  BBR, later", it.build()).await;
+        let it = bbr().packet_threshold(packets).time_threshold(time);
+        raw("  BBR, both", it.build()).await;
+        raw("  BBR, large windows", large().build()).await;
+        let it = large().packet_threshold(packets).time_threshold(time);
+        raw("  BBR, all, as Punch has it", it.build()).await;
+    }
     for size in [128 * MB, 1024 * MB] {
         files(size).await;
     }

@@ -1601,7 +1601,7 @@ async fn fetch_chunks(
     let partial_file = Arc::new(partial_file.into_std().await);
 
     let mp = ProgressGroup::with_context(operation_context.clone());
-    let arrived = bytes_completed(&*chunk_states.lock().await);
+    let arrived = bytes_completed(&chunk_states.lock().await);
     total_bar.set_position(arrived);
 
     let saver = Saver::start(&partial, &meta.file_checksum, Arc::clone(&chunk_states));
