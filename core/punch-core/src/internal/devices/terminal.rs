@@ -1,6 +1,6 @@
 //! Using a terminal of another computer, and what both sides say meanwhile.
 
-use super::reach::{while_allowed, Called, Caller, Reply, Request, UNEXPECTED};
+use super::reach::{while_allowed, Called, Caller, Request, UNEXPECTED};
 use super::screen::Filter;
 use super::unlock::UnlockKey;
 use crate::OperationContext;
@@ -54,6 +54,15 @@ impl End {
         Self::ALL
             .get(usize::try_from(code.checked_sub(100)?).ok()?)
             .copied()
+    }
+
+    /// The reason that the other side gave when it ended the connection.
+    pub(super) fn told_by(connection: &iroh::endpoint::Connection) -> Option<Self> {
+        use iroh::endpoint::ConnectionError::ApplicationClosed;
+        match connection.close_reason()? {
+            ApplicationClosed(close) => Self::from_code(close.error_code.into_inner()),
+            _ => None,
+        }
     }
 }
 
@@ -188,18 +197,7 @@ impl Caller {
     ) -> anyhow::Result<RemoteTerminal> {
         let request = Request::Terminal { columns, rows };
         let mut called = self.call(name, request).await?;
-        let agreed = async {
-            match called.reply(&self.context).await? {
-                Reply::Accepted => Ok(()),
-                Reply::Unlock { challenge } => {
-                    let unlocking = called.unlock(key, challenge);
-                    self.context.cancellable(unlocking).await?;
-                    called.accepted(&self.context).await
-                }
-                _ => anyhow::bail!(UNEXPECTED),
-            }
-        };
-        match agreed.await {
+        match called.agreed(&self.context, key).await {
             Ok(()) => Ok(RemoteTerminal {
                 called,
                 context: self.context.clone(),
@@ -269,15 +267,7 @@ impl RemoteTerminal {
         let showing = context.cancellable(showing);
         let result = while_allowed(&called.pass, &connection, showing).await;
         // The last word can be lost, but the reason of the end is not.
-        let result = result.or_else(|error| {
-            use iroh::endpoint::ConnectionError::ApplicationClosed;
-            match connection.close_reason() {
-                Some(ApplicationClosed(close)) => {
-                    End::from_code(close.error_code.into_inner()).ok_or(error)
-                }
-                _ => Err(error),
-            }
-        });
+        let result = result.or_else(|error| End::told_by(&connection).ok_or(error));
         connection.close(End::Left.code(), b"left");
         called.close().await;
         result
