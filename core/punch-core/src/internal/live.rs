@@ -10,44 +10,42 @@ use iroh::endpoint::Connection;
 use noq_proto::congestion::{Controller, ControllerFactory, ControllerMetrics};
 use noq_proto::RttEstimator;
 use std::any::Any;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
 use std::time::Instant;
 
-/// Bytes a second that may always be on the way: 16 Mbit/s, twice of what pictures
-/// have at most, because some are much larger than others. With a fixed number of
-/// bytes, those filled a way to the other side of the world, and what was lost had
-/// to wait behind them.
-const RATE: f64 = 2_000_000.0;
-/// Near the other side it takes less than that.
-const USUAL: u64 = 128 * 1024;
-const MOST: u64 = 640 * 1024;
-const LEAST: u64 = 24 * 1024;
+/// Pictures: more than `punch-tv` ever has on the way, because it stops by itself
+/// long before. With a lower limit, a Wi-Fi that was gone for a moment stopped them
+/// for seconds: all that was allowed was lost, and QUIC waits longer and longer
+/// before it asks for that.
+pub(crate) const PICTURES: u64 = 1024 * 1024;
+/// Short answers, and whatever a TV says, which nobody can trust.
+pub(crate) const ANSWERS: u64 = 128 * 1024;
 
 #[derive(Debug, Default)]
 pub(crate) struct Config {
     flow: Arc<super::flow::Config>,
-    is_live: Arc<AtomicBool>,
+    /// How much may be on the way. Nothing is shown live with 0.
+    most: Arc<AtomicU64>,
 }
 
 impl ControllerFactory for Config {
     fn build(self: Arc<Self>, now: Instant, mtu: u16) -> Box<dyn Controller> {
         Box::new(Control {
             flow: self.flow.clone().build(now, mtu),
-            is_live: self.is_live.clone(),
-            window: USUAL,
-            most: USUAL,
+            most: self.most.clone(),
+            less: 0,
         })
     }
 }
 
 /// For this connection, and all others of its endpoint.
-pub(crate) fn set_live(connection: &Connection) {
+pub(crate) fn set_live(connection: &Connection, most: u64) {
     for path in connection.paths().iter() {
         let control = connection.congestion_state(path.id());
         let control = control.and_then(|it| it.into_any().downcast::<Control>().ok());
         if let Some(control) = control {
-            return control.is_live.store(true, Relaxed);
+            return control.most.store(most, Relaxed);
         }
     }
     tracing::debug!("this connection stays one for files");
@@ -56,10 +54,16 @@ pub(crate) fn set_live(connection: &Connection) {
 #[derive(Debug)]
 struct Control {
     flow: Box<dyn Controller>,
-    is_live: Arc<AtomicBool>,
-    window: u64,
-    /// What it grows to on this way.
-    most: u64,
+    most: Arc<AtomicU64>,
+    /// How much less than that it is for now.
+    less: u64,
+}
+
+impl Control {
+    fn live(&self) -> Option<u64> {
+        let most = self.most.load(Relaxed);
+        (most > 0).then(|| most.saturating_sub(self.less).max(most / 8))
+    }
 }
 
 impl Controller for Control {
@@ -84,9 +88,7 @@ impl Controller for Control {
         app_limited: bool,
         rtt: &RttEstimator,
     ) {
-        // The least, or a line that is full would look like one that is long.
-        self.most = ((rtt.min().as_secs_f64() * RATE) as u64).clamp(USUAL, MOST);
-        self.window = (self.window + bytes / 4).min(self.most);
+        self.less = self.less.saturating_sub(bytes / 4);
         self.flow.on_ack(now, sent, bytes, number, app_limited, rtt);
     }
 
@@ -104,8 +106,8 @@ impl Controller for Control {
         largest: u64,
     ) {
         // Single ones get lost on every Wi-Fi.
-        if is_persistent || is_ecn {
-            self.window = (self.window / 2).max(LEAST);
+        if let Some(window) = self.live().filter(|_| is_persistent || is_ecn) {
+            self.less = self.most.load(Relaxed) - window / 2;
         }
         self.flow
             .on_congestion_event(now, sent, is_persistent, is_ecn, lost, largest);
@@ -128,29 +130,24 @@ impl Controller for Control {
     }
 
     fn window(&self) -> u64 {
-        if self.is_live.load(Relaxed) {
-            self.window
-        } else {
-            self.flow.window()
-        }
+        self.live().unwrap_or_else(|| self.flow.window())
     }
 
     fn metrics(&self) -> ControllerMetrics {
-        if !self.is_live.load(Relaxed) {
+        let Some(window) = self.live() else {
             return self.flow.metrics();
-        }
+        };
         // Without a rate, the window goes out evenly over one way there and back.
         let mut metrics = ControllerMetrics::default();
-        metrics.congestion_window = self.window;
+        metrics.congestion_window = window;
         metrics
     }
 
     fn clone_box(&self) -> Box<dyn Controller> {
         Box::new(Self {
             flow: self.flow.clone_box(),
-            is_live: self.is_live.clone(),
-            window: self.window,
-            most: self.most,
+            most: self.most.clone(),
+            less: self.less,
         })
     }
 

@@ -8,7 +8,7 @@
 
 use super::reach::{while_allowed, Asked, Called, Caller, Request, UNEXPECTED};
 use super::{wire, DeviceInfo};
-use crate::internal::live::set_live;
+use crate::internal::live::{set_live, ANSWERS, PICTURES};
 use crate::OperationContext;
 use anyhow::Context;
 use bytes::Bytes;
@@ -123,7 +123,7 @@ impl TvRequest {
     {
         let session = self.asked.let_in().await?;
         let connection = session.connection.clone();
-        set_live(&connection);
+        set_live(&connection, ANSWERS);
         let helping = async {
             tokio::select! {
                 _ = connection.closed() => Ok(()),
@@ -301,7 +301,7 @@ impl Caller {
         let mut called = self.call(name, Request::Tv).await?;
         let opening = async {
             called.agreed(&self.context, None).await?;
-            set_live(&called.connection);
+            set_live(&called.connection, PICTURES);
             anyhow::Ok(called.connection.open_bi().await?)
         };
         let (send, recv) = match opening.await {
