@@ -14,9 +14,11 @@ use anyhow::Context;
 use data_encoding::BASE64;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use iroh::endpoint::{
-    presets, Builder, Connection, ConnectionError, Endpoint, PortmapperConfig, RelayMode,
+    presets, Builder, Connection, ConnectionError, Endpoint, PortmapperConfig, QuicTransportConfig,
+    RelayMode,
 };
 use iroh::{EndpointAddr, EndpointId, RelayMap, RelayUrl, TransportAddr, Watcher};
+use noq_proto::congestion::Bbr3Config;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::convert::Infallible;
 use std::future::Future;
@@ -342,10 +344,32 @@ pub(crate) fn endpoint_builder(purpose: Purpose, mode: RelayMode) -> Builder {
     let builder = Endpoint::builder(presets::Minimal)
         .relay_mode(mode)
         .portmapper_config(PortmapperConfig::Disabled) // See map_port.
+        .transport_config(transport())
         .alpns(vec![purpose.alpn().to_vec()]);
     #[cfg(feature = "nat-lab")]
     let builder = lab::adjust(builder);
     builder
+}
+
+/// Mobile networks and some Wi-Fi let packets overtake each other. QUIC takes a
+/// packet for lost once three later ones have arrived, sends it again and slows
+/// down. In the NAT lab, that left a tenth of the speed. So only time counts here,
+/// as in the TCP of Linux: twice the time to the other side and back.
+const LOST_AFTER: f32 = 2.0;
+
+/// The usual way, CUBIC, takes each lost packet as a sign of a full line and slows
+/// down a lot. Wi-Fi and mobile data lose some all the time. BBR goes by how fast
+/// packets arrive instead.
+fn transport() -> QuicTransportConfig {
+    #[cfg(feature = "nat-lab")]
+    if std::env::var_os("NAT_LAB_OLD").is_some() {
+        return QuicTransportConfig::default();
+    }
+    QuicTransportConfig::builder()
+        .packet_threshold(u32::MAX)
+        .time_threshold(LOST_AFTER)
+        .congestion_controller_factory(Arc::new(Bbr3Config::default()))
+        .build()
 }
 
 async fn open_endpoint(
