@@ -9,8 +9,8 @@ export type Screen =
   | { at: 'send'; to?: string }
   /** What the code is for, if the person came from there. Any code works. */
   | { at: 'receive'; for?: 'chat' | 'ports' }
-  | { at: 'chat' | 'terminal' | 'ports' | 'pair' | 'network' | 'guide' }
-  | { at: 'session' | 'device'; id: string }
+  | { at: 'chat' | 'terminal' | 'ports' | 'pair' | 'network' | 'guide' | 'text' }
+  | { at: 'session' | 'device' | 'remote'; id: string }
   | { at: 'edit'; what: 'name' | 'server' | 'relay' }
 
 type Entry = { screen: Screen; depth: number }

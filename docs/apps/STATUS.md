@@ -46,7 +46,9 @@ The owner gave the test builds to people. On 1 January 2027 they chose this orde
 | Entering a code under Ports and Chat too | People did not look for it under "Receive" | Built. Any code works in each field |
 | Offering "Stay reachable" after pairing | People expect the phone to be there like an iPhone for a Mac | Built. It stays off until somebody turns it on |
 | Shared clipboard | "Ctrl+C and Ctrl+V" across devices | Built. Off until both sides turn it on. **The owner has not looked at its [design](SECURITY_DESIGN.md#a-shared-clipboard)** |
-| Links, battery, ringing the phone, controlling media and the pointer, notifications, media on a TV | Asked for, to take the place of what Apple does between its own devices | Not started |
+| Links, battery, ringing | What else Apple devices do with each other | Built, **not tried on a real phone** |
+| A phone as remote, touchpad and keyboard of a computer | The same | Built, **not tried with a real phone, a Mac or Linux**. The pointer is as powerful as a terminal, and **the owner has not looked at its [design](SECURITY_DESIGN.md#pointer-and-keyboard)** |
+| Notifications, media on a TV | Asked for, to take the place of what Apple does between its own devices | Not started |
 
 ## Rules
 

@@ -102,6 +102,13 @@ export const messages = (id: string) => invoke<T.Message[]>('messages', { id })
 /** Opens the page of the terminal. On Android it replaces this one. */
 export const openTerminal = (device: string) => invoke<void>('open_terminal', { device })
 
+/** Phones only: opens the page for the pointer of a computer, in place of this one. */
+export const openPointer = (device: string) => invoke<void>('open_pointer', { device })
+/** Starts to use the keys for media of a computer, without a question there. They
+ * work once the session runs. */
+export const openMedia = (device: string) => invoke<string>('open_media', { device })
+export const pressMedia = (id: string, key: T.MediaKey) => invoke<void>('press_media', { id, key })
+
 export const stop = (id: string) => invoke<void>('stop', { id })
 export const stopAll = () => invoke<void>('stop_all')
 export const stopTerminals = () => invoke<void>('stop_terminals')
@@ -127,6 +134,11 @@ export const denyUnaskedFiles = (device: string) => invoke<void>('deny_unasked_f
 export const askSharedClipboard = (device: string) => invoke<boolean>('ask_shared_clipboard', { device })
 export const denySharedClipboard = (device: string) => invoke<void>('deny_shared_clipboard', { device })
 /** A phone only sees what was copied while Punch is in front. */
+/** Makes a phone ring that allows it. */
+export const ring = (device: string) => invoke<void>('ring', { device })
+/** Text that another app shared. */
+export const sendOffered = (id: string, device: string) => invoke<string>('send_offered', { id, device })
+export const forgetOffered = (id: string) => invoke<void>('forget_offered', { id })
 export const shareCopied = () => invoke<void>('share_copied')
 export const askUnattended = (device: string, hours: number) =>
   invoke<boolean>('ask_unattended', { device, hours })
@@ -192,6 +204,20 @@ export const terminal = {
   close: () => invoke<void>('terminal_close'),
   /** Like `relayOnce`. Tells the page that has to replace this one. */
   relay: () => invoke<string | null>('terminal_relay', { ticket: terminal.ticket }),
+}
+
+/** Only for the page of a pointer. */
+export const pointer = {
+  // Like that of a terminal.
+  ticket: terminal.ticket,
+  start(on: (it: T.Session) => void) {
+    const channel = new Channel<T.Session>()
+    channel.onmessage = on
+    return invoke<T.Peer>('pointer_start', { ticket: this.ticket, channel })
+  },
+  act: (action: T.Action) => invoke<void>('pointer_act', { ticket: pointer.ticket, action }),
+  close: () => invoke<void>('pointer_close'),
+  relay: () => invoke<string | null>('pointer_relay', { ticket: pointer.ticket }),
 }
 
 /** Whatever was thrown, as something to show. */

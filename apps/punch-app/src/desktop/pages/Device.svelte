@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    askPermissions, askRemove, askSharedClipboard, askUnaskedFiles, askUnattended, chat, deny, denySharedClipboard, denyUnaskedFiles, denyUnattended, openTerminal, sendClipboard, setClipboardKey,
+    askPermissions, askRemove, askSharedClipboard, askUnaskedFiles, askUnattended, chat, deny, denySharedClipboard, denyUnaskedFiles, denyUnattended, openTerminal, ring, sendClipboard, setClipboardKey,
   } from '../../shared/api.ts'
   import type { Device, Permission } from '../../shared/types.ts'
   import Back from '../Back.svelte'
@@ -16,7 +16,8 @@
   const name = $derived(device.name)
   const view = $derived(desk.views[device.id])
   const reach = $derived(
-    desk.reachable ? (desk.reachable.includes(device.id) ? '' : 'Not reachable now') : '',
+    desk.reachable && !desk.reachable.includes(device.id) ? 'Not reachable now'
+      : view && 'battery' in view && view.battery ? `Battery ${view.battery.percent} %${view.battery.charging ? ', charging' : ''}` : '',
   )
   let hours = $state(1)
 
@@ -27,16 +28,26 @@
     if (near) void desk.look(id)
   })
 
+  const rings = $derived(near && isPhone(device.platform) && !!view && 'permissions' in view && view.permissions.includes('find'))
+  async function makeRing() {
+    await desk.run(async () => {
+      await ring(device.id)
+      desk.tell('It rings for half a minute.')
+    })
+  }
+
   const alone = $derived(!!device.unattended_until && new Date(device.unattended_until) > new Date())
   const permissions: [Permission, string, string][] = $derived([
     ['files', 'Send files to this computer', device.unasked_files ? 'Asks you, except for pictures and the like' : 'Asks you every time'],
     ['clipboard', 'Send you text to paste', device.unasked_text ? 'Does not ask. You share the clipboard' : 'Asks you every time. It never reads your clipboard'],
     ['ports', 'Open ports that you share', 'Only those that you choose'],
     ['chat', 'Start a chat', 'Asks you every time'],
+    ...(desk.here?.can_control ? ([['media', 'Play, pause and change the volume', 'Does not ask']] as [Permission, string, string][]) : []),
     ['terminal', 'Open a terminal here', alone ? 'Does not ask now' : 'Asks you every time'],
+    ...(desk.here?.can_control ? ([['control', 'Use the pointer and the keyboard', 'Asks you every time']] as [Permission, string, string][]) : []),
   ])
   const there: Record<Permission, string> = {
-    files: 'send it files', clipboard: 'send it text to paste', ports: 'use ports that it shares', chat: 'start a chat', terminal: 'open a terminal',
+    files: 'send it files', clipboard: 'send it text to paste', ports: 'use ports that it shares', chat: 'start a chat', find: 'make it ring', media: 'play and pause there', terminal: 'open a terminal', control: 'use its pointer',
   }
   const times = $derived(
     ([[1, '1 hour'], [8, '8 hours'], [24, '24 hours'], [24 * 7, '7 days'], [24 * 30, '30 days']] as [number, string][])
@@ -91,6 +102,8 @@
   <button class="large" onclick={() => desk.begin(() => sendClipboard(device.id))}>Send clipboard</button>
   {#if !isPhone(device.platform)}
     <button class="large" onclick={() => desk.run(() => openTerminal(device.id))}>Terminal</button>
+  {:else if rings}
+    <button class="large" onclick={makeRing}>Ring</button>
   {/if}
 </div>
 </div>
@@ -111,7 +124,7 @@
   <div class="rows">
     {#each permissions as [permission, text, note] (permission)}
       <Switch label={text} on={device.permissions.includes(permission)} change={(on) => change(permission, on)}>
-        {#if permission === 'terminal'}<b class="warn">Full access to your account.</b>{/if}
+        {#if permission === 'terminal' || permission === 'control'}<b class="warn">Full access to your account.</b>{/if}
         {device.permissions.includes(permission) ? note : ''}
         {#if permission === 'terminal' && device.permissions.includes('terminal') && desk.here && !desk.here.hosting}
           Terminals of this computer are turned off in the settings, so it cannot do this now.{/if}

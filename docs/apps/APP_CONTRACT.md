@@ -30,7 +30,7 @@ Set `PUNCH_HOME` to a temporary folder and `PUNCH_KEY_STORE` to `file` first, so
 4. **Every new command** has to be in `commands.in`, `commands.rs`, `lib.rs` and one file in `capabilities/`, and starts with `only(Page::…)`. A test fails otherwise.
 5. **Names, file names, messages and output are text from strangers.** Show names only through `visible()` or `ending()`. Never use `{@html}`, `innerHTML` or an attribute that takes a link or code.
 6. **Nothing is loaded from the network.** The content security policy blocks it. Do not loosen it. Fonts and icons are packaged.
-7. **A terminal has a page of its own** (`terminal.html`). Do not show anything else from another device there, and do not put a terminal into the main page.
+7. **A terminal and the touchpad have pages of their own** (`terminal.html` and `pointer.html`, which only Android has). Do not show anything else from another device there, and do not put a terminal into the main page.
 8. **Use the words of [DESIGN.md](DESIGN.md)** for connections. `connection()` in `format.ts` has them.
 9. **A question never puts the focus on yes**, keeps the warning directly below the title, and waits 0.7 seconds each time it gets to the front. Keep all three when you design it.
 10. Closing, timing out or losing a question always means no.
@@ -52,12 +52,16 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `openPort(session)` | Opens that port in the browser |
 | `chat(to)`, `say(session, text)`, `messages(session)` | Chat. Kept in memory only |
 | `sendClipboard(device)` | Sends the text on the clipboard here to the clipboard there. Call it from a click: on computers it is refused while no window of Punch is in front. Rust reads the clipboard, so the page never gets the text. The session has the kind `send_clipboard`, and `receive_clipboard` on the other side, which is only reached if `Options.clipboard` can put text there. On Android it can, up to 512 KB, and the text is marked as sensitive. Where `thisDevice().can_paste` is `false`, do not offer the permission |
+| `ring(device)` | Makes a phone ring that gave the permission `find`. It returns once it rings. `look()` tells its `battery` too |
+| `sendOffered(id, device)`, `forgetOffered(id)` | Text or a link that another Android app shared with Punch. `offered` in the overview, and the event `offered`, say that it is there. Only the latest one is kept |
 | `setClipboardKey(device)` | Computers only: which device gets it with the shortcut. Choosing one opens a question, and `false` means that nothing was changed. `null` turns the shortcut off |
 | `askSharedClipboard(device)`, `denySharedClipboard(device)` | Copy on one, paste on the other. Turning it on opens a question, and `false` means that nothing was changed. It also allows text at all. `unasked_text` of the device says whether it is on. Computers notice what is copied by themselves, except on Linux, where `desktop().shares_copied` is `false` |
 | `shareCopied()` | Android only, when the window comes to the front: looks for text that was copied in the last two minutes. The page never gets it |
 | `pair()` | Makes a code to pair with. To type a code, use `openCode` |
 | `openTerminal(device)` | Opens the page of a terminal |
-| `stop(session)`, `stopAll()`, `stopTerminals()` | Always possible, without a question |
+| `openPointer(device)` | Android only: opens the page with the touchpad of a computer that gave the permission `control`. Only that page has `pointer.start()` and `pointer.act(action)`. `paused` of the session means that Punch asks something there and ignores everything until then |
+| `openMedia(device)`, `pressMedia(session, key)` | The keys for music and video of a computer that gave the permission `media`. Use `Remote` in `remote.svelte.ts`, which connects with the first key. These sessions are in `Punch.media`, and not in `Punch.sessions` |
+| `stop(session)`, `stopAll()`, `stopTerminals()` | Always possible, without a question. The last one also ends the control of the pointer |
 | `retry(session)` | Sends the same files again to the same device |
 | `relayOnce(session)` | For a session with `can_relay`: a native question, and then the same starts again with a relay allowed for that session only. The setting stays. `null` means that the person said no. Terminals only have it on their own page: `terminal.relay()`, which tells the page that takes its place |
 | `dismiss(session)` | Takes something that is over off the list |

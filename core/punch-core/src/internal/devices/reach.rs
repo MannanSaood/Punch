@@ -6,6 +6,7 @@
 //! only then the caller says what it wants.
 
 use super::clipboard::{About, ClipboardRequest};
+use super::find::{Battery, RingRequest};
 use super::pair::{check_proof, export, prove, Role};
 use super::unlock::{self, UnlockKey};
 use super::{wire, Device, DeviceInfo, Devices, Need, Pass, Permission};
@@ -78,6 +79,16 @@ pub(crate) enum Request {
         /// is asked either, and without a permission for that the answer is no.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         copied: bool,
+        /// All of the text, if it is the address of a web page. So the person
+        /// sees it before saying yes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<String>,
+    },
+    /// Make a sound there, to find it.
+    Ring,
+    /// Use the keys for media there, or the pointer and the keyboard as well.
+    Control {
+        pointer: bool,
     },
 }
 
@@ -130,6 +141,9 @@ pub(crate) struct Unlocked {
 pub struct View {
     pub permissions: Vec<Permission>,
     pub ports: Vec<SharedPort>,
+    /// Only for devices that may find this one, and only if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery: Option<Battery>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -223,8 +237,9 @@ pub struct Share {
 #[derive(Debug, Clone, Default)]
 pub struct Shares(Arc<Sharing>);
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Sharing {
+    battery: std::sync::OnceLock<ReadBattery>,
     all: watch::Sender<Vec<Share>>,
     used: watch::Sender<HashMap<String, Use>>,
 }
@@ -238,7 +253,29 @@ pub struct Use {
     pub bytes: u64,
 }
 
+/// Tells how full the battery is now. May block.
+pub type ReadBattery = Arc<dyn Fn() -> Option<Battery> + Send + Sync>;
+
+impl std::fmt::Debug for Sharing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sharing")
+            .field("all", &self.all)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Shares {
+    /// Show the battery to devices that may find this one.
+    pub fn show_battery(&self, read: ReadBattery) {
+        let _ = self.0.battery.set(read);
+    }
+
+    async fn battery(&self) -> Option<Battery> {
+        let read = Arc::clone(self.0.battery.get()?);
+        let battery = tokio::task::spawn_blocking(move || read()).await;
+        battery.ok().flatten().filter(|it| it.percent <= 100)
+    }
+
     /// Share one port with one device. It also needs the permission.
     pub fn add(
         &self,
@@ -317,8 +354,11 @@ pub enum Incoming {
     Files(FilesRequest),
     Chat(ChatRequest),
     Clipboard(ClipboardRequest),
+    Ring(RingRequest),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Terminal(super::shell::TerminalRequest),
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    Control(super::controlled::ControlRequest),
 }
 
 impl Incoming {
@@ -327,8 +367,11 @@ impl Incoming {
             Self::Files(request) => &request.asked,
             Self::Chat(request) => &request.asked,
             Self::Clipboard(request) => &request.asked,
+            Self::Ring(request) => &request.asked,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Self::Terminal(request) => request.asked(),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Self::Control(request) => &request.asked,
         }
     }
 
@@ -433,8 +476,8 @@ struct Open {
     sessions: HashMap<String, usize>,
     /// The devices that somebody is being asked about.
     questions: Vec<String>,
-    /// The devices that copied text is arriving from.
-    copied: Vec<String>,
+    /// The devices that want something now that nobody is asked about.
+    unasked: Vec<String>,
     /// Devices whose calls led to nothing.
     strikes: HashMap<String, Strikes>,
     /// When port guessing was started for a device.
@@ -481,9 +524,9 @@ struct Place {
 enum Kind {
     Session,
     Question,
-    /// Text that was only copied. It neither waits for questions nor keeps
-    /// anybody from asking one.
-    Copied,
+    /// Text that was only copied, or a ring. It neither waits for questions nor
+    /// keeps anybody from asking one.
+    Unasked,
 }
 
 impl Place {
@@ -514,16 +557,16 @@ impl Place {
         })
     }
 
-    fn copied(desk: &Arc<Desk>, device: &str) -> Option<Self> {
+    fn unasked(desk: &Arc<Desk>, device: &str) -> Option<Self> {
         let mut open = desk.open();
-        if open.copied.len() >= MAX_QUESTIONS || open.copied.iter().any(|it| it == device) {
+        if open.unasked.len() >= MAX_QUESTIONS || open.unasked.iter().any(|it| it == device) {
             return None;
         }
-        open.copied.push(device.to_string());
+        open.unasked.push(device.to_string());
         Some(Self {
             desk: Arc::clone(desk),
             device: device.to_string(),
-            kind: Kind::Copied,
+            kind: Kind::Unasked,
         })
     }
 }
@@ -531,8 +574,8 @@ impl Place {
 impl Drop for Place {
     fn drop(&mut self) {
         let mut open = self.desk.open();
-        if self.kind == Kind::Copied {
-            open.copied.retain(|device| *device != self.device);
+        if self.kind == Kind::Unasked {
+            open.unasked.retain(|device| *device != self.device);
         } else if self.kind == Kind::Question {
             open.questions.retain(|device| *device != self.device);
         } else if let Some(count) = open.sessions.get_mut(&self.device) {
@@ -770,6 +813,9 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
         Request::Chat => Some(Permission::Chat),
         Request::Terminal { .. } => Some(Permission::Terminal),
         Request::Clipboard { .. } => Some(Permission::Clipboard),
+        Request::Ring => Some(Permission::Find),
+        Request::Control { pointer: false } => Some(Permission::Media),
+        Request::Control { pointer: true } => Some(Permission::Control),
     };
     let needs: Vec<_> = permission.map(Need::Permission).into_iter().collect();
     desk.devices.refresh().await;
@@ -794,6 +840,10 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
                 ports: match session.device.grants.ports {
                     Some(_) => shared_ports(&desk.shares.with(session.device.id())),
                     None => vec![],
+                },
+                battery: match session.device.grants.find {
+                    Some(_) => desk.shares.battery().await,
+                    None => None,
                 },
             };
             session.answer(Reply::View { view }).await;
@@ -827,6 +877,7 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
             lines,
             hidden,
             copied,
+            link,
         } => {
             if copied && !DeviceInfo::from(&session.device).unasked_text {
                 session.answer(Reply::NotAllowed).await;
@@ -836,10 +887,12 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
                 bytes,
                 lines,
                 hidden,
+                link,
             };
+            anyhow::ensure!(!copied || about.link.is_none(), UNEXPECTED);
             anyhow::ensure!(about.is_possible(), UNEXPECTED);
             if copied {
-                let Some(place) = Place::copied(&desk, session.device.id()) else {
+                let Some(place) = Place::unasked(&desk, session.device.id()) else {
                     session.answer(Reply::Busy).await;
                     return Ok(());
                 };
@@ -863,6 +916,16 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
             })
             .await;
         }
+        Request::Ring => {
+            let Some(place) = Place::unasked(&desk, session.device.id()) else {
+                session.answer(Reply::Busy).await;
+                return Ok(());
+            };
+            let asked = Asked::new(session, Permission::Find, place);
+            let _ = desk
+                .questions
+                .try_send(Incoming::Ring(RingRequest { asked }));
+        }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         Request::Terminal { columns, rows } => {
             let prepared = super::shell::prepare(&mut session, columns, rows).await;
@@ -879,8 +942,32 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
                 }
             }
         }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        Request::Control { pointer } => {
+            use super::controlled::{check, ControlRequest};
+            match check(&mut session, pointer).await {
+                Err(reply) => session.answer(reply).await,
+                Ok(checked) if pointer => {
+                    ask(&desk, session, Permission::Control, |asked| {
+                        Incoming::Control(ControlRequest { asked, checked })
+                    })
+                    .await;
+                }
+                Ok(checked) => {
+                    let Some(place) = Place::unasked(&desk, session.device.id()) else {
+                        session.answer(Reply::Busy).await;
+                        return Ok(());
+                    };
+                    let asked = Asked::new(session, Permission::Media, place);
+                    let request = ControlRequest { asked, checked };
+                    let _ = desk.questions.try_send(Incoming::Control(request));
+                }
+            }
+        }
         #[cfg(any(target_os = "android", target_os = "ios"))]
-        Request::Terminal { .. } => session.answer(Reply::NotAllowed).await,
+        Request::Terminal { .. } | Request::Control { .. } => {
+            session.answer(Reply::NotAllowed).await
+        }
     }
     Ok(())
 }
@@ -1023,6 +1110,13 @@ impl Session {
     pub async fn close(self) {
         self.hosting.close().await;
     }
+
+    /// The other side hears why.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    pub async fn end(self, end: super::terminal::End) {
+        self.connection.close(end.code(), b"ended");
+        self.close().await;
+    }
 }
 
 pub(crate) async fn while_allowed<T>(
@@ -1115,13 +1209,14 @@ impl Asked {
     /// short and does not grow. It only keeps a program from asking without end.
     pub(super) async fn turn_away(self) {
         pause(self.session.device.id(), self.wanted);
-        self.no().await;
+        self.say(Reply::Declined).await;
     }
 
-    /// For what nobody there sent either, so it says nothing about what comes
-    /// next.
-    pub(super) async fn no(self) {
-        self.session.answer(Reply::Declined).await;
+    /// For what nobody is asked about, so it says nothing about what comes next.
+    pub(super) async fn say(self, reply: Reply) {
+        // The next one may come as soon as the device hears the answer.
+        drop(self._question);
+        self.session.answer(reply).await;
     }
 }
 
@@ -1466,6 +1561,24 @@ impl Called {
         wire::send(&mut self.send, &Unlocked { signature }).await
     }
 
+    /// Wait for a yes, and prove that a person is here if the other side wants
+    /// that first.
+    pub async fn agreed(
+        &mut self,
+        context: &OperationContext,
+        key: Option<Arc<dyn UnlockKey>>,
+    ) -> anyhow::Result<()> {
+        match self.reply(context).await? {
+            Reply::Accepted => Ok(()),
+            Reply::Unlock { challenge } => {
+                let unlocking = self.unlock(key, challenge);
+                context.cancellable(unlocking).await?;
+                self.accepted(context).await
+            }
+            _ => anyhow::bail!(UNEXPECTED),
+        }
+    }
+
     pub async fn close(self) {
         self.joined.close().await;
     }
@@ -1537,6 +1650,8 @@ impl Caller {
                 for name in names {
                     super::checked_name(name)?;
                 }
+                let full = |it: Battery| it.percent <= 100;
+                anyhow::ensure!(view.battery.is_none_or(full), UNEXPECTED);
                 Ok(view)
             }
             _ => anyhow::bail!(UNEXPECTED),

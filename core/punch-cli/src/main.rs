@@ -178,6 +178,8 @@ enum ForwardAction {
 enum DevicesAction {
     /// Ask a paired device what this one may do there
     Show { device: String },
+    /// Make a paired phone ring, to find it
+    Ring { device: String },
     /// Allow a paired device to do something here
     Allow {
         device: String,
@@ -240,6 +242,12 @@ enum Permission {
     Terminal,
     /// Offer text for the clipboard, which is still asked about
     Clipboard,
+    /// Make this device ring and see its battery. Only phones can do that
+    Find,
+    /// Play, pause and change the volume here, without a question
+    Media,
+    /// Ask for the pointer and the keyboard: full control of this account
+    Control,
 }
 
 impl From<Permission> for devices::Permission {
@@ -250,6 +258,9 @@ impl From<Permission> for devices::Permission {
             Permission::Chat => Self::Chat,
             Permission::Terminal => Self::Terminal,
             Permission::Clipboard => Self::Clipboard,
+            Permission::Find => Self::Find,
+            Permission::Media => Self::Media,
+            Permission::Control => Self::Control,
         }
     }
 }
@@ -404,6 +415,7 @@ async fn manage(server: String, action: Option<DevicesAction>) -> anyhow::Result
     match action {
         None => paired::list(server).await,
         Some(DevicesAction::Show { device }) => paired::show(server, device).await,
+        Some(DevicesAction::Ring { device }) => paired::ring(server, device).await,
         Some(DevicesAction::Allow {
             device,
             permissions,

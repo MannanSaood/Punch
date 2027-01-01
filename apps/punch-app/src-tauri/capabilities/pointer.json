@@ -1,0 +1,16 @@
+{
+  "identifier": "pointer",
+  "description": "The page for the pointer and the keyboard of another computer. Only Android has it, where it takes the place of the main page in the same web view. Rust tells the two apart by their address.",
+  "platforms": [
+    "android"
+  ],
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-pointer-act",
+    "allow-pointer-close",
+    "allow-pointer-relay",
+    "allow-pointer-start"
+  ]
+}

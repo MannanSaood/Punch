@@ -14,8 +14,10 @@ mod copied;
 mod error;
 mod history;
 mod model;
+mod nearby;
 mod notice;
 mod ports;
+pub mod remote;
 mod services;
 mod settings;
 mod sheet;
@@ -25,12 +27,15 @@ mod work;
 pub use error::{Code, Error, Result};
 pub use history::{Outcome, Past, PastFile};
 pub use model::*;
+pub use nearby::{Offered, OpenLink, Ring};
 pub use notice::{Arrivals, Notice};
+pub use remote::{Hands, TakeHands};
 pub use settings::{Change, SavedPort, Settings, DEFAULT_SERVER};
 pub use sheet::{size, Choice, Reply, Sheet};
 pub use work::{Screen, SharePort};
 
 use punch_core::devices::reach::{Reachable, Shares};
+use punch_core::devices::remote::Action;
 use punch_core::devices::terminal::TerminalInput;
 use punch_core::devices::unlock::UnlockKey;
 use punch_core::devices::{DeviceInfo, Devices, Permission, SecretStore};
@@ -77,6 +82,14 @@ pub struct Options {
     /// Puts text on the clipboard. Without it, nobody can send any here. May
     /// block. It must not keep the text anywhere else.
     pub clipboard: Option<Clipboard>,
+    /// Without it, links can only be copied.
+    pub open_link: Option<OpenLink>,
+    /// For phones. Without it, nobody can make this device ring.
+    pub ring: Option<Ring>,
+    /// For computers. Without it, nobody can control this one.
+    pub control: Option<TakeHands>,
+    /// For devices that may find this one. May block.
+    pub battery: Option<punch_core::devices::reach::ReadBattery>,
     /// Whether using the network costs money now. Then files are only taken after
     /// a question. May block.
     pub metered: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
@@ -115,6 +128,10 @@ struct Inner {
     unasked: Mutex<unasked::Allowance>,
     /// Text on its way because it was copied.
     copied: copied::Copied,
+    rung: nearby::Rung,
+    /// Devices that use the keys for media here.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    media: Mutex<HashMap<String, OperationContext>>,
     /// Files of an earlier run that could only be saved now.
     late: watch::Sender<Vec<String>>,
 }
@@ -124,6 +141,7 @@ struct List {
     sessions: BTreeMap<u64, Entry>,
     questions: BTreeMap<u64, Open>,
     picked: HashMap<String, (FileInfo, Chosen)>,
+    offered: Option<(Offered, punch_core::devices::clipboard::Text)>,
     online: bool,
 }
 
@@ -155,6 +173,7 @@ struct Entry {
     messages: Vec<Message>,
     chat: Option<mpsc::Sender<String>>,
     terminal: Option<mpsc::Sender<TerminalInput>>,
+    hands: Option<mpsc::Sender<Action>>,
     /// How much more output the page can take.
     room: Arc<Semaphore>,
     /// The person here stopped it.
@@ -166,7 +185,7 @@ struct Entry {
     uses: u32,
     /// How to start the same again with a relay, if there is no direct way.
     again: Option<Again>,
-    /// For a terminal: until when the next one to this device may use a relay.
+    /// For a terminal or a pointer: until when the next one to this device may use a relay.
     relay_next: Option<Instant>,
     /// What is being sent, to try again.
     sources: Vec<(FileInfo, Chosen)>,
@@ -181,8 +200,8 @@ enum Again {
     Code(String),
     Port(String, SharedPort, Option<u16>),
     Chat(Target),
-    /// The page of the terminal starts it.
-    Terminal,
+    /// The page of the terminal or the pointer starts it.
+    Page,
 }
 
 struct Open {
@@ -211,13 +230,17 @@ impl App {
         if !settings.relay.is_empty() && std::env::var_os(relay).is_none() {
             std::env::set_var(relay, &settings.relay);
         }
+        let shares = Shares::default();
+        if let Some(battery) = &options.battery {
+            shares.show_battery(Arc::clone(battery));
+        }
         Ok(Self(Arc::new(Inner {
             settings: Mutex::new(settings),
             changing: tokio::sync::Mutex::default(),
             options,
             home,
             devices: tokio::sync::Mutex::new(None),
-            shares: Shares::default(),
+            shares,
             reachable: Mutex::new(None),
             events: broadcast::channel(4096).0,
             list: Mutex::default(),
@@ -227,6 +250,9 @@ impl App {
             watched: Mutex::default(),
             unasked: Mutex::default(),
             copied: copied::Copied::default(),
+            rung: nearby::Rung::default(),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            media: Mutex::default(),
             late: watch::Sender::default(),
         })))
     }
@@ -286,6 +312,7 @@ impl App {
                     file: file.clone(),
                 })
                 .collect(),
+            offered: list.offered.as_ref().map(|it| it.0.clone()),
             online: list.online,
         }
     }
@@ -523,6 +550,7 @@ impl App {
             hosting: settings.hosting,
             can_host,
             can_paste: self.0.options.clipboard.is_some(),
+            can_control: self.0.options.control.is_some(),
             administrator,
             idle_minutes: settings.idle_minutes,
             max_minutes: settings.max_minutes,
@@ -752,6 +780,7 @@ impl App {
             ended: None,
             can_relay: false,
             unasked: false,
+            paused: false,
         };
         let entry = Entry {
             session: session.clone(),
@@ -760,6 +789,7 @@ impl App {
             messages: vec![],
             chat: None,
             terminal: None,
+            hands: None,
             room: Arc::new(Semaphore::new(TERMINAL_WINDOW)),
             stopped: false,
             met: false,

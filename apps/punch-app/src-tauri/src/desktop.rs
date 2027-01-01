@@ -4,6 +4,7 @@
 mod autostart;
 mod clipboard;
 mod copied;
+mod hands;
 mod seen;
 #[cfg(target_os = "macos")]
 mod service;
@@ -78,6 +79,10 @@ pub fn options(_: &tauri::App) -> anyhow::Result<Options> {
     Ok(Options {
         downloads: downloads.unwrap_or_else(|| PathBuf::from(".")),
         clipboard: Some(std::sync::Arc::new(clipboard::put)),
+        control: hands::take(),
+        open_link: Some(std::sync::Arc::new(|link: &str| {
+            Ok(tauri_plugin_opener::open_url(link, None::<&str>)?)
+        })),
         ..Options::default()
     })
 }
@@ -195,7 +200,8 @@ fn app(handle: &AppHandle) -> App {
 }
 
 fn controls_this_computer(session: &Session) -> bool {
-    session.kind == Kind::HostedTerminal && session.state == State::Running
+    matches!(session.kind, Kind::HostedTerminal | Kind::HostedPointer)
+        && session.state == State::Running
 }
 
 fn stop_terminals(handle: &AppHandle) {
@@ -491,7 +497,7 @@ pub async fn open_terminal(handle: &AppHandle, device: &str) -> Result<()> {
     let label = format!("terminal-{number}");
     let title = format!("{} - Punch", punch_core::safety::visible(&device.name));
     let terminals = handle.state::<Terminals>();
-    let page = terminals.expect(&label, device);
+    let page = terminals.expect(&label, pages::Page::Terminal, device);
     let opened = window(handle, &label, &page)
         .title(title)
         .inner_size(900.0, 600.0)

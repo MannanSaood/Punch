@@ -5,6 +5,8 @@ mod common;
 use common::{setup, switchboard};
 
 use punch_app::*;
+use punch_core::devices::find::Battery;
+use punch_core::devices::remote::{Action, Button, MediaKey};
 use punch_core::devices::terminal::End;
 use punch_core::devices::Permission;
 use punch_core::ForwardProtocol;
@@ -21,6 +23,8 @@ struct Side {
     app: App,
     events: broadcast::Receiver<Event>,
     folder: PathBuf,
+    /// What other devices did here.
+    done: Arc<Mutex<Vec<Action>>>,
 }
 
 impl Drop for Side {
@@ -58,8 +62,28 @@ impl Side {
         std::fs::write(home.join("app.json"), settings).unwrap();
         let copied = folder.join("clipboard");
         let clipboard: Clipboard = Arc::new(move |text, _| Ok(std::fs::write(&copied, text)?));
+        let (opened, rang) = (folder.join("opened"), folder.join("rang"));
+        let battery = Battery {
+            percent: 80,
+            charging: true,
+        };
+        let done = Arc::<Mutex<Vec<Action>>>::default();
+        let doing = Arc::clone(&done);
         let app = App::new(Options {
+            control: Some(Arc::new(move || {
+                let done = Arc::clone(&doing);
+                Ok(Box::new(move |action: &Action| {
+                    done.lock().unwrap().push(action.clone());
+                    Ok(())
+                }))
+            })),
             clipboard: Some(clipboard),
+            open_link: Some(Arc::new(move |link| Ok(std::fs::write(&opened, link)?))),
+            ring: Some(Arc::new(move |name| {
+                let before = std::fs::read_to_string(&rang).unwrap_or_default();
+                Ok(std::fs::write(&rang, format!("{before}{name} "))?)
+            })),
+            battery: Some(Arc::new(move || Some(battery))),
             downloads: folder.join("downloads"),
             home: Some(home),
             ..options
@@ -70,6 +94,7 @@ impl Side {
             events: app.subscribe(),
             app,
             folder,
+            done,
         }
     }
 
@@ -92,6 +117,13 @@ impl Side {
             assert!(!now.state.is_over(), "{now:?}");
             self.news().await;
         }
+    }
+
+    async fn did(&self, all: &[Action]) {
+        while self.done.lock().unwrap().len() < all.len() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(std::mem::take(&mut *self.done.lock().unwrap()), all);
     }
 
     async fn over(&mut self, id: &str) -> Session {
@@ -512,7 +544,9 @@ async fn text_gets_to_the_clipboard_only_with_a_permission_and_a_yes() {
             Ask::Clipboard {
                 bytes,
                 lines,
-                hidden
+                hidden,
+                link: None,
+                opens: false,
             }
         );
         assert_eq!(phone.over(&sent).await.state, State::Done);
@@ -592,6 +626,195 @@ async fn share_clipboard(side: &mut Side, device: &str, yes: bool) -> Question {
     assert_eq!(asking.await.unwrap().unwrap(), yes);
     assert_eq!(side.app.shares_clipboard().await, yes);
     question
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_shows_where_it_leads_and_opens_only_then() {
+    within(async {
+        let server = switchboard().await;
+        let mut computer = Side::new(&server, "computer").await;
+        let mut phone = Side::new(&server, "phone").await;
+        let allowed = [Permission::Clipboard];
+        let (_, there) = pair(&mut computer, &mut phone, &allowed).await;
+        let opened = computer.folder.join("opened");
+        // As long as it may be. All of it is shown.
+        let link = format!(
+            "https://example.org?a=.www.example.com/{}",
+            "b".repeat(2009)
+        );
+        let link = link.as_str();
+        assert_eq!(link.len(), 2048);
+
+        for chosen in [vec![], vec![0]] {
+            // As if another app had shared it with this one.
+            phone.app.offer_text(link.into()).unwrap();
+            let offered = phone.app.overview().offered.unwrap();
+            assert_eq!(offered.link.as_deref(), Some(link));
+            let sent = phone.app.send_offered(&offered.id, &there).await.unwrap();
+            assert_eq!(phone.app.overview().offered, None);
+            let question = computer.question().await;
+            let sheet = question.sheet();
+            assert!(sheet.lines.contains(&link.to_string()), "{sheet:?}");
+            assert!(sheet.lines[0].starts_with("A page of example.org. "));
+            // Opening it is a decision of its own.
+            assert!(!sheet.choices[0].chosen);
+            assert!(!opened.exists());
+            let open = !chosen.is_empty();
+            let answer = question.answer(&Reply { yes: true, chosen }).unwrap();
+            assert_eq!(answer.open, open);
+            computer.answer(answer).await;
+            assert_eq!(phone.over(&sent).await.state, State::Done);
+            let taken = computer.over(&question.session.unwrap()).await;
+            assert_eq!(taken.state, State::Done);
+            let copied = std::fs::read_to_string(computer.folder.join("clipboard"));
+            assert_eq!(copied.unwrap(), link);
+            assert_eq!(opened.exists(), open);
+        }
+        assert_eq!(std::fs::read_to_string(&opened).unwrap(), link);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_who_may_find_a_phone_makes_it_ring_and_sees_the_battery() {
+    within(async {
+        let server = switchboard().await;
+        let mut phone = Side::new(&server, "computer").await;
+        let mut computer = Side::new(&server, "phone").await;
+        let all = [Permission::Files, Permission::Clipboard];
+        let (known, there) = pair(&mut phone, &mut computer, &all).await;
+        let rung = phone.folder.join("rang");
+        let rang = || std::fs::read_to_string(&rung).unwrap_or_default();
+
+        let refused = computer.app.ring(&there).await.unwrap_err();
+        assert_eq!(refused.code, Code::NotAllowed);
+        assert_eq!(computer.app.look(&there).await.unwrap().battery, None);
+        assert_eq!(rang(), "");
+
+        let app = phone.app.clone();
+        let asking =
+            tokio::spawn(async move { app.ask_permissions(&known, vec![Permission::Find]).await });
+        let all = vec![Permission::Files, Permission::Clipboard, Permission::Find];
+        let answer = Answer {
+            permissions: Some(all),
+            ..yes()
+        };
+        let asked = phone.answer(answer).await;
+        assert!(matches!(asked.ask, Ask::Permissions { rings: true, .. }));
+        assert!(asking.await.unwrap().unwrap());
+        for _ in 0..3 {
+            computer.app.ring(&there).await.unwrap();
+        }
+        // Enough for a minute.
+        let refused = computer.app.ring(&there).await.unwrap_err();
+        assert_eq!(refused.code, Code::Declined);
+        assert_eq!(rang(), "phone phone phone ");
+        let battery = computer.app.look(&there).await.unwrap().battery;
+        assert_eq!(battery.map(|it| it.percent), Some(80));
+        assert!(phone.app.overview().questions.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_for_media_need_a_permission_and_move_no_pointer() {
+    within(async {
+        let server = switchboard().await;
+        let mut computer = Side::new(&server, "computer").await;
+        let mut phone = Side::new(&server, "phone").await;
+        let allowed = [Permission::Files, Permission::Media];
+        let (known, there) = pair(&mut computer, &mut phone, &allowed).await;
+
+        let refused = phone.app.open_pointer(&there).await.unwrap();
+        match phone.over(&refused).await.state {
+            State::Failed { error } => assert_eq!(error.code, Code::NotAllowed),
+            state => panic!("{state:?}"),
+        }
+        let remote = phone.app.open_media(&there).await.unwrap();
+        phone.running(&remote).await;
+        let moved = Action::Move { x: 1, y: 1 };
+        assert!(phone.app.act(&remote, moved).is_err());
+        let keys = [MediaKey::PlayPause, MediaKey::Louder, MediaKey::Louder];
+        for key in keys {
+            phone.app.press_media(&remote, key).unwrap();
+        }
+        computer.did(&keys.map(|key| Action::Media { key })).await;
+        let here = computer.app.overview();
+        assert!(here.questions.is_empty());
+        assert!(here.sessions.iter().all(|it| it.kind == Kind::Pair));
+
+        computer.app.deny(&known, Permission::Media).await.unwrap();
+        assert_eq!(phone.over(&remote).await.end, Some(End::Revoked));
+        assert!(phone.app.press_media(&remote, MediaKey::Mute).is_err());
+        let past = phone.app.history().await.unwrap();
+        assert!(past.iter().all(|it| it.kind != Kind::Media));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pointer_is_asked_about_answers_no_question_and_can_be_stopped() {
+    within(async {
+        let server = switchboard().await;
+        let mut computer = Side::new(&server, "computer").await;
+        let mut phone = Side::new(&server, "phone").await;
+        if !computer.app.this_device().await.unwrap().can_host {
+            // On GitHub, tests on Windows run as Administrator.
+            return;
+        }
+        let allowed = [Permission::Control];
+        let (known, there) = pair(&mut computer, &mut phone, &allowed).await;
+        let opened = phone.app.open_pointer(&there).await.unwrap();
+        let question = computer.question().await;
+        assert!(question.sheet().careful);
+        assert!(phone.app.act(&opened, Action::Move { x: 1, y: 1 }).is_err());
+        computer.yes().await;
+        phone.running(&opened).await;
+
+        let button = Button::Left;
+        let typed = Action::Type { text: "ü".into() };
+        let all = [
+            Action::Move { x: -3, y: 4 },
+            Action::Press { button },
+            Action::Release { button },
+            typed.clone(),
+        ];
+        for action in all.clone() {
+            phone.app.act(&opened, action).unwrap();
+        }
+        computer.did(&all).await;
+
+        // Whoever has the pointer cannot give itself more.
+        let app = computer.app.clone();
+        let asking = tokio::spawn(async move { app.ask_permissions(&known, vec![]).await });
+        let question = computer.question().await;
+        phone.session(&opened, |it| it.paused).await;
+        phone.app.act(&opened, typed.clone()).unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let no = Answer::default();
+        computer.app.answer(&question.id, no).unwrap();
+        assert!(!asking.await.unwrap().unwrap());
+        phone.session(&opened, |it| !it.paused).await;
+        computer.did(&[]).await;
+
+        // What ends terminals ends this, and it starts again only with a yes.
+        phone.app.act(&opened, Action::Press { button }).unwrap();
+        computer.did(&[Action::Press { button }]).await;
+        computer.app.stop_terminals().await.unwrap();
+        assert_eq!(phone.over(&opened).await.end, Some(End::Stopped));
+        computer.did(&[Action::Release { button }]).await;
+        // One at a time.
+        while computer.app.is_busy() {
+            computer.news().await;
+        }
+        let again = phone.app.open_pointer(&there).await.unwrap();
+        computer.answer(Answer::default()).await;
+        assert_eq!(phone.over(&again).await.state, State::Declined);
+        computer.did(&[]).await;
+        let past = computer.app.history().await.unwrap();
+        assert!(past.iter().any(|it| it.kind == Kind::HostedPointer));
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

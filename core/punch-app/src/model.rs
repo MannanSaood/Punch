@@ -2,6 +2,7 @@
 //! nothing here is a secret of this device.
 
 use chrono::{DateTime, Utc};
+use punch_core::devices::find::Battery;
 use punch_core::devices::terminal::End;
 use punch_core::devices::{DeviceInfo, Permission};
 use punch_core::doctor::Diagnosis;
@@ -174,6 +175,8 @@ pub struct SharedPort {
 pub struct View {
     pub permissions: Vec<Permission>,
     pub ports: Vec<SharedPort>,
+    /// Only phones tell it, and only to devices that may find them.
+    pub battery: Option<Battery>,
 }
 
 /// What to expect of direct connections from this network.
@@ -210,6 +213,12 @@ pub enum Kind {
     Terminal,
     /// Another device controls this one.
     HostedTerminal,
+    /// The keys for music and video of another computer. Nothing is listed there.
+    Media,
+    /// The pointer and the keyboard of another computer.
+    Pointer,
+    /// Another device has those of this one.
+    HostedPointer,
     Pair,
     /// Text of this clipboard for that of a paired device.
     SendClipboard,
@@ -283,8 +292,11 @@ pub struct Session {
     pub streams: u32,
     /// How many bytes went through the port, both ways.
     pub traffic: u64,
-    /// Why a terminal is over.
+    /// Why a terminal or a pointer is over.
     pub end: Option<End>,
+    /// The other computer ignores the pointer for now, because Punch asks the
+    /// person there something.
+    pub paused: bool,
     pub since: DateTime<Utc>,
     pub ended: Option<DateTime<Utc>>,
     /// Files that were saved without anybody being asked.
@@ -329,6 +341,10 @@ pub enum Ask {
         lines: u32,
         /// With characters that cannot be seen or that change the direction.
         hidden: bool,
+        /// All of it, if it is the address of a web page.
+        link: Option<String>,
+        /// That page can be opened here.
+        opens: bool,
     },
     /// Let a shortcut send the clipboard to that device, from any program?
     ClipboardKey,
@@ -338,6 +354,13 @@ pub enum Ask {
         /// there.
         unlocked: bool,
         /// This account can become Administrator without anybody noticing.
+        administrator: bool,
+        idle_minutes: u32,
+        max_minutes: u32,
+    },
+    /// Give the pointer and the keyboard of this computer?
+    Pointer {
+        unlocked: bool,
         administrator: bool,
         idle_minutes: u32,
         max_minutes: u32,
@@ -360,6 +383,10 @@ pub enum Ask {
         administrator: bool,
         /// Text from other devices can be put on the clipboard here.
         clipboard: bool,
+        /// This device can ring.
+        rings: bool,
+        /// Other devices can control this one.
+        controls: bool,
     },
     /// Let paired devices ask for a terminal at all?
     Hosting {
@@ -416,6 +443,9 @@ pub struct Answer {
     /// For [`Ask::Permissions`]: all that it may do from now on.
     #[serde(default)]
     pub permissions: Option<Vec<Permission>>,
+    /// For [`Ask::Clipboard`] with a link: also open it.
+    #[serde(default)]
+    pub open: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -459,6 +489,10 @@ pub enum Event {
         /// Why some of them cannot be sent.
         problems: Vec<Error>,
     },
+    /// Text that another app shared, or nothing if it was sent or forgotten.
+    Offered {
+        text: Option<crate::Offered>,
+    },
     /// Somebody holds files over the window.
     Dragging {
         over: bool,
@@ -477,6 +511,8 @@ pub struct Overview {
     pub questions: Vec<Question>,
     /// Files that were chosen or shared from another app, and not sent yet.
     pub picked: Vec<Picked>,
+    /// The same for text.
+    pub offered: Option<crate::Offered>,
     /// Paired devices can reach this one now.
     pub online: bool,
 }
@@ -491,6 +527,9 @@ pub struct ThisDevice {
     pub can_host: bool,
     /// Other devices can send text for the clipboard here, if they are allowed.
     pub can_paste: bool,
+    /// Other devices can press keys and move the pointer here, if they are
+    /// allowed.
+    pub can_control: bool,
     pub administrator: bool,
     pub idle_minutes: u32,
     pub max_minutes: u32,

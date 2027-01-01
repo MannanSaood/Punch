@@ -4,10 +4,12 @@
 
 use crate::pages::{self, Desktop, Page, Sign, Updated};
 use punch_app::*;
+use punch_core::devices::remote::{Action, MediaKey};
 use punch_core::devices::{DeviceInfo, Permission};
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State, Webview};
+use tokio::sync::broadcast;
 
 type App<'a> = State<'a, punch_app::App>;
 
@@ -234,9 +236,9 @@ pub async fn retry(webview: Webview, app: App<'_>, id: String) -> Result<String>
 #[tauri::command]
 pub async fn relay_once(webview: Webview, app: App<'_>, id: String) -> Result<Option<String>> {
     only(Page::Main, &webview)?;
-    // The page of a terminal asks for that, because only it can start another.
-    if app.session(&id)?.kind == Kind::Terminal {
-        return Err(pages::other("open the terminal again instead"));
+    // Their own pages ask for that, because only those can start another.
+    if matches!(app.session(&id)?.kind, Kind::Terminal | Kind::Pointer) {
+        return Err(pages::other("open it again instead"));
     }
     app.relay_once(&id).await
 }
@@ -313,6 +315,27 @@ pub async fn pair(webview: Webview, app: App<'_>) -> Result<String> {
 pub async fn open_terminal(webview: Webview, handle: AppHandle, device: String) -> Result<()> {
     only(Page::Main, &webview)?;
     pages::open_terminal(&handle, &device).await
+}
+
+/// Phones only: opens the page for the pointer and the keyboard of a computer.
+/// That page starts it.
+#[tauri::command]
+pub async fn open_pointer(webview: Webview, handle: AppHandle, device: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    pages::open_pointer(&handle, &device).await
+}
+
+/// Starts to use the keys for media of a computer. Nobody there is asked.
+#[tauri::command]
+pub async fn open_media(webview: Webview, app: App<'_>, device: String) -> Result<String> {
+    only(Page::Main, &webview)?;
+    app.open_media(&device).await
+}
+
+#[tauri::command]
+pub async fn press_media(webview: Webview, app: App<'_>, id: String, key: MediaKey) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.press_media(&id, key)
 }
 
 #[tauri::command]
@@ -408,6 +431,33 @@ pub async fn ask_shared_clipboard(webview: Webview, app: App<'_>, device: String
 pub async fn deny_shared_clipboard(webview: Webview, app: App<'_>, device: String) -> Result<()> {
     only(Page::Main, &webview)?;
     app.stop_sharing_clipboard(&device).await
+}
+
+/// Makes a phone ring that allows it.
+#[tauri::command]
+pub async fn ring(webview: Webview, app: App<'_>, device: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.ring(&device).await
+}
+
+/// Sends text that another app shared. The page only knows that it is there, and
+/// where a link leads.
+#[tauri::command]
+pub async fn send_offered(
+    webview: Webview,
+    app: App<'_>,
+    id: String,
+    device: String,
+) -> Result<String> {
+    only(Page::Main, &webview)?;
+    app.send_offered(&id, &device).await
+}
+
+#[tauri::command]
+pub fn forget_offered(webview: Webview, app: App<'_>, id: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.forget_offered(&id);
+    Ok(())
 }
 
 /// The window came to the front. Only then does Android let an app see what was
@@ -610,37 +660,21 @@ pub enum FromTerminal {
     },
 }
 
-#[tauri::command]
-pub async fn terminal_start(
-    webview: Webview,
-    app: App<'_>,
-    terminals: State<'_, pages::Terminals>,
-    ticket: String,
-    columns: u16,
-    rows: u16,
-    channel: Channel<FromTerminal>,
-) -> Result<Peer> {
-    only(Page::Terminal, &webview)?;
-    let device = terminals.start(webview.label(), &ticket)?;
-    let mut events = app.subscribe();
-    let screen = channel.clone();
-    let screen: Screen = Box::new(move |text| {
-        let _ = screen.send(FromTerminal::Output { text });
-    });
-    let id = app.open_terminal(&device.id, columns, rows, screen).await?;
-    if !terminals.opened(webview.label(), &ticket, &id) {
-        app.stop(&id).await?;
-    }
-    let app = app.inner().clone();
+/// Tells a page about its session until that is over or the page is gone.
+fn follow(
+    app: punch_app::App,
+    id: String,
+    mut events: broadcast::Receiver<Event>,
+    tell: impl Fn(Box<Session>) -> bool + Send + 'static,
+) {
+    use broadcast::error::RecvError;
     tauri::async_runtime::spawn(async move {
-        use tokio::sync::broadcast::error::RecvError;
         loop {
             let Ok(session) = app.session(&id) else {
                 return;
             };
             let over = session.state.is_over();
-            let session = Box::new(session);
-            if channel.send(FromTerminal::Session { session }).is_err() || over {
+            if !tell(Box::new(session)) || over {
                 return;
             }
             // Until something about this session changes.
@@ -654,6 +688,31 @@ pub async fn terminal_start(
             }
         }
     });
+}
+
+#[tauri::command]
+pub async fn terminal_start(
+    webview: Webview,
+    app: App<'_>,
+    terminals: State<'_, pages::Terminals>,
+    ticket: String,
+    columns: u16,
+    rows: u16,
+    channel: Channel<FromTerminal>,
+) -> Result<Peer> {
+    only(Page::Terminal, &webview)?;
+    let device = terminals.start(webview.label(), Page::Terminal, &ticket)?;
+    let events = app.subscribe();
+    let screen = channel.clone();
+    let screen: Screen = Box::new(move |text| {
+        let _ = screen.send(FromTerminal::Output { text });
+    });
+    let id = app.open_terminal(&device.id, columns, rows, screen).await?;
+    if !terminals.opened(webview.label(), &ticket, &id) {
+        app.stop(&id).await?;
+    }
+    let told = move |session| channel.send(FromTerminal::Session { session }).is_ok();
+    follow(app.inner().clone(), id, events, told);
     Ok(device)
 }
 
@@ -705,21 +764,82 @@ pub async fn terminal_relay(
     ticket: String,
 ) -> Result<Option<String>> {
     only(Page::Terminal, &webview)?;
-    let session = terminals.session(webview.label(), &ticket)?;
+    relay_again(webview.label(), &app, &terminals, &ticket).await
+}
+
+async fn relay_again(
+    label: &str,
+    app: &punch_app::App,
+    terminals: &pages::Terminals,
+    ticket: &str,
+) -> Result<Option<String>> {
+    let session = terminals.session(label, ticket)?;
     let device = app.session(&session)?.peer;
-    let device = device.ok_or_else(|| pages::other("this terminal has no device"))?;
+    let device = device.ok_or_else(|| pages::other("this has no device"))?;
     if app.relay_once(&session).await?.is_none() {
         return Ok(None);
     }
     // The question may have been open for a while.
-    let page = terminals.expect_again(webview.label(), &ticket, device);
-    page.map(Some)
+    terminals.expect_again(label, ticket, device).map(Some)
 }
 
 /// Ends the terminal, closes its page, and goes back to the main one.
 #[tauri::command]
 pub async fn terminal_close(webview: Webview, handle: AppHandle) -> Result<()> {
     only(Page::Terminal, &webview)?;
+    pages::close_terminal(&handle, &webview).await
+}
+
+// ─── The page for the pointer of a computer ──────────────────────────────────
+// Like that of a terminal, and as dangerous: it can do there whatever a person
+// can.
+
+#[tauri::command]
+pub async fn pointer_start(
+    webview: Webview,
+    app: App<'_>,
+    terminals: State<'_, pages::Terminals>,
+    ticket: String,
+    channel: Channel<Box<Session>>,
+) -> Result<Peer> {
+    only(Page::Pointer, &webview)?;
+    let device = terminals.start(webview.label(), Page::Pointer, &ticket)?;
+    let events = app.subscribe();
+    let id = app.open_pointer(&device.id).await?;
+    if !terminals.opened(webview.label(), &ticket, &id) {
+        app.stop(&id).await?;
+    }
+    let told = move |session| channel.send(session).is_ok();
+    follow(app.inner().clone(), id, events, told);
+    Ok(device)
+}
+
+#[tauri::command]
+pub async fn pointer_act(
+    webview: Webview,
+    app: App<'_>,
+    terminals: State<'_, pages::Terminals>,
+    ticket: String,
+    action: Action,
+) -> Result<()> {
+    only(Page::Pointer, &webview)?;
+    app.act(&terminals.session(webview.label(), &ticket)?, action)
+}
+
+#[tauri::command]
+pub async fn pointer_relay(
+    webview: Webview,
+    app: App<'_>,
+    terminals: State<'_, pages::Terminals>,
+    ticket: String,
+) -> Result<Option<String>> {
+    only(Page::Pointer, &webview)?;
+    relay_again(webview.label(), &app, &terminals, &ticket).await
+}
+
+#[tauri::command]
+pub async fn pointer_close(webview: Webview, handle: AppHandle) -> Result<()> {
+    only(Page::Pointer, &webview)?;
     pages::close_terminal(&handle, &webview).await
 }
 
@@ -753,6 +873,7 @@ mod tests {
             ("question", include_str!("../capabilities/question.json")),
             ("sign", include_str!("../capabilities/sign.json")),
             ("terminal", include_str!("../capabilities/terminal.json")),
+            ("pointer", include_str!("../capabilities/pointer.json")),
         ];
         for name in declared {
             let allowed = format!("\"allow-{}\"", name.replace('_', "-"));
@@ -762,6 +883,7 @@ mod tests {
                 "answer" | "question" => "question",
                 it if it.starts_with("sign_") => "sign",
                 it if it.starts_with("terminal_") => "terminal",
+                it if it.starts_with("pointer_") => "pointer",
                 _ => "main",
             };
             assert_eq!(pages, [expected], "{name}");

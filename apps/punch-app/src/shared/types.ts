@@ -28,7 +28,7 @@ export type Picked = { id: string; file: FileInfo }
 export type Protocol = 'tcp' | 'udp' | 'both'
 export type Port = { port: number; protocol: Protocol; name: string; local_port: number | null }
 export type SharedPort = { port: number; protocol: Protocol; name: string }
-export type Permission = 'files' | 'clipboard' | 'ports' | 'chat' | 'terminal'
+export type Permission = 'files' | 'clipboard' | 'ports' | 'chat' | 'find' | 'media' | 'terminal' | 'control'
 export type Target = { with: 'code' } | { with: 'device'; id: string }
 export type SharePort = {
   port: number
@@ -37,7 +37,11 @@ export type SharePort = {
   to: Target
   uses?: number
 }
-export type View = { permissions: Permission[]; ports: SharedPort[] }
+export type View = { permissions: Permission[]; ports: SharedPort[]; battery: Battery | null }
+/** Only phones tell it, and only to devices that may find them. */
+export type Battery = { percent: number; charging: boolean }
+/** Text that another app shared. `link` is all of it, if it is one. Only through `visible()`. */
+export type Offered = { id: string; bytes: number; lines: number; link: string | null }
 
 export type Problem = { code: ProblemCode; message: string }
 export type ProblemCode =
@@ -48,7 +52,7 @@ export type ProblemCode =
 
 export type Kind =
   | 'open' | 'send' | 'receive' | 'share_port' | 'use_port' | 'chat' | 'send_clipboard' | 'receive_clipboard' | 'terminal'
-  | 'hosted_terminal' | 'pair'
+  | 'hosted_terminal' | 'media' | 'pointer' | 'hosted_pointer' | 'pair'
 export type SessionState =
   | { is: 'preparing' | 'calling' | 'asking' | 'trying' | 'running' }
   | { is: 'code'; code: string }
@@ -72,6 +76,8 @@ export type Session = {
   /** How many bytes went through the port, both ways. */
   traffic: number
   end: End | null
+  /** The other computer ignores the pointer, because Punch asks the person there something. */
+  paused: boolean
   since: string
   ended: string | null
   /** `relayOnce()` can try it again. Only then show a button for that. */
@@ -92,7 +98,7 @@ export type Question = {
   asked: string
   until: string
 }
-export type Overview = { sessions: Session[]; questions: Question[]; picked: Picked[]; online: boolean }
+export type Overview = { sessions: Session[]; questions: Question[]; picked: Picked[]; offered: Offered | null; online: boolean }
 export type AppEvent =
   | { type: 'session'; session: Session }
   | { type: 'session_removed'; id: string }
@@ -101,6 +107,7 @@ export type AppEvent =
   | { type: 'message'; session: string; message: Message }
   | { type: 'watched'; text: string }
   | { type: 'picked'; files: Picked[]; problems: Problem[] }
+  | { type: 'offered'; text: Offered | null }
   | { type: 'dragging'; over: boolean }
   | { type: 'devices' }
   | { type: 'settings' }
@@ -126,6 +133,8 @@ export type ThisDevice = {
   can_host: boolean
   /** Whether `clipboard` can be allowed here at all. */
   can_paste: boolean
+  /** Whether `media` and `control` can be allowed here at all. */
+  can_control: boolean
   administrator: boolean
   idle_minutes: number
   max_minutes: number
@@ -219,6 +228,21 @@ export type Sign = { controls: { name: string; since: string }[]; shortcut: Shor
 // ─── The page of a terminal ───
 
 export type FromTerminal = { is: 'output'; text: string } | { is: 'session'; session: Session }
+
+// ─── The remote ───
+
+export type MediaKey = 'play_pause' | 'next' | 'previous' | 'louder' | 'quieter' | 'mute'
+export type Button = 'left' | 'right' | 'middle'
+/** Keys that write nothing. */
+export type Key =
+  | 'enter' | 'backspace' | 'delete' | 'tab' | 'escape' | 'left' | 'right' | 'up' | 'down' | 'home' | 'end' | 'page_up' | 'page_down'
+/** Something that a hand does. Only whole numbers. */
+export type Action =
+  | { do: 'media'; key: MediaKey }
+  | { do: 'move' | 'scroll'; x: number; y: number }
+  | { do: 'press' | 'release'; button: Button }
+  | { do: 'key'; key: Key }
+  | { do: 'type'; text: string }
 
 /** Whether paired devices reach this phone while Punch is closed. */
 export type Reach = {

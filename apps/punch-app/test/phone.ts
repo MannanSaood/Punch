@@ -582,6 +582,86 @@ export async function phone(tools: Tools, camera: boolean) {
     await home()
   })
 
+  await part('a link shows where it leads, and another app can share one', async () => {
+    const { name, phone } = device!
+    const link = 'https://example.org/a?b=c'
+    await home()
+    const sending = clipboard('pc', 'send', phone, link)
+    await until('the question', () => {
+      assert(sending.ended === undefined, `it ended: ${sending.said}`)
+      return screen().includes('sends you a link')
+    })
+    assert(screen().includes(link), 'the question does not show the link')
+    shot('phone-link-question')
+    const browser = !shell('cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.VIEW', '-c', 'android.intent.category.BROWSABLE', '-d', 'https://example.org').includes('No activity')
+    // Without a browser, only what is on the clipboard can be tested.
+    if (browser) await tap('Open it too.*')
+    await answer('Take it')
+    await until('the end of the command', () => sending.ended !== undefined)
+    assert.equal(sending.ended, 0, sending.said)
+    if (browser)
+      await until('the browser', () => {
+        const top = /topResumedActivity=.*/.exec(shell('dumpsys', 'activity', 'activities'))?.[0]
+        return top && !top.includes(PACKAGE)
+      })
+    else step('no browser here, so opening a link was not tested')
+
+    show()
+    const taking = clipboard('pc', 'take')
+    await says(taking, 'ready')
+    shell('am', 'start', '-W', '-n', `${PACKAGE}/.MainActivity`, '-a', 'android.intent.action.SEND', '-t', 'text/plain', '--es', 'android.intent.extra.TEXT', `'${link}'`)
+    await title('Send a link')
+    shot('phone-link')
+    await press(name)
+    await until('the end of the command', () => taking.ended !== undefined, 90_000)
+    assert.equal(taking.ended, 0, taking.said)
+    assert(taking.said.includes(`took ${JSON.stringify(link)}`), taking.said)
+    assert.equal((await page.invoke('overview')).offered, null)
+    await home()
+  })
+
+  await part('a paired computer finds the phone', async () => {
+    const { name, phone } = device!
+    const volume = () => {
+      const said = shell('cmd', 'media_session', 'volume', '--stream', '4', '--get')
+      const [, now, most] = said.match(/volume is (\d+) in range \[\d+\.\.(\d+)\]/) ?? assert.fail(said)
+      return { now: Number(now), most: Number(most) }
+    }
+    shell('cmd', 'media_session', 'volume', '--stream', '4', '--set', '3')
+    const before = volume()
+    assert(before.now < before.most, 'alarms are as loud as they can be already')
+    const ring = async () => {
+      const it = command('pc', 'devices', 'ring', phone)
+      await until('the end of the command', () => it.ended !== undefined)
+      return it
+    }
+    assert.notEqual((await ring()).ended, 0)
+    assert(!notices().some((it) => it.includes('Here I am')), 'it rings without the permission')
+    await press('Devices')
+    await press(name)
+    await title('Device')
+    await press('May make this phone ring')
+    await tap('Save')
+    await until('the permission', async () => (await page.invoke('devices'))[0].permissions.includes('find'))
+    const rung = await ring()
+    assert.equal(rung.ended, 0, rung.said)
+    await notice('Here I am')
+    assert.equal(volume().now, before.most)
+    shell('cmd', 'statusbar', 'expand-notifications')
+    await until('the notification on the screen', () => screen().includes('Here I am'))
+    shot('phone-rings')
+    await tap('stop')
+    await until('silence', () => !notices().some((it) => it.includes('Here I am')))
+    assert.deepEqual(volume(), before)
+    // Somebody here stopped it, so it stays quiet for a while.
+    assert.notEqual((await ring()).ended, 0)
+    shell('cmd', 'statusbar', 'collapse')
+    const showing = command('pc', 'devices', 'show', phone)
+    await until('the end of the command', () => showing.ended !== undefined)
+    assert.match(showing.said, /Battery: \d+ %/)
+    await home()
+  })
+
   await part('a question that comes in the background is only a notification', async () => {
     await home()
     await press('Chat')

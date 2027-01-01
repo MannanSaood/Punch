@@ -133,12 +133,15 @@ It can also refuse service. It cannot: learn public keys, names of devices, what
 | Permission | Allows the other device to | Asked each time |
 |---|---|---|
 | Files | Offer files | Yes, with name, size and risk |
-| Clipboard | Send text for the clipboard of this device. It can never read it | Yes, with the size and the number of lines |
+| Clipboard | Send text or a link for the clipboard of this device. It can never read it | Yes, with the size and the number of lines, or with the whole link |
+| Find | Make this phone ring, and see how full its battery is | **No.** Nobody may be near it |
 | Ports | Open ports that this device is sharing **with it** right now | No. Choosing the port and the device is the approval |
 | Chat | Start a chat | Yes |
+| Media | Play, pause, go to the next piece and change the volume of this computer | **No** |
 | Terminal | Ask for a terminal | Yes, unless [unattended](#without-a-person) |
+| Control | Ask for the pointer and the keyboard of this computer | Yes, always |
 
-- All five are **off** after pairing. Permission on one side gives nothing on the other.
+- All are **off** after pairing. Permission on one side gives nothing on the other.
 - Checked in Rust, on this device, from the stored list: when a session starts, when somebody says yes, for every new port connection, and once a second while anything runs. The first two read the list from the disk again.
 - Every pairing and every permission that is turned on gets a new random number. A session remembers its numbers and ends when they no longer match. Turning something off and on again therefore ends what was running.
 - A device can ask what it may do here. It learns its own permissions, the ports shared with it, and nothing else.
@@ -287,6 +290,49 @@ v1 does not confine the shell and does not claim to.
 - `punch listen` has no clipboard. It shows the text after a yes, where it stays until the window is cleared.
 - One at a time for each device, so a key that is held down sends once.
 
+### Links
+
+- Text that is nothing but the address of a web page is sent as a link. **The question shows the name of the server and the whole address**, and opening it is a tick in that question, which is off at first. A page never opens before a yes, and the clipboard gets exactly the address that was shown.
+- Only `http` and `https`, up to 2048 characters, and only addresses that cannot look like another one: no letters of other alphabets, no spaces or hidden characters, and nothing in front of the server, as in `https://bank.example@evil.example`. Anything else is normal text, which cannot be opened. Both devices check this.
+- The address is in the offer, so the other device gets it even if the person there says no. With a shared clipboard it is not, because nobody is asked there.
+- Punch cannot know whether a page is harmful.
+- **On Android, other apps can share text or a link with Punch.** It waits in Rust until somebody chooses a paired device. The page learns the number of lines, and the address if it is a link. If another app shares a file with a few words, only the file is taken.
+
+### Finding a phone
+
+- **A permission of its own, off at first, and only on phones.** The phone is not asked each time, and the question for the permission says so.
+- It rings like an alarm for half a minute, as loud as the phone can, and then alarms are as loud as before. A device can do that three times a minute. It ends with a button, by swiping the notification away, or by opening or closing Punch. After that, nobody can make it ring for five minutes.
+- The notification names the device. A locked phone shows no name.
+- How full the battery is, and whether it is charging, is only told to devices with this permission, and only when they ask what they may do.
+
+### Media keys
+
+- **A permission of its own, off at first, and only for computers.** Nobody is asked each time, and the question for the permission says so.
+- Only the keys for play or pause, next, previous, louder, quieter and mute. With this permission alone, the computer refuses every other action and ends the session, whatever the page of the other device sends.
+- It is not listed while it runs, and not in the history. Taking the permission away ends it within a second.
+
+### Pointer and keyboard
+
+**Whoever has them has the account, just like with a terminal.** They can open a terminal themselves. So what protects a [terminal](#terminal) protects them too:
+
+- A permission of its own, off at first, with the same warnings. A person at the computer says yes **each time**. There is no access without a person for this.
+- If the other device can prove that a person is there, it has to do that each time.
+- Not while Punch runs as root, as Administrator or as a service.
+- Only one device at a time has the pointer. Another one may have a terminal meanwhile. It ends after the same times as a terminal: 10 minutes without use, 60 minutes in total, unless the owner changed that.
+- The sign that stays on top, the bar in the window, the tray, the shortcut, `punch stop` and every Stop button end it. So do taking the permission away and removing the device. After that, nothing that was still on its way is done, and a button that was held is let go.
+- The log keeps who, when, how long and how it ended. Never what was typed or clicked.
+- The switch "Paired devices may ask for a terminal here" does not count for it.
+
+What is different:
+
+- **The other device cannot answer the questions of the app.** While one is open on this computer, everything from the other device is dropped, and its person is told why. So it cannot click on "Allow" there. This is checked before every single action.
+- **That does not keep it from giving itself more.** It can press "yes" in every other program, and in dialogs of the system such as the one for the download folder. It can use the main window of Punch like a person. **Where the `punch` command is installed, it can open a terminal on the screen and use that to allow itself a terminal without questions, which lasts longer than this session.** Look at the permissions afterwards if you do not trust whoever had it.
+- **Windows keeps it out of windows of programs that run as Administrator,** and out of the question for administrator rights if that has a screen of its own, which is usual. Nothing like that was checked on macOS and Linux.
+- **The other device does not see the screen.** Punch sends no picture.
+- **Not on Wayland:** it lets no program do that. The app does not offer the two permissions there. On macOS, the system asks for "Accessibility" first, and a person has to turn it on in the settings. Once it is on, every part of Punch could use it.
+- On the phone it has **a page of its own** with a ticket, like a terminal, and for the same reason. The main page can only press media keys.
+- The command line turns both away.
+
 ### A shared clipboard
 
 Text that somebody copies on one device can then be pasted on the other. **This went ahead without the owner looking at this design**: they asked for the feature and for the work to continue without them. It changes the rule that only a person sends the clipboard, so it is the first thing to look at.
@@ -360,6 +406,7 @@ There is one version of the paired protocol. It is part of the name of the proto
 | A paired device can make this one send a few packets to up to 16 addresses, and thousands to one address once a session was allowed | Direct connections need addresses from the other side. The number is limited |
 | A terminal window that does not use UTF-8 may read some characters as codes | Punch cannot see that setting. Consoles on Windows get Unicode in any case |
 | On Windows, a terminal on an administrator account can become Administrator | UAC is not a boundary. Use a standard account, or a separate one |
+| Whoever gets the pointer and the keyboard of a computer has the account, and can say yes to everything except to Punch | That is what they are. The sign, the shortcut and the limits in time make it visible and short |
 | Script in the page of an open terminal can type into it | The page has to be able to type. It is kept apart from everything else |
 | Script in the main page can share a port with a code, send files that are already picked, and write in open chats | These have no second question. The page loads nothing from outside and runs no added script, which is what has to stop it |
 | On Android, the key of the device passes through the app's Java memory as text when it is loaded and saved, where it cannot be wiped | The bridge between Rust and Kotlin only carries text |
@@ -376,6 +423,9 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Such a device can also find out whether a file that it has is in the folder for received files, because Punch does not fetch it again | Otherwise a transfer that broke off would leave copies when it is tried again |
 | Files that never arrive completely leave a part behind, also those that nobody was asked about | It is needed to go on later. It counts for the 1 GB a day |
 | Text that was accepted for the clipboard can be a harmful command | The question says how many lines it is, and warns. Punch cannot know what somebody pastes where |
+| A device that may find a phone can make it ring at a bad time, and learns from the battery when it is used and charged | Off at first, and off again with one switch. Three times a minute, and not for five minutes after somebody stopped it |
+| If Android ends Punch while the phone rings, alarms stay that loud until Punch starts again | It lasts only half a minute, and the volume from before is kept on the phone |
+| A link that somebody opens can lead to a harmful page | The question shows all of it before anything happens |
 | With a shared clipboard, a password without a mark goes to the other device, and so does anything else that is private | The question says so. Only text, only to a device that somebody chose, and it is off at first |
 | With a shared clipboard, the other device can replace what is on the clipboard here at any time, such as an address or a command right before somebody pastes it | Nobody can be asked each time without making it useless. The question says that it is replaced. Only turn it on for your own devices |
 | Other programs of the same user can read the clipboard, and some keep what was on it | That is how clipboards work. Punch only asks them not to |

@@ -118,7 +118,7 @@
   .choice input:focus-visible { outline: 0; }
   .choice > span { min-width: 0; }
   .detail { display: block; white-space: pre-line; overflow-wrap: anywhere; }
-  .line { white-space: pre-line; font-weight: 400; }
+  .line { white-space: pre-line; overflow-wrap: anywhere; font-weight: 400; }
   .buttons { margin-top: 0.25rem; }
   .buttons button { flex: 1 1 9rem; min-height: 3rem; border-radius: 1.5rem; }
   .buttons button.warn { background: rgba(232, 176, 75, 0.12); }

@@ -7,11 +7,15 @@
 #[cfg(test)]
 mod attacks;
 pub mod clipboard;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod controlled;
+pub mod find;
 pub mod keystore;
 pub mod pair;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod process;
 pub mod reach;
+pub mod remote;
 pub mod screen;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod shell;
@@ -69,15 +73,25 @@ pub enum Permission {
     Terminal,
     /// Offer text for the clipboard. This device is still asked each time.
     Clipboard,
+    /// Make this device ring, and see how full its battery is. Nobody is asked.
+    Find,
+    /// Press the keys for music and video. Nobody is asked.
+    Media,
+    /// Ask for the pointer and the keyboard, which is full control of this
+    /// account.
+    Control,
 }
 
 impl Permission {
     /// In the order in which people see them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 8] = [
         Self::Files,
         Self::Clipboard,
         Self::Ports,
         Self::Chat,
+        Self::Find,
+        Self::Media,
+        Self::Control,
         Self::Terminal,
     ];
 }
@@ -90,6 +104,9 @@ impl std::fmt::Display for Permission {
             Self::Chat => "chat",
             Self::Terminal => "terminal",
             Self::Clipboard => "clipboard",
+            Self::Find => "find",
+            Self::Media => "media",
+            Self::Control => "control",
         })
     }
 }
@@ -112,6 +129,12 @@ struct Grants {
     /// Missing in lists that an older version wrote.
     #[serde(default)]
     clipboard: Option<Mark>,
+    #[serde(default)]
+    find: Option<Mark>,
+    #[serde(default)]
+    media: Option<Mark>,
+    #[serde(default)]
+    control: Option<Mark>,
 }
 
 impl Grants {
@@ -122,6 +145,9 @@ impl Grants {
             Permission::Chat => &self.chat,
             Permission::Terminal => &self.terminal,
             Permission::Clipboard => &self.clipboard,
+            Permission::Find => &self.find,
+            Permission::Media => &self.media,
+            Permission::Control => &self.control,
         }
     }
 
@@ -132,6 +158,9 @@ impl Grants {
             Permission::Chat => &mut self.chat,
             Permission::Terminal => &mut self.terminal,
             Permission::Clipboard => &mut self.clipboard,
+            Permission::Find => &mut self.find,
+            Permission::Media => &mut self.media,
+            Permission::Control => &mut self.control,
         }
     }
 }
@@ -818,7 +847,8 @@ impl Devices {
         )
     }
 
-    /// End every terminal on this computer, whichever program hosts it.
+    /// End every terminal on this computer, whichever program hosts it, and take
+    /// the pointer back.
     pub async fn stop_terminals(&self) -> anyhow::Result<()> {
         let marks = self.0.current.borrow().list.terminals.clone();
         self.refuse([marks]);
@@ -881,6 +911,7 @@ impl Devices {
                         marks.push(list.hosting.clone()?);
                         marks.push(list.terminals.clone());
                     }
+                    Need::Control => marks.push(list.terminals.clone()),
                     Need::UnaskedFiles => marks.push(device.unasked.clone()?),
                     Need::UnaskedText => marks.push(device.unasked_text.clone()?),
                     Need::Unattended => marks.push(device.unattended()?.mark.clone()),
@@ -900,6 +931,8 @@ impl Devices {
 pub(crate) enum Need {
     Permission(Permission),
     Hosting,
+    /// Ends together with the terminals.
+    Control,
     Unattended,
     UnaskedFiles,
     UnaskedText,

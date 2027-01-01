@@ -242,8 +242,8 @@ fn two_devices_pair_and_one_controls_the_other() {
     assert!(stopped.ends());
 
     let mut history = on(&computer, &["devices", "history"]);
-    history.see("phone  (approved here;");
-    history.see("phone  (approved here;");
+    history.see("phone  (terminal; approved here;");
+    history.see("phone  (terminal; approved here;");
     let mut removing = on(&computer, &["devices", "remove", "phone"]);
     removing.see("phone is removed");
     assert!(removing.ends());
