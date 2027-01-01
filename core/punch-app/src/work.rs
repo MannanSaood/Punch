@@ -1302,8 +1302,9 @@ impl Run {
         let opener = self.app.0.options.open_link.clone().filter(|_| open);
         if let (Some(opener), Some(link)) = (opener, about.link) {
             let opening = tokio::task::spawn_blocking(move || opener(&link));
-            opening.await?.map_err(|error| {
-                tracing::warn!("the link cannot be opened: {error:#}");
+            opening.await?.map_err(|_| {
+                // What the system says can repeat the address.
+                tracing::warn!("the link cannot be opened");
                 let message = "The link is on your clipboard, but it could not be opened.";
                 Error::new(Code::Other, message)
             })?;

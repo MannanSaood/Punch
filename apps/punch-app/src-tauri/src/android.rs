@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tauri::plugin::PluginHandle;
@@ -723,14 +723,15 @@ pub async fn send_clipboard(handle: &AppHandle, device: &str) -> Result<String> 
     app.send_clipboard(device, copied.value).await
 }
 
-static ASKING: AtomicBool = AtomicBool::new(false);
+/// How many wait for that.
+static ASKING: AtomicUsize = AtomicUsize::new(0);
 
 /// What was copied before somebody turned on sharing is not meant for anybody.
 /// Nothing is shared until this is dropped, and nothing older after that.
 pub struct Forget(AppHandle);
 
 pub fn forget_copied(handle: &AppHandle) -> Forget {
-    ASKING.store(true, Ordering::SeqCst);
+    ASKING.fetch_add(1, Ordering::SeqCst);
     Forget(handle.clone())
 }
 
@@ -742,7 +743,7 @@ impl Drop for Forget {
                 parts(&handle).1.call("forgetCopied", ()).await;
             // Otherwise nothing goes until Punch starts again.
             if forgotten.is_ok() {
-                ASKING.store(false, Ordering::SeqCst);
+                ASKING.fetch_sub(1, Ordering::SeqCst);
             }
         });
     }
@@ -752,7 +753,7 @@ impl Drop for Forget {
 /// and the phone leaves that out, and what it told before.
 pub async fn share_copied(handle: &AppHandle) -> Result<()> {
     let (app, bridge) = parts(handle);
-    if app.shares_clipboard().await && !ASKING.load(Ordering::SeqCst) {
+    if app.shares_clipboard().await && ASKING.load(Ordering::SeqCst) == 0 {
         let copied: Value<Option<String>> = bridge.call("newlyCopied", ()).await?;
         if let Some(text) = copied.value {
             app.copied(text).await;

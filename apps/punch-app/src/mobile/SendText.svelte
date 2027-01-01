@@ -15,8 +15,10 @@
   $effect(() => looks.watch(() => [], false))
   const text = $derived(punch.offered)
 
-  // Leaving without sending forgets it, also with the back gesture.
+  // Leaving without sending forgets it, also with the back gesture. Whoever pairs
+  // a device first comes back.
   $effect(() => () => {
+    if (untrack(() => nav.now.at) === 'pair') return
     const left = untrack(() => punch.offered)
     if (left) void api.forgetOffered(left.id)
   })

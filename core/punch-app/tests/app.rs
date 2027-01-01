@@ -617,7 +617,13 @@ async fn a_link_shows_where_it_leads_and_opens_only_then() {
         let allowed = [Permission::Clipboard];
         let (_, there) = pair(&mut computer, &mut phone, &allowed).await;
         let opened = computer.folder.join("opened");
-        let link = "https://example.org/a?b=c";
+        // As long as it may be. All of it is shown.
+        let link = format!(
+            "https://example.org?a=.www.example.com/{}",
+            "b".repeat(2009)
+        );
+        let link = link.as_str();
+        assert_eq!(link.len(), 2048);
 
         for chosen in [vec![], vec![0]] {
             // As if another app had shared it with this one.
@@ -629,6 +635,9 @@ async fn a_link_shows_where_it_leads_and_opens_only_then() {
             let question = computer.question().await;
             let sheet = question.sheet();
             assert!(sheet.lines.contains(&link.to_string()), "{sheet:?}");
+            assert!(sheet.lines[0].starts_with("A page of example.org. "));
+            // Opening it is a decision of its own.
+            assert!(!sheet.choices[0].chosen);
             assert!(!opened.exists());
             let open = !chosen.is_empty();
             let answer = question.answer(&Reply { yes: true, chosen }).unwrap();

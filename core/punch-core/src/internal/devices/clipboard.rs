@@ -86,17 +86,23 @@ fn is_unseen(character: char) -> bool {
     !character.is_control() && crate::safety::is_hidden(character)
 }
 
+/// The part of an address that says where it leads, or nothing if it is none.
+pub fn server_of(link: &str) -> Option<&str> {
+    let rest = link
+        .strip_prefix("https://")
+        .or_else(|| link.strip_prefix("http://"))?;
+    rest.split(['/', '?', '#']).next()
+}
+
 /// The address of a web page, and nothing else. Only one that cannot look like
 /// another: without letters of other alphabets, and without a name before the
 /// server, as in `https://bank.example@evil.example`.
 pub fn is_link(text: &str) -> bool {
-    let rest = text
-        .strip_prefix("https://")
-        .or_else(|| text.strip_prefix("http://"));
-    let Some(rest) = rest.filter(|_| text.len() <= 2048) else {
+    // The longest name of a server, in brackets or with a port.
+    let fits = |server: &&str| text.len() <= 2048 && server.len() <= 260;
+    let Some(server) = server_of(text).filter(fits) else {
         return false;
     };
-    let server = rest.split(['/', '?', '#']).next().unwrap_or_default();
     let odd = |it: char| !it.is_ascii_graphic() || matches!(it, '\\' | '"' | '<' | '>' | '`');
     let in_server = |it: char| it.is_ascii_alphanumeric() || ".-:[]".contains(it);
     !text.contains(odd)

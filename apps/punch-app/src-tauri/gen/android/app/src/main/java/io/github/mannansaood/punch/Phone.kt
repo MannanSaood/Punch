@@ -64,6 +64,7 @@ object Phone {
   fun closed(by: MainActivity) {
     if (activity !== by) return
     activity = null
+    Ringer.stop(context)
     happened("gone")
   }
 
@@ -77,6 +78,7 @@ object Phone {
     if (::context.isInitialized) return
     context = by.applicationContext
     files.forget()
+    Ringer.quiet(context)
     ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
       override fun onStart(owner: LifecycleOwner) {
         // Whoever opens it has found the phone.
@@ -202,6 +204,7 @@ object Phone {
     if (reach && !broken) return
     if (!reach) Keeper.rest()
     if (isVisible()) context.startActivity(Notices.restart(context))
+    Ringer.quiet(context)
     Process.killProcess(Process.myPid())
   }
 }
