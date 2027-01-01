@@ -183,7 +183,8 @@ async function showOnTv() {
   await tv.run(drawn)
   await see('Through Laptop')
   await desk.shot(tv, 'tv-far')
-  await tv.run('press("Test TV")')
+  // A page may only make a sound after somebody touched it.
+  await tv.call('Runtime.evaluate', { expression: 'press("Test TV")', userGesture: true })
   await see('Somebody in its network')
   await tv.call('Runtime.evaluate', { expression: 'press("Show anyway")', userGesture: true })
   await see('Shows your screen')
