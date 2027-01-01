@@ -85,7 +85,7 @@
   {#if punch.started}
     {#key nav.step}
       {#if it.at === 'send'}<Send to={it.to} />
-      {:else if it.at === 'receive'}<Receive />
+      {:else if it.at === 'receive'}<Receive what={it.for} />
       {:else if it.at === 'chat'}<Chat />
       {:else if it.at === 'terminal'}<Terminals />
       {:else if it.at === 'ports'}<Ports />

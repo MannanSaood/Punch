@@ -120,7 +120,7 @@
         </p>
       {:else}
         <p class="lead">
-          {#if kind === 'pair'}Type or scan it on the other device, under Devices, Pair a device.{:else}Type it on the other device, under Receive, or scan it with Punch on a phone.{/if} It works once.
+          {#if kind === 'pair'}Type or scan it on the other device, under Devices, Pair a device.{:else}Type it on the other device, under Receive{kind === 'share_port' ? ' or Ports' : kind === 'chat' ? ' or Chat' : ''}, or scan it with Punch on a phone.{/if} It works once.
         </p>
       {/if}
       <CodeBox {session} code={now.code} />

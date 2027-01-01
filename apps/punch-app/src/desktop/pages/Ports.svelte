@@ -6,6 +6,7 @@
   import Back from '../Back.svelte'
   import { useDesk } from '../desk.svelte.ts'
   import DeviceShape from '../DeviceShape.svelte'
+  import HaveCode from '../HaveCode.svelte'
   import Icon from '../Icon.svelte'
   import Name from '../Name.svelte'
   import Recipients from '../Recipients.svelte'
@@ -131,6 +132,7 @@
 
 <section class="stack others">
   <h2 class="title">Ports of other devices</h2>
+  <HaveCode button="Open the port" />
   {#if saved.length}
     <ul class="rows">
       {#each saved as it (it.id)}
