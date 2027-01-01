@@ -121,7 +121,7 @@ class Mirror : NotificationListenerService() {
     fun set(context: Context, on: Boolean) {
       if (on != isOn(context)) kept(context).edit().putBoolean(ON, on).commit()
       if (!isAllowed(context)) return
-      if (on && now == null) requestRebind(name(context))
+      if (on && now == null) NotificationListenerService.requestRebind(name(context))
       if (!on) now?.requestUnbind()
     }
 
