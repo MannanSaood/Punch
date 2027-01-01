@@ -222,9 +222,12 @@ jobs:
           TAURI_ENV_PLATFORM=android npm run build
           node test/phone-screens.ts --shots ../../screenshots/screens
 
-      # arm64 is what phones have, x86_64 is what the emulator here has.
+      # arm64 is what phones have, x86_64 is what the emulator here has. It can be
+      # debugged, which the test needs, but the code is as fast as in a release.
       - name: Build
         working-directory: apps/punch-app
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: '3'
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME" JAVA_HOME="$JAVA_HOME_21_X64"
           (cd src-tauri && rustup target add aarch64-linux-android x86_64-linux-android)

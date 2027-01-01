@@ -14,9 +14,11 @@ use anyhow::Context;
 use data_encoding::BASE64;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use iroh::endpoint::{
-    presets, Builder, Connection, ConnectionError, Endpoint, PortmapperConfig, RelayMode,
+    presets, Builder, Connection, ConnectionError, Endpoint, PortmapperConfig, QuicTransportConfig,
+    RelayMode,
 };
 use iroh::{EndpointAddr, EndpointId, RelayMap, RelayUrl, TransportAddr, Watcher};
+use noq_proto::congestion::Bbr3Config;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::convert::Infallible;
 use std::future::Future;
@@ -342,10 +344,24 @@ pub(crate) fn endpoint_builder(purpose: Purpose, mode: RelayMode) -> Builder {
     let builder = Endpoint::builder(presets::Minimal)
         .relay_mode(mode)
         .portmapper_config(PortmapperConfig::Disabled) // See map_port.
+        .transport_config(transport())
         .alpns(vec![purpose.alpn().to_vec()]);
     #[cfg(feature = "nat-lab")]
     let builder = lab::adjust(builder);
     builder
+}
+
+/// How fast to send. Iroh's default, CUBIC, takes every lost packet for a full
+/// line and slows down a lot. Wi-Fi and mobile data lose some all the time. BBR
+/// goes by how fast packets arrive instead.
+fn transport() -> QuicTransportConfig {
+    #[cfg(feature = "nat-lab")]
+    if std::env::var_os("NAT_LAB_CUBIC").is_some() {
+        return QuicTransportConfig::default();
+    }
+    QuicTransportConfig::builder()
+        .congestion_controller_factory(Arc::new(Bbr3Config::default()))
+        .build()
 }
 
 async fn open_endpoint(

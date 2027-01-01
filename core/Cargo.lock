@@ -3158,6 +3158,7 @@ dependencies = [
  "keyring-core",
  "libc",
  "mime_guess",
+ "noq-proto",
  "p256",
  "patchbay",
  "portable-pty",

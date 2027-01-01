@@ -11,6 +11,11 @@
 //! `-- mobile` at the end runs only the pairs with that in their name. The
 //! simulated routers follow the rules strictly. Real ones do not always, so
 //! this does not replace a test between two real networks.
+//!
+//! `-- speed` measures how fast a large file arrives over simulated Ethernet,
+//! Wi-Fi and mobile data instead. It needs an optimised build (`--release`) to
+//! mean anything, and a folder in memory (`TMPDIR=/dev/shm`) unless the disk is
+//! what should be measured.
 #![cfg(target_os = "linux")]
 
 mod common;
@@ -34,7 +39,7 @@ use punch_core::{ConnectionKind, OperationContext, SessionEvent, DIRECT_ONLY_VAR
 use std::net::{Ipv6Addr, SocketAddr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader, Lines};
 use tokio::net::UdpSocket;
 use tokio::process::{Child, ChildStdout, Command};
@@ -47,6 +52,9 @@ const DISCOVERY: &str = "discovery.test";
 const DISCOVERY_VARIABLE: &str = "NAT_LAB_DISCOVERY_ONLY";
 /// Makes a simulated guest wait until Punch itself gives up.
 const REFUSABLE_VARIABLE: &str = "NAT_LAB_REFUSABLE";
+/// Makes a simulated device send a file of this many bytes, and the other one
+/// answer with how long that took.
+const FILE_SIZE_VARIABLE: &str = "NAT_LAB_FILE_SIZE";
 const RELAY_QUIC_PORT: u16 = 7842;
 /// One way, on the link of every simulated device.
 const LATENCY_MS: u32 = 10;
@@ -148,7 +156,7 @@ async fn run_device(arguments: &[String]) -> Result<()> {
         ["send", server] => {
             let file = home()?.join("file.bin");
             // Not compressible, and different everywhere.
-            let words = (0..FILE_SIZE / 8).map(|n| n.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let words = (0..file_size()? / 8).map(|n| n.wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let content: Vec<u8> = words.flat_map(u64::to_le_bytes).collect();
             std::fs::create_dir_all(home()?)?;
             std::fs::write(&file, content)?;
@@ -158,11 +166,31 @@ async fn run_device(arguments: &[String]) -> Result<()> {
             last_record().await?
         }
         ["receive", server, code] => {
-            let receiver = FileReceiver::open(server, code, OperationContext::default()).await?;
+            let context = OperationContext::default();
+            let mut events = context.subscribe();
+            let receiver = FileReceiver::open(server, code, context).await?;
             let folder = home()?.join("received");
             std::fs::create_dir_all(&folder)?;
+            let began = tokio::spawn(async move {
+                loop {
+                    match events.recv().await {
+                        Ok(SessionEvent::TransferProgress(it)) if it.transferred > 0 => {
+                            return Some(Instant::now());
+                        }
+                        Err(RecvError::Closed) => return None,
+                        _ => {}
+                    }
+                }
+            });
             receiver.accept(&folder).await?;
-            last_record().await?
+            match std::env::var(FILE_SIZE_VARIABLE) {
+                // From the first byte until the file is checked and in its place.
+                Ok(_) => {
+                    let began = began.await?.context("no progress")?;
+                    began.elapsed().as_millis().to_string()
+                }
+                Err(_) => last_record().await?,
+            }
         }
         ["paired-host", server] => {
             let devices = devices().await?;
@@ -235,6 +263,13 @@ async fn last_record() -> Result<String> {
     )?)
 }
 
+fn file_size() -> Result<u64> {
+    Ok(match std::env::var(FILE_SIZE_VARIABLE) {
+        Ok(size) => size.parse()?,
+        Err(_) => FILE_SIZE,
+    })
+}
+
 /// What a guest says if there was no direct path and nothing else was allowed.
 const REFUSED: &str = "refused";
 
@@ -270,7 +305,7 @@ impl Program {
     }
 
     async fn line(&mut self) -> Result<String> {
-        tokio::time::timeout(Duration::from_secs(60), self.output.next_line())
+        tokio::time::timeout(Duration::from_secs(180), self.output.next_line())
             .await
             .context("a device took too long")??
             .context("a device stopped early")
@@ -299,8 +334,22 @@ impl Network {
 }
 
 async fn device(lab: &Lab, router: &patchbay::Router, name: &str) -> Result<Device> {
-    let latency = LinkCondition::new().latency_ms(LATENCY_MS);
-    let link = IfaceConfig::routed(router.id()).condition(latency, LinkDirection::Both);
+    device_on(
+        lab,
+        router,
+        name,
+        LinkCondition::new().latency_ms(LATENCY_MS),
+    )
+    .await
+}
+
+async fn device_on(
+    lab: &Lab,
+    router: &patchbay::Router,
+    name: &str,
+    condition: LinkCondition,
+) -> Result<Device> {
+    let link = IfaceConfig::routed(router.id()).condition(condition, LinkDirection::Both);
     lab.add_device(name).uplink(link).build().await
 }
 
@@ -742,16 +791,22 @@ fn spread(mut values: Vec<u64>) -> String {
 async fn run_lab(only: &str) -> Result<()> {
     let homes = std::env::temp_dir().join(format!("punch-nat-lab-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&homes)?;
-    let result = measure(&homes, only).await;
+    let result = match only {
+        "speed" => measure_speed(&homes).await,
+        _ => measure(&homes, only).await,
+    };
     let _ = std::fs::remove_dir_all(&homes);
     result
 }
 
-async fn measure(homes: &Path, only: &str) -> Result<()> {
-    let rounds: usize = match std::env::var("NAT_LAB_ROUNDS") {
+fn rounds() -> Result<usize> {
+    Ok(match std::env::var("NAT_LAB_ROUNDS") {
         Ok(rounds) => rounds.parse()?,
         Err(_) => 1,
-    };
+    })
+}
+
+async fn build_internet() -> Result<(Lab, patchbay::Router)> {
     // Real devices have their IPv6 address long before Punch starts.
     let lab = Lab::builder().ipv6_profile(Ipv6Profile::Deterministic);
     let lab = lab.build().await?;
@@ -760,6 +815,93 @@ async fn measure(homes: &Path, only: &str) -> Result<()> {
     for name in RELAYS.into_iter().chain([DISCOVERY]) {
         relay(&lab, &internet, name).await?;
     }
+    Ok((lab, internet))
+}
+
+/// How fast a file arrives, one transfer at a time.
+async fn measure_speed(homes: &Path) -> Result<()> {
+    const MB: u64 = 1024 * 1024;
+    // 20 ms to the other side and back, as within a country.
+    let ethernet = LinkCondition::new().latency_ms(5).rate_mbit(1_000);
+    let ethernet = ethernet.buffer_ms(20);
+    let (wifi, mobile) = (LinkCondition::wifi(), LinkCondition::mobile_4g());
+    // 5G in a city: fast to the phone, much slower from it.
+    let to_5g = LinkCondition::new().rate_mbit(300).latency_ms(15);
+    let to_5g = to_5g
+        .jitter_ms(8)
+        .loss_pct(0.2)
+        .loss_burst_pkts(6)
+        .buffer_ms(80);
+    let from_5g = to_5g.rate_mbit(50);
+    let cases = [
+        ("Ethernet to Ethernet", ethernet, ethernet, 128 * MB),
+        ("Wi-Fi to Wi-Fi", wifi, wifi, 64 * MB),
+        ("Wi-Fi to mobile data", wifi, mobile, 24 * MB),
+        ("mobile data to Wi-Fi", mobile, wifi, 24 * MB),
+        ("Ethernet to 5G", ethernet, to_5g, 128 * MB),
+        ("Wi-Fi to 5G", wifi, to_5g, 64 * MB),
+        ("5G to Wi-Fi", from_5g, wifi, 24 * MB),
+        (
+            "bad Wi-Fi to Ethernet",
+            LinkCondition::wifi_bad(),
+            ethernet,
+            12 * MB,
+        ),
+    ];
+    let (lab, internet) = build_internet().await?;
+    let network = Network::V4(Router::Moderate);
+    let mut sites = vec![];
+    for (id, (_, host, guest, _)) in cases.iter().enumerate() {
+        let routers = [
+            network.build(&lab, &format!("r{id}h")).await?,
+            network.build(&lab, &format!("r{id}g")).await?,
+        ];
+        let host = device_on(&lab, &routers[0], &format!("d{id}h"), *host).await?;
+        let guest = device_on(&lab, &routers[1], &format!("d{id}g"), *guest).await?;
+        let signal = lab.add_device(&format!("s{id}")).uplink(internet.id());
+        let signal = signal.build().await?;
+        sites.push((host, guest, signal));
+    }
+    println!("\nMB/s, least / middle / most");
+    for (id, ((name, host, guest, size), site)) in cases.iter().zip(&sites).enumerate() {
+        let limit = [host, guest].iter().filter_map(|it| it.rate_kbit).min();
+        let limit = limit.map_or(0, |it| u64::from(it) / 8_000);
+        let mut speeds = vec![];
+        for round in 0..rounds()? {
+            let honest: common::Tamper = Box::new(|_, payload| vec![payload]);
+            let here = format!("0.0.0.0:{}", 80 + round);
+            let server = site
+                .2
+                .spawn(async move |_| common::server_at(&here, honest).await.0)?;
+            let address = site
+                .2
+                .ip()
+                .context("the signalling server has no address")?;
+            let server = server.await?.replace("0.0.0.0", &address.to_string());
+            let size = size.to_string();
+            let variables = [(FILE_SIZE_VARIABLE, size.as_str())];
+            let homes = homes.join(format!("{id}-{round}"));
+            let (sending, receiving) = (homes.join("host"), homes.join("guest"));
+            let mut host = Program::start(&site.0, &sending, &["send", &server], &variables)?;
+            let code = host.line().await.context("the host")?;
+            let arguments = ["receive", &server, &code];
+            let mut guest = Program::start(&site.1, &receiving, &arguments, &variables)?;
+            let millis: u64 = guest.line().await.context("the guest")?.parse()?;
+            speeds.push(size.parse::<u64>()? as f64 / 1_000.0 / millis.max(1) as f64);
+            drop((host, guest));
+            std::fs::remove_dir_all(&homes)?;
+        }
+        speeds.sort_unstable_by(f64::total_cmp);
+        let (least, most) = (speeds[0], speeds[speeds.len() - 1]);
+        let middle = speeds[speeds.len() / 2];
+        println!("  {name:<24} {least:>6.1} / {middle:>6.1} / {most:>6.1}   of {limit} possible");
+    }
+    Ok(())
+}
+
+async fn measure(homes: &Path, only: &str) -> Result<()> {
+    let rounds = rounds()?;
+    let (lab, internet) = build_internet().await?;
 
     let mut failures = vec![];
     let networks = [

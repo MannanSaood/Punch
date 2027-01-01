@@ -21,14 +21,14 @@ use std::time::Duration;
 use anyhow::Context;
 
 use data_encoding::HEXLOWER;
-use futures_util::{StreamExt, TryStreamExt};
+use futures_util::{FutureExt, StreamExt, TryStreamExt};
 use iroh::endpoint::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 #[cfg(test)]
 use tokio::io::AsyncSeekExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 use super::folder::{self, Folder, FolderEntry, FolderFile, FolderList, FolderMeta, MAX_FOLDERS};
 use super::peer::{
@@ -127,7 +127,9 @@ impl ProgressGroup {
 pub const PARALLEL_STREAMS: u64 = 8;
 pub const RETRY_ATTEMPTS: u32 = 5;
 pub const RETRY_DELAY: Duration = Duration::from_secs(3);
-pub const SAVE_INTERVAL_BYTES: u64 = 512 * 1024;
+/// How often the receiver notes on disk how far it is. What arrived after the
+/// last note is fetched again if the program or the system crashes.
+const SAVE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Read/write buffer per copy loop (larger = fewer syscalls; ~256KiB is a good QUIC sweet spot).
 pub const IO_COPY_BUFFER: usize = 256 * 1024;
@@ -1654,6 +1656,7 @@ async fn fetch_chunks(
         total_bar.set_position(bytes_completed(&states).min(meta.total_size));
     }
 
+    let saver = Saver::start(&partial, &meta.file_checksum, Arc::clone(&chunk_states));
     let n_streams = meta.parallel_streams.max(1);
     let chunks_per_stream = meta.chunk_count.div_ceil(n_streams);
     let mut handles = tokio::task::JoinSet::new();
@@ -1666,7 +1669,6 @@ async fn fetch_chunks(
         }
 
         let conn = conn.clone();
-        let partial = partial.clone();
         let partial_file = Arc::clone(&partial_file);
         let chunk_states = Arc::clone(&chunk_states);
         let total_bar = Arc::clone(&total_bar);
@@ -1681,7 +1683,6 @@ async fn fetch_chunks(
                 file,
                 start_chunk,
                 end_chunk,
-                partial,
                 partial_file,
                 chunk_states,
                 pb,
@@ -1700,8 +1701,12 @@ async fn fetch_chunks(
             Ok(())
         })
         .await;
-    if let Err(error) = joined {
+    if joined.is_err() {
         handles.shutdown().await;
+    }
+    // Before the note is written for the last time, or removed.
+    saver.stop().await;
+    if let Err(error) = joined {
         // Keep what arrived since the last save, so that the next run continues here.
         let states = chunk_states.lock().await;
         if let Err(error) = save_chunk_states(&partial, &meta.file_checksum, &states).await {
@@ -1751,7 +1756,6 @@ async fn receive_chunk_stream(
     (index, inside): (u32, Option<u32>),
     start_chunk: u64,
     end_chunk: u64,
-    partial: PathBuf,
     partial_file: Arc<std::fs::File>,
     chunk_states: Arc<Mutex<Vec<ChunkState>>>,
     pb: ProgressTracker,
@@ -1823,7 +1827,6 @@ async fn receive_chunk_stream(
                 states[chunk_index as usize].done = false;
                 states[chunk_index as usize].received = 0;
                 states[chunk_index as usize].checksum.clear();
-                save_chunk_states(&partial, &meta.file_checksum, &states).await?;
                 resume_from = 0;
             }
 
@@ -1841,7 +1844,6 @@ async fn receive_chunk_stream(
                     states[chunk_index as usize].done = true;
                     states[chunk_index as usize].received = chunk_size;
                     states[chunk_index as usize].checksum = on_disk_cs;
-                    save_chunk_states(&partial, &meta.file_checksum, &states).await?;
                     drop(states);
                     sync_total_progress(&total_bar, &chunk_states, meta.total_size).await;
                     continue;
@@ -1863,14 +1865,6 @@ async fn receive_chunk_stream(
             {
                 pb.check_cancelled()?;
                 tracing::warn!("Write failed (connection drop): {}", e);
-                save_progress(
-                    &chunk_states,
-                    chunk_index,
-                    resume_from,
-                    &partial,
-                    &meta.file_checksum,
-                )
-                .await?;
                 tracing::debug!("  Connection dropped — data preserved, retrying");
                 continue 'retry;
             }
@@ -1882,23 +1876,13 @@ async fn receive_chunk_stream(
                 .await
             {
                 pb.check_cancelled()?;
-                save_progress(
-                    &chunk_states,
-                    chunk_index,
-                    resume_from,
-                    &partial,
-                    &meta.file_checksum,
-                )
-                .await?;
                 tracing::warn!("Write failed: {}", e);
                 continue 'retry;
             }
 
-            let write_offset = chunk_start + resume_from;
             let mut received = resume_from;
 
             let mut buf = vec![0u8; IO_COPY_BUFFER];
-            let mut since_last_save = 0u64;
 
             let mut hasher = Sha256::new();
             if resume_from > 0 {
@@ -1917,22 +1901,13 @@ async fn receive_chunk_stream(
             while received < chunk_size {
                 let to_read = ((chunk_size - received) as usize).min(buf.len());
 
-                // Iroh RecvStream read() returns Result<Option<usize>>
                 // Ok(Some(n)) = got n bytes, Ok(None) = stream closed
                 let n = match pb
-                    .cancellable(async { Ok(recv.read(&mut buf[..to_read]).await?) })
+                    .cancellable(read_arrived(&mut recv, &mut buf[..to_read]))
                     .await
                 {
                     Ok(Some(0)) | Ok(None) => {
                         // Stream ended mid-chunk = connection drop
-                        save_progress(
-                            &chunk_states,
-                            chunk_index,
-                            received,
-                            &partial,
-                            &meta.file_checksum,
-                        )
-                        .await?;
                         tracing::debug!(
                             "  Stream closed at {}/{} bytes — resuming",
                             received,
@@ -1944,32 +1919,17 @@ async fn receive_chunk_stream(
                     Err(e) => {
                         pb.check_cancelled()?;
                         tracing::warn!("Read error (connection drop): {}", e);
-                        save_progress(
-                            &chunk_states,
-                            chunk_index,
-                            received,
-                            &partial,
-                            &meta.file_checksum,
-                        )
-                        .await?;
                         tracing::debug!("  Connection error — data preserved, retrying");
                         continue 'retry;
                     }
                 };
 
-                if let Err(e) = write_at(
-                    &partial_file,
-                    write_offset + received - resume_from,
-                    &buf[..n],
-                )
-                .await
-                {
+                if let Err(e) = write_at(&partial_file, chunk_start + received, &buf[..n]).await {
                     anyhow::bail!("Disk write failed: {} — check available space", e);
                 }
 
                 hasher.update(&buf[..n]);
                 received += n as u64;
-                since_last_save += n as u64;
                 pb.inc(n as u64);
                 pb.check_cancelled()?;
                 {
@@ -1977,18 +1937,6 @@ async fn receive_chunk_stream(
                     states[chunk_index as usize].received = received;
                     let pos = bytes_completed(&states);
                     total_bar.set_position(pos.min(meta.total_size));
-                }
-
-                if since_last_save >= SAVE_INTERVAL_BYTES {
-                    save_progress(
-                        &chunk_states,
-                        chunk_index,
-                        received,
-                        &partial,
-                        &meta.file_checksum,
-                    )
-                    .await?;
-                    since_last_save = 0;
                 }
             }
 
@@ -1999,14 +1947,6 @@ async fn receive_chunk_stream(
                 Err(e) => {
                     pb.check_cancelled()?;
                     tracing::warn!("Lost connection reading checksum: {}", e);
-                    save_progress(
-                        &chunk_states,
-                        chunk_index,
-                        received,
-                        &partial,
-                        &meta.file_checksum,
-                    )
-                    .await?;
                     tracing::debug!("  Lost connection before checksum — will re-verify on retry");
                     continue 'retry;
                 }
@@ -2022,14 +1962,6 @@ async fn receive_chunk_stream(
             {
                 pb.check_cancelled()?;
                 tracing::warn!("Lost connection reading checksum bytes: {}", e);
-                save_progress(
-                    &chunk_states,
-                    chunk_index,
-                    received,
-                    &partial,
-                    &meta.file_checksum,
-                )
-                .await?;
                 continue 'retry;
             }
 
@@ -2045,7 +1977,6 @@ async fn receive_chunk_stream(
                     let mut states = chunk_states.lock().await;
                     states[chunk_index as usize].received = 0;
                     states[chunk_index as usize].done = false;
-                    save_chunk_states(&partial, &meta.file_checksum, &states).await?;
                 }
                 continue 'retry;
             }
@@ -2064,7 +1995,6 @@ async fn receive_chunk_stream(
                 states[chunk_index as usize].done = true;
                 states[chunk_index as usize].received = chunk_size;
                 states[chunk_index as usize].checksum = actual_cs;
-                save_chunk_states(&partial, &meta.file_checksum, &states).await?;
                 tracing::debug!("  Connection dropped after verify — chunk safe, retrying");
                 continue 'retry;
             }
@@ -2074,7 +2004,6 @@ async fn receive_chunk_stream(
                 states[chunk_index as usize].done = true;
                 states[chunk_index as usize].received = chunk_size;
                 states[chunk_index as usize].checksum = actual_cs;
-                save_chunk_states(&partial, &meta.file_checksum, &states).await?;
             }
             sync_total_progress(&total_bar, &chunk_states, meta.total_size).await;
 
@@ -2114,16 +2043,66 @@ async fn sync_total_progress(
     total_bar.set_position(pos.min(total_size));
 }
 
-async fn save_progress(
-    chunk_states: &Arc<Mutex<Vec<ChunkState>>>,
-    chunk_index: u64,
-    received: u64,
-    partial: &Path,
-    file_checksum: &str,
-) -> anyhow::Result<()> {
-    let mut states = chunk_states.lock().await;
-    states[chunk_index as usize].received = received;
-    save_chunk_states(partial, file_checksum, &states).await
+/// Wait for data, and then take everything that has arrived already. On a fast
+/// connection that is a lot, and each piece costs a trip to the disk.
+async fn read_arrived(
+    recv: &mut iroh::endpoint::RecvStream,
+    buffer: &mut [u8],
+) -> anyhow::Result<Option<usize>> {
+    let Some(mut count) = recv.read(buffer).await? else {
+        return Ok(None);
+    };
+    while count < buffer.len() {
+        // An end or an error comes again with the next call.
+        match recv.read(&mut buffer[count..]).now_or_never() {
+            Some(Ok(Some(more))) if more > 0 => count += more,
+            _ => break,
+        }
+    }
+    Ok(Some(count))
+}
+
+/// Notes on disk how far a file is, next to the streams that fetch it. They
+/// would otherwise all wait for the disk each time.
+struct Saver {
+    stop: Arc<Notify>,
+    /// Ends with this.
+    task: tokio::task::JoinSet<()>,
+}
+
+impl Saver {
+    fn start(partial: &Path, file_checksum: &str, states: Arc<Mutex<Vec<ChunkState>>>) -> Self {
+        let stop = Arc::new(Notify::new());
+        let (partial, file_checksum) = (partial.to_path_buf(), file_checksum.to_string());
+        let stopped = Arc::clone(&stop);
+        let mut task = tokio::task::JoinSet::new();
+        task.spawn(async move {
+            let mut saved = 0;
+            while tokio::time::timeout(SAVE_INTERVAL, stopped.notified())
+                .await
+                .is_err()
+            {
+                let states = states.lock().await.clone();
+                let completed = bytes_completed(&states);
+                if completed == saved {
+                    continue;
+                }
+                match save_chunk_states(&partial, &file_checksum, &states).await {
+                    Ok(()) => saved = completed,
+                    Err(error) => {
+                        tracing::warn!("the transfer's progress could not be saved: {error}");
+                    }
+                }
+            }
+        });
+        Self { stop, task }
+    }
+
+    /// Returns once nothing is being written any more.
+    async fn stop(mut self) {
+        self.stop.notify_one();
+        while self.task.join_next().await.is_some() {}
+    }
 }
 
 async fn load_or_create_chunk_states(
