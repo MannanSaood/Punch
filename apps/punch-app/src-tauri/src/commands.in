@@ -44,6 +44,7 @@
     "open_pointer",
     "open_port",
     "open_terminal",
+    "open_tv",
     "overview",
     "pair",
     "paste_code",
@@ -83,6 +84,12 @@
     "sign_open",
     "sign_read",
     "sign_stop",
+    // The window that shows this computer on a TV
+    "tv_add",
+    "tv_connect",
+    "tv_find",
+    "tv_start",
+    "tv_stop",
     // The page of a terminal
     "terminal_close",
     "terminal_relay",

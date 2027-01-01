@@ -67,6 +67,25 @@ const hosted = session({ id: 'h', kind: 'hosted_terminal', peer: { id: 'd2', nam
 const progress = { done: 960_000, total: 2_400_000 }
 const web: T.Port = { port: 3000, protocol: 'tcp', name: 'Web', local_port: null }
 
+// A drawn picture, because nobody can choose a window here.
+const drawn = `navigator.mediaDevices.getDisplayMedia = async () => {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 320, height: 180 })
+  canvas.getContext('2d').fillRect(0, 0, 9, 9)
+  return canvas.captureStream(5)
+}`
+const waits = (text: string) => `new Promise((done, failed) => {
+  const end = Date.now() + 8000
+  const look = () => document.body.innerText.includes(${JSON.stringify(text)}) ? done() : Date.now() > end ? failed(Error('never said: ${text}')) : setTimeout(look, 50)
+  look()
+})`
+const tvs = [{ id: 't1', name: 'Living room', model: 'Chromecast Ultra' }, { id: 't2', name: 'Bedroom TV', model: 'Google TV' }]
+const onTv = (real: boolean, now: Partial<T.TvNow> = {}) => (all: World) => {
+  Object.assign(all.answers, {
+    tv_find: tvs, tv_connect: real, tv_start: { codec: 'vp8', sound: false, width: 320, height: 180, frames: 30 },
+    tv_add: { wait: false, key: false, bits: 5e6, end: null, ...now },
+  })
+}
+
 const scenes: Scene[] = [
   { name: 'home' },
   { name: 'home-first', set: (all) => { all.history = []; all.devices = [] } },
@@ -168,6 +187,14 @@ const scenes: Scene[] = [
   { name: 'question-file', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'Pixel sends you a file', lines: [], choices: [{ text: 'invoice.pdf', detail: '2.4 MB\nNo known risk. Open it only if you expected it.', chosen: true, careful: false }], details: ['Saved in: C:\\Users\\Sam\\Downloads', 'Fingerprint: 3f9a-77c1-0b2e', 'Closing this, or not answering in time, means no.'] } } },
   { name: 'question-risk', page: 'question', set: (all) => { all.sheet = { ...all.sheet, title: 'The person who gave you this code sends you 2 files', lines: [], warning: 'High risk. Accept only if you know the sender and expected this.', careful: true, choices: [{ text: 'invoice\ufffdfdp.exe', detail: '2.4 MB\nThe name has hidden characters, shown as \ufffd\nHigh risk. A program or script. It can run code on your system.', chosen: true, careful: true }, { text: 'photo.jpg', detail: '2.4 MB\nNo known risk. Open it only if you expected it.', chosen: true, careful: false }], details: ['Saved in: C:\\Users\\Sam\\Downloads', 'invoice\ufffdfdp.exe\n3f9a 77c1 0b2e d418'] } }, open: ['document.querySelector("summary").click()'] },
   { name: 'question-gone', page: 'question', set: (all) => { all.answers.question = { code: 'too_late', message: 'this question is over' } } },
+  { name: 'tv', page: 'tv', set: onTv(true) },
+  { name: 'tv-many', page: 'tv', set: (all) => { all.answers.tv_find = [...tvs, ...Array.from({ length: 7 }, (_, it) => ({ id: `m${it}`, name: it ? `Room ${it}` : 'W'.repeat(60), model: 'Chromecast' }))] } },
+  { name: 'tv-looking', page: 'tv', set: (all) => { all.answers.tv_find = [] } },
+  { name: 'tv-none', page: 'tv', set: (all) => { all.answers.tv_find = [] }, open: [waits('No TV found yet')] },
+  { name: 'tv-unsure', page: 'tv', set: onTv(false), open: [drawn, 'press("Living room")', waits('Is this really your TV?')] },
+  { name: 'tv-shows', page: 'tv', set: onTv(true), open: [drawn, 'press("Living room")', waits('Shows your screen')] },
+  { name: 'tv-ended', page: 'tv', set: onTv(true, { end: 'there' }), open: [drawn, 'press("Living room")', waits('It was ended at the TV.')] },
+  { name: 'tv-refused', page: 'tv', set: (all) => { onTv(true)(all); all.answers.tv_start = { code: 'not_reachable', message: 'the TV did not start' } }, open: [drawn, 'press("Living room")', waits('did not start')] },
   { name: 'sign', page: 'sign' },
   { name: 'sign-taken', page: 'sign', set: (all) => { all.sign.shortcut = 'taken'; all.sign.controls.push({ name: 'x'.repeat(64), since: hosted.since }) } },
 ]
@@ -176,6 +203,7 @@ const SIZES: Record<string, [width: number, height: number, text: number][]> = {
   index: [[1120, 740, 100], [480, 400, 100], [1920, 1040, 100], [1120, 740, 200], [480, 400, 200]],
   question: [[560, 640, 100], [400, 360, 100], [560, 640, 200], [400, 360, 200]],
   sign: [[400, 150, 100], [400, 150, 200]],
+  tv: [[560, 620, 100], [400, 420, 100], [560, 620, 200], [400, 420, 200]],
 }
 
 async function enter(browser: Browser, scene: Scene, text = 100) {

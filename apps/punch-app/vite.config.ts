@@ -12,6 +12,7 @@ if (android) pages.pointer = at('pointer.html')
 else {
   pages.question = at('question.html')
   pages.sign = at('sign.html')
+  pages.tv = at('tv.html')
 }
 
 // The app freezes `Object.prototype` (`freezePrototype`), so that no script can

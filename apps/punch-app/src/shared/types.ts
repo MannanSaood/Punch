@@ -234,6 +234,21 @@ export type Sheet = {
 
 export type Sign = { controls: { name: string; since: string }[]; shortcut: Shortcut }
 
+// ─── The window that shows this computer on a TV ───
+
+export type Tv = { id: string; name: string; model: string }
+export type TvCodec = 'h264' | 'vp8'
+export type TvOffer = { codecs: TvCodec[]; sound: boolean; width: number; height: number; frames: number }
+export type TvChosen = { codec: TvCodec; sound: boolean; width: number; height: number; frames: number }
+export type TvNow = {
+  /** Leave pictures out for now. */
+  wait: boolean
+  /** The next one has to be a whole one. */
+  key: boolean
+  bits: number
+  end: 'stopped' | 'there' | 'lost' | null
+}
+
 // ─── The page of a terminal ───
 
 export type FromTerminal = { is: 'output'; text: string } | { is: 'session'; session: Session }

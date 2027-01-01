@@ -37,6 +37,7 @@ arboard                      = { version = "3.7", default-features = false, feat
 dirs                         = "7"
 enigo                        = "0.6.1"
 notify-rust                  = "4.19"
+punch-tv                     = { path = "../../../core/punch-tv" }
 tauri                        = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog          = "2"
 tauri-plugin-global-shortcut = "2"

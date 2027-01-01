@@ -11,6 +11,7 @@ mod seen;
 mod service;
 mod sign;
 mod tray;
+mod tv;
 mod updates;
 
 use crate::pages::{self, Desktop, Shortcut, Sign, Terminals, MAIN};
@@ -91,6 +92,7 @@ pub fn options(_: &tauri::App) -> anyhow::Result<Options> {
 
 pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
     handle.manage(updates::Newer::default());
+    handle.manage(tv::Tvs::default());
     handle.manage(Keys {
         kill: Mutex::new(Shortcut::Works),
         clipboard: Mutex::new(Shortcut::Works),
@@ -192,8 +194,10 @@ fn for_tests(
     let (Ok(port), Some(folder)) = (std::env::var(port), std::env::var_os(folder)) else {
         return window;
     };
+    // Such as which window is captured, where nobody can choose.
+    let more = std::env::var("PUNCH_TEST_ARGUMENTS").unwrap_or_default();
     window
-        .additional_browser_args(&format!("--remote-debugging-port={port}"))
+        .additional_browser_args(&format!("--remote-debugging-port={port} {more}"))
         .data_directory(folder.into())
 }
 
@@ -279,6 +283,7 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
                 // Closing it means no. It is gone already if it was answered.
                 let _ = app.answer(id, Answer::default());
             } else {
+                tv::closed(handle, label);
                 handle.state::<Terminals>().end(label, &app);
             }
         }
@@ -442,6 +447,7 @@ pub fn desktop(handle: &AppHandle) -> Result<Desktop> {
     })
 }
 
+pub use tv::{open_tv, tv_add, tv_connect, tv_find, tv_start, tv_stop};
 pub use updates::update;
 
 pub fn set_autostart(on: bool) -> Result<()> {

@@ -4598,6 +4598,7 @@ dependencies = [
  "objc2-foundation",
  "punch-app",
  "punch-core",
+ "punch-tv",
  "serde",
  "serde_json",
  "tauri",
@@ -4614,6 +4615,27 @@ dependencies = [
  "windows-registry",
  "windows-sys 0.101.0",
  "zeroize",
+]
+
+[[package]]
+name = "punch-tv"
+version = "0.10.0"
+dependencies = [
+ "aes",
+ "anyhow",
+ "ctr",
+ "data-encoding",
+ "netdev",
+ "rand 0.10.5",
+ "rustls",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+ "simple-dns",
+ "socket2",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
 ]
 
 [[package]]
