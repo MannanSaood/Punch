@@ -409,7 +409,7 @@ async function main() {
   await desk.go('Devices')
   await desk.press('Laptop')
   await desk.press('Open a terminal here')
-  await until('it is off', () => desk.main.run('[...document.querySelectorAll(".switch")].at(4).ariaChecked === "false"'))
+  await until('it is off', () => desk.main.run('[...document.querySelectorAll(".switch")].find((it) => document.getElementById(it.getAttribute("aria-labelledby")).innerText === "Open a terminal here").ariaChecked === "false"'))
   await laptop.main.run('dispatchEvent(new Event("focus"))')
   await laptop.see('Does not allow this')
 

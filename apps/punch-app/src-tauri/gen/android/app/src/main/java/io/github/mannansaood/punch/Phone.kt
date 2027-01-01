@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Uri
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
@@ -76,7 +78,11 @@ object Phone {
     context = by.applicationContext
     files.forget()
     ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-      override fun onStart(owner: LifecycleOwner) = happened("visible")
+      override fun onStart(owner: LifecycleOwner) {
+        // Whoever opens it has found the phone.
+        Ringer.stop(context)
+        happened("visible")
+      }
 
       override fun onStop(owner: LifecycleOwner) = happened("hidden")
     })
@@ -122,6 +128,19 @@ object Phone {
         // How much fits also depends on what else goes to the system just then.
         throw IOException("Android did not take the text; try a shorter one, or a file")
       }
+    }
+    // A person said yes to this address, so Punch is in front.
+    "openLink" -> onMain {
+      val link = Uri.parse(args.getString("link"))
+      if (link.scheme != "https" && link.scheme != "http") throw IOException("this is not a link")
+      val intent = Intent(Intent.ACTION_VIEW, link).addCategory(Intent.CATEGORY_BROWSABLE)
+      activity?.startActivity(intent) ?: throw IllegalStateException("there is no window")
+    }
+    "ring" -> onMain { Ringer.start(context, notices, args.getString("name")) }
+    "battery" -> context.getSystemService(BatteryManager::class.java).let {
+      JSONObject()
+        .put("percent", it.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100))
+        .put("charging", it.isCharging)
     }
     "loadSecret" -> vault.load()
     "saveSecret" -> vault.save(args.getString("value"))

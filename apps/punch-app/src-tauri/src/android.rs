@@ -148,6 +148,13 @@ fn options() -> anyhow::Result<Options> {
                 false => Ok(()),
             },
         )),
+        open_link: Some(Arc::new(|link: &str| {
+            phone::call("openLink", json!({ "link": link }))
+        })),
+        ring: Some(Arc::new(|name: &str| {
+            phone::call("ring", json!({ "name": name }))
+        })),
+        battery: Some(Arc::new(|| phone::call("battery", ()).ok())),
         metered: Some(Arc::new(|| {
             // Rather one question too many.
             phone::call("isMetered", ()).unwrap_or(true)
@@ -582,7 +589,13 @@ async fn shared(app: App, bridge: Bridge) {
             return;
         }
         match bridge.call::<Files>("shared", ()).await {
-            Ok(files) => app.offer(files.pick(&app)),
+            Ok(mut files) => match files.text.take() {
+                Some(text) => match app.offer_text(text) {
+                    Ok(()) => {}
+                    Err(problem) => app.offer(vec![Err(problem)]),
+                },
+                None => app.offer(files.pick(&app)),
+            },
             Err(error) => {
                 // Another app may have shared nonsense. The next one may not.
                 tracing::warn!("this cannot be shared with Punch: {error}");
@@ -595,6 +608,9 @@ async fn shared(app: App, bridge: Bridge) {
 #[derive(Deserialize)]
 struct Files {
     files: Vec<Opened>,
+    /// Instead of files.
+    #[serde(default)]
+    text: Option<String>,
 }
 
 #[derive(Deserialize)]

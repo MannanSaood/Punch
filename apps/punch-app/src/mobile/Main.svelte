@@ -22,6 +22,7 @@
   import Problem from './Problem.svelte'
   import Receive from './Receive.svelte'
   import Send from './Send.svelte'
+  import SendText from './SendText.svelte'
   import Session from './Session.svelte'
   import Settings from './Settings.svelte'
   import { watchTextSize } from './size.ts'
@@ -49,6 +50,13 @@
     const count = punch.picked.length
     if (count > shown && nav.now.at !== 'send') nav.go({ at: 'send' })
     shown = count
+  })
+  // And text or a link.
+  let offered = ''
+  $effect(() => {
+    const id = punch.offered?.id ?? ''
+    if (id && id !== offered && nav.now.at !== 'text') nav.go({ at: 'text' })
+    offered = id
   })
   $effect(() => {
     const [first] = punch.problems
@@ -89,6 +97,7 @@
   {#if punch.started}
     {#key nav.step}
       {#if it.at === 'send'}<Send to={it.to} />
+      {:else if it.at === 'text'}<SendText />
       {:else if it.at === 'receive'}<Receive what={it.for} />
       {:else if it.at === 'chat'}<Chat />
       {:else if it.at === 'terminal'}<Terminals />

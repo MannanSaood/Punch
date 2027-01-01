@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    askPermissions, askRemove, askSharedClipboard, askUnaskedFiles, askUnattended, chat, deny, denySharedClipboard, denyUnaskedFiles, denyUnattended, openTerminal, sendClipboard, setClipboardKey,
+    askPermissions, askRemove, askSharedClipboard, askUnaskedFiles, askUnattended, chat, deny, denySharedClipboard, denyUnaskedFiles, denyUnattended, openTerminal, ring, sendClipboard, setClipboardKey,
   } from '../../shared/api.ts'
   import type { Device, Permission } from '../../shared/types.ts'
   import Back from '../Back.svelte'
@@ -16,7 +16,8 @@
   const name = $derived(device.name)
   const view = $derived(desk.views[device.id])
   const reach = $derived(
-    desk.reachable ? (desk.reachable.includes(device.id) ? '' : 'Not reachable now') : '',
+    desk.reachable && !desk.reachable.includes(device.id) ? 'Not reachable now'
+      : view && 'battery' in view && view.battery ? `Battery ${view.battery.percent} %${view.battery.charging ? ', charging' : ''}` : '',
   )
   let hours = $state(1)
 
@@ -27,6 +28,14 @@
     if (near) void desk.look(id)
   })
 
+  const rings = $derived(near && isPhone(device.platform) && !!view && 'permissions' in view && view.permissions.includes('find'))
+  async function makeRing() {
+    await desk.run(async () => {
+      await ring(device.id)
+      desk.tell('It rings for half a minute.')
+    })
+  }
+
   const alone = $derived(!!device.unattended_until && new Date(device.unattended_until) > new Date())
   const permissions: [Permission, string, string][] = $derived([
     ['files', 'Send files to this computer', device.unasked_files ? 'Asks you, except for pictures and the like' : 'Asks you every time'],
@@ -36,7 +45,7 @@
     ['terminal', 'Open a terminal here', alone ? 'Does not ask now' : 'Asks you every time'],
   ])
   const there: Record<Permission, string> = {
-    files: 'send it files', clipboard: 'send it text to paste', ports: 'use ports that it shares', chat: 'start a chat', terminal: 'open a terminal',
+    files: 'send it files', clipboard: 'send it text to paste', ports: 'use ports that it shares', chat: 'start a chat', find: 'make it ring', terminal: 'open a terminal',
   }
   const times = $derived(
     ([[1, '1 hour'], [8, '8 hours'], [24, '24 hours'], [24 * 7, '7 days'], [24 * 30, '30 days']] as [number, string][])
@@ -91,6 +100,8 @@
   <button class="large" onclick={() => desk.begin(() => sendClipboard(device.id))}>Send clipboard</button>
   {#if !isPhone(device.platform)}
     <button class="large" onclick={() => desk.run(() => openTerminal(device.id))}>Terminal</button>
+  {:else if rings}
+    <button class="large" onclick={makeRing}>Ring</button>
   {/if}
 </div>
 </div>

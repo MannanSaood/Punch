@@ -78,6 +78,9 @@ pub fn options(_: &tauri::App) -> anyhow::Result<Options> {
     Ok(Options {
         downloads: downloads.unwrap_or_else(|| PathBuf::from(".")),
         clipboard: Some(std::sync::Arc::new(clipboard::put)),
+        open_link: Some(std::sync::Arc::new(|link: &str| {
+            Ok(tauri_plugin_opener::open_url(link, None::<&str>)?)
+        })),
         ..Options::default()
     })
 }

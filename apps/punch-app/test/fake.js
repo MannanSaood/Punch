@@ -56,7 +56,7 @@
       called.push([command, JSON.parse(JSON.stringify({ ...args, channel: undefined }))])
       if (command === 'listen') {
         main = sender(args.channel)
-        main({ overview: { sessions: made.sessions ?? [], questions: [], picked: made.picked ?? [], online: true } })
+        main({ overview: { sessions: made.sessions ?? [], questions: [], picked: made.picked ?? [], offered: made.offered ?? null, online: true } })
         return
       }
       if (command === 'terminal_start') {

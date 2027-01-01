@@ -127,6 +127,11 @@ export const denyUnaskedFiles = (device: string) => invoke<void>('deny_unasked_f
 export const askSharedClipboard = (device: string) => invoke<boolean>('ask_shared_clipboard', { device })
 export const denySharedClipboard = (device: string) => invoke<void>('deny_shared_clipboard', { device })
 /** A phone only sees what was copied while Punch is in front. */
+/** Makes a phone ring that allows it. */
+export const ring = (device: string) => invoke<void>('ring', { device })
+/** Text that another app shared. */
+export const sendOffered = (id: string, device: string) => invoke<string>('send_offered', { id, device })
+export const forgetOffered = (id: string) => invoke<void>('forget_offered', { id })
 export const shareCopied = () => invoke<void>('share_copied')
 export const askUnattended = (device: string, hours: number) =>
   invoke<boolean>('ask_unattended', { device, hours })

@@ -43,7 +43,7 @@ class Bridge(first: Activity) : Plugin(first) {
   private val ended = LinkedHashSet<String>()
 
   /** What other apps shared, until Rust asks for it. */
-  private val shared = ArrayDeque<List<Uri>>()
+  private val shared = ArrayDeque<Shared>()
   private var waiting: Invoke? = null
 
   private val notices = Notices(context)
@@ -124,16 +124,32 @@ class Bridge(first: Activity) : Plugin(first) {
   override fun onNewIntent(intent: Intent) = receive(intent)
 
   private fun receive(intent: Intent?) {
-    val uris = try {
-      shared(intent)
+    val it = try {
+      Shared(shared(intent), text(intent))
     } catch (_: RuntimeException) {
       // Another app can put anything in there, also what cannot be read.
-      listOf()
+      return
     }
-    if (uris.isEmpty()) return
+    if (it.uris.isEmpty() && it.text == null) return
     val invoke = waiting
     waiting = null
-    if (invoke != null) open(invoke, uris) else shared.addLast(uris)
+    if (invoke != null) pass(invoke, it) else shared.addLast(it)
+  }
+
+  private class Shared(val uris: List<Uri>, val text: String?)
+
+  private fun pass(invoke: Invoke, it: Shared) {
+    // Many apps add a few words to a file. They mean the file.
+    if (it.uris.isNotEmpty() || it.text == null) return open(invoke, it.uris)
+    answer(invoke) { JSObject().apply { put("files", JSONArray()).put("text", it.text.whole()) } }
+  }
+
+  /** A link from a browser, for example. */
+  private fun text(intent: Intent?): String? {
+    if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+    if (intent.action != Intent.ACTION_SEND) return null
+    val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT) ?: return null
+    return text.takeIf { it.isNotBlank() }?.take(MOST_TEXT + 1)?.toString()?.trim()
   }
 
   private fun shared(intent: Intent?): List<Uri> {
@@ -155,8 +171,8 @@ class Bridge(first: Activity) : Plugin(first) {
   /** Answers as soon as another app shares something. */
   @Command
   fun shared(invoke: Invoke) {
-    val uris = shared.removeFirstOrNull()
-    if (uris != null) open(invoke, uris) else waiting = invoke
+    val next = shared.removeFirstOrNull()
+    if (next != null) pass(invoke, next) else waiting = invoke
   }
 
   @Command

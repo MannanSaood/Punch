@@ -1,5 +1,5 @@
 import * as api from './api.ts'
-import type { AppEvent, Device, Message, Overview, Picked, Problem, Session } from './types.ts'
+import type { AppEvent, Device, Message, Offered, Overview, Picked, Problem, Session } from './types.ts'
 
 /** Everything that the pages show, kept up to date by the events. Use it once
  * in the main page. */
@@ -10,6 +10,7 @@ export class Punch {
   devices = $state<Device[]>([])
   messages = $state<Record<string, Message[]>>({})
   picked = $state<Picked[]>([])
+  offered = $state<Offered | null>(null)
   problems = $state<Problem[]>([])
   dragging = $state(false)
   online = $state(false)
@@ -34,6 +35,7 @@ export class Punch {
     this.sessions = all.sessions
     this.questions = all.questions.map((it) => it.id)
     this.picked = all.picked
+    this.offered = all.offered
     this.online = all.online
     void this.loadDevices()
     this.started = true
@@ -68,6 +70,9 @@ export class Punch {
       case 'picked':
         this.picked.push(...event.files)
         this.problems.push(...event.problems)
+        break
+      case 'offered':
+        this.offered = event.text
         break
       case 'dragging':
         this.dragging = event.over
