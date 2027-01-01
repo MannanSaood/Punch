@@ -182,7 +182,8 @@ async fn stream(
                 let line = lines.iter_mut().find(|it| it.ssrc == ssrc).expect("offered");
                 if !line.reported {
                     // Between two networks, packets can change places.
-                    assert!(!cfg!(test), "the first report comes too late");
+                    let in_order = cfg!(test);
+                    assert!(!in_order, "the first report comes too late");
                     continue;
                 }
                 line.take(packet);
