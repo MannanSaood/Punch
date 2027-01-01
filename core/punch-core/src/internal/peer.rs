@@ -84,11 +84,11 @@ impl Purpose {
     fn alpn(self) -> &'static [u8] {
         match self {
             Self::Chat => b"punch/chat/3",
-            Self::File => b"punch/file/5",
+            Self::File => b"punch/file/6",
             Self::Forward => b"punch/forward/3",
             Self::Pipe => b"punch/pipe/3",
             Self::Pair => b"punch/pair/1",
-            Self::Paired => b"punch/paired/2",
+            Self::Paired => b"punch/paired/3",
         }
     }
 
@@ -357,8 +357,11 @@ pub(crate) fn endpoint_builder(purpose: Purpose, mode: RelayMode) -> Builder {
 /// as in the TCP of Linux: twice the time to the other side and back.
 const LOST_AFTER: f32 = 2.0;
 
-/// How much of one stream can be on the way. There are up to eight.
-const WINDOW: u32 = 1_250_000;
+/// How much can be on the way at once, for one stream and for all of them. On a
+/// line of 1 Gbit/s, that fills a quarter of a second. Nobody can make this
+/// device keep more.
+const STREAM_WINDOW: u32 = 4_000_000;
+const WINDOW: u32 = 32_000_000;
 
 /// The usual way, CUBIC, takes each lost packet as a sign of a full line and slows
 /// down a lot. Wi-Fi and mobile data lose some all the time. BBR goes by how fast
@@ -368,17 +371,66 @@ fn transport() -> QuicTransportConfig {
     if std::env::var_os("NAT_LAB_OLD").is_some() {
         return QuicTransportConfig::default();
     }
-    #[cfg(feature = "nat-lab")]
-    let window = std::env::var("NAT_LAB_WINDOW").map_or(WINDOW, |it| it.parse().unwrap());
-    #[cfg(not(feature = "nat-lab"))]
-    let window = WINDOW;
-    QuicTransportConfig::builder()
-        .stream_receive_window(window.into())
-        .send_window(8 * u64::from(window))
+    let config = QuicTransportConfig::builder()
+        .stream_receive_window(STREAM_WINDOW.into())
+        .receive_window(WINDOW.into())
+        .send_window(WINDOW.into())
         .packet_threshold(u32::MAX)
         .time_threshold(LOST_AFTER)
-        .congestion_controller_factory(Arc::new(Bbr3Config::default()))
-        .build()
+        .congestion_controller_factory(Arc::new(Bbr3Config::default()));
+    #[cfg(feature = "nat-lab")]
+    let config = lab_config(config);
+    config.build()
+}
+
+/// To try other settings in the lab.
+#[cfg(feature = "nat-lab")]
+fn lab_config(
+    mut config: iroh::endpoint::QuicTransportConfigBuilder,
+) -> iroh::endpoint::QuicTransportConfigBuilder {
+    let read = |name: &str| std::env::var(name).ok();
+    if let Some(window) = read("NAT_LAB_WINDOW").and_then(|it| it.parse::<u32>().ok()) {
+        config = config
+            .stream_receive_window(window.into())
+            .receive_window((8 * window).into())
+            .send_window(8 * u64::from(window));
+    }
+    if let Some(packets) = read("NAT_LAB_PACKETS").and_then(|it| it.parse().ok()) {
+        config = config.packet_threshold(packets);
+    }
+    if let Some(time) = read("NAT_LAB_TIME").and_then(|it| it.parse().ok()) {
+        config = config.time_threshold(time);
+    }
+    if read("NAT_LAB_CUBIC").is_some() {
+        let cubic = noq_proto::congestion::CubicConfig::default();
+        config = config.congestion_controller_factory(Arc::new(cubic));
+    }
+    config
+}
+
+/// Where the time of a transfer went.
+#[cfg(feature = "nat-lab")]
+pub(crate) fn lab_report(side: &str, conn: &Connection) {
+    let all = conn.stats();
+    let used = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let used: Vec<u64> = used.split(' ').filter_map(|it| it.parse().ok()).collect();
+    eprintln!(
+        "    {side}: processor {:?} (1/100 s, from place 10), sent {} in {} calls, got {} in {} calls, {} lost",
+        used.get(9..13),
+        all.udp_tx.datagrams,
+        all.udp_tx.ios,
+        all.udp_rx.datagrams,
+        all.udp_rx.ios,
+        all.lost_packets,
+    );
+    for path in &conn.paths() {
+        let it = path.stats();
+        eprintln!(
+            "      {:?}: rtt {:?}, window {}, estimate {:?} Mbit/s, {} sent, {} lost, {} jams ({} wrong), MTU {}",
+            path.remote_addr(), it.rtt, it.cwnd, it.bandwidth_estimate.map(|it| it / 1_000_000),
+            it.sent_packets, it.lost_packets, it.congestion_events, it.spurious_congestion_events, it.current_mtu
+        );
+    }
 }
 
 async fn open_endpoint(

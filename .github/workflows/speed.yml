@@ -13,7 +13,17 @@ jobs:
   speed:
     name: Speed
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        settings:
+          - A=now
+          - NAT_LAB_STEADY=1
+          - NAT_LAB_STEADY=1 NAT_LAB_CUBIC=1 NAT_LAB_PACKETS=3 NAT_LAB_TIME=1.125
+          - NAT_LAB_STEADY=1 NAT_LAB_PACKETS=3 NAT_LAB_TIME=1.125
+          - NAT_LAB_STEADY=1 NAT_LAB_TIME=1.125
+          - NAT_LAB_TIME=4
     env:
       CARGO_INCREMENTAL: '0'
     steps:
@@ -45,8 +55,5 @@ jobs:
       - name: Measure
         run: |
           nproc
-          export NAT_LAB_ROUNDS=2 TMPDIR=/dev/shm
-          echo "##### now"; /tmp/lab speed || true
-          echo "##### now, no packet overtakes another"; NAT_LAB_STEADY=1 /tmp/lab speed || true
-          echo "##### large windows"; NAT_LAB_WINDOW=16000000 /tmp/lab speed || true
-          echo "##### large windows, no packet overtakes another"; NAT_LAB_WINDOW=16000000 NAT_LAB_STEADY=1 /tmp/lab speed || true
+          export NAT_LAB_ROUNDS=2 TMPDIR=/dev/shm ${{ matrix.settings }}
+          timeout 900 /tmp/lab speed || true

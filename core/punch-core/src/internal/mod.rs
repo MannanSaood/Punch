@@ -8,6 +8,7 @@ pub mod doctor;
 pub mod folder;
 pub mod forward;
 pub(crate) mod guess;
+pub(crate) mod hash;
 pub mod logger;
 pub mod opened;
 pub mod pairing;

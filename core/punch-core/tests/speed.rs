@@ -127,6 +127,12 @@ async fn files(size: u64) {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "only measures"]
 async fn speed() {
+    let piece = vec![7u8; 256 * 1024];
+    let began = Instant::now();
+    let mut hasher = sha2::Sha512::default();
+    (0..2048).for_each(|_| sha2::Digest::update(&mut hasher, &piece));
+    std::hint::black_box(sha2::Digest::finalize(hasher));
+    show("SHA-512, one core", 512 * MB, began);
     raw("QUIC alone, CUBIC", QuicTransportConfig::default()).await;
     let bbr = || {
         QuicTransportConfig::builder()
