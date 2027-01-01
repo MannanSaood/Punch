@@ -51,6 +51,8 @@ struct Line {
     parts: BTreeMap<u8, Parts>,
     until: u8,
     last: u8,
+    /// All of them, while `until` starts again after 255.
+    count: u32,
 }
 
 impl Line {
@@ -68,6 +70,7 @@ impl Line {
             parts: BTreeMap::new(),
             until: 255,
             last: 255,
+            count: 0,
         }
     }
 
@@ -103,9 +106,11 @@ impl Line {
         let (time, _, parts) = self.parts.remove(&frame).unwrap();
         self.until = frame;
         let mut data: Vec<u8> = parts.into_values().flatten().collect();
-        // These tests stay below 256 frames.
         let mut start = self.mask;
-        start[11] ^= frame;
+        for (at, byte) in start[8..12].iter_mut().zip(self.count.to_be_bytes()) {
+            *at ^= byte;
+        }
+        self.count += 1;
         ctr::Ctr128BE::<Aes128>::new(&self.key.into(), &start.into()).apply_keystream(&mut data);
         Some(Shown {
             is_sound: self.is_sound,
@@ -193,6 +198,10 @@ async fn stream(
 
 impl Fake {
     pub async fn start(mood: Mood, loses: u32) -> Self {
+        Self::start_at("127.0.0.1:0", mood, loses).await
+    }
+
+    pub async fn start_at(address: &str, mood: Mood, loses: u32) -> Self {
         let key = rcgen::KeyPair::generate().unwrap();
         let cert = rcgen::CertificateParams::default()
             .self_signed(&key)
@@ -204,7 +213,7 @@ impl Fake {
             .with_no_client_auth()
             .with_single_cert(vec![cert.der().clone()], secret)
             .unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = TcpListener::bind(address).await.unwrap();
         let address = listener.local_addr().unwrap();
         let (show, shown) = mpsc::unbounded_channel();
         let (say, said) = mpsc::unbounded_channel();

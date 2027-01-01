@@ -26,6 +26,7 @@ export const icons = {
   done: 'M4 10.5l4 4L16 6',
   play: 'M7 4l9 6-9 6z',
   next: 'M8 4l6 6-6 6',
+  cast: 'M3 8V4h14v12h-5M3 11a5 5 0 0 1 5 5M3 14.5a1.5 1.5 0 0 1 1.5 1.5',
   stop: 'M5 5h10v10H5z',
 }
 export type IconName = keyof typeof icons

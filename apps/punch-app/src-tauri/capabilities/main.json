@@ -49,6 +49,7 @@
     "allow-open-pointer",
     "allow-open-port",
     "allow-open-terminal",
+    "allow-open-tv",
     "allow-overview",
     "allow-pair",
     "allow-paste-code",

@@ -23,6 +23,8 @@ pub enum Page {
     Question,
     Sign,
     Terminal,
+    /// Shows this computer on a TV.
+    Tv,
     /// For the pointer and the keyboard of another computer. Only phones have it.
     Pointer,
 }
@@ -130,6 +132,7 @@ pub struct Control {
 #[cfg(target_os = "android")]
 mod no_desktop {
     use super::*;
+    use serde_json::Value;
     use tauri::AppHandle;
 
     fn not_here<T>() -> Result<T> {
@@ -159,6 +162,30 @@ mod no_desktop {
     pub fn sign_open(_: &AppHandle) -> Result<()> {
         not_here()
     }
+
+    pub async fn open_tv(_: &AppHandle) -> Result<()> {
+        not_here()
+    }
+
+    pub async fn tv_find(_: &AppHandle) -> Result<Value> {
+        not_here()
+    }
+
+    pub async fn tv_connect(_: &AppHandle, _: &str) -> Result<bool> {
+        not_here()
+    }
+
+    pub async fn tv_start(_: &AppHandle, _: Value, _: bool) -> Result<Value> {
+        not_here()
+    }
+
+    pub async fn tv_add(_: &AppHandle, _: &[u8]) -> Result<Value> {
+        not_here()
+    }
+
+    pub fn tv_stop(_: &AppHandle) -> Result<()> {
+        not_here()
+    }
 }
 #[cfg(target_os = "android")]
 pub use no_desktop::*;
@@ -184,6 +211,7 @@ impl Page {
             "question" | "answer" => Self::Question,
             name if name.starts_with("sign_") => Self::Sign,
             name if name.starts_with("terminal_") => Self::Terminal,
+            name if name.starts_with("tv_") => Self::Tv,
             name if name.starts_with("pointer_") => Self::Pointer,
             _ => Self::Main,
         }
@@ -199,6 +227,7 @@ impl Page {
             "/question.html" => Self::Question,
             "/sign.html" => Self::Sign,
             "/terminal.html" => Self::Terminal,
+            "/tv.html" => Self::Tv,
             "/pointer.html" => Self::Pointer,
             _ => return None,
         };
@@ -206,6 +235,7 @@ impl Page {
             Self::Main => label == MAIN,
             Self::Question => label.starts_with("question-"),
             Self::Sign => label == "sign",
+            Self::Tv => label == "tv",
             Self::Terminal if cfg!(target_os = "android") => label == MAIN,
             Self::Terminal => label.starts_with("terminal-"),
             Self::Pointer => cfg!(target_os = "android") && label == MAIN,
@@ -549,6 +579,7 @@ mod tests {
             Some(Page::Terminal)
         );
         assert_eq!(at("sign", &format!("{own}/sign.html")), Some(Page::Sign));
+        assert_eq!(at("tv", &format!("{own}/tv.html")), Some(Page::Tv));
         for (label, url) in [
             ("main", format!("{own}/sign.html")),
             ("sign", format!("{own}/question.html")),
@@ -556,6 +587,8 @@ mod tests {
             ("main", format!("{own}/question.html")),
             ("main", format!("{own}/terminal.html")),
             ("main", format!("{own}/pointer.html")),
+            ("main", format!("{own}/tv.html")),
+            ("tv", format!("{own}/")),
             ("terminal-7", format!("{own}/pointer.html")),
             ("terminal-7", format!("{own}/question.html")),
             ("terminal-7", format!("{own}/")),

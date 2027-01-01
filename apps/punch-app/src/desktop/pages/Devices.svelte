@@ -1,9 +1,11 @@
 <script lang="ts">
+  import { openTv } from '../../shared/api.ts'
   import { visible } from '../../shared/format.ts'
   import Cog from '../Cog.svelte'
   import { useDesk } from '../desk.svelte.ts'
   import DeviceShape from '../DeviceShape.svelte'
   import Icon from '../Icon.svelte'
+  import { canCast } from '../tv/can.ts'
 
   const desk = useDesk()
   const all = $derived(desk.punch.devices)
@@ -13,7 +15,10 @@
     desk.reachable && !desk.reachable.includes(id) ? 'Not reachable now' : ''
 </script>
 
-<h1 id="title" tabindex="-1">Devices</h1>
+<div class="top">
+  <h1 id="title" tabindex="-1">Devices</h1>
+  {#if canCast()}<button onclick={() => desk.run(openTv)}><Icon name="cast" />Show on a TV</button>{/if}
+</div>
 {#if !all.length}<p class="lead">No paired devices yet. Pair one to send without a code.</p>{/if}
 <ul class="tiles fill" style:--least="calc(var(--unit) * {size} + 2.5rem)">
   {#each all as device (device.id)}
@@ -34,5 +39,6 @@
 </ul>
 
 <style>
+  .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
   .tiles { align-content: center; }
 </style>

@@ -72,6 +72,8 @@ Both on one computer with Windows. The person's part, such as every click on a q
 | A phone that really rings, also when silent, and the battery that it tells | **Not tested** |
 | Notifications of a phone: nothing without a yes on both sides, several become one call, and they stop when one side turns it off | Passed on Windows, with a list in place of the screen |
 | Notifications that Windows, macOS or Linux really shows, and those of a real phone | **Not tested** |
+| The screen on a TV: starting, pictures and sound, 8 % of all packets lost, ending it on either side | Passed on Windows with a pretended TV on the same computer, and a drawn picture. 352 pictures in 12 seconds arrived and could be decoded in order |
+| The screen on a real TV, a real screen for longer than some seconds, and the sound of the computer | **Not tested** |
 | Vibration: which touch asks for which one, and each part can be turned off | Passed in a browser, with a list in place of the phone |
 | How that feels on a real phone | **Not tested** |
 | Media keys between two apps on one computer: refused without the permission, no question with it, nothing else possible, and over when it is taken away | Passed on Windows, with a list in place of the real keys |

@@ -1,0 +1,19 @@
+{
+  "identifier": "tv",
+  "description": "The window that shows this computer on a TV. It can look for TVs in this network and send them what the person chose to show. Nothing else of Punch is open to it.",
+  "platforms": [
+    "windows",
+    "macOS",
+    "linux"
+  ],
+  "windows": [
+    "tv"
+  ],
+  "permissions": [
+    "allow-tv-add",
+    "allow-tv-connect",
+    "allow-tv-find",
+    "allow-tv-start",
+    "allow-tv-stop"
+  ]
+}

@@ -4,7 +4,7 @@ use crate::stream::{Pace, Secret, Stream, DELAY};
 use crate::Connected;
 use anyhow::{ensure, Context};
 use data_encoding::HEXLOWER;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::UdpSocket;
@@ -25,7 +25,7 @@ const PICTURES: u32 = 90_000;
 /// Longer than any picture.
 const LONGEST: usize = 8 * 1024 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Codec {
     H264,
@@ -33,6 +33,7 @@ pub enum Codec {
 }
 
 /// What this computer can send, the best first.
+#[derive(Deserialize)]
 pub struct Offer {
     pub codecs: Vec<Codec>,
     pub sound: bool,
@@ -607,6 +608,35 @@ mod tests {
         show.add(piece).await;
         let end = timeout(Duration::from_secs(5), show.ended()).await;
         assert_eq!(end.unwrap(), End::There);
+    }
+
+    /// For the app: writes what it gets into a file, until the app ends it.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "waits for an app"]
+    async fn a_tv_to_try() {
+        let set = |name: &str| std::env::var(name).unwrap();
+        let address = set("PUNCH_TEST_TV");
+        let loses = std::env::var("PUNCH_TEST_LOSES").map_or(0, |it| it.parse().unwrap());
+        let mut fake = Fake::start_at(&address, Mood::Good, loses).await;
+        let mut pictures = std::fs::File::create(set("PUNCH_TEST_FILE")).unwrap();
+        let (mut all, mut sound, mut bytes) = (Vec::new(), 0, 0);
+        while let Some(it) = fake.shown.recv().await {
+            if it.is_sound {
+                sound += 1;
+                continue;
+            }
+            std::io::Write::write_all(&mut pictures, &it.data).unwrap();
+            bytes += it.data.len();
+            all.push(it.time);
+        }
+        let took = (all[all.len() - 1] - all[0]) / PICTURES;
+        println!(
+            "{} pictures, {sound} of sound, {bytes} bytes, {took} s",
+            all.len()
+        );
+        while let Ok(it) = fake.said.try_recv() {
+            print!("{it} ");
+        }
     }
 
     #[test]

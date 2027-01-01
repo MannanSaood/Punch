@@ -358,6 +358,18 @@ Text that somebody copies on one device can then be pasted on the other. **This 
 - Punch neither keeps, lists nor logs them, on both sides. A computer that cannot be reached does not get them later. The system of the computer may keep them in its list.
 - It ends with one click on either side, at once, and when the device is removed.
 
+### The screen on a TV
+
+This has nothing to do with paired devices. The screen goes to a TV with Google Cast in the same network, and never over the internet. **This went ahead without the owner looking at this design.**
+
+- **A person chooses each time.** The web view asks what to show, and no page can answer that. Nothing goes to the TV before. Nobody can start it from another device. It ends with the window, a button, the TV, or when the TV says nothing for 15 seconds.
+- **A page of its own** (`tv.html`) has the commands for it, and nothing else of Punch. The main page can only open it.
+- **Anybody in the network can say that they are a TV, and call it "Living room".** So Punch checks what Chrome checks: the TV has to sign the certificate of this very connection with a key for which Google vouches. Whoever passes the answer of a real TV on has another certificate. If the check fails, a question says what that means, and Rust refuses to show anything without a yes. Old devices that only sign with SHA-1 count as not checked.
+- Punch does not fetch the list of keys that Google has called back. A key that was stolen from a real TV would pass.
+- **Pictures and sound are encrypted** with AES-128 and keys that are new each time, and go to the TV through the checked connection. That is what Google Cast prescribes. **It does not notice if somebody in the network changes them on the way**, and they see how much is sent and when.
+- Only addresses of private networks are asked and used. What a TV sends is read in Rust without `unsafe`, with fixed limits.
+- The page gets the name and the model of the TV as text without hidden characters, and never its address.
+
 ## The apps
 
 - **Desktop:** questions that give access appear in a separate window with its own small page. Only that window may answer them. Tauri lets every window call every command unless told otherwise, so all commands are declared in the build (`AppManifest::commands`), given to windows one by one, and Rust checks the name of the calling window again. The main page cannot open windows.
@@ -439,6 +451,8 @@ There is one version of the paired protocol. It is part of the name of the proto
 | If Android ends Punch while the phone rings, alarms stay that loud until Punch starts again | It lasts only half a minute, and the volume from before is kept on the phone |
 | Whoever sees the screen of the computer reads the messages of the phone, and codes for signing in. Somebody with both the computer and a password could sign in with them | Off at first, and the question says so. Android 15 and later hide many such codes from apps like Punch, which nobody tested. Turn it off for a computer that others use |
 | A phone that was taken over can show any text on the computer, for example "call this number" | It always starts with the name of the phone, and nothing opens |
+| Everybody who sees the TV sees what is on the screen, also codes, questions of Punch and messages that come in. The TV itself could keep it | The window says so. Show one window instead of the whole screen |
+| Google Cast does not notice if somebody in the same network changes the pictures on the way | It is how Google Cast works. They cannot see them, but they could make them unreadable |
 | A link that somebody opens can lead to a harmful page | The question shows all of it before anything happens |
 | With a shared clipboard, a password without a mark goes to the other device, and so does anything else that is private | The question says so. Only text, only to a device that somebody chose, and it is off at first |
 | With a shared clipboard, the other device can replace what is on the clipboard here at any time, such as an address or a command right before somebody pastes it | Nobody can be asked each time without making it useless. The question says that it is replaced. Only turn it on for your own devices |

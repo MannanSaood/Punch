@@ -7,6 +7,7 @@ use punch_app::*;
 use punch_core::devices::remote::{Action, MediaKey};
 use punch_core::devices::{DeviceInfo, Permission};
 use serde::Serialize;
+use serde_json::Value;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State, Webview};
 use tokio::sync::broadcast;
@@ -693,6 +694,58 @@ pub async fn sign_stop(webview: Webview, app: App<'_>) -> Result<()> {
     app.stop_terminals().await
 }
 
+// ─── The window that shows this computer on a TV ─────────────────────────────
+// What goes in and out is what `punch-tv` has, which phones do not.
+
+#[tauri::command]
+pub async fn open_tv(webview: Webview, handle: AppHandle) -> Result<()> {
+    only(Page::Main, &webview)?;
+    pages::open_tv(&handle).await
+}
+
+#[tauri::command]
+pub async fn tv_find(webview: Webview, handle: AppHandle) -> Result<Value> {
+    only(Page::Tv, &webview)?;
+    pages::tv_find(&handle).await
+}
+
+#[tauri::command]
+pub async fn tv_connect(webview: Webview, handle: AppHandle, id: String) -> Result<bool> {
+    only(Page::Tv, &webview)?;
+    pages::tv_connect(&handle, &id).await
+}
+
+/// `sure` if the person wants it although this may not be a TV.
+#[tauri::command]
+pub async fn tv_start(
+    webview: Webview,
+    handle: AppHandle,
+    offer: Value,
+    sure: bool,
+) -> Result<Value> {
+    only(Page::Tv, &webview)?;
+    pages::tv_start(&handle, offer, sure).await
+}
+
+#[tauri::command]
+pub async fn tv_add(
+    webview: Webview,
+    handle: AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Value> {
+    only(Page::Tv, &webview)?;
+    match request.body() {
+        tauri::ipc::InvokeBody::Raw(pieces) => pages::tv_add(&handle, pieces).await,
+        _ => Err(pages::other("these are no pictures")),
+    }
+}
+
+#[tauri::command]
+pub fn tv_stop(webview: Webview, handle: AppHandle) -> Result<()> {
+    only(Page::Tv, &webview)?;
+    pages::tv_stop(&handle)
+}
+
 // ─── The page of a terminal ──────────────────────────────────────────────────
 // It cannot say which device or session: that belongs to the window. The ticket
 // is in the address of the page, see `pages::Terminals`.
@@ -935,6 +988,7 @@ mod tests {
             ("sign", include_str!("../capabilities/sign.json")),
             ("terminal", include_str!("../capabilities/terminal.json")),
             ("pointer", include_str!("../capabilities/pointer.json")),
+            ("tv", include_str!("../capabilities/tv.json")),
         ];
         for name in declared {
             let allowed = format!("\"allow-{}\"", name.replace('_', "-"));
@@ -944,6 +998,7 @@ mod tests {
                 "answer" | "question" => "question",
                 it if it.starts_with("sign_") => "sign",
                 it if it.starts_with("terminal_") => "terminal",
+                it if it.starts_with("tv_") => "tv",
                 it if it.starts_with("pointer_") => "pointer",
                 _ => "main",
             };

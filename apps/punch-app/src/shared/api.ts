@@ -104,6 +104,20 @@ export const messages = (id: string) => invoke<T.Message[]>('messages', { id })
 /** Opens the page of the terminal. On Android it replaces this one. */
 export const openTerminal = (device: string) => invoke<void>('open_terminal', { device })
 
+/** Computers only: opens the window that shows this one on a TV. */
+export const openTv = () => invoke<void>('open_tv')
+/** Only for that window. */
+export const tv = {
+  /** Takes some seconds, and ends whatever was shown. */
+  find: () => invoke<T.Tv[]>('tv_find'),
+  /** Whether it surely is a TV. If not, a person has to say that it is fine. */
+  connect: (id: string) => invoke<boolean>('tv_connect', { id }),
+  start: (offer: T.TvOffer, sure: boolean) => invoke<T.TvChosen>('tv_start', { offer, sure }),
+  /** What `pack` made. Empty ones only ask how it goes. */
+  add: (pieces: Uint8Array) => call<T.TvNow>('tv_add', pieces),
+  stop: () => invoke<void>('tv_stop'),
+}
+
 /** Phones only: opens the page for the pointer of a computer, in place of this one. */
 export const openPointer = (device: string) => invoke<void>('open_pointer', { device })
 /** Starts to use the keys for media of a computer, without a question there. They
