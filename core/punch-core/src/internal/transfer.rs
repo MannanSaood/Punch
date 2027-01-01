@@ -1476,7 +1476,13 @@ async fn fetch_small(
             .open(&place)
             .context("a file of the folder cannot be created")?;
         std::io::Write::write_all(&mut file, &content)
-            .context("Disk write failed; check the available space")
+            .context("Disk write failed; check the available space")?;
+        drop(file);
+        anyhow::ensure!(
+            std::fs::read(&place)? == content,
+            "a file of the folder was saved damaged"
+        );
+        Ok(())
     })
     .await?
 }
@@ -1649,7 +1655,8 @@ async fn fetch_chunks(
     total_bar.set_position(meta.total_size);
     total_bar.finish_with_message("Verifying...");
 
-    // Each part was hashed as it arrived, and that of the file follows from them.
+    // Each part was hashed as it arrived and again from the disk. The checksum of
+    // the file follows from them.
     let parts: Option<Vec<hash::Hash>> = {
         let states = chunk_states.lock().await;
         let part = |it: &ChunkState| hash::read(&it.checksum);
@@ -1863,6 +1870,12 @@ impl Fetching {
         if hash != expected {
             self.start_again(&chunk).await;
             return Ok(Stream::Broken(anyhow::anyhow!("a part arrived damaged")));
+        }
+        // And this is what the disk has of it, before the file gets its name.
+        let there = hash_range(&self.partial, chunk.offset, chunk.size).await?;
+        if there.finish() != hash {
+            self.start_again(&chunk).await;
+            return Ok(Stream::Broken(anyhow::anyhow!("a part was saved damaged")));
         }
         self.finished(chunk.index, hash::text(&hash)).await;
         Ok(Stream::Done)
@@ -2126,18 +2139,22 @@ async fn finalize_received_file(
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
         _ => {}
     }
-    // What arrived was right. This is what the disk has of it now.
-    let verified = match open_regular_no_follow(&place, true, false, false).await {
-        Ok(file) => {
-            let file = Arc::new(file.into_std().await);
-            let size = file.metadata()?.len();
-            checksum_of(&file, size).await? == expected_checksum
-        }
-        Err(_) => false,
+    // All parts were right when they were written. Once more for what has the
+    // name now.
+    let reading = async {
+        let file = open_regular_no_follow(&place, true, false, false).await?;
+        let file = Arc::new(file.into_std().await);
+        let size = file.metadata()?.len();
+        let checksum = checksum_of(&file, size).await?;
+        anyhow::ensure!(
+            checksum == expected_checksum,
+            "receive work file changed before finalization"
+        );
+        anyhow::Ok(())
     };
-    if !verified {
+    if let Err(error) = reading.await {
         let _ = tokio::fs::remove_file(&place).await;
-        anyhow::bail!("receive work file changed before finalization");
+        return Err(error);
     }
     Ok(place)
 }

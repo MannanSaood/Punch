@@ -109,7 +109,7 @@ const KNOCK_ALPN: &[u8] = b"punch/knock";
 
 /// Goes up with every change of what two devices say to each other. Nothing
 /// older is understood, because each fallback would be one more thing to attack.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 /// The version of a message, which every version of Punch can read. Before this
 /// existed, there was none.
@@ -357,11 +357,18 @@ pub(crate) fn endpoint_builder(purpose: Purpose, mode: RelayMode) -> Builder {
 /// as in the TCP of Linux: twice the time to the other side and back.
 const LOST_AFTER: f32 = 2.0;
 
-/// How much can be on the way at once, for one stream and for all of them. On a
-/// line of 1 Gbit/s, that fills a quarter of a second. Nobody can make this
-/// device keep more.
-const STREAM_WINDOW: u32 = 4_000_000;
-const WINDOW: u32 = 32_000_000;
+/// How much one stream can have on the way, and so how much of it this device
+/// keeps if nobody reads it.
+const STREAM_WINDOW: u32 = 2_500_000;
+/// The same for all streams of a connection. A file comes in up to eight. That
+/// fills a line of 1 Gbit/s for a sixth of a second.
+const WINDOW: u32 = 8 * STREAM_WINDOW;
+
+/// Each of so many streams can be stuck without the others having to wait.
+pub(crate) fn make_room(connection: &Connection, streams: usize) {
+    let streams = u32::try_from(streams).unwrap_or(u32::MAX);
+    connection.set_receive_window(STREAM_WINDOW.saturating_mul(streams).into());
+}
 
 /// The usual way, CUBIC, takes each lost packet as a sign of a full line and slows
 /// down a lot. Wi-Fi and mobile data lose some all the time. BBR goes by how fast

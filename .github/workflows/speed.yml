@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [computer, lab]
+        what: [computer, 'in order', 'overtaking']
     env:
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
@@ -34,7 +34,7 @@ jobs:
             ~/.cargo/git
             core/target
           key: speed-${{ matrix.what }}-${{ github.sha }}
-          restore-keys: speed-${{ matrix.what }}-
+          restore-keys: speed-
       - name: Prepare
         run: |
           sudo apt-get update
@@ -51,15 +51,11 @@ jobs:
         if: matrix.what == 'computer'
         working-directory: core/punch-core
         run: |
-          export TMPDIR=/dev/shm
-          /tmp/speed --ignored --nocapture
-          NO_RAW=1 perf record -F 499 -g -o /tmp/perf /tmp/speed --ignored --nocapture || true
-          perf report -i /tmp/perf --no-children --percent-limit 0.7 -g none --stdio 2>/dev/null | head -80
+          export TMPDIR=/dev/shm NO_RAW=1
+          for it in 1 2 3; do /tmp/speed --ignored --nocapture; done
       - name: The lab
-        if: matrix.what == 'lab'
+        if: matrix.what != 'computer'
         run: |
-          export TMPDIR=/dev/shm NAT_LAB_ROUNDS=2 NAT_LAB_ONLY="large file"
-          vmstat 3 > /tmp/load & 
-          perf record -a -F 199 -g -o /tmp/perf /tmp/lab speed || true
-          cat /tmp/load
-          perf report -i /tmp/perf --no-children --percent-limit 0.7 -g none --sort comm,dso,symbol --stdio 2>/dev/null | head -80
+          export TMPDIR=/dev/shm NAT_LAB_ROUNDS=2
+          if [ "${{ matrix.what }}" = "in order" ]; then export NAT_LAB_STEADY=1; fi
+          /tmp/lab speed || true

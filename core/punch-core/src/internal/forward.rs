@@ -4,7 +4,7 @@
 //! datagram. The host decides the port when it makes the code. The guest never
 //! names a port, so it cannot ask for a different one.
 
-use super::peer::{check_uses, Ending, Hosting, Joined, Patience, Purpose, CLOSE_DONE};
+use super::peer::{self, check_uses, Ending, Hosting, Joined, Patience, Purpose, CLOSE_DONE};
 use crate::code::PairingCode;
 use crate::{Failure, FailureKind, OperationContext, SessionEvent};
 use anyhow::Context;
@@ -297,6 +297,7 @@ async fn share(
     traffic: &Arc<Traffic>,
     context: &OperationContext,
 ) -> Ending {
+    peer::make_room(connection, MAX_STREAMS + 1);
     let mut tunnels = JoinSet::new();
     let streams = async {
         let slots = Arc::new(Semaphore::new(MAX_STREAMS));
@@ -585,6 +586,7 @@ async fn use_port(
     traffic: &Arc<Traffic>,
     context: &OperationContext,
 ) -> Ending {
+    peer::make_room(connection, MAX_STREAMS + 1);
     let mut tunnels = JoinSet::new();
     let streams = async {
         let Some(listener) = &ports.tcp else {
@@ -1083,6 +1085,31 @@ mod tests {
             }
         })
         .await;
+    }
+
+    /// Downloads that are paused must not hold up everything else.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn connections_that_nobody_reads_leave_room_for_others() {
+        let (listener, port) = service().await;
+        tokio::spawn(async move {
+            loop {
+                let (mut tcp, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let piece = vec![7; 256 * 1024];
+                    while tcp.write_all(&piece).await.is_ok() {}
+                });
+            }
+        });
+        let forwarding = forward(port, ForwardProtocol::Tcp).await;
+        let mut stuck = Vec::new();
+        for _ in 0..12 {
+            stuck.push(connect(forwarding.port).await);
+        }
+        // Until as much as possible waits for them.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let mut other = connect(forwarding.port).await;
+        let mut enough = vec![0; 4 * 1024 * 1024];
+        within(other.read_exact(&mut enough)).await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]
