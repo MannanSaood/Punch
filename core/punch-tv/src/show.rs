@@ -654,13 +654,17 @@ mod tests {
             .collect()
     }
 
-    /// `cast_receiver` of the Open Screen project, which has to be in this network.
+    /// `cast_receiver` of the Open Screen project, at `PUNCH_TEST_TV`.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs the receiver of Open Screen"]
     async fn the_receiver_of_open_screen() {
-        let found = crate::find(Duration::from_secs(4)).await;
-        println!("found {found:#?}");
-        let tv = Connected::to(&found[0]).await.unwrap();
+        let tv = Tv {
+            id: "1".into(),
+            name: "TV".into(),
+            model: String::new(),
+            address: std::env::var("PUNCH_TEST_TV").unwrap().parse().unwrap(),
+        };
+        let tv = Connected::to(&tv).await.unwrap();
         println!("real: {}", tv.is_real);
         assert_eq!(tv.is_real, std::env::var_os("PUNCH_TEST_ROOT").is_some());
         let codecs = vec![Codec::H264, Codec::Vp8];
