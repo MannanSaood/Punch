@@ -11,6 +11,7 @@ mod seen;
 mod service;
 mod sign;
 mod tray;
+mod phone;
 mod tv;
 mod updates;
 
@@ -93,6 +94,7 @@ pub fn options(_: &tauri::App) -> anyhow::Result<Options> {
 pub fn open(handle: &AppHandle) -> anyhow::Result<()> {
     handle.manage(updates::Newer::default());
     handle.manage(tv::Tvs::default());
+    handle.manage(phone::Phone::default());
     handle.manage(Keys {
         kill: Mutex::new(Shortcut::Works),
         clipboard: Mutex::new(Shortcut::Works),
@@ -284,6 +286,7 @@ fn on_window_event(window: &Window, event: &WindowEvent) {
                 let _ = app.answer(id, Answer::default());
             } else {
                 tv::closed(handle, label);
+                phone::closed(handle, label);
                 handle.state::<Terminals>().end(label, &app);
             }
         }
@@ -447,6 +450,7 @@ pub fn desktop(handle: &AppHandle) -> Result<Desktop> {
     })
 }
 
+pub use phone::{open_phone, phone_act, phone_seen, phone_start, phone_whole};
 pub use tv::{open_tv, tv_add, tv_connect, tv_find, tv_start, tv_stop};
 pub use updates::update;
 

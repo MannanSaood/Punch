@@ -746,6 +746,57 @@ pub fn tv_stop(webview: Webview, handle: AppHandle) -> Result<()> {
     pages::tv_stop(&handle)
 }
 
+// ─── The window with the screen of a phone ───────────────────────────────────
+
+#[tauri::command]
+pub async fn open_phone(webview: Webview, handle: AppHandle, device: String) -> Result<()> {
+    only(Page::Main, &webview)?;
+    pages::open_phone(&handle, &device).await
+}
+
+/// Android only: opens the settings where Punch may be allowed to touch the screen.
+#[tauri::command]
+pub async fn open_fingers(webview: Webview) -> Result<()> {
+    only(Page::Main, &webview)?;
+    pages::open_fingers().await
+}
+
+#[tauri::command]
+pub async fn phone_start(
+    webview: Webview,
+    handle: AppHandle,
+    app: App<'_>,
+    session: Channel<Box<Session>>,
+    pictures: Channel<tauri::ipc::InvokeResponseBody>,
+) -> Result<Peer> {
+    only(Page::Phone, &webview)?;
+    let events = app.subscribe();
+    let (id, peer) = pages::phone_start(&handle, pictures).await?;
+    let told = move |it| session.send(it).is_ok();
+    follow(app.inner().clone(), id, events, told);
+    Ok(peer)
+}
+
+/// The page has drawn a picture.
+#[tauri::command]
+pub fn phone_seen(webview: Webview, handle: AppHandle) -> Result<()> {
+    only(Page::Phone, &webview)?;
+    pages::phone_seen(&handle)
+}
+
+/// The page cannot go on without a whole picture.
+#[tauri::command]
+pub fn phone_whole(webview: Webview, handle: AppHandle) -> Result<()> {
+    only(Page::Phone, &webview)?;
+    pages::phone_whole(&handle)
+}
+
+#[tauri::command]
+pub fn phone_act(webview: Webview, handle: AppHandle, input: Input) -> Result<()> {
+    only(Page::Phone, &webview)?;
+    pages::phone_act(&handle, input)
+}
+
 // ─── The page of a terminal ──────────────────────────────────────────────────
 // It cannot say which device or session: that belongs to the window. The ticket
 // is in the address of the page, see `pages::Terminals`.
@@ -989,6 +1040,7 @@ mod tests {
             ("terminal", include_str!("../capabilities/terminal.json")),
             ("pointer", include_str!("../capabilities/pointer.json")),
             ("tv", include_str!("../capabilities/tv.json")),
+            ("phone", include_str!("../capabilities/phone.json")),
         ];
         for name in declared {
             let allowed = format!("\"allow-{}\"", name.replace('_', "-"));
@@ -999,6 +1051,7 @@ mod tests {
                 it if it.starts_with("sign_") => "sign",
                 it if it.starts_with("terminal_") => "terminal",
                 it if it.starts_with("tv_") => "tv",
+                it if it.starts_with("phone_") => "phone",
                 it if it.starts_with("pointer_") => "pointer",
                 _ => "main",
             };

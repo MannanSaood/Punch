@@ -45,6 +45,8 @@
     "open_port",
     "open_terminal",
     "open_tv",
+    "open_phone",
+    "open_fingers",
     "overview",
     "pair",
     "paste_code",
@@ -90,6 +92,11 @@
     "tv_find",
     "tv_start",
     "tv_stop",
+    // The window with the screen of a phone
+    "phone_act",
+    "phone_seen",
+    "phone_start",
+    "phone_whole",
     // The page of a terminal
     "terminal_close",
     "terminal_relay",

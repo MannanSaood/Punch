@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import {
-    askPermissions, askRemove, askSharedClipboard, askUnaskedFiles, askUnattended, chat, deny, denySharedClipboard, denyUnaskedFiles, denyUnattended, openTerminal, ring, sendClipboard, setClipboardKey,
+    askPermissions, askRemove, askSharedClipboard, askUnaskedFiles, askUnattended, chat, deny, denySharedClipboard, denyUnaskedFiles, denyUnattended, openPhone, openTerminal, ring, sendClipboard, setClipboardKey,
   } from '../../shared/api.ts'
   import type { Device, Permission } from '../../shared/types.ts'
   import Back from '../Back.svelte'
@@ -10,6 +10,7 @@
   import Icon from '../Icon.svelte'
   import More from '../More.svelte'
   import Name from '../Name.svelte'
+  import { canSee } from '../phone/can.ts'
   import NameField from '../NameField.svelte'
   import Switch from '../Switch.svelte'
   import { date, isPhone, moment, system, trouble } from '../words.ts'
@@ -38,6 +39,7 @@
   })
 
   const rings = $derived(near && isPhone(device.platform) && !!view && 'permissions' in view && view.permissions.includes('find'))
+  const sees = $derived(canSee() && near && device.platform === 'android' && !!view && 'permissions' in view && view.permissions.includes('phone'))
   async function makeRing() {
     await desk.run(async () => {
       await ring(device.id)
@@ -58,7 +60,7 @@
     ...(desk.here?.can_control ? ([['control', 'Use the pointer and the keyboard', 'Asks you every time']] as [Permission, string, string][]) : []),
   ])
   const there: Record<Permission, string> = {
-    files: 'send it files', clipboard: 'send it text to paste', ports: 'use ports that it shares', chat: 'start a chat', find: 'make it ring', notifications: 'show your notifications there', tv: 'show your screen on a TV there', media: 'play and pause there', terminal: 'open a terminal', control: 'use its pointer',
+    files: 'send it files', clipboard: 'send it text to paste', ports: 'use ports that it shares', chat: 'start a chat', find: 'make it ring', notifications: 'show your notifications there', tv: 'show your screen on a TV there', phone: 'see its screen', media: 'play and pause there', terminal: 'open a terminal', control: 'use its pointer',
   }
   const times = $derived(
     ([[1, '1 hour'], [8, '8 hours'], [24, '24 hours'], [24 * 7, '7 days'], [24 * 30, '30 days']] as [number, string][])
@@ -119,8 +121,9 @@
   <button class="large" onclick={() => desk.begin(() => sendClipboard(device.id))}>Send clipboard</button>
   {#if !isPhone(device.platform)}
     <button class="large" onclick={() => desk.run(() => openTerminal(device.id))}>Terminal</button>
-  {:else if rings}
-    <button class="large" onclick={makeRing}>Ring</button>
+  {:else}
+    {#if sees}<button class="large" onclick={() => desk.run(() => openPhone(device.id))}>Show screen</button>{/if}
+    {#if rings}<button class="large" onclick={makeRing}>Ring</button>{/if}
   {/if}
 </div>
   {/if}

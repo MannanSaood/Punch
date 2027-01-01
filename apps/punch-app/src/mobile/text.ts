@@ -224,6 +224,15 @@ export const say = {
     looking: 'Checking',
   },
 
+  screen: {
+    title: 'This screen',
+    seen: (name: string) => `${name} sees this screen`,
+    note: 'Everything that is on it, also messages that come in.',
+    used: 'It can touch and type here as well.',
+    touch: 'Let it touch the screen',
+    touchNote: 'Turn on Punch in the Accessibility settings. If it is grey, open the app info of Punch, tap the three dots, and then "Allow restricted settings".',
+  },
+
   device: {
     title: 'Device',
     name: 'Your name for it',
@@ -242,9 +251,9 @@ export const say = {
     portOpen: 'Open on this phone',
     portOffered: 'Tap to open it here',
     here: 'What it may do on this phone',
-    may: { files: 'Files', clipboard: 'Clipboard', ports: 'Ports', chat: 'Chat', find: 'Find this phone', notifications: 'Show notifications', tv: 'TVs near here', media: 'Media keys', terminal: 'Terminal', control: 'Pointer and keyboard' },
-    mayLabel: { files: 'May send files to this phone', clipboard: 'May send you text to paste', ports: 'May open ports that this phone shares', chat: 'May start a chat', find: 'May make this phone ring and see its battery', notifications: 'May show its notifications here', tv: 'May show its screen on a TV near this phone', media: 'May press media keys', terminal: 'May open a terminal', control: 'May use the pointer and the keyboard' },
-    how: { files: 'Asks you every time', clipboard: 'Asks you every time', ports: 'Only ports that you share', chat: 'Asks you every time', find: 'Rings also when silent, and shows the battery. Does not ask', notifications: 'Does not ask', tv: 'Shows its screen on them. Does not ask', media: 'Does not ask', terminal: 'Asks you every time', control: 'Asks you every time' },
+    may: { files: 'Files', clipboard: 'Clipboard', ports: 'Ports', chat: 'Chat', find: 'Find this phone', notifications: 'Show notifications', tv: 'TVs near here', phone: 'This screen', media: 'Media keys', terminal: 'Terminal', control: 'Pointer and keyboard' },
+    mayLabel: { files: 'May send files to this phone', clipboard: 'May send you text to paste', ports: 'May open ports that this phone shares', chat: 'May start a chat', find: 'May make this phone ring and see its battery', notifications: 'May show its notifications here', tv: 'May show its screen on a TV near this phone', phone: 'May show and use the screen of this phone', media: 'May press media keys', terminal: 'May open a terminal', control: 'May use the pointer and the keyboard' },
+    how: { files: 'Asks you every time', clipboard: 'Asks you every time', ports: 'Only ports that you share', chat: 'Asks you every time', find: 'Rings also when silent, and shows the battery. Does not ask', notifications: 'Does not ask', tv: 'Shows its screen on them. Does not ask', phone: 'Asks you every time, and Android asks as well', media: 'Does not ask', terminal: 'Asks you every time', control: 'Asks you every time' },
     ring: 'Ring',
     touchpad: 'Touchpad',
     remote: 'Remote',

@@ -54,6 +54,7 @@
     if (it.kind === 'pair') return say.history.paired
     if (it.kind === 'send_clipboard' || it.kind === 'receive_clipboard') return say.clipboard
     if (it.kind === 'pointer') return say.device.touchpad
+    if (it.kind === 'hosted_phone') return say.screen.title
     return it.kind === 'terminal' || it.kind === 'hosted_terminal' ? say.history.terminal : say.home.receive
   }
 

@@ -262,7 +262,7 @@ impl Display for Own {
     }
 }
 
-/// Opens the settings of Android where Punch may be allowed to touch the screen.
+/// The settings of Android where Punch may be allowed to touch the screen.
 pub async fn open_fingers() -> Result<()> {
     phone::ask("openFingers", ()).await
 }

@@ -45,6 +45,7 @@ export function title(session: Session): string {
   return {
     open: 'A code', chat: 'Chat', terminal: 'Terminal', hosted_terminal: 'Terminal on this computer', pair: 'Pairing',
     media: 'Remote', pointer: 'Remote', hosted_pointer: 'Pointer of this computer',
+    phone: 'Screen of a phone', hosted_phone: 'This screen',
     send_clipboard: 'Sending the clipboard', receive_clipboard: 'Text to paste',
   }[kind]
 }

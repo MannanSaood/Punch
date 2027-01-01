@@ -17,6 +17,7 @@
   import More from './More.svelte'
   import { nav } from './nav.svelte.ts'
   import Problem from './Problem.svelte'
+  import Row from './Row.svelte'
   import { Rate } from './rate.svelte.ts'
   import StayReachable from './StayReachable.svelte'
   import Step from './Step.svelte'
@@ -285,6 +286,18 @@
         <button class="btn p" onclick={() => run(() => api.openPort(session.id))}>{say.ports.browser}</button>
       {/if}
     {/snippet}
+  </Step>
+{:else if phase.is === 'running' && session.kind === 'hosted_phone'}
+  <Step title={subject(session)}>
+    <div class="scroll">
+      <div class="stack">
+        <Wall {...drawing(session)} />
+        <p class="large">{say.screen.seen(name)}</p>
+        <p class="t2">{say.screen.note}{session.touches ? ` ${say.screen.used}` : ''}</p>
+        {#if !session.touches}<Row icon="pointer" title={say.screen.touch} note={say.screen.touchNote} onclick={() => run(api.openFingers)} />{/if}
+      </div>
+    </div>
+    {#snippet foot()}<button class="btn p" onclick={() => stopAndLeave(session.id)}>{say.stop}</button>{/snippet}
   </Step>
 {:else if phase.is === 'running'}
   <Step title={subject(session)}>

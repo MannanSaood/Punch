@@ -105,6 +105,25 @@ export const messages = (id: string) => invoke<T.Message[]>('messages', { id })
 export const openTerminal = (device: string) => invoke<void>('open_terminal', { device })
 
 /** Computers only: opens the window that shows this one on a TV. */
+/** Computers only: opens a window with the screen of a paired phone, which asks there. */
+export const openPhone = (device: string) => invoke<void>('open_phone', { device })
+/** Phones only: the settings of Android where Punch may be allowed to touch the screen. */
+export const openFingers = () => invoke<void>('open_fingers')
+
+/** Only for the window with the screen of a phone. */
+export const phone = {
+  /** `picture` has to return once it is drawn. They come one after the other. */
+  start(on: (it: T.Session) => void, picture: (it: ArrayBuffer) => void) {
+    const [session, pictures] = [new Channel<T.Session>(), new Channel<ArrayBuffer>()]
+    session.onmessage = on
+    pictures.onmessage = picture
+    return invoke<T.Peer>('phone_start', { session, pictures })
+  },
+  seen: () => invoke<void>('phone_seen'),
+  whole: () => invoke<void>('phone_whole'),
+  act: (input: T.PhoneInput) => invoke<void>('phone_act', { input }),
+}
+
 export const openTv = () => invoke<void>('open_tv')
 /** Only for that window. */
 export const tv = {

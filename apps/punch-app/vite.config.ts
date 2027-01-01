@@ -16,6 +16,7 @@ else {
   pages.question = at('question.html')
   pages.sign = at('sign.html')
   pages.tv = at('tv.html')
+  pages.phone = at('phone.html')
 }
 
 // The app freezes `Object.prototype` (`freezePrototype`), so that no script can
