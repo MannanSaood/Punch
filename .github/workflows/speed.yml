@@ -49,11 +49,12 @@ jobs:
           cp "$(grep -o 'target/release/deps/speed-[0-9a-f]*' /tmp/out | tail -1)" /tmp/speed
       - name: The lab
         run: |
-          export TMPDIR=/dev/shm NAT_LAB_ROUNDS=2 NAT_LAB_STEADY=1 NAT_LAB_ONLY=Ethernet
-          echo "VARIANT iperf"; NAT_LAB_ROUNDS=1 NAT_LAB_ONLY="large file" NAT_LAB_IPERF=1 /tmp/lab speed || true
+          export TMPDIR=/dev/shm NAT_LAB_ROUNDS=3 NAT_LAB_ONLY=Wi-Fi
           for again in 1 2; do
             echo "VARIANT now"; /tmp/lab speed || true
-            echo "VARIANT ack 10"; NAT_LAB_ACK=10,5,0 /tmp/lab speed || true
-            echo "VARIANT unpaced"; NAT_LAB_UNPACED=1 /tmp/lab speed || true
             echo "VARIANT unpaced ack 10"; NAT_LAB_UNPACED=1 NAT_LAB_ACK=10,5,0 /tmp/lab speed || true
+            echo "VARIANT unpaced"; NAT_LAB_UNPACED=1 /tmp/lab speed || true
+            echo "VARIANT steady now"; NAT_LAB_STEADY=1 /tmp/lab speed || true
+            echo "VARIANT steady unpaced ack 10"; NAT_LAB_STEADY=1 NAT_LAB_UNPACED=1 NAT_LAB_ACK=10,5,0 /tmp/lab speed || true
+            echo "VARIANT steady unpaced"; NAT_LAB_STEADY=1 NAT_LAB_UNPACED=1 /tmp/lab speed || true
           done
