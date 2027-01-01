@@ -595,11 +595,15 @@ export async function phone(tools: Tools, camera: boolean) {
     shot('phone-link-question')
     const browser = !shell('cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.VIEW', '-c', 'android.intent.category.BROWSABLE', '-d', 'https://example.org').includes('No activity')
     // Without a browser, only what is on the clipboard can be tested.
-    if (!browser) await tap('Open it in the browser')
+    if (browser) await tap('Open it too.*')
     await answer('Take it')
     await until('the end of the command', () => sending.ended !== undefined)
     assert.equal(sending.ended, 0, sending.said)
-    if (browser) await until('the browser', () => !/topResumedActivity=.*/.exec(shell('dumpsys', 'activity', 'activities'))?.[0].includes(PACKAGE))
+    if (browser)
+      await until('the browser', () => {
+        const top = /topResumedActivity=.*/.exec(shell('dumpsys', 'activity', 'activities'))?.[0]
+        return top && !top.includes(PACKAGE)
+      })
     else step('no browser here, so opening a link was not tested')
 
     show()
@@ -618,8 +622,14 @@ export async function phone(tools: Tools, camera: boolean) {
 
   await part('a paired computer finds the phone', async () => {
     const { name, phone } = device!
-    const volume = () => Number(shell('cmd', 'media_session', 'volume', '--stream', '4', '--get').match(/volume is (\d+)/)?.[1])
+    const volume = () => {
+      const said = shell('cmd', 'media_session', 'volume', '--stream', '4', '--get')
+      const [, now, most] = said.match(/volume is (\d+) in range \[\d+\.\.(\d+)\]/) ?? assert.fail(said)
+      return { now: Number(now), most: Number(most) }
+    }
+    shell('cmd', 'media_session', 'volume', '--stream', '4', '--set', '3')
     const before = volume()
+    assert(before.now < before.most, 'alarms are as loud as they can be already')
     const ring = async () => {
       const it = command('pc', 'devices', 'ring', phone)
       await until('the end of the command', () => it.ended !== undefined)
@@ -636,14 +646,15 @@ export async function phone(tools: Tools, camera: boolean) {
     const rung = await ring()
     assert.equal(rung.ended, 0, rung.said)
     await notice('Here I am')
-    const loud = volume()
-    assert(loud >= before, `${loud} after ${before}`)
+    assert.equal(volume().now, before.most)
     shell('cmd', 'statusbar', 'expand-notifications')
     await until('the notification on the screen', () => screen().includes('Here I am'))
     shot('phone-rings')
     await tap('stop')
     await until('silence', () => !notices().some((it) => it.includes('Here I am')))
-    assert.equal(volume(), before)
+    assert.deepEqual(volume(), before)
+    // Somebody here stopped it, so it stays quiet for a while.
+    assert.notEqual((await ring()).ended, 0)
     shell('cmd', 'statusbar', 'collapse')
     const showing = command('pc', 'devices', 'show', phone)
     await until('the end of the command', () => showing.ended !== undefined)

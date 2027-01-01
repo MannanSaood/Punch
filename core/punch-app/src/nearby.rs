@@ -58,7 +58,7 @@ impl App {
         match tokio::task::spawn_blocking(move || ring(&name)).await {
             Ok(Ok(())) => request.rings().await,
             failed => {
-                tracing::warn!("this device cannot ring: {failed:?}");
+                tracing::warn!("this device does not ring: {failed:?}");
                 request.turn_away().await;
             }
         }

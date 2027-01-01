@@ -4,8 +4,9 @@
 
 use crate::model::*;
 use crate::{Answer, Error, Result};
+use punch_core::devices::clipboard::server_of;
 use punch_core::devices::Permission;
-use punch_core::safety::visible;
+use punch_core::safety::{visible, visible_line};
 use punch_core::ForwardProtocol;
 use serde::{Deserialize, Serialize};
 
@@ -285,16 +286,19 @@ impl Question {
             } => {
                 sheet.title = format!("{who} sends you a link");
                 // Said before any of it, because it can be very long.
-                let server = link.split('/').nth(2).unwrap_or_default();
+                let server = server_of(link).unwrap_or_default();
                 sheet.lines = vec![
                     format!("A page of {}. It goes on your clipboard.", server),
-                    visible(link),
+                    // All of it: nobody can agree to what was left out.
+                    visible_line(link),
                 ];
                 if *opens {
                     sheet.choices.push(Choice {
-                        text: "Open it in the browser".into(),
+                        text: "Open it too".into(),
                         detail: "Only if you expected it.".into(),
-                        chosen: true,
+                        // With a single choice that is made already, yes would
+                        // mean that one.
+                        chosen: false,
                         careful: false,
                     });
                 }

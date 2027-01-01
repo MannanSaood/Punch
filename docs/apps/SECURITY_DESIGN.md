@@ -290,7 +290,7 @@ v1 does not confine the shell and does not claim to.
 
 ### Links
 
-- Text that is nothing but the address of a web page is sent as a link. **The question shows the name of the server and the whole address**, and opening it is a tick in that question. A page never opens before a yes, and the clipboard gets exactly the address that was shown.
+- Text that is nothing but the address of a web page is sent as a link. **The question shows the name of the server and the whole address**, and opening it is a tick in that question, which is off at first. A page never opens before a yes, and the clipboard gets exactly the address that was shown.
 - Only `http` and `https`, up to 2048 characters, and only addresses that cannot look like another one: no letters of other alphabets, no spaces or hidden characters, and nothing in front of the server, as in `https://bank.example@evil.example`. Anything else is normal text, which cannot be opened. Both devices check this.
 - The address is in the offer, so the other device gets it even if the person there says no. With a shared clipboard it is not, because nobody is asked there.
 - Punch cannot know whether a page is harmful.
@@ -299,7 +299,7 @@ v1 does not confine the shell and does not claim to.
 ### Finding a phone
 
 - **A permission of its own, off at first, and only on phones.** The phone is not asked each time, and the question for the permission says so.
-- It rings like an alarm for half a minute, as loud as the phone can, and then alarms are as loud as before. A device can do that three times a minute. It ends with a button, by swiping the notification away, or by opening Punch.
+- It rings like an alarm for half a minute, as loud as the phone can, and then alarms are as loud as before. A device can do that three times a minute. It ends with a button, by swiping the notification away, or by opening or closing Punch. After that, nobody can make it ring for five minutes.
 - The notification names the device. A locked phone shows no name.
 - How full the battery is, and whether it is charging, is only told to devices with this permission, and only when they ask what they may do.
 
@@ -392,8 +392,8 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Such a device can also find out whether a file that it has is in the folder for received files, because Punch does not fetch it again | Otherwise a transfer that broke off would leave copies when it is tried again |
 | Files that never arrive completely leave a part behind, also those that nobody was asked about | It is needed to go on later. It counts for the 1 GB a day |
 | Text that was accepted for the clipboard can be a harmful command | The question says how many lines it is, and warns. Punch cannot know what somebody pastes where |
-| A device that may find a phone can make it ring at a bad time, and learns from the battery when it is used and charged | Off at first, and off again with one switch. Three times a minute |
-| If Android ends Punch while the phone rings, alarms stay as loud as they were then | It lasts only half a minute |
+| A device that may find a phone can make it ring at a bad time, and learns from the battery when it is used and charged | Off at first, and off again with one switch. Three times a minute, and not for five minutes after somebody stopped it |
+| If Android ends Punch while the phone rings, alarms stay that loud until Punch starts again | It lasts only half a minute, and the volume from before is kept on the phone |
 | A link that somebody opens can lead to a harmful page | The question shows all of it before anything happens |
 | With a shared clipboard, a password without a mark goes to the other device, and so does anything else that is private | The question says so. Only text, only to a device that somebody chose, and it is off at first |
 | With a shared clipboard, the other device can replace what is on the clipboard here at any time, such as an address or a command right before somebody pastes it | Nobody can be asked each time without making it useless. The question says that it is replaced. Only turn it on for your own devices |
