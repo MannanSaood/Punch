@@ -46,7 +46,13 @@ adb shell svc data disable
 
 PUNCH_PORT=18470 "$server" &
 # With every permission, so that no question of Android is in the way.
-adb install -g "$apk"
+# The connection is lost now and then, also in the middle of this.
+for try in 1 2 3; do
+    timeout 120 adb wait-for-device || true
+    timeout 180 adb install -r -g "$apk" && break
+    [ "$try" != 3 ]
+    sleep 5
+done
 adb logcat -G 16M
 adb logcat -c
 cd "$app"

@@ -49,8 +49,13 @@ until [ "$(timeout 20 adb shell getprop sys.boot_completed 2> /dev/null | tr -d 
     fi
     sleep 2
 done
-adb wait-for-device
-adb install -g "$apk"
+# The connection is lost now and then, also in the middle of this.
+for try in 1 2 3; do
+    timeout 120 adb wait-for-device || true
+    timeout 180 adb install -r -g "$apk" && break
+    [ "$try" != 3 ]
+    sleep 5
+done
 adb logcat -G 16M
 cd "$(dirname "$0")/../../apps/punch-app"
 node test/drive.ts --adb --television --punch "$punch" --server ws://127.0.0.1:18470 --shots "$shots" || {
