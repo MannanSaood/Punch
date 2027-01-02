@@ -334,11 +334,19 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.run(`fakeSession({ kind: 'pair', files: [], peer: null, state: ${CODE} })`)
     await tab.says('7421-K7M-Q2X')
     await on('Cancel')
-    // Both said that the words are the same. Now it asks the rest.
+    // Both said that the words are the same. Punch asks for the permission by
+    // itself. Only after a yes, this page asks for the rest, and only once.
+    await tab.run(`fakeDevices({ permissions: [] })`)
     await tab.run(`fakeSession({ kind: 'pair', files: [], peer: { id: 'pc', name: 'Studio PC' }, state: { is: 'done' } })`)
     await tab.title('Living room')
-    await tab.until('both questions', `fakeCalls.some(([name]) => name === 'set_reach')`)
-    assert.deepEqual(await tab.calls('ask_permissions'), [{ device: 'pc', wanted: ['tv'] }])
+    await tab.until('the end of the pairing', `fakeCalls.some(([name]) => name === 'dismiss')`)
+    await sleep(200)
+    assert.deepEqual(await tab.calls('set_reach'), [])
+    await tab.run(`fakeDevices({ permissions: ['tv'] })`)
+    await tab.until('the question', `fakeCalls.some(([name]) => name === 'set_reach')`)
+    await tab.run(`fakeDevices({ permissions: ['tv'] })`)
+    await sleep(200)
+    assert.deepEqual(await tab.calls('ask_permissions'), [])
     assert.deepEqual(await tab.calls('set_reach'), [{ on: true }])
     await key('ArrowDown')
     assert.equal(await tab.run('document.querySelectorAll("main button:focus").length'), 1)
