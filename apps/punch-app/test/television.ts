@@ -47,7 +47,12 @@ export async function television(tools: Tools) {
   }
   /** The same for a question, which is no page. */
   const answer = async (text: string) => {
-    await until(`the question with ${text}`, () => nodes().some((it) => it.includes(`text="${text}"`)))
+    await until(`the question with ${text}`, () => {
+      if (nodes().some((it) => it.includes(`text="${text}"`))) return true
+      // Android does not list what is below the edge.
+      key('DPAD_DOWN')
+      return false
+    })
     let last = ''
     for (let i = 0; i < 16; i += 1) {
       const on = nodes().find((it) => it.includes('focused="true"')) ?? ''
