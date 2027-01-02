@@ -10,6 +10,10 @@
          third one from apps that stay connected to another device. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- To show the screen on a computer, after a yes each time. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- For the sound of apps while the screen is shown. Never the microphone. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -21,6 +25,7 @@
     <!-- The same app runs on a TV, and shows a page for a remote control there. -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
@@ -56,6 +61,24 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice"
             android:name=".Keeper" />
+        <service
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection"
+            android:name=".Screen" />
+        <!-- Touches the screen for a computer that shows it, if somebody allowed
+             that in the settings of Android. -->
+        <service
+            android:exported="true"
+            android:label="@string/fingers"
+            android:name=".Fingers"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/fingers" />
+        </service>
         <receiver
             android:exported="false"
             android:name=".Starter">

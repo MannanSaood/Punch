@@ -19,7 +19,7 @@ const PARENT: Partial<Record<Page, Page>> = {
 }
 const OF_KIND: Record<Kind, Page> = {
   open: 'home', send: 'home', receive: 'home', share_port: 'ports', use_port: 'ports', chat: 'chat',
-  terminal: 'terminal', hosted_terminal: 'terminal', media: 'devices', pointer: 'devices', hosted_pointer: 'devices', pair: 'devices', send_clipboard: 'devices',
+  terminal: 'terminal', hosted_terminal: 'terminal', media: 'devices', pointer: 'devices', hosted_pointer: 'devices', phone: 'devices', hosted_phone: 'devices', pair: 'devices', send_clipboard: 'devices',
   receive_clipboard: 'devices',
 }
 

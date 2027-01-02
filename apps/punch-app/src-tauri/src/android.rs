@@ -10,6 +10,7 @@ use crate::pages::{self, Feel, Listening, Page, Reach, Showing, Terminals, MAIN}
 use crate::phone;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use punch_app::*;
+use punch_core::devices::phone::{Screen as PhoneScreen, Wish};
 use punch_core::devices::reach::ReadBattery;
 use punch_core::devices::unlock::UnlockKey;
 use punch_core::devices::SecretStore;
@@ -188,8 +189,12 @@ fn options() -> anyhow::Result<Options> {
             phone::call("isMetered", ()).unwrap_or(true)
         })),
         delivered_to: Some("Downloads/Punch".into()),
-        // Nobody controls a phone.
+        // Nobody controls a phone that way.
         control: None,
+        screen: (!television).then(|| {
+            let screen: Arc<dyn Display> = Arc::new(Own);
+            screen
+        }),
         // Nor does it show what others do.
         notify: None,
         awake: Some(Arc::new(|time: Duration| {
@@ -222,6 +227,48 @@ impl SecretStore for Vault {
     fn delete(&self) -> anyhow::Result<()> {
         phone::call("deleteSecret", ())
     }
+}
+
+/// The screen of this phone, for `Screen.kt` and `Fingers.kt`.
+struct Own;
+
+impl Display for Own {
+    fn start(&self, _: &str, screen: PhoneScreen) -> anyhow::Result<()> {
+        *lock(&phone::SCREEN) = Some(screen);
+        let started = phone::call("screenStart", ());
+        if started.is_err() {
+            lock(&phone::SCREEN).take();
+        }
+        started
+    }
+
+    fn wish(&self, wish: &Wish) -> anyhow::Result<()> {
+        match wish {
+            Wish::Bits(bits) => phone::call("screenBits", json!({ "bits": bits })),
+            Wish::Whole => phone::call("screenWhole", ()),
+            Wish::Input(input) => phone::call("screenInput", input),
+        }
+    }
+
+    fn touches(&self) -> bool {
+        phone::call("screenTouches", ()).unwrap_or(false)
+    }
+
+    fn types(&self) -> bool {
+        phone::call("screenTypes", ()).unwrap_or(false)
+    }
+
+    fn stop(&self) {
+        lock(&phone::SCREEN).take();
+        if let Err(error) = phone::call::<()>("screenStop", ()) {
+            tracing::warn!("the screen may still be shown: {error:#}");
+        }
+    }
+}
+
+/// The settings of Android where Punch may be allowed to touch the screen.
+pub async fn open_fingers() -> Result<()> {
+    phone::ask("openFingers", ()).await
 }
 
 /// A key that needs a finger, the face or the screen lock for each use.

@@ -12,6 +12,7 @@ export function pastTitle(it: Past): string {
   if (it.kind === 'hosted_terminal') return 'Terminal on this computer'
   if (it.kind === 'terminal') return 'Terminal'
   if (it.kind === 'hosted_pointer') return 'Pointer of this computer'
+  if (it.kind === 'phone') return 'Screen of a phone'
   if (it.kind === 'pointer' || it.kind === 'media') return 'Remote'
   if (it.kind === 'send_clipboard' || it.kind === 'receive_clipboard') return 'Clipboard'
   return 'A code'
@@ -21,7 +22,7 @@ export function pastWho(it: Past): string {
   const device = it.device ? visible(it.device) : 'someone with a code'
   const verb: Record<Kind, string> = {
     open: 'With', send: 'Sent to', receive: 'From', share_port: 'Shared with', use_port: 'Of', chat: 'With',
-    terminal: 'On', hosted_terminal: 'Used by', media: 'For', pointer: 'For', hosted_pointer: 'Used by', pair: 'With', send_clipboard: 'Sent to', receive_clipboard: 'From',
+    terminal: 'On', hosted_terminal: 'Used by', media: 'For', pointer: 'For', hosted_pointer: 'Used by', phone: 'Of', hosted_phone: 'Used by', pair: 'With', send_clipboard: 'Sent to', receive_clipboard: 'From',
   }
   return `${verb[it.kind]} ${device}`
 }
@@ -36,6 +37,6 @@ export function outcome(it: Past): string {
 
 export type Filter = 'all' | 'files' | 'ports' | 'chats' | 'terminals'
 const GROUPS: Record<Exclude<Filter, 'all'>, Kind[]> = {
-  files: ['send', 'receive'], ports: ['share_port', 'use_port'], chats: ['chat'], terminals: ['terminal', 'hosted_terminal', 'pointer', 'hosted_pointer'],
+  files: ['send', 'receive'], ports: ['share_port', 'use_port'], chats: ['chat'], terminals: ['terminal', 'hosted_terminal', 'pointer', 'hosted_pointer', 'phone'],
 }
 export const matches = (it: Past, filter: Filter) => filter === 'all' || GROUPS[filter].includes(it.kind)

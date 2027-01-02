@@ -95,6 +95,8 @@ pub(crate) enum Request {
     },
     /// Look for TVs there, and pass on what goes to one of them.
     Tv,
+    /// See the screen of that phone, and use it.
+    Phone,
     /// Use the keys for media there, or the pointer and the keyboard as well.
     Control {
         pointer: bool,
@@ -366,6 +368,7 @@ pub enum Incoming {
     Ring(RingRequest),
     Notify(NotifyRequest),
     Tv(super::tv::TvRequest),
+    Phone(super::phone::PhoneRequest),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Terminal(super::shell::TerminalRequest),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -381,6 +384,7 @@ impl Incoming {
             Self::Ring(request) => &request.asked,
             Self::Notify(request) => &request.asked,
             Self::Tv(request) => &request.asked,
+            Self::Phone(request) => &request.asked,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Self::Terminal(request) => request.asked(),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -781,6 +785,7 @@ pub(crate) struct Session {
     pub devices: Devices,
     pass: Pass,
     pub context: OperationContext,
+    only_direct: bool,
     _place: Place,
 }
 
@@ -843,6 +848,7 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
         Request::Ring => Some(Permission::Find),
         Request::Notify { .. } => Some(Permission::Notifications),
         Request::Tv => Some(Permission::Tv),
+        Request::Phone => Some(Permission::Phone),
         Request::Control { pointer: false } => Some(Permission::Media),
         Request::Control { pointer: true } => Some(Permission::Control),
     };
@@ -860,6 +866,7 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
         devices: desk.devices.clone(),
         pass,
         context,
+        only_direct: false,
         _place: place,
     };
     match request {
@@ -964,6 +971,12 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
             let _ = desk
                 .questions
                 .try_send(Incoming::Tv(super::tv::TvRequest { asked }));
+        }
+        Request::Phone => {
+            ask(&desk, session, Permission::Phone, |asked| {
+                Incoming::Phone(super::phone::PhoneRequest { asked })
+            })
+            .await;
         }
         Request::Notify { bytes } => {
             anyhow::ensure!((1..=super::mirror::MAX_BYTES).contains(&bytes), UNEXPECTED);
@@ -1148,9 +1161,17 @@ impl Session {
     pub async fn go_direct(&self) -> anyhow::Result<()> {
         let allowed = self._place.desk.may_guess(self.device.id());
         self.hosting.decide_guessing(allowed);
-        let direct = self.hosting.require_direct(&self.connection, &self.context);
+        let direct = self
+            .hosting
+            .require_direct(&self.connection, self.only_direct, &self.context);
         let direct = self.context.cancellable(direct);
         while_allowed(&self.pass, &self.connection, direct).await
+    }
+
+    /// Never through a relay, whatever the settings here and there say. Call it
+    /// before [`Session::go_direct`], and watch [`relayed`] after that.
+    pub(super) fn only_direct(&mut self) {
+        self.only_direct = true;
     }
 
     /// Do `work` for as long as the device is allowed to.
@@ -1166,10 +1187,21 @@ impl Session {
     }
 
     /// The other side hears why.
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub async fn end(self, end: super::terminal::End) {
         self.connection.close(end.code(), b"ended");
         self.close().await;
+    }
+}
+
+/// Resolves once what is sent goes through a relay.
+pub(super) async fn relayed(connection: &Connection) {
+    let is_relayed = || {
+        let paths = connection.paths();
+        let is_relayed = paths.iter().any(|it| it.is_selected() && it.is_relay());
+        is_relayed
+    };
+    while !is_relayed() {
+        tokio::time::sleep(Duration::from_millis(500)).await;
     }
 }
 

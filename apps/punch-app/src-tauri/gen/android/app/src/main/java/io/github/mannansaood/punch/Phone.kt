@@ -61,6 +61,12 @@ object Phone {
   /** A notification of another app, for `Mirror`. */
   external fun notified(what: String)
 
+  /** One picture of the screen, or nothing after the last one. It can wait for the network. */
+  external fun pictured(data: ByteArray?, whole: Boolean, width: Int, height: Int)
+
+  /** 20 ms of what the phone plays, as Opus. */
+  external fun sounded(data: ByteArray)
+
   /** On the main thread, right before Tauri hears about the activity. */
   fun opened(by: MainActivity) {
     prepare(by)
@@ -220,6 +226,20 @@ object Phone {
     "stayAwake" -> Mirror.stayAwake(context, args.getLong("millis"))
     "mayMirror" -> Mirror.isAllowed(context)
     "feel" -> onMain { feel(args.getString("what")) }
+    // This phone on a computer
+    "screenStart" -> Screen.wait(
+      onMain { Screen.ask(activity ?: throw IllegalStateException("there is no window")) }
+    )
+    "screenStop" -> onMain { Screen.stop() }
+    "screenBits" -> onMain { Screen.setBits(args.getInt("bits")) }
+    "screenWhole" -> onMain { Screen.whole() }
+    "screenInput" -> onMain { Fingers.act(args) }
+    "screenTouches" -> Fingers.isThere()
+    "screenTypes" -> Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    "openFingers" -> onMain {
+      activity?.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        ?: throw IllegalStateException("there is no window")
+    }
     "openMirror" -> onMain {
       activity?.startActivity(Mirror.settings(context))
         ?: throw IllegalStateException("there is no window")

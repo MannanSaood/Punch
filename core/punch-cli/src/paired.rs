@@ -830,6 +830,7 @@ async fn answer(
         // For phones
         Incoming::Ring(request) => request.turn_away().await,
         Incoming::Tv(request) => request.turn_away().await,
+        Incoming::Phone(request) => request.turn_away().await,
         Incoming::Notify(request) => {
             let name = request.device().name;
             sessions.spawn(async move {

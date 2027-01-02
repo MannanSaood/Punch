@@ -129,6 +129,9 @@ class Keeper : Service() {
       show(context, notices)
     }
 
+    /** What it says now, for a service that runs beside it. */
+    fun notification() = wanted
+
     /** Whether Android lets the app go on now. */
     fun isOn() = wanted != null
 

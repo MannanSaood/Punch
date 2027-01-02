@@ -7,9 +7,12 @@ use crate::OperationContext;
 use iroh::endpoint::VarInt;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
+/// For the other side to say why it ended something.
+const LAST_REASON: Duration = Duration::from_secs(2);
 const MAX_INPUT: usize = 16 * 1024;
 const MAX_OUTPUT: usize = 64 * 1024;
 
@@ -56,8 +59,20 @@ impl End {
             .copied()
     }
 
-    /// The reason that the other side gave when it ended the connection.
-    pub(super) fn told_by(connection: &iroh::endpoint::Connection) -> Option<Self> {
+    /// If the other side ended it, the reason that it gave. Its streams can end a
+    /// moment before that arrives.
+    pub(super) async fn settle(
+        result: anyhow::Result<Self>,
+        connection: &iroh::endpoint::Connection,
+        context: &OperationContext,
+    ) -> anyhow::Result<Self> {
+        if result.is_err() && !context.cancellation_token().is_cancelled() {
+            let _ = tokio::time::timeout(LAST_REASON, connection.closed()).await;
+        }
+        result.or_else(|error| Self::told_by(connection).ok_or(error))
+    }
+
+    fn told_by(connection: &iroh::endpoint::Connection) -> Option<Self> {
         use iroh::endpoint::ConnectionError::ApplicationClosed;
         match connection.close_reason()? {
             ApplicationClosed(close) => Self::from_code(close.error_code.into_inner()),
@@ -267,7 +282,7 @@ impl RemoteTerminal {
         let showing = context.cancellable(showing);
         let result = while_allowed(&called.pass, &connection, showing).await;
         // The last word can be lost, but the reason of the end is not.
-        let result = result.or_else(|error| End::told_by(&connection).ok_or(error));
+        let result = End::settle(result, &connection, &context).await;
         connection.close(End::Left.code(), b"left");
         called.close().await;
         result

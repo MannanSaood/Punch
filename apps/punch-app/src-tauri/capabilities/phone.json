@@ -1,0 +1,18 @@
+{
+  "identifier": "phone",
+  "description": "The window with the screen of a paired phone. It can only show that one phone and use it. Nothing else of Punch is open to it.",
+  "platforms": [
+    "windows",
+    "macOS",
+    "linux"
+  ],
+  "windows": [
+    "phone"
+  ],
+  "permissions": [
+    "allow-phone-act",
+    "allow-phone-seen",
+    "allow-phone-start",
+    "allow-phone-whole"
+  ]
+}

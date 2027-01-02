@@ -23,13 +23,13 @@
   const date = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' })
 
   const near = $derived(looks.near(id))
+  const computer = $derived(device && device.platform !== 'android' && device.platform !== 'ios')
   // A phone never lets anybody open a terminal on it, so that is not a choice.
-  const mine: [Permission, IconName][] = [['files', 'file'], ['clipboard', 'clipboard'], ['ports', 'port'], ['chat', 'chat'], ['find', 'ring'], ['tv', 'cast']]
+  const mine = $derived<[Permission, IconName][]>([['files', 'file'], ['clipboard', 'clipboard'], ['ports', 'port'], ['chat', 'chat'], ['find', 'ring'], ['tv', 'cast'], ...(computer ? ([['phone', 'phone']] as [Permission, IconName][]) : [])])
 
   // What runs with it now, and what it offers besides.
   const open = $derived(active().filter((it) => it.peer?.id === id && (it.kind === 'use_port' || it.kind === 'share_port')))
   const offers = $derived((view?.ports ?? []).filter((port) => !open.some((it) => it.kind === 'use_port' && it.port?.port === port.port && it.port.protocol === port.protocol)))
-  const computer = $derived(device && device.platform !== 'android' && device.platform !== 'ios')
   const rings = $derived(near && !computer && (view?.permissions.includes('find') ?? false))
   let ringing = $state(false)
   const ring = () =>

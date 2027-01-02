@@ -29,6 +29,7 @@ switch ($do) {
   'list' { [W]::Of($id) | ForEach-Object { "$($_.Value)|$(([W]::GetWindowLong($_.Key, -20) -band 8) -ne 0)" } }
   # Like the cross in the corner.
   'close' { [W]::Of($id) | Where-Object { $_.Value -eq 'Punch' } | ForEach-Object { [void][W]::PostMessage($_.Key, 0x10, 0, 0) } }
+  'close-phone' { [W]::Of($id) | Where-Object { $_.Value -eq 'Box' } | ForEach-Object { [void][W]::PostMessage($_.Key, 0x10, 0, 0) } }
   'close-sign' { [W]::Of($id) | Where-Object { $_.Value -like 'Someone*' } | ForEach-Object { [void][W]::PostMessage($_.Key, 0x10, 0, 0) } }
   'hide-sign' { [W]::Of($id) | Where-Object { $_.Value -like 'Someone*' } | ForEach-Object { [void][W]::ShowWindow($_.Key, 0) } }
   # Windows only allows this after a key was pressed. Alt does nothing here.

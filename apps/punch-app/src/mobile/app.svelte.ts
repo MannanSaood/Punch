@@ -102,6 +102,9 @@ export function subject(session: Session): string {
     case 'pointer':
     case 'hosted_pointer':
       return say.device.touchpad
+    case 'phone':
+    case 'hosted_phone':
+      return say.screen.title
     case 'pair':
       return say.pair.title
     case 'send_clipboard':

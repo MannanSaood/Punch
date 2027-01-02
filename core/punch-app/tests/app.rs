@@ -6,6 +6,7 @@ use common::{setup, switchboard};
 
 use punch_app::*;
 use punch_core::devices::find::Battery;
+use punch_core::devices::phone::{Hand, Input, Phase, Picture, Screen as Shown, Wish};
 use punch_core::devices::remote::{Action, Button, MediaKey};
 use punch_core::devices::terminal::End;
 use punch_core::devices::Permission;
@@ -201,13 +202,14 @@ async fn pair(
     permissions: &[Permission],
 ) -> (String, String) {
     let hosting = computer.app.pair();
+    let their_name = phone.app.this_device().await.unwrap().name;
     let code = computer.code(&hosting).await;
     let joining = phone.app.open_code(&code).unwrap();
     let (one, other) = tokio::join!(computer.yes(), phone.yes());
     match (one.ask, other.ask) {
         (Ask::Pair { words, name, .. }, Ask::Pair { words: same, .. }) => {
             assert_eq!(words, same);
-            assert_eq!(name, "phone");
+            assert_eq!(name, their_name);
         }
         other => panic!("{other:?}"),
     }
@@ -1365,4 +1367,119 @@ async fn files_that_could_not_be_saved_are_tried_again() {
     side.app.start().await.unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(taken.lock().unwrap().len(), 1);
+}
+
+/// Sends a picture at once, and remembers what it should do.
+#[derive(Default)]
+struct Phone {
+    done: Mutex<Vec<Wish>>,
+    shown: Mutex<Option<Shown>>,
+    refuses: std::sync::atomic::AtomicBool,
+}
+
+impl Display for Phone {
+    fn start(&self, who: &str, screen: Shown) -> anyhow::Result<()> {
+        assert_eq!(who, "computer");
+        let refuses = self.refuses.load(SeqCst);
+        anyhow::ensure!(!refuses, "the person said no to Android");
+        let picture = Picture {
+            is_whole: true,
+            width: 720,
+            height: 1600,
+            data: vec![1; 1000],
+        };
+        screen.pictures.blocking_send(picture)?;
+        screen.sounds.blocking_send(vec![3; 100])?;
+        *self.shown.lock().unwrap() = Some(screen);
+        Ok(())
+    }
+
+    fn wish(&self, wish: &Wish) -> anyhow::Result<()> {
+        if matches!(wish, Wish::Input(_)) {
+            self.done.lock().unwrap().push(wish.clone());
+        }
+        Ok(())
+    }
+
+    fn touches(&self) -> bool {
+        true
+    }
+
+    fn types(&self) -> bool {
+        true
+    }
+
+    fn stop(&self) {
+        self.shown.lock().unwrap().take();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_is_seen_and_used_only_after_a_yes_each_time() {
+    within(async {
+        let server = switchboard().await;
+        let screen = Arc::new(Phone::default());
+        let mut computer = Side::new(&server, "computer").await;
+        let options = Options {
+            screen: Some(screen.clone()),
+            ..Options::default()
+        };
+        let mut phone = Side::with_options(&server, "phone", options).await;
+        let allowed = [Permission::Phone];
+        let (known, there) = pair(&mut phone, &mut computer, &allowed).await;
+        let open = || {
+            let seen = Arc::<Mutex<Vec<Picture>>>::default();
+            let shown = seen.clone();
+            let show = move |it| {
+                shown.lock().unwrap().push(it);
+                std::future::ready(())
+            };
+            (seen, show)
+        };
+
+        let (seen, show) = open();
+        let (played, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let play = move |it| played.send(it).unwrap();
+        let id = computer.app.open_phone(&there, show, play).await.unwrap();
+        let question = phone.question().await;
+        assert!(question.sheet().careful);
+        let touch = |phase| Input::Touch { phase, x: 9, y: 9 };
+        let act = |it: Input| computer.app.use_phone(&id, Hand::Act(it));
+        assert!(act(touch(Phase::Down)).is_err() && seen.lock().unwrap().is_empty());
+        phone.yes().await;
+        while seen.lock().unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(heard.recv().await, Some(vec![3; 100]));
+        for phase in [Phase::Down, Phase::Up] {
+            act(touch(phase)).unwrap();
+        }
+        while screen.done.lock().unwrap().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        phone.app.deny(&known, Permission::Phone).await.unwrap();
+        assert_eq!(computer.over(&id).await.end, Some(End::Revoked));
+        while screen.shown.lock().unwrap().is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        // Yes to Punch, and no to Android
+        let allow = phone.app.clone();
+        let asking = tokio::spawn(async move { allow.ask_permissions(&known, vec![]).await });
+        phone
+            .answer(Answer {
+                yes: true,
+                permissions: Some(vec![Permission::Phone]),
+                ..Answer::default()
+            })
+            .await;
+        assert!(asking.await.unwrap().unwrap());
+        screen.refuses.store(true, SeqCst);
+        let (seen, show) = open();
+        let again = computer.app.open_phone(&there, show, |_| ()).await.unwrap();
+        phone.yes().await;
+        assert_eq!(computer.over(&again).await.state, State::Declined);
+        assert!(seen.lock().unwrap().is_empty());
+    })
+    .await;
 }

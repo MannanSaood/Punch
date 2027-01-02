@@ -28,7 +28,7 @@ export type Picked = { id: string; file: FileInfo }
 export type Protocol = 'tcp' | 'udp' | 'both'
 export type Port = { port: number; protocol: Protocol; name: string; local_port: number | null }
 export type SharedPort = { port: number; protocol: Protocol; name: string }
-export type Permission = 'files' | 'clipboard' | 'ports' | 'chat' | 'find' | 'notifications' | 'tv' | 'media' | 'terminal' | 'control'
+export type Permission = 'files' | 'clipboard' | 'ports' | 'chat' | 'find' | 'notifications' | 'tv' | 'phone' | 'media' | 'terminal' | 'control'
 export type Target = { with: 'code' } | { with: 'device'; id: string }
 export type SharePort = {
   port: number
@@ -52,7 +52,7 @@ export type ProblemCode =
 
 export type Kind =
   | 'open' | 'send' | 'receive' | 'share_port' | 'use_port' | 'chat' | 'send_clipboard' | 'receive_clipboard' | 'terminal'
-  | 'hosted_terminal' | 'media' | 'pointer' | 'hosted_pointer' | 'pair'
+  | 'hosted_terminal' | 'media' | 'pointer' | 'hosted_pointer' | 'phone' | 'hosted_phone' | 'pair'
 export type SessionState =
   | { is: 'preparing' | 'calling' | 'asking' | 'trying' | 'running' }
   | { is: 'code'; code: string }
@@ -78,6 +78,10 @@ export type Session = {
   end: End | null
   /** The other computer ignores the pointer, because Punch asks the person there something. */
   paused: boolean
+  /** The phone can be used here, and not only seen. */
+  touches: boolean
+  /** The phone can also be typed on. */
+  types: boolean
   since: string
   ended: string | null
   /** `relayOnce()` can try it again. Only then show a button for that. */
@@ -285,3 +289,10 @@ export type Edges = {
   /** The camera in the screen, by its middle. */
   hole: { x: number; y: number; size: number } | null
 }
+
+export type PhoneKey = 'back' | 'home' | 'recents' | 'enter' | 'backspace' | 'delete' | 'left' | 'right' | 'up' | 'down'
+/** What the person at the computer does on a phone. From 0 at the left and the top to 65535. */
+export type PhoneInput =
+  | { do: 'touch'; phase: 'down' | 'move' | 'up'; x: number; y: number }
+  | { do: 'key'; key: PhoneKey }
+  | { do: 'type'; text: string }

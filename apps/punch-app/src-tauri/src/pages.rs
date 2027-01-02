@@ -25,6 +25,8 @@ pub enum Page {
     Terminal,
     /// Shows this computer on a TV.
     Tv,
+    /// Shows a paired phone on this computer.
+    Phone,
     /// For the pointer and the keyboard of another computer. Only phones have it.
     Pointer,
 }
@@ -186,6 +188,29 @@ mod no_desktop {
     pub fn tv_stop(_: &AppHandle) -> Result<()> {
         not_here()
     }
+
+    pub async fn open_phone(_: &AppHandle, _: &str) -> Result<()> {
+        not_here()
+    }
+
+    pub async fn phone_start(
+        _: &AppHandle,
+        _: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>,
+    ) -> Result<(String, punch_app::Peer)> {
+        not_here()
+    }
+
+    pub fn phone_seen(_: &AppHandle) -> Result<()> {
+        not_here()
+    }
+
+    pub fn phone_whole(_: &AppHandle) -> Result<()> {
+        not_here()
+    }
+
+    pub fn phone_act(_: &AppHandle, _: punch_core::devices::phone::Input) -> Result<()> {
+        not_here()
+    }
 }
 #[cfg(target_os = "android")]
 pub use no_desktop::*;
@@ -212,6 +237,7 @@ impl Page {
             name if name.starts_with("sign_") => Self::Sign,
             name if name.starts_with("terminal_") => Self::Terminal,
             name if name.starts_with("tv_") => Self::Tv,
+            name if name.starts_with("phone_") => Self::Phone,
             name if name.starts_with("pointer_") => Self::Pointer,
             _ => Self::Main,
         }
@@ -230,6 +256,7 @@ impl Page {
             "/sign.html" => Self::Sign,
             "/terminal.html" => Self::Terminal,
             "/tv.html" => Self::Tv,
+            "/phone.html" => Self::Phone,
             "/pointer.html" => Self::Pointer,
             _ => return None,
         };
@@ -238,6 +265,7 @@ impl Page {
             Self::Question => label.starts_with("question-"),
             Self::Sign => label == "sign",
             Self::Tv => label == "tv",
+            Self::Phone => label == "phone",
             Self::Terminal if cfg!(target_os = "android") => label == MAIN,
             Self::Terminal => label.starts_with("terminal-"),
             Self::Pointer => cfg!(target_os = "android") && label == MAIN,
@@ -302,6 +330,10 @@ mod no_phone {
     }
 
     pub async fn open_notifications() -> Result<()> {
+        not_here()
+    }
+
+    pub async fn open_fingers() -> Result<()> {
         not_here()
     }
 
@@ -582,6 +614,8 @@ mod tests {
         );
         assert_eq!(at("sign", &format!("{own}/sign.html")), Some(Page::Sign));
         assert_eq!(at("tv", &format!("{own}/tv.html")), Some(Page::Tv));
+        let phone = at("phone", &format!("{own}/phone.html"));
+        assert_eq!(phone, Some(Page::Phone));
         for (label, url) in [
             ("main", format!("{own}/sign.html")),
             ("sign", format!("{own}/question.html")),
@@ -591,6 +625,8 @@ mod tests {
             ("main", format!("{own}/pointer.html")),
             ("main", format!("{own}/tv.html")),
             ("tv", format!("{own}/")),
+            ("phone", format!("{own}/")),
+            ("main", format!("{own}/phone.html")),
             ("terminal-7", format!("{own}/pointer.html")),
             ("terminal-7", format!("{own}/question.html")),
             ("terminal-7", format!("{own}/")),

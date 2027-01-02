@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import type * as T from '../src/shared/types.ts'
 import { Browser } from './browser.ts'
+import { encoded, hears } from './drawn.ts'
 import { helpers } from './in-page.ts'
 import { file, install, pixel, session, world, type World } from './world.ts'
 
@@ -66,6 +67,16 @@ const photo: T.FileInfo = { ...invoice, name: 'sunset.jpg' }
 const hosted = session({ id: 'h', kind: 'hosted_terminal', peer: { id: 'd2', name: 'work-laptop' }, connection: 'direct' })
 const progress = { done: 960_000, total: 2_400_000 }
 const web: T.Port = { port: 3000, protocol: 'tcp', name: 'Web', local_port: null }
+
+const onPhone = (change: Partial<T.Session>) => one({ kind: 'phone', peer: pixel, connection: 'direct', ...change })
+const films = `(async () => {
+  for (const it of await (${encoded})(4)) phoneShows(it.buffer)
+  for (let it = 0; it < 100; it += 1) {
+    if (document.querySelector('main canvas')?.width === 360) return
+    await new Promise((done) => setTimeout(done, 20))
+  }
+  throw Error('the picture never came')
+})()`
 
 // A drawn picture, because nobody can choose a window here.
 const drawn = `navigator.mediaDevices.getDisplayMedia = async () => {
@@ -196,6 +207,14 @@ const scenes: Scene[] = [
   { name: 'tv-shows', page: 'tv', set: onTv(true), open: [drawn, 'press("Living room")', waits('Shows your screen')] },
   { name: 'tv-ended', page: 'tv', set: onTv(true, { end: 'there' }), open: [drawn, 'press("Living room")', waits('It was ended at the TV.')] },
   { name: 'tv-refused', page: 'tv', set: (all) => { onTv(true)(all); all.answers.tv_start = { code: 'not_reachable', message: 'the TV did not start' } }, open: [drawn, 'press("Living room")', waits('did not start')] },
+  { name: 'device-screen', set: (all) => { const it = all.views.d1 as T.View; it.permissions.push('phone') }, open: ['press("Devices")', 'press("Pixel")'] },
+  { name: 'phone', page: 'phone', set: onPhone({ touches: true, types: true }), open: [films] },
+  { name: 'phone-old', page: 'phone', set: onPhone({ touches: true }), open: [films, `(() => { const it = document.querySelector('textarea'); it.value = 'hi'; it.dispatchEvent(new InputEvent('input', { bubbles: true })) })()`, waits('Typing needs Android 13')] },
+  { name: 'phone-seen', page: 'phone', set: onPhone({}), open: [films] },
+  { name: 'phone-question', page: 'phone', set: onPhone({ touches: true, paused: true }), open: [films] },
+  { name: 'phone-asks', page: 'phone', set: onPhone({ state: { is: 'asking' } }) },
+  { name: 'phone-declined', page: 'phone', set: onPhone({ state: { is: 'declined' } }) },
+  { name: 'phone-away', page: 'phone', set: (all) => { all.answers.phone_start = { code: 'not_reachable', message: 'this device is not reachable' } } },
   { name: 'sign', page: 'sign' },
   { name: 'sign-taken', page: 'sign', set: (all) => { all.sign.shortcut = 'taken'; all.sign.controls.push({ name: 'x'.repeat(64), since: hosted.since }) } },
 ]
@@ -204,6 +223,7 @@ const SIZES: Record<string, [width: number, height: number, text: number][]> = {
   index: [[1120, 740, 100], [480, 400, 100], [1920, 1040, 100], [1120, 740, 200], [480, 400, 200]],
   question: [[560, 640, 100], [400, 360, 100], [560, 640, 200], [400, 360, 200]],
   sign: [[400, 150, 100], [400, 150, 200]],
+  phone: [[400, 860, 100], [280, 400, 100], [400, 860, 200], [280, 400, 200]],
   tv: [[560, 620, 100], [400, 420, 100], [560, 620, 200], [400, 420, 200]],
 }
 
@@ -508,6 +528,45 @@ const tasks: Task[] = [
     assert(!(await browser.run('document.body.innerText')).includes('See how it works'))
     assert.deepEqual((await calls(browser)).filter(([it]) => it !== 'look'), [])
   }],
+  ['the mouse and the keyboard are used on a phone', onPhone({ touches: true, types: true }), async (browser) => {
+    await browser.run(films)
+    await settle(browser)
+    const box = await browser.run('(() => { const it = document.querySelector("canvas").getBoundingClientRect(); return { x: it.x, y: it.y, width: it.width, height: it.height } })()')
+    assert(Math.abs(box.width / box.height - 360 / 800) < 0.01, 'it has the shape of the phone')
+    const color = (y: number) => browser.run(`[...document.querySelector('canvas').getContext('2d').getImageData(180, ${y}, 1, 1).data].map((it) => it > 120)`)
+    assert.deepEqual([await color(200), await color(600)], [[true, false, false, true], [false, false, true, true]])
+    const mouse = (type: string, x: number, y: number, button = 'left') =>
+      browser.call('Input.dispatchMouseEvent', { type, x: box.x + box.width * x, y: box.y + box.height * y, button, buttons: type === 'mouseReleased' ? 0 : button === 'left' ? 1 : 2, clickCount: 1 })
+    await mouse('mousePressed', 0.5, 0.5)
+    await mouse('mouseMoved', 0.5, 0.25)
+    await mouse('mouseReleased', 0.5, 0.25)
+    await browser.type('hi')
+    await browser.key('Enter')
+    await mouse('mousePressed', 0.5, 0.5, 'right')
+    await mouse('mouseReleased', 0.5, 0.5, 'right')
+    await browser.run('press("Home")')
+    await browser.until(`calls.filter(([it]) => it === "phone_act").length >= 7`).catch(async (error) => { throw Error(`${error}: ${JSON.stringify((await calls(browser)).slice(4))}`) })
+    const said = (await calls(browser)).filter(([it]) => it === 'phone_act').map(([, { input }]) => input)
+    const near = (it: number, part: number) => assert(Math.abs(it / 65535 - part) < 0.01, `${it} is not ${part}`)
+    const [down, move, up] = said
+    for (const [it, phase, y] of [[down, 'down', 0.5], [move, 'move', 0.25], [up, 'up', 0.25]] as const) {
+      assert.equal(it.phase, phase)
+      near(it.x, 0.5)
+      near(it.y, y)
+    }
+    assert.deepEqual(said.slice(3), [
+      { do: 'type', text: 'hi' }, { do: 'key', key: 'enter' }, { do: 'key', key: 'back' }, { do: 'key', key: 'home' },
+    ])
+    // Each picture was answered, or the phone would wait.
+    assert.equal((await calls(browser)).filter(([it]) => it === 'phone_seen').length, 4)
+    // This browser plays nothing before the first click, so the sound comes now.
+    await browser.run(`${hears}; 0`)
+    for (let it = 0; it < 20 && !(await browser.run('heard.length')); it += 1) {
+      await browser.run(films)
+      await browser.run('new Promise((done) => setTimeout(done, 100))')
+    }
+    await browser.until('heard.some((it) => it > 0.005 && it < 0.02)')
+  }, 'phone'],
   ['larger text is kept', () => {}, async (browser) => {
     await browser.key('Ctrl++')
     assert.equal(await browser.run('document.documentElement.style.fontSize + localStorage.getItem("punch-text-size")'), '125%125')

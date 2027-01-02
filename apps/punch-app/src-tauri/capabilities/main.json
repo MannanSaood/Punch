@@ -50,6 +50,8 @@
     "allow-open-port",
     "allow-open-terminal",
     "allow-open-tv",
+    "allow-open-phone",
+    "allow-open-fingers",
     "allow-overview",
     "allow-pair",
     "allow-paste-code",

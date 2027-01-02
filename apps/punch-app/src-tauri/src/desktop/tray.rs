@@ -84,6 +84,8 @@ fn line(session: &Session) -> String {
         Kind::HostedTerminal => "Terminal on this computer".into(),
         Kind::Media | Kind::Pointer => "Remote".into(),
         Kind::HostedPointer => "Pointer of this computer".into(),
+        Kind::Phone => "Screen of a phone".into(),
+        Kind::HostedPhone => "This screen".into(),
         Kind::Pair => "Pairing".into(),
         Kind::SendClipboard | Kind::ReceiveClipboard => "Clipboard".into(),
     };
@@ -278,6 +280,8 @@ mod tests {
             can_relay: false,
             unasked: false,
             paused: false,
+            touches: false,
+            types: false,
             end: None,
             since: Default::default(),
             ended: None,

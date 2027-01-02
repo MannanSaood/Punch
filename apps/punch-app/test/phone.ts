@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { basename, join } from 'node:path'
@@ -17,16 +17,21 @@ type Tools = {
   until: <T>(what: string, look: () => T | Promise<T>, time?: number) => Promise<NonNullable<T>>
   step: (text: string) => void
   shot: (name: string) => void
+  /** A picture that was made here. */
+  keep: (name: string, png: Buffer) => void
   tap: (text: string) => Promise<void>
   answer: (yes: string) => Promise<void>
   command: (home: string, ...rest: string[]) => Command
   clipboard: (home: string, ...rest: string[]) => Command
+  seeing: (home: string, ...rest: string[]) => Command
   open: (byIcon?: boolean) => Promise<void>
   attach: () => Promise<Page>
   /** How many pages there are. */
   pages: () => Promise<number>
 }
 const sleep = (time: number) => new Promise((done) => setTimeout(done, time))
+/** How Android asks whether an app may see the screen. */
+const CASTING = /recording or casting with/i
 const CODE = /\b[0-9]{4}-[0-9A-Z]{3}-[0-9A-Z]{3}\b/
 
 /** Scans the code that the camera sees. */
@@ -63,7 +68,7 @@ const WATCH = `(() => {
 })()`
 
 export async function phone(tools: Tools, camera: boolean) {
-  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, clipboard, open, attach, pages } = tools
+  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, clipboard, seeing, open, attach, pages } = tools
   let page = await attach()
   const shell = (...rest: string[]) => adb('shell', ...rest)
   const key = (name: string) => shell('input', 'keyevent', name)
@@ -111,7 +116,8 @@ export async function phone(tools: Tools, camera: boolean) {
     shell('input', 'text', it.replaceAll('-', '').toLowerCase())
     await until('the code', () => page.run(`document.querySelector('main input').value === ${JSON.stringify(it)}`))
   }
-  const isAway = () => !shell('dumpsys', 'window').match(/mCurrentFocus=.*/)?.[0].includes(PACKAGE)
+  /** While the screen is shown elsewhere, there is a second display, without any window. */
+  const isAway = () => !shell('dumpsys', 'window').match(/mCurrentFocus=.*/g)?.some((it) => it.includes(PACKAGE))
   const home = async () => {
     await page.run(`history.state.depth && history.go(-history.state.depth)`)
     await title('Punch')
@@ -157,14 +163,19 @@ export async function phone(tools: Tools, camera: boolean) {
     } catch (error) {
       failed.push(name)
       console.error(error)
+      let shown = ''
       try {
-        console.error(`on the phone: ${[...screen().matchAll(/(?:text|content-desc)="([^"]+)"/g)].map((it) => it[1]).join(' | ')}`)
+        shown = screen()
+        console.error(`on the phone: ${[...shown.matchAll(/(?:text|content-desc)="([^"]+)"/g)].map((it) => it[1]).join(' | ')}`)
       } catch {
         // The tool that reads the screen fails now and then.
       }
       shot(`failed-${failed.length}`)
       shell('cmd', 'statusbar', 'collapse')
       shell('settings', 'put', 'system', 'font_scale', '1.0')
+      shell('wm', 'user-rotation', 'lock', '0')
+      // A question of Android stays, even without the app, and covers what comes next.
+      if (CASTING.test(shown)) key('KEYCODE_BACK')
       page.close()
       // It may still have a terminal open, and would be busy for the next part.
       host?.child.kill()
@@ -1041,6 +1052,279 @@ export async function phone(tools: Tools, camera: boolean) {
     await press('May send files')
     await tap('Save')
     await until('that it is on', async () => (await page.invoke('devices'))[0].permissions.includes('files'))
+  })
+
+  await part('a computer sees and uses the screen of this phone', async () => {
+    // It was installed with every permission, and then Android does not ask.
+    page.close()
+    shell('pm', 'revoke', PACKAGE, 'android.permission.RECORD_AUDIO')
+    await sleep(1000)
+    await open()
+    page = await attach()
+    await title('Punch')
+    await until('the connection', async () => (await page.invoke('overview')).online)
+    // Only a person can turn this on, in the settings of Android.
+    shell('settings', 'put', 'secure', 'enabled_accessibility_services', `${PACKAGE}/${PACKAGE}.Fingers`)
+    shell('settings', 'put', 'secure', 'accessibility_enabled', '1')
+    await home()
+    await press('Devices')
+    await press(device!.name)
+    await title('Device')
+    await press('May show and use the screen')
+    await until('the question', () => screen().includes('What may'))
+    shot('phone-screen-permission')
+    await tap('Save')
+    await until('that it is on', async () => (await page.invoke('devices'))[0].permissions.includes('phone'))
+    await home()
+
+    // Android asks as well, and a no there is a no.
+    const file = join(work, 'seen')
+    const ask = async (audio = false) => {
+      const it = seeing('pc', device!.phone, file)
+      await answer('Allow this once').catch((error) => { throw new Error(`${error.message}. The computer said: ${it.said}`) })
+      if (audio) {
+        // Without that, it goes on, and nothing is heard.
+        await until('the question for the sound', () => screen().includes('record audio'))
+        shot('phone-screen-audio')
+        await tap('Don.t allow')
+      }
+      await until('the question of Android', () => CASTING.test(screen()))
+      shot('phone-screen-android')
+      return it
+    }
+    const refused = await ask(true)
+    await tap('Cancel')
+    await until('the end of it', () => refused.ended !== undefined)
+    assert(refused.said.includes('Declined') && !refused.said.includes('picture'), refused.said)
+    // After a no, the phone asks nothing for half a minute.
+    await sleep(31_000)
+
+    shell('pm', 'grant', PACKAGE, 'android.permission.RECORD_AUDIO')
+    const seen = await ask()
+    await tap('(Start|Start now|Share screen|Next)')
+    await says(seen, 'whole')
+    await until('the page of it', () => page.run(`document.body.innerText.includes('sees this screen')`))
+    // Reading the screen for this test turns everything off that may touch it.
+    await says(seen, 'touches true')
+    shot('phone-screen-shown')
+    /** One that fails does not hide what the others would find here either. */
+    const wrong: string[] = []
+    const look = async (what: string, test: () => Promise<void>) => {
+      try {
+        await test()
+        console.log(`  ${what}: yes`)
+      } catch (error) {
+        wrong.push(what)
+        console.error(`  ${what}: no,`, error, `\n  the computer said at last: ${seen.said.slice(-800)}`)
+        shot(`failed-screen-${wrong.length}`)
+        shell('wm', 'user-rotation', 'lock', '0')
+      }
+    }
+    /** What it says last counts. Reading the screen turns the touches off for a moment. */
+    const usable = () =>
+      until('that it can be touched', () => {
+        const last = seen.said.split('\n').findLast((it) => it.startsWith('now '))
+        return last?.includes('paused false, touches true')
+      })
+    /** Where the page is, because it does not go behind the bars of Android. */
+    const frame = async () => {
+      const box = await until('the page on the screen', () =>
+        screen().match(/class="android\.webkit\.WebView"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1).map(Number))
+      const size = shell('wm', 'size').match(/(\d+)x(\d+)\s*$/)!.slice(1).map(Number)
+      await sleep(1500)
+      await usable()
+      const [left, top, right, bottom] = box as [number, number, number, number]
+      const sides = [Math.min(...size), Math.max(...size)]
+      const [width, height] = (right - left > bottom - top ? sides.toReversed() : sides) as [number, number]
+      console.log(`  the page is at ${box} of ${width} x ${height}`)
+      return { left: left / width, top: top / height, width: (right - left) / width, height: (bottom - top) / height }
+    }
+    const act = (it: object | string) => void seen.child.stdin!.write(`${typeof it === 'string' ? it : JSON.stringify(it)}\n`)
+    const wholes = () => seen.said.match(/, whole/g)?.length ?? 0
+
+    await look('a whole picture comes while nothing moves', async () => {
+      act({ do: 'key', key: 'home' })
+      await until('the launcher', isAway)
+      await sleep(3000)
+      const before = wholes()
+      act('whole')
+      await until('a whole picture', () => wholes() > before, 10_000)
+      await sleep(1000)
+    })
+    shot('phone-screen-real')
+    const arrived = () => {
+      const packed = readFileSync(file)
+      const all: Buffer[] = []
+      for (let at = 0; at + 4 <= packed.length;) {
+        const length = packed.readUInt32BE(at)
+        all.push(packed.subarray(at + 4, at + 4 + length))
+        at += 4 + length
+      }
+      return all
+    }
+    const all = arrived()
+    const last = all.findLast((it) => it[0] === 1)!
+    writeFileSync(join(work, 'whole.h264'), last.subarray(5))
+    console.log(`  ${all.length} pieces, the last whole one ${last.readUInt16BE(1)} x ${last.readUInt16BE(3)} with ${last.length >> 10} KB`)
+    // The web view of the phone can show it again, as the computer would.
+    const again = await page.run(`(async () => {
+      if (!('VideoDecoder' in window)) return 'no decoder here'
+      const data = Uint8Array.from(atob('${last.subarray(5).toString('base64')}'), (it) => it.charCodeAt(0))
+      const at = data.findIndex((_, it) => !data[it] && !data[it + 1] && data[it + 2] === 1 && (data[it + 3] & 31) === 7)
+      const codec = 'avc1.' + [...data.subarray(at + 4, at + 7)].map((it) => it.toString(16).padStart(2, '0')).join('')
+      const canvas = document.createElement('canvas')
+      let wrong
+      const decoder = new VideoDecoder({
+        output: (it) => {
+          Object.assign(canvas, { width: it.displayWidth, height: it.displayHeight })
+          canvas.getContext('2d').drawImage(it, 0, 0)
+          it.close()
+        },
+        error: (it) => (wrong = it),
+      })
+      decoder.configure({ codec, optimizeForLatency: true })
+      decoder.decode(new EncodedVideoChunk({ type: 'key', timestamp: 0, data }))
+      await decoder.flush().catch((it) => (wrong ??= it))
+      if (wrong) return String(wrong)
+      return canvas.toDataURL('image/png')
+    })()`)
+    if (again.startsWith('data:')) tools.keep('phone-screen-seen', Buffer.from(again.split(',')[1], 'base64'))
+    else console.log(`  not shown again: ${again}`)
+
+    // A finger on the computer opens a page here, and keys write in a field.
+    show()
+    await until('the app', () => !isAway())
+    await home()
+    let at = await frame()
+    const point = async (what: string) => {
+      const { x, y } = await until(what, () => page.run(`(() => {
+        const it = [...document.querySelectorAll('main button, main input')].find((it) => (it.getAttribute('aria-label') ?? it.innerText).trim().startsWith('${what}') || it.tagName === '${what}')
+        it?.scrollIntoView({ block: 'center' })
+        const box = it?.getBoundingClientRect()
+        return box && { x: (box.x + box.width / 2) / innerWidth, y: (box.y + box.height / 2) / innerHeight }
+      })()`))
+      return { x: Math.round((at.left + x * at.width) * 65535), y: Math.round((at.top + y * at.height) * 65535) }
+    }
+    const touch = async (what: string) => {
+      const to = await point(what)
+      act({ do: 'touch', phase: 'down', ...to })
+      act({ do: 'touch', phase: 'up', ...to })
+    }
+    await look('the computer touches and types', async () => {
+      await sleep(1000)
+      await touch('Receive')
+      await until('the page for a code', () => page.run(`!!document.querySelector('main input')`), 20_000)
+      await sleep(1000)
+      await touch('INPUT')
+      await until('the cursor in the field', () => page.run(`document.activeElement?.tagName === 'INPUT'`), 20_000)
+      await sleep(1500)
+      act({ do: 'type', text: '7421k7' })
+      await until('what was typed', () => page.run(`document.querySelector('main input').value.startsWith('7421-K7')`), 20_000)
+      act({ do: 'key', key: 'backspace' })
+      await until('that one is gone', () => page.run(`!document.querySelector('main input').value.includes('7421-K7')`), 20_000)
+    })
+
+    // What apps play arrives, here a tone of the page. No page gets the
+    // microphone, although the app may record now.
+    await look('no page gets the microphone', async () => {
+      const microphone = await page.run(`navigator.mediaDevices?.getUserMedia({ audio: true }).then(() => 'it has it', (it) => it.name) ?? 'NotAllowedError'`)
+      assert.equal(microphone, 'NotAllowedError')
+    })
+    await look('what apps play is heard', async () => {
+      const quiet = arrived().length
+      const state = await page.run(`(async () => {
+        const sound = (window.tone = new AudioContext())
+        const tone = sound.createOscillator()
+        tone.frequency.value = 1000
+        tone.connect(sound.destination)
+        tone.start()
+        await Promise.race([sound.resume(), new Promise((done) => setTimeout(done, 3000))])
+        return sound.state
+      })()`)
+      console.log(`  the sound of the page is ${state}`)
+      const loud = () => arrived().slice(quiet).filter((it) => it[0] === 2 && it.length > 40)
+      await until('the tone', () => loud().length > 100, 20_000)
+      // Opus again, as the computer would play it.
+      const pieces = loud().slice(50, 100).map((it) => it.subarray(1).toString('base64'))
+      const pitch = await page.run(`(async () => {
+        await tone.close()
+        if (!('AudioDecoder' in window)) return 'no decoder here'
+        let [turns, count, before, wrong] = [0, 0, 0]
+        const decoder = new AudioDecoder({
+          output: (it) => {
+            const values = new Float32Array(it.numberOfFrames)
+            it.copyTo(values, { planeIndex: 0, format: 'f32-planar' })
+            for (const value of values) {
+              if (before < 0 && value >= 0) turns += 1
+              before = value
+            }
+            count += it.numberOfFrames
+            it.close()
+          },
+          error: (it) => (wrong = it),
+        })
+        decoder.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2 })
+        for (const [at, piece] of ${JSON.stringify(pieces)}.entries())
+          decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: at * 20000, data: Uint8Array.from(atob(piece), (it) => it.charCodeAt(0)) }))
+        await decoder.flush().catch((it) => (wrong ??= it))
+        return wrong ? String(wrong) : Math.round((turns * 48000) / count)
+      })()`)
+      console.log(`  the tone has ${pitch} Hz`)
+      if (pitch !== 'no decoder here') assert(Math.abs(pitch - 1000) < 30, `${pitch} Hz`)
+    })
+
+    // Turned on its side, the picture turns too, and a finger still lands right.
+    await look('the picture turns with the phone', async () => {
+      shell('wm', 'user-rotation', 'lock', '1')
+      const isWide = () => {
+        const it = arrived().findLast((it) => it[0]! < 2)!
+        return it.readUInt16BE(1) > it.readUInt16BE(3)
+      }
+      await until('a wide picture', isWide, 20_000)
+      await home()
+      await sleep(2000)
+      at = await frame()
+      await touch('Receive')
+      await until('the page for a code again', () => page.run(`!!document.querySelector('main input')`), 20_000)
+      shell('wm', 'user-rotation', 'lock', '0')
+      await until('a high picture', () => !isWide(), 20_000)
+      await home()
+      await sleep(2000)
+    })
+
+    // No other device may answer a question of Punch.
+    await look('nothing can be touched during a question', async () => {
+      void page.invoke('ask_permissions', { device: device!.id, wanted: ['tv'] }).catch(() => {})
+      await says(seen, 'paused true')
+      act({ do: 'key', key: 'home' })
+      await sleep(2500)
+      assert(!isAway(), 'it can be used during a question')
+      await answer('Cancel')
+      await usable()
+    })
+
+    const films = () => shell('dumpsys', 'media_projection')
+    const filming = films()
+    const shown = await session((it) => it.kind === 'hosted_phone' && it.state.is === 'running')
+    await page.invoke('stop', { id: shown.id })
+    await says(seen, 'over')
+    await look('nothing is filmed after the end', async () => {
+      assert(filming.includes(PACKAGE), `Android did not say that it is filmed: ${filming}`)
+      await until('that nothing is filmed', () => !films().includes(PACKAGE), 20_000).catch((error) => { throw new Error(`${error.message}: ${films()}`) })
+    })
+
+    // Locking the phone ends it too.
+    const locked = await ask()
+    await tap('(Start|Start now|Share screen|Next)')
+    await says(locked, 'whole')
+    key('KEYCODE_SLEEP')
+    await says(locked, 'over')
+    key('KEYCODE_WAKEUP')
+    shell('wm', 'dismiss-keyguard')
+    shell('settings', 'delete', 'secure', 'enabled_accessibility_services')
+    show()
+    await home()
+    assert.deepEqual(wrong, [])
   })
 
   await part('without permission for notifications, it still works', async () => {

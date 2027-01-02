@@ -4,9 +4,10 @@
 
 use crate::pages;
 use anyhow::Context;
-use jni::objects::{GlobalRef, JClass, JObject, JString};
-use jni::sys::jboolean;
+use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString};
+use jni::sys::{jboolean, jint};
 use jni::{JNIEnv, JavaVM};
+use punch_core::devices::phone::{Picture, Screen};
 use serde::{de::DeserializeOwned, Serialize};
 use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
 use tokio::runtime::Runtime;
@@ -191,4 +192,54 @@ pub extern "system" fn Java_io_github_mannansaood_punch_Phone_notified<'a>(
     if let Ok(what) = env.get_string(&what) {
         let _ = NOTIFIED.0.try_send(what.into());
     }
+}
+
+/// Where this screen and what the phone plays goes, while somebody sees it.
+pub static SCREEN: Mutex<Option<Screen>> = Mutex::new(None);
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_mannansaood_punch_Phone_sounded<'a>(
+    env: JNIEnv<'a>,
+    _: JClass<'a>,
+    data: JByteArray<'a>,
+) {
+    let screen = SCREEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let (Some(screen), Ok(data)) = (&*screen, env.convert_byte_array(data)) {
+        // Late sound is worse than none.
+        let _ = screen.sounds.try_send(data);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_mannansaood_punch_Phone_pictured<'a>(
+    env: JNIEnv<'a>,
+    _: JClass<'a>,
+    data: JByteArray<'a>,
+    whole: jboolean,
+    width: jint,
+    height: jint,
+) {
+    let mut wanted = SCREEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if data.is_null() {
+        if let Some(screen) = wanted.take() {
+            screen.end();
+        }
+        return;
+    }
+    let Some(screen) = wanted.clone() else {
+        return;
+    };
+    drop(wanted);
+    let size = (u16::try_from(width), u16::try_from(height));
+    let (Ok(data), (Ok(width), Ok(height))) = (env.convert_byte_array(data), size) else {
+        return;
+    };
+    let picture = Picture {
+        is_whole: whole != 0,
+        width,
+        height,
+        data,
+    };
+    // Nobody sees it any more if this fails, and `stop` comes soon.
+    let _ = screen.pictures.blocking_send(picture);
 }

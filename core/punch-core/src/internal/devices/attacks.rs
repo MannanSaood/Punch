@@ -608,6 +608,187 @@ async fn a_tv_near_another_device() {
     .await;
 }
 
+#[tokio::test]
+async fn the_screen_of_a_phone() {
+    use super::phone::{Hand, Input, Phase, PhoneKey, Picture, Screen, Status, Wish};
+    use super::terminal::End;
+    use tokio::sync::{mpsc, watch};
+    within(async {
+        // The one with questions is the phone here.
+        let (mut scene, computer) = Scene::new(None).await;
+        let known = scene.computer.find("phone").unwrap().id;
+        scene
+            .computer
+            .deny(&known, Permission::Phone)
+            .await
+            .unwrap();
+        let refused = computer.phone("computer").await.err().unwrap();
+        assert_eq!(refused.downcast_ref(), Some(&CallError::NotAllowed));
+        for stop in ["there", "here", "android", "blocked", "permission"] {
+            scene
+                .computer
+                .allow(&known, Permission::Phone)
+                .await
+                .unwrap();
+            let calling = {
+                let computer = computer.clone();
+                tokio::spawn(async move { computer.phone("computer").await })
+            };
+            let Some(Incoming::Phone(request)) = scene.questions.recv().await else {
+                panic!("none came")
+            };
+            let (screen, shown) = Screen::new();
+            let (pictures, sounds) = (screen.pictures.clone(), screen.sounds.clone());
+            let (wishes, mut wanted) = mpsc::channel(16);
+            let (status, now) = watch::channel(Status::default());
+            let context = OperationContext::default();
+            let sharing = {
+                let context = context.clone();
+                tokio::spawn(async move {
+                    let working = request.accept(&context, shown, wishes, now);
+                    working.await
+                })
+            };
+            let far = calling.await.unwrap().unwrap();
+            let (hands, todo) = mpsc::channel(16);
+            let (seen, mut arrived) = mpsc::channel(16);
+            let (told, mut heard) = mpsc::unbounded_channel();
+            let (play, mut played) = mpsc::unbounded_channel();
+            let using = tokio::spawn(async move {
+                let show = |it: Picture| {
+                    let seen = seen.clone();
+                    async move { seen.send(it).await.unwrap() }
+                };
+                let play = |it| play.send(it).unwrap();
+                far.run(todo, show, play, |it| told.send(it).unwrap()).await
+            });
+            assert!(matches!(wanted.recv().await, Some(Wish::Bits(_))));
+            let picture = |is_whole, size| Picture {
+                is_whole,
+                width: 720,
+                height: 1600,
+                data: vec![7; size],
+            };
+            // The first one has to be a whole one.
+            pictures.send(picture(false, 10)).await.unwrap();
+            pictures.send(picture(true, 200_000)).await.unwrap();
+            pictures.send(picture(false, 3)).await.unwrap();
+            assert_eq!(arrived.recv().await, Some(picture(true, 200_000)));
+            assert_eq!(arrived.recv().await, Some(picture(false, 3)));
+            for piece in [vec![1; 250], vec![2]] {
+                sounds.send(piece.clone()).await.unwrap();
+                assert_eq!(played.recv().await, Some(piece));
+            }
+            // It can still be seen without.
+            drop(sounds);
+            hands.send(Hand::Whole).await.unwrap();
+            assert_eq!(wanted.recv().await, Some(Wish::Whole));
+            let phase = Phase::Down;
+            let touch = Input::Touch {
+                phase,
+                x: 1,
+                y: 65535,
+            };
+            let back = Input::Key {
+                key: PhoneKey::Back,
+            };
+            for input in [touch.clone(), back] {
+                hands.send(Hand::Act(input.clone())).await.unwrap();
+                assert_eq!(wanted.recv().await, Some(Wish::Input(input)));
+            }
+            assert_eq!(heard.recv().await, Some(Status::default()));
+            let touches = Status {
+                paused: false,
+                touches: true,
+                types: true,
+            };
+            status.send_replace(touches);
+            assert_eq!(heard.recv().await, Some(touches));
+
+            let mut hands = Some(hands);
+            let mut pictures = Some(pictures);
+            let end = match stop {
+                "there" => {
+                    hands.take();
+                    End::Left
+                }
+                "here" => {
+                    context.cancellation_token().cancel();
+                    End::Stopped
+                }
+                "android" => {
+                    screen.end();
+                    End::Stopped
+                }
+                // The other side takes none any more, and wants to go on with
+                // its hands.
+                "blocked" => {
+                    let pictures = pictures.take().unwrap();
+                    let filling = tokio::spawn(async move {
+                        while pictures.send(picture(true, 3_000_000)).await.is_ok() {}
+                    });
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    screen.end();
+                    let input = touch.clone();
+                    hands.take().unwrap().send(Hand::Act(input)).await.unwrap();
+                    assert_eq!(sharing.await.unwrap().unwrap(), End::Stopped);
+                    while let Some(wish) = wanted.recv().await {
+                        assert!(!matches!(wish, Wish::Input(_)), "{wish:?}");
+                    }
+                    filling.await.unwrap();
+                    drop(arrived);
+                    let _ = using.await;
+                    continue;
+                }
+                _ => {
+                    scene
+                        .computer
+                        .deny(&known, Permission::Phone)
+                        .await
+                        .unwrap();
+                    End::Revoked
+                }
+            };
+            assert_eq!(sharing.await.unwrap().unwrap(), end, "{stop}");
+            assert_eq!(using.await.unwrap().unwrap(), end, "{stop}");
+            assert!(wanted.recv().await.is_none());
+        }
+    })
+    .await;
+}
+
+/// The network can bring the end of the streams before the reason for it.
+#[tokio::test]
+async fn the_reason_of_an_end_may_come_late() {
+    use super::phone::Picture;
+    use super::terminal::End;
+    within(async {
+        let (mut scene, computer) = Scene::new(None).await;
+        let known = scene.computer.find("phone").unwrap().id;
+        let allowed = scene.computer.allow(&known, Permission::Phone).await;
+        allowed.unwrap();
+        let using = tokio::spawn(async move {
+            let far = computer.phone("computer").await.unwrap();
+            let (_hands, todo) = mpsc::channel(1);
+            let show = |_: Picture| std::future::ready(());
+            far.run(todo, show, |_| {}, |_| {}).await
+        });
+        let Some(Incoming::Phone(request)) = scene.questions.recv().await else {
+            panic!("none came")
+        };
+        let session = request.asked.accept().await.unwrap();
+        drop(session.connection.accept_bi().await.unwrap());
+        for _ in 0..2 {
+            let mut stream = session.connection.open_uni().await.unwrap();
+            stream.write_all(&[0]).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        session.end(End::Revoked).await;
+        assert_eq!(using.await.unwrap().unwrap(), End::Revoked);
+    })
+    .await;
+}
+
 #[test]
 fn damaged_messages_never_cause_a_panic() {
     let valid = [
@@ -617,6 +798,9 @@ fn damaged_messages_never_cause_a_panic() {
         r#"{"reply":"unlock","challenge":"00"}"#,
         r#"{"signature":"00"}"#,
         r#"{"say":"connect","id":"1"}"#,
+        r#"{"say":"seen","count":2}"#,
+        r#"{"say":"act","input":{"do":"touch","phase":"down","x":1,"y":2}}"#,
+        r#"{"paused":false,"touches":true}"#,
         r#"{"number":1,"port":1024}"#,
         r#"{"say":"found","tvs":[{"id":"1","name":"a","model":"b"}]}"#,
     ];
@@ -640,5 +824,6 @@ fn damaged_messages_never_cause_a_panic() {
         super::terminal::fuzz_frames(&bytes);
         super::remote::fuzz_actions(&bytes);
         super::tv::fuzz_tv(&bytes);
+        super::phone::fuzz_phone(&bytes);
     }
 }
