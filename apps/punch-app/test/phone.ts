@@ -1063,18 +1063,25 @@ export async function phone(tools: Tools, camera: boolean) {
 
     // Android asks as well, and a no there is a no.
     const file = join(work, 'seen')
-    const ask = async () => {
+    const ask = async (audio = false) => {
       const it = seeing('pc', device!.phone, file)
       await answer('Allow this once')
+      if (audio) {
+        // Without that, it goes on, and nothing is heard.
+        await until('the question for the sound', () => screen().includes('record audio'))
+        shot('phone-screen-audio')
+        await tap('Don.t allow')
+      }
       await until('the question of Android', () => /mediaprojection/i.test(shell('dumpsys', 'window').match(/mCurrentFocus=.*/)?.[0] ?? ''))
       shot('phone-screen-android')
       return it
     }
-    const refused = await ask()
+    const refused = await ask(true)
     await tap('Cancel')
     await until('the end of it', () => refused.ended !== undefined)
     assert(refused.said.includes('Declined') && !refused.said.includes('picture'), refused.said)
 
+    shell('pm', 'grant', PACKAGE, 'android.permission.RECORD_AUDIO')
     const seen = await ask()
     await tap('(Start|Start now|Share screen|Next)')
     await says(seen, 'whole')
@@ -1094,16 +1101,20 @@ export async function phone(tools: Tools, camera: boolean) {
     await until('a whole picture', () => wholes() > before, 10_000)
     await sleep(1000)
     shot('phone-screen-real')
-    const packed = readFileSync(file)
-    const all: Buffer[] = []
-    for (let at = 0; at + 4 <= packed.length;) {
-      const length = packed.readUInt32BE(at)
-      all.push(packed.subarray(at + 4, at + 4 + length))
-      at += 4 + length
+    const arrived = () => {
+      const packed = readFileSync(file)
+      const all: Buffer[] = []
+      for (let at = 0; at + 4 <= packed.length;) {
+        const length = packed.readUInt32BE(at)
+        all.push(packed.subarray(at + 4, at + 4 + length))
+        at += 4 + length
+      }
+      return all
     }
+    const all = arrived()
     const last = all.findLast((it) => it[0] === 1)!
     writeFileSync(join(work, 'whole.h264'), last.subarray(5))
-    console.log(`  ${all.length} pictures, ${packed.length >> 10} KB, the last whole one ${last.readUInt16BE(1)} x ${last.readUInt16BE(3)} with ${last.length >> 10} KB`)
+    console.log(`  ${all.length} pieces, the last whole one ${last.readUInt16BE(1)} x ${last.readUInt16BE(3)} with ${last.length >> 10} KB`)
     // The web view of the phone can show it again, as the computer would.
     const again = await page.run(`(async () => {
       if (!('VideoDecoder' in window)) return 'no decoder here'
@@ -1136,6 +1147,7 @@ export async function phone(tools: Tools, camera: boolean) {
     const point = async (what: string) => {
       const { x, y } = await until(what, () => page.run(`(() => {
         const it = [...document.querySelectorAll('main button, main input')].find((it) => (it.getAttribute('aria-label') ?? it.innerText).trim().startsWith('${what}') || it.tagName === '${what}')
+        it?.scrollIntoView({ block: 'center' })
         const box = it?.getBoundingClientRect()
         return box && { x: (box.x + box.width / 2) / innerWidth, y: (box.y + box.height / 2) / innerHeight }
       })()`))
@@ -1157,6 +1169,67 @@ export async function phone(tools: Tools, camera: boolean) {
     await until('what was typed', () => page.run(`document.querySelector('main input').value.startsWith('7421-K7')`), 20_000)
     act({ do: 'key', key: 'backspace' })
     await until('that one is gone', () => page.run(`!document.querySelector('main input').value.includes('7421-K7')`), 20_000)
+
+    // What apps play arrives, here a tone of the page. No page gets the
+    // microphone, although the app may record now.
+    const microphone = await page.run(`navigator.mediaDevices?.getUserMedia({ audio: true }).then(() => 'it has it', (it) => it.name) ?? 'NotAllowedError'`)
+    assert.equal(microphone, 'NotAllowedError')
+    const quiet = arrived().length
+    const state = await page.run(`(async () => {
+      const sound = (window.tone = new AudioContext())
+      const tone = sound.createOscillator()
+      tone.frequency.value = 1000
+      tone.connect(sound.destination)
+      tone.start()
+      await Promise.race([sound.resume(), new Promise((done) => setTimeout(done, 3000))])
+      return sound.state
+    })()`)
+    console.log(`  the sound of the page is ${state}`)
+    const loud = () => arrived().slice(quiet).filter((it) => it[0] === 2 && it.length > 40)
+    await until('the tone', () => loud().length > 100, 20_000)
+    // Opus again, as the computer would play it.
+    const pieces = loud().slice(50, 100).map((it) => it.subarray(1).toString('base64'))
+    const pitch = await page.run(`(async () => {
+      await tone.close()
+      if (!('AudioDecoder' in window)) return 'no decoder here'
+      let [turns, count, before, wrong] = [0, 0, 0]
+      const decoder = new AudioDecoder({
+        output: (it) => {
+          const values = new Float32Array(it.numberOfFrames)
+          it.copyTo(values, { planeIndex: 0, format: 'f32-planar' })
+          for (const value of values) {
+            if (before < 0 && value >= 0) turns += 1
+            before = value
+          }
+          count += it.numberOfFrames
+          it.close()
+        },
+        error: (it) => (wrong = it),
+      })
+      decoder.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2 })
+      for (const [at, piece] of ${JSON.stringify(pieces)}.entries())
+        decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: at * 20000, data: Uint8Array.from(atob(piece), (it) => it.charCodeAt(0)) }))
+      await decoder.flush().catch((it) => (wrong ??= it))
+      return wrong ? String(wrong) : Math.round((turns * 48000) / count)
+    })()`)
+    console.log(`  the tone has ${pitch} Hz`)
+    if (pitch !== 'no decoder here') assert(Math.abs(pitch - 1000) < 30, `${pitch} Hz`)
+
+    // Turned on its side, the picture turns too, and a finger still lands right.
+    shell('wm', 'user-rotation', 'lock', '1')
+    const isWide = () => {
+      const it = arrived().findLast((it) => it[0]! < 2)!
+      return it.readUInt16BE(1) > it.readUInt16BE(3)
+    }
+    await until('a wide picture', isWide, 20_000)
+    await home()
+    await sleep(2000)
+    await touch('Receive')
+    await until('the page for a code again', () => page.run(`!!document.querySelector('main input')`), 20_000)
+    shell('wm', 'user-rotation', 'lock', '0')
+    await until('a high picture', () => !isWide(), 20_000)
+    await home()
+    await sleep(2000)
 
     // No other device may answer a question of Punch.
     void page.invoke('ask_permissions', { device: device!.id, wanted: ['tv'] }).catch(() => {})

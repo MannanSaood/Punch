@@ -303,6 +303,8 @@ pub struct Session {
     pub paused: bool,
     /// The phone can be used here, and not only seen.
     pub touches: bool,
+    /// The phone can also be typed on.
+    pub types: bool,
     pub since: DateTime<Utc>,
     pub ended: Option<DateTime<Utc>>,
     /// Files that were saved without anybody being asked.
@@ -375,6 +377,7 @@ pub enum Ask {
     Phone {
         /// The person allowed Punch in the settings to touch the screen.
         touches: bool,
+        types: bool,
     },
     /// Do both devices show these words?
     Pair {

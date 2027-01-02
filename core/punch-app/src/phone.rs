@@ -2,7 +2,7 @@
 
 use crate::work::{refusal, Answered, Run, THEIR_QUESTION};
 use crate::{App, Ask, Error, Kind, Peer, Result, State};
-use punch_core::devices::phone::{Hand, Input, Phase, PhoneRequest, Picture, Status, Wish};
+use punch_core::devices::phone::{Hand, Input, Phase, PhoneRequest, Picture, Screen, Status, Wish};
 
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,14 +14,17 @@ use tokio::sync::{mpsc, watch};
 /// made for that.
 pub trait Display: Send + Sync {
     /// Asks the person once more, in the words of the system, and then begins. An
-    /// error means that it does not show anything. If `pictures` is dropped, the
+    /// error means that it does not show anything. Call [`Screen::end`] when the
     /// person or the system has ended it.
-    fn start(&self, who: &str, pictures: mpsc::Sender<Picture>) -> anyhow::Result<()>;
+    fn start(&self, who: &str, screen: Screen) -> anyhow::Result<()>;
 
     fn wish(&self, wish: &Wish) -> anyhow::Result<()>;
 
     /// Whether the person has allowed Punch to touch the screen.
     fn touches(&self) -> bool;
+
+    /// Whether this phone can be typed on as well.
+    fn types(&self) -> bool;
 
     /// Also while `start` still waits for the person. It may have ended already.
     fn stop(&self);
@@ -29,16 +32,19 @@ pub trait Display: Send + Sync {
 
 /// How often to look whether a question came or went.
 const LOOK: Duration = Duration::from_millis(200);
-/// What waits for the network.
-const WAITING: usize = 64;
+/// What waits for the network, or for the system.
+const WAITING: usize = 256;
+/// That much of it is never for moves, which are late if they have to wait.
+const RESERVE: usize = 192;
 
 impl App {
     /// Ask a paired phone for its screen. `show` gets each picture, and returns
-    /// once it is drawn. **Only for the page of that.**
+    /// once it is drawn. `play` gets the sound. **Only for the page of that.**
     pub async fn open_phone<F>(
         &self,
         device: &str,
         mut show: impl FnMut(Picture) -> F + Send + 'static,
+        mut play: impl FnMut(Vec<u8>) + Send + 'static,
     ) -> Result<String>
     where
         F: Future<Output = ()> + Send + 'static,
@@ -55,9 +61,11 @@ impl App {
                 .with_entry(&run.id, |entry| entry.phone = Some(hands));
             run.state(State::Running);
             let told = |now: Status| {
-                run.update(|it| (it.paused, it.touches) = (now.paused, now.touches));
+                run.update(|it| {
+                    (it.paused, it.touches, it.types) = (now.paused, now.touches, now.types)
+                });
             };
-            let end = far.run(todo, &mut show, told).await?;
+            let end = far.run(todo, &mut show, &mut play, told).await?;
             run.update(|it| (it.end, it.paused) = (Some(end), false));
             Ok(())
         };
@@ -66,9 +74,8 @@ impl App {
 
     /// **Only for the page of that phone.**
     pub fn use_phone(&self, id: &str, hand: Hand) -> Result<()> {
-        let hands = self.with_entry(id, |it| it.phone.clone()).flatten();
-        let hands = hands.ok_or_else(Error::unknown)?;
-        // A move that does not fit is late anyway.
+        let entry = self.with_entry(id, |it| Some((it.phone.clone()?, it.context.clone())));
+        let (hands, context) = entry.flatten().ok_or_else(Error::unknown)?;
         let moves = matches!(
             hand,
             Hand::Act(Input::Touch {
@@ -76,14 +83,17 @@ impl App {
                 ..
             })
         );
-        match hands.try_send(hand) {
-            Err(mpsc::error::TrySendError::Full(hand)) if !moves => {
-                tokio::spawn(async move { hands.send(hand).await });
-                Ok(())
-            }
-            Err(mpsc::error::TrySendError::Closed(_)) => Err(Error::unknown()),
-            _ => Ok(()),
+        if moves && hands.capacity() < RESERVE {
+            return Ok(());
         }
+        hands.try_send(hand).map_err(|error| {
+            if matches!(error, mpsc::error::TrySendError::Full(_)) {
+                // The phone takes nothing any more. Without an "up", a finger
+                // would stay there.
+                context.cancellation_token().cancel();
+            }
+            Error::unknown()
+        })
     }
 
     /// Before anybody is asked.
@@ -135,6 +145,7 @@ impl Run {
     ) -> anyhow::Result<()> {
         let ask = Ask::Phone {
             touches: screen.touches(),
+            types: screen.types(),
         };
         match self.ask(ask, THEIR_QUESTION, request.gone()).await {
             Answered::Yes(_) => {}
@@ -143,20 +154,26 @@ impl Run {
                 return Err(refusal(&answered));
             }
         }
-        let (pictures, shown) = mpsc::channel(4);
-        let starting = {
+        let (pictures, shown) = Screen::new();
+        let mut starting = {
             let (screen, who) = (Arc::clone(&screen), request.device().name);
             tokio::task::spawn_blocking(move || screen.start(&who, pictures))
         };
         let cancelled = self.context.cancellation_token();
         let guard = Shown(Some(Arc::clone(&screen)));
         let started = tokio::select! {
-            started = starting => started?,
+            started = &mut starting => started?,
             () = request.gone() => Err(anyhow::anyhow!("nobody waits for it any more")),
             () = cancelled.cancelled() => Err(anyhow::anyhow!("it was stopped")),
         };
         if let Err(error) = started {
             tracing::debug!("the screen is not shown: {error:#}");
+            // It may be that it only begins after the first of these.
+            while !starting.is_finished() {
+                let screen = Arc::clone(&screen);
+                let _ = tokio::task::spawn_blocking(move || screen.stop()).await;
+                let _ = tokio::time::timeout(LOOK, &mut starting).await;
+            }
             guard.end().await;
             request.decline().await;
             return Err(refusal(&Answered::No));
@@ -166,6 +183,7 @@ impl Run {
         let now = Status {
             paused: false,
             touches: screen.touches(),
+            types: screen.types(),
         };
         let (tell, status) = watch::channel(now);
         let over = Arc::new(AtomicBool::new(false));
@@ -227,7 +245,11 @@ fn work(
             }
             false => before.touches,
         };
-        let now = Status { paused, touches };
+        let now = Status {
+            paused,
+            touches,
+            types: before.types,
+        };
         tell.send_if_modified(|it| std::mem::replace(it, now) != now);
         if paused {
             let_go(&mut held);
@@ -262,7 +284,7 @@ mod tests {
     struct Fake(Mutex<Vec<Wish>>);
 
     impl Display for Fake {
-        fn start(&self, _: &str, _: mpsc::Sender<Picture>) -> anyhow::Result<()> {
+        fn start(&self, _: &str, _: Screen) -> anyhow::Result<()> {
             Ok(())
         }
         fn wish(&self, wish: &Wish) -> anyhow::Result<()> {
@@ -270,6 +292,9 @@ mod tests {
             Ok(())
         }
         fn touches(&self) -> bool {
+            true
+        }
+        fn types(&self) -> bool {
             true
         }
         fn stop(&self) {}

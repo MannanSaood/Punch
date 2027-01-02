@@ -293,7 +293,7 @@
       <div class="stack">
         <Wall {...drawing(session)} />
         <p class="large">{say.screen.seen(name)}</p>
-        <p class="t2">{say.screen.note}{session.touches ? ` ${say.screen.used}` : ''}</p>
+        <p class="t2">{say.screen.note}{session.touches ? ` ${session.types ? say.screen.used : say.screen.touched}` : ''}</p>
         {#if !session.touches}<Row icon="pointer" title={say.screen.touch} note={say.screen.touchNote} onclick={() => run(api.openFingers)} />{/if}
       </div>
     </div>

@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import type * as T from '../src/shared/types.ts'
 import { Browser } from './browser.ts'
-import { encoded } from './drawn.ts'
+import { encoded, hears } from './drawn.ts'
 import { helpers } from './in-page.ts'
 import { file, install, pixel, session, world, type World } from './world.ts'
 
@@ -208,7 +208,8 @@ const scenes: Scene[] = [
   { name: 'tv-ended', page: 'tv', set: onTv(true, { end: 'there' }), open: [drawn, 'press("Living room")', waits('It was ended at the TV.')] },
   { name: 'tv-refused', page: 'tv', set: (all) => { onTv(true)(all); all.answers.tv_start = { code: 'not_reachable', message: 'the TV did not start' } }, open: [drawn, 'press("Living room")', waits('did not start')] },
   { name: 'device-screen', set: (all) => { const it = all.views.d1 as T.View; it.permissions.push('phone') }, open: ['press("Devices")', 'press("Pixel")'] },
-  { name: 'phone', page: 'phone', set: onPhone({ touches: true }), open: [films] },
+  { name: 'phone', page: 'phone', set: onPhone({ touches: true, types: true }), open: [films] },
+  { name: 'phone-old', page: 'phone', set: onPhone({ touches: true }), open: [films, `(() => { const it = document.querySelector('textarea'); it.value = 'hi'; it.dispatchEvent(new InputEvent('input', { bubbles: true })) })()`, waits('Typing needs Android 13')] },
   { name: 'phone-seen', page: 'phone', set: onPhone({}), open: [films] },
   { name: 'phone-question', page: 'phone', set: onPhone({ touches: true, paused: true }), open: [films] },
   { name: 'phone-asks', page: 'phone', set: onPhone({ state: { is: 'asking' } }) },
@@ -527,7 +528,7 @@ const tasks: Task[] = [
     assert(!(await browser.run('document.body.innerText')).includes('See how it works'))
     assert.deepEqual((await calls(browser)).filter(([it]) => it !== 'look'), [])
   }],
-  ['the mouse and the keyboard are used on a phone', onPhone({ touches: true }), async (browser) => {
+  ['the mouse and the keyboard are used on a phone', onPhone({ touches: true, types: true }), async (browser) => {
     await browser.run(films)
     await settle(browser)
     const box = await browser.run('(() => { const it = document.querySelector("canvas").getBoundingClientRect(); return { x: it.x, y: it.y, width: it.width, height: it.height } })()')
@@ -558,6 +559,13 @@ const tasks: Task[] = [
     ])
     // Each picture was answered, or the phone would wait.
     assert.equal((await calls(browser)).filter(([it]) => it === 'phone_seen').length, 4)
+    // This browser plays nothing before the first click, so the sound comes now.
+    await browser.run(`${hears}; 0`)
+    for (let it = 0; it < 20 && !(await browser.run('heard.length')); it += 1) {
+      await browser.run(films)
+      await browser.run('new Promise((done) => setTimeout(done, 100))')
+    }
+    await browser.until('heard.some((it) => it > 0.005 && it < 0.02)')
   }, 'phone'],
   ['larger text is kept', () => {}, async (browser) => {
     await browser.key('Ctrl++')

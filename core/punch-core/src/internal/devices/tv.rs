@@ -6,7 +6,7 @@
 //! see it. The caller cannot choose any other address there than those of TVs
 //! that were found.
 
-use super::reach::{while_allowed, Asked, Called, Caller, Request, UNEXPECTED};
+use super::reach::{relayed, while_allowed, Asked, Called, Caller, Request, UNEXPECTED};
 use super::{wire, DeviceInfo};
 use crate::internal::live::{set_live, ANSWERS, PICTURES};
 use crate::OperationContext;
@@ -114,19 +114,21 @@ impl TvRequest {
     /// Helps until the other device leaves or may not do that any more. `find`
     /// looks for TVs, and **must only return addresses in the local network**.
     pub async fn help<F>(
-        self,
+        mut self,
         context: &OperationContext,
         find: impl Fn() -> F,
     ) -> anyhow::Result<()>
     where
         F: Future<Output = Vec<Near>>,
     {
+        self.asked.session.only_direct();
         let session = self.asked.let_in().await?;
         let connection = session.connection.clone();
         set_live(&connection, ANSWERS);
         let helping = async {
             tokio::select! {
                 _ = connection.closed() => Ok(()),
+                () = relayed(&connection) => Err(anyhow::anyhow!("the direct path was lost")),
                 done = help(&connection, find) => done,
             }
         };

@@ -88,6 +88,11 @@ pub async fn phone_start(
         now.drawn = Arc::clone(&drawn);
         now.device.clone()
     };
+    let sounds = pictures.clone();
+    let play = move |piece: Vec<u8>| {
+        let message = [&[SOUND], piece.as_slice()].concat();
+        let _ = sounds.send(InvokeResponseBody::Raw(message));
+    };
     let show = move |picture: Picture| {
         let sent = pictures.send(InvokeResponseBody::Raw(message(&picture)));
         let drawn = Arc::clone(&drawn);
@@ -98,7 +103,7 @@ pub async fn phone_start(
         }
     };
     let app = app(handle);
-    let id = app.open_phone(&device, show).await?;
+    let id = app.open_phone(&device, show, play).await?;
     handle.state::<Phone>().now().session = Some(id.clone());
     if handle.get_webview_window(LABEL).is_none() {
         // It was closed meanwhile.
@@ -107,6 +112,9 @@ pub async fn phone_start(
     let peer = app.session(&id)?.peer;
     Ok((id, peer.ok_or_else(|| pages::other("no device"))?))
 }
+
+/// In front of a piece of sound, where a picture says whether it is a whole one.
+const SOUND: u8 = 2;
 
 /// `phone/film.ts` reads it.
 fn message(picture: &Picture) -> Vec<u8> {

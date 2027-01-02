@@ -408,22 +408,25 @@ impl Question {
                 sheet.yes = "Allow this once".into();
                 sheet.careful = true;
             }
-            Ask::Phone { touches } => {
+            Ask::Phone { touches, types } => {
                 sheet.title = format!("{who} wants to see and use this phone");
                 sheet.lines = vec![
-                    "It sees everything on the screen, also messages, codes and what you type."
+                    "It sees everything on the screen, also messages, codes and what you type, and \
+                     hears what apps play."
                         .into(),
-                    match touches {
-                        true => "It can touch and type like you.",
-                        false => {
+                    match (touches, types) {
+                        (true, true) => "It can touch and type like you.",
+                        (true, false) => "It can touch like you. Typing needs Android 13.",
+                        (false, _) => {
                             "It can only look. Punch may not touch the screen before you allow \
                              that in the settings of Android."
                         }
                     }
                     .into(),
-                    "Android asks you once more after this. It ends when you lock the phone, and \
-                     you can stop it at any time."
+                    "Android asks you once more after this, and maybe about recording audio. \
+                     Punch only takes the sound of apps for that, never the microphone."
                         .into(),
+                    "It ends when you lock the phone, and you can stop it at any time.".into(),
                 ];
                 sheet.warning = Some(match touches {
                     true => "Full access to this phone.".into(),

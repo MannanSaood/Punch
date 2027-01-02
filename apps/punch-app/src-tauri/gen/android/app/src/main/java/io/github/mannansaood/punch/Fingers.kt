@@ -46,12 +46,22 @@ class Fingers : AccessibilityService() {
   private var next: PointF? = null
   private var leaves = false
 
+  /** What came while the finger before was still leaving, like the second of two fast taps. */
+  private val later = ArrayDeque<Pair<String, PointF>>()
+
   private fun touch(phase: String, x: Double, y: Double) {
     val screen = getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
     val point = PointF(
       (x * (screen.width() - 1)).toFloat(),
       (y * (screen.height() - 1)).toFloat(),
     )
+    if (stroke == null || !leaves) return touch(phase, point)
+    if (phase == "move" && later.lastOrNull()?.first == phase) later.removeLast()
+    if (later.size >= MOST) later.clear()
+    later.addLast(phase to point)
+  }
+
+  private fun touch(phase: String, point: PointF) {
     when (phase) {
       "down" -> {
         // Android ends an earlier one by itself.
@@ -103,7 +113,13 @@ class Fingers : AccessibilityService() {
     // Another finger came meanwhile.
     if (stroke !== part) return
     moving = false
-    if (!well || !part.willContinue()) stroke = null else go()
+    if (well && part.willContinue()) return go()
+    stroke = null
+    leaves = false
+    while (later.isNotEmpty() && (stroke == null || !leaves)) {
+      val (phase, point) = later.removeFirst()
+      touch(phase, point)
+    }
   }
 
   // ─── Keys ───
@@ -150,6 +166,7 @@ class Fingers : AccessibilityService() {
   companion object {
     /** So long takes one part of a way, in milliseconds. */
     private const val PART = 12L
+    private const val MOST = 50
     private const val OLD = "this needs Android 13"
 
     @Volatile
@@ -157,8 +174,17 @@ class Fingers : AccessibilityService() {
 
     fun isThere() = now != null
 
+    /** Nothing stays on the screen once nobody sees it any more. */
+    fun lift() {
+      val fingers = now ?: return
+      fingers.later.clear()
+      if (!fingers.leaves) fingers.touch("up", fingers.at)
+    }
+
     fun act(input: JSONObject) {
       val fingers = now ?: return
+      // The phone may be locked already, and the other device knows nothing of it.
+      if (!Screen.isShown()) return
       when (input.getString("do")) {
         "touch" -> fingers.touch(
           input.getString("phase"), input.getInt("x") / 65535.0, input.getInt("y") / 65535.0

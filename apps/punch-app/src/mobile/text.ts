@@ -227,8 +227,9 @@ export const say = {
   screen: {
     title: 'This screen',
     seen: (name: string) => `${name} sees this screen`,
-    note: 'Everything that is on it, also messages that come in.',
+    note: 'Everything that is on it, also messages that come in. And it hears what apps play.',
     used: 'It can touch and type here as well.',
+    touched: 'It can touch here as well.',
     touch: 'Let it touch the screen',
     touchNote: 'Turn on Punch in the Accessibility settings. If it is grey, open the app info of Punch, tap the three dots, and then "Allow restricted settings".',
   },

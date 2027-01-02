@@ -577,12 +577,14 @@ impl Hosting {
     pub async fn require_direct(
         &self,
         connection: &Connection,
+        direct_only: bool,
         context: &OperationContext,
     ) -> anyhow::Result<()> {
+        let direct_only = direct_only || self.direct_only;
         let Some(link) = &self.link else {
             return Ok(());
         };
-        wait_for_direct(connection, link, self.direct_only, Patience::None, context).await
+        wait_for_direct(connection, link, direct_only, Patience::None, context).await
     }
 
     /// Exchange addresses with a caller. [`Hosting::next`] then waits for it.

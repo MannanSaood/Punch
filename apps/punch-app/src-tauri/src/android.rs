@@ -10,7 +10,7 @@ use crate::pages::{self, Feel, Listening, Page, Reach, Showing, Terminals, MAIN}
 use crate::phone;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use punch_app::*;
-use punch_core::devices::phone::{Picture, Wish};
+use punch_core::devices::phone::{Screen as PhoneScreen, Wish};
 use punch_core::devices::reach::ReadBattery;
 use punch_core::devices::unlock::UnlockKey;
 use punch_core::devices::SecretStore;
@@ -29,7 +29,7 @@ use tauri::webview::{PageLoadEvent, PermissionResponse};
 use tauri::{
     AppHandle, Manager, RunEvent, Webview, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry,
 };
-use tokio::sync::{broadcast, broadcast::error::RecvError, mpsc, watch};
+use tokio::sync::{broadcast, broadcast::error::RecvError, watch};
 use tokio::task::AbortHandle;
 use zeroize::Zeroizing;
 
@@ -233,11 +233,11 @@ impl SecretStore for Vault {
 struct Own;
 
 impl Display for Own {
-    fn start(&self, _: &str, pictures: mpsc::Sender<Picture>) -> anyhow::Result<()> {
-        *lock(&phone::PICTURES) = Some(pictures);
+    fn start(&self, _: &str, screen: PhoneScreen) -> anyhow::Result<()> {
+        *lock(&phone::SCREEN) = Some(screen);
         let started = phone::call("screenStart", ());
         if started.is_err() {
-            lock(&phone::PICTURES).take();
+            lock(&phone::SCREEN).take();
         }
         started
     }
@@ -254,8 +254,12 @@ impl Display for Own {
         phone::call("screenTouches", ()).unwrap_or(false)
     }
 
+    fn types(&self) -> bool {
+        phone::call("screenTypes", ()).unwrap_or(false)
+    }
+
     fn stop(&self) {
-        lock(&phone::PICTURES).take();
+        lock(&phone::SCREEN).take();
         if let Err(error) = phone::call::<()>("screenStop", ()) {
             tracing::warn!("the screen may still be shown: {error:#}");
         }

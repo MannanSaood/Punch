@@ -610,7 +610,7 @@ async fn a_tv_near_another_device() {
 
 #[tokio::test]
 async fn the_screen_of_a_phone() {
-    use super::phone::{Hand, Input, Phase, PhoneKey, Picture, Status, Wish};
+    use super::phone::{Hand, Input, Phase, PhoneKey, Picture, Screen, Status, Wish};
     use super::terminal::End;
     use tokio::sync::{mpsc, watch};
     within(async {
@@ -624,7 +624,7 @@ async fn the_screen_of_a_phone() {
             .unwrap();
         let refused = computer.phone("computer").await.err().unwrap();
         assert_eq!(refused.downcast_ref(), Some(&CallError::NotAllowed));
-        for stop in ["there", "here", "android", "permission"] {
+        for stop in ["there", "here", "android", "blocked", "permission"] {
             scene
                 .computer
                 .allow(&known, Permission::Phone)
@@ -637,24 +637,30 @@ async fn the_screen_of_a_phone() {
             let Some(Incoming::Phone(request)) = scene.questions.recv().await else {
                 panic!("none came")
             };
-            let (pictures, shown) = mpsc::channel(4);
+            let (screen, shown) = Screen::new();
+            let (pictures, sounds) = (screen.pictures.clone(), screen.sounds.clone());
             let (wishes, mut wanted) = mpsc::channel(16);
             let (status, now) = watch::channel(Status::default());
             let context = OperationContext::default();
             let sharing = {
                 let context = context.clone();
-                tokio::spawn(async move { request.accept(&context, shown, wishes, now).await })
+                tokio::spawn(async move {
+                    let working = request.accept(&context, shown, wishes, now);
+                    working.await
+                })
             };
             let far = calling.await.unwrap().unwrap();
             let (hands, todo) = mpsc::channel(16);
             let (seen, mut arrived) = mpsc::channel(16);
             let (told, mut heard) = mpsc::unbounded_channel();
+            let (play, mut played) = mpsc::unbounded_channel();
             let using = tokio::spawn(async move {
                 let show = |it: Picture| {
                     let seen = seen.clone();
                     async move { seen.send(it).await.unwrap() }
                 };
-                far.run(todo, show, |it| told.send(it).unwrap()).await
+                let play = |it| play.send(it).unwrap();
+                far.run(todo, show, play, |it| told.send(it).unwrap()).await
             });
             assert!(matches!(wanted.recv().await, Some(Wish::Bits(_))));
             let picture = |is_whole, size| Picture {
@@ -669,6 +675,12 @@ async fn the_screen_of_a_phone() {
             pictures.send(picture(false, 3)).await.unwrap();
             assert_eq!(arrived.recv().await, Some(picture(true, 200_000)));
             assert_eq!(arrived.recv().await, Some(picture(false, 3)));
+            for piece in [vec![1; 250], vec![2]] {
+                sounds.send(piece.clone()).await.unwrap();
+                assert_eq!(played.recv().await, Some(piece));
+            }
+            // It can still be seen without.
+            drop(sounds);
             hands.send(Hand::Whole).await.unwrap();
             assert_eq!(wanted.recv().await, Some(Wish::Whole));
             let phase = Phase::Down;
@@ -680,7 +692,7 @@ async fn the_screen_of_a_phone() {
             let back = Input::Key {
                 key: PhoneKey::Back,
             };
-            for input in [touch, back] {
+            for input in [touch.clone(), back] {
                 hands.send(Hand::Act(input.clone())).await.unwrap();
                 assert_eq!(wanted.recv().await, Some(Wish::Input(input)));
             }
@@ -688,6 +700,7 @@ async fn the_screen_of_a_phone() {
             let touches = Status {
                 paused: false,
                 touches: true,
+                types: true,
             };
             status.send_replace(touches);
             assert_eq!(heard.recv().await, Some(touches));
@@ -704,8 +717,28 @@ async fn the_screen_of_a_phone() {
                     End::Stopped
                 }
                 "android" => {
-                    pictures.take();
+                    screen.end();
                     End::Stopped
+                }
+                // The other side takes none any more, and wants to go on with
+                // its hands.
+                "blocked" => {
+                    let pictures = pictures.take().unwrap();
+                    let filling = tokio::spawn(async move {
+                        while pictures.send(picture(true, 3_000_000)).await.is_ok() {}
+                    });
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    screen.end();
+                    let input = touch.clone();
+                    hands.take().unwrap().send(Hand::Act(input)).await.unwrap();
+                    assert_eq!(sharing.await.unwrap().unwrap(), End::Stopped);
+                    while let Some(wish) = wanted.recv().await {
+                        assert!(!matches!(wish, Wish::Input(_)), "{wish:?}");
+                    }
+                    filling.await.unwrap();
+                    drop(arrived);
+                    let _ = using.await;
+                    continue;
                 }
                 _ => {
                     scene

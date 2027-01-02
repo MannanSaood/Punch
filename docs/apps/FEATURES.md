@@ -41,7 +41,7 @@ Reasons and sources are in [RESEARCH.md](RESEARCH.md).
 | S27 | Show the screen of a computer live on a TV | v1 | Windows only, and TVs with Google Cast. With sound. The system asks what to show each time. No AirPlay and no Miracast |
 | S28 | The same on a TV in another network | v1 | Through a paired device near that TV, which needs a permission and cannot see the pictures. Only over a direct connection |
 | S29 | Punch on the TV itself | v1 | Android TV and Google TV from Android 11, with Google Cast. Then no other device is needed near that TV. It does nothing else there |
-| S30 | See and use an Android phone from a computer | v1 | Both ask each time, Punch and Android. Without sound. To touch, Punch has to be turned on once under Accessibility. Typing needs Android 13. No iPhone |
+| S30 | See and use an Android phone from a computer | v1 | Both ask each time, Punch and Android. With the sound of media and games, if Android is allowed to record audio. Calls and apps that forbid it stay silent. To touch, Punch has to be turned on once under Accessibility. Typing needs Android 13. No iPhone |
 | S17 | Saved connections, such as "Jellyfin on the home server" | v1 | In the app. A name for a port of a paired device, which still decides each time |
 | S18 | Accept low-risk files from chosen devices without asking | v1 | Only pictures, sound, video and plain text, up to 1 GB a day. Off at first. |
 

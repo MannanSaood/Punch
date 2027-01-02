@@ -281,6 +281,7 @@ mod tests {
             unasked: false,
             paused: false,
             touches: false,
+            types: false,
             end: None,
             since: Default::default(),
             ended: None,

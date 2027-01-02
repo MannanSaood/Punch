@@ -80,6 +80,8 @@ export type Session = {
   paused: boolean
   /** The phone can be used here, and not only seen. */
   touches: boolean
+  /** The phone can also be typed on. */
+  types: boolean
   since: string
   ended: string | null
   /** `relayOnce()` can try it again. Only then show a button for that. */

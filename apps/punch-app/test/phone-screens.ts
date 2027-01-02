@@ -82,7 +82,7 @@ const scenes: Scene[] = [
   s('declined', `kind: 'send', state: { is: 'declined' }`),
   s('declined-here', `state: { is: 'declined' }`),
   s('screen-seen', `kind: 'hosted_phone', files: [], progress: null, touches: false`),
-  s('screen-used', `kind: 'hosted_phone', files: [], progress: null, touches: true`),
+  s('screen-used', `kind: 'hosted_phone', files: [], progress: null, touches: true, types: true`),
   s('failed', `kind: 'send', state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`),
   s('failed-partly', `kind: 'receive', unasked: true, saved: ['Beach.jpg', 'Sunset.jpg'], files: [file('Beach.jpg', 2400000), file('Sunset.jpg', 2400000), file('Long.mp4', 900000000)], state: { is: 'failed', error: { code: 'lost', message: 'x' } }`),
   s('failed-relay', `kind: 'send', can_relay: true, state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`),
@@ -288,7 +288,7 @@ async function examineAll() {
     try {
       await tab.show(it.scene, it.look)
       let wrong = await tab.run(examine)
-      if (wrong.length) {
+      for (let it = 0; it < 6 && wrong.length; it += 1) {
         // The first page of a browser that has just started takes longer to settle.
         await sleep(500)
         wrong = await tab.run(examine)

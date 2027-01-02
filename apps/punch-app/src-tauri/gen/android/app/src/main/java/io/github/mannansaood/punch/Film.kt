@@ -26,14 +26,25 @@ class Film(private val context: Context, projection: MediaProjection, private va
 
   private var bits = 3_000_000
   private var screen = bounds()
-  private var reel = Reel(screen)
+  private var reel = try {
+    Reel(screen)
+  } catch (error: Exception) {
+    thread.quitSafely()
+    throw error
+  }
 
   // Android 14 allows only one of these for each yes, so it stays when the phone
   // is turned.
-  private val display: VirtualDisplay = checkNotNull(projection.createVirtualDisplay(
-    "Punch", reel.size.width, reel.size.height, dots,
-    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reel.surface, null, null
-  ))
+  private val display: VirtualDisplay = try {
+    checkNotNull(projection.createVirtualDisplay(
+      "Punch", reel.size.width, reel.size.height, dots,
+      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reel.surface, null, null
+    ))
+  } catch (error: Exception) {
+    reel.end()
+    thread.quitSafely()
+    throw error
+  }
 
   private fun bounds() = context.getSystemService(WindowManager::class.java)
     .maximumWindowMetrics.bounds.let { Size(it.width(), it.height()) }
@@ -44,7 +55,13 @@ class Film(private val context: Context, projection: MediaProjection, private va
     if (now == screen) return
     screen = now
     val old = reel
-    reel = Reel(now)
+    try {
+      reel = Reel(now)
+    } catch (_: Exception) {
+      // Some phones have only one encoder of this kind.
+      main.post(broken)
+      return
+    }
     display.resize(reel.size.width, reel.size.height, dots)
     display.surface = reel.surface
     old.end()
@@ -72,19 +89,25 @@ class Film(private val context: Context, projection: MediaProjection, private va
   private inner class Reel(screen: Size) {
     private val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
     private val over = AtomicBoolean(false)
-    val size: Size
-    val surface: Surface
 
     /** What a decoder needs to know before the first picture. */
     private var start = ByteArray(0)
 
-    init {
-      val can = codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
-      size = fitting(screen, checkNotNull(can.videoCapabilities))
+    val size: Size = orRelease { fitting(screen, checkNotNull(abilities().videoCapabilities)) }
+
+    val surface: Surface = orRelease {
       codec.setCallback(Pictures(), work)
-      codec.configure(format(can), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-      surface = codec.createInputSurface()
-      codec.start()
+      codec.configure(format(abilities()), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+      codec.createInputSurface().also { codec.start() }
+    }
+
+    private fun abilities() = codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+
+    private fun <T> orRelease(work: () -> T): T = try {
+      work()
+    } catch (error: Exception) {
+      codec.release()
+      throw error
     }
 
     private fun format(can: CodecCapabilities) =

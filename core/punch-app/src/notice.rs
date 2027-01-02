@@ -243,6 +243,7 @@ mod tests {
             unasked: false,
             paused: false,
             touches: false,
+            types: false,
             end: None,
             since: chrono::Utc::now(),
             ended: None,

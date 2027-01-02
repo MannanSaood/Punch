@@ -76,7 +76,7 @@ Both on one computer with Windows. The person's part, such as every click on a q
 | The same with the receiver that Google publishes itself (Open Screen), built on a computer of GitHub | Passed. It proved who it is, took H.264 at 1920 × 1080 with sound, and never asked for a whole picture again in 12 seconds. It threw away the first packets, because Punch told it the time too late. That is changed |
 | The screen on a TV in another network, in simulated networks: three minutes on each of six lines, three times | Passed on five of them, with at most 0.2 seconds with the same picture. With 3 Mbit/s of upload, one stop of 0.7 seconds. See [the numbers](CONNECTIVITY.md) |
 | Punch on a TV: the page with a remote control, pairing, and being found by a far computer | **Not yet run** |
-| The screen of a phone on a computer: both questions, a no to each, seeing, touching, typing, a question that comes meanwhile, ending it, locking the phone | **Not yet run** |
+| The screen of a phone on a computer: both questions, a no to each, seeing, hearing a tone, touching, typing, turning the phone, a question that comes meanwhile, ending it, locking the phone | **Not yet run** |
 | The window for it on Windows: pictures, mouse, keyboard, closing it | Passed with the real app and a program in place of the phone, which shows a drawn picture |
 | The same with a real phone, over Wi-Fi, for longer, its delay, on a Mac and on Linux, and Android 11 to 14 | **Not tested** |
 | The screen on a real TV, also one in another network, a real screen for longer than some seconds, and the sound of the computer | **Not tested** |

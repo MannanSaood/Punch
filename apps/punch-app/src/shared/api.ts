@@ -112,7 +112,7 @@ export const openFingers = () => invoke<void>('open_fingers')
 
 /** Only for the window with the screen of a phone. */
 export const phone = {
-  /** `picture` has to return once it is drawn. They come one after the other. */
+  /** `picture` gets what the phone shows, and with a 2 in front what it plays. */
   start(on: (it: T.Session) => void, picture: (it: ArrayBuffer) => void) {
     const [session, pictures] = [new Channel<T.Session>(), new Channel<ArrayBuffer>()]
     session.onmessage = on

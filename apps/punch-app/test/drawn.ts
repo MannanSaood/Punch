@@ -48,6 +48,32 @@ export const encoded = `async (count) => {
     frame.close()
   }
   await encoder.flush()
+  // Hardly to be heard, should somebody sit next to it.
+  const quiet = new AudioEncoder({
+    output: (it) => {
+      const message = new Uint8Array(1 + it.byteLength)
+      message[0] = 2
+      it.copyTo(message.subarray(1))
+      all.push(message)
+    },
+    error: (it) => (broken = it),
+  })
+  quiet.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 128000, opus: { frameDuration: 20000 } })
+  for (let it = 0; it < count; it += 1) {
+    const data = Float32Array.from({ length: 1920 }, (_, at) => 0.01 * Math.sin(((it * 960 + (at % 960)) * 440 * 2 * Math.PI) / 48000))
+    const sound = new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: 960, numberOfChannels: 2, timestamp: it * 20000, data })
+    quiet.encode(sound)
+    sound.close()
+  }
+  await quiet.flush()
   if (broken) throw broken
   return all
+}`
+
+/** From now on, `heard` has the loudest value of each piece that is played. */
+export const hears = `window.heard = []
+const play = AudioBufferSourceNode.prototype.start
+AudioBufferSourceNode.prototype.start = function (...when) {
+  heard.push(Math.max(...this.buffer.getChannelData(0)))
+  return play.apply(this, when)
 }`

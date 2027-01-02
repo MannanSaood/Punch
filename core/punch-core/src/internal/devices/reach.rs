@@ -785,6 +785,7 @@ pub(crate) struct Session {
     pub devices: Devices,
     pass: Pass,
     pub context: OperationContext,
+    only_direct: bool,
     _place: Place,
 }
 
@@ -865,6 +866,7 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
         devices: desk.devices.clone(),
         pass,
         context,
+        only_direct: false,
         _place: place,
     };
     match request {
@@ -1159,9 +1161,17 @@ impl Session {
     pub async fn go_direct(&self) -> anyhow::Result<()> {
         let allowed = self._place.desk.may_guess(self.device.id());
         self.hosting.decide_guessing(allowed);
-        let direct = self.hosting.require_direct(&self.connection, &self.context);
+        let direct = self
+            .hosting
+            .require_direct(&self.connection, self.only_direct, &self.context);
         let direct = self.context.cancellable(direct);
         while_allowed(&self.pass, &self.connection, direct).await
+    }
+
+    /// Never through a relay, whatever the settings here and there say. Call it
+    /// before [`Session::go_direct`], and watch [`relayed`] after that.
+    pub(super) fn only_direct(&mut self) {
+        self.only_direct = true;
     }
 
     /// Do `work` for as long as the device is allowed to.
@@ -1180,6 +1190,18 @@ impl Session {
     pub async fn end(self, end: super::terminal::End) {
         self.connection.close(end.code(), b"ended");
         self.close().await;
+    }
+}
+
+/// Resolves once what is sent goes through a relay.
+pub(super) async fn relayed(connection: &Connection) {
+    let is_relayed = || {
+        let paths = connection.paths();
+        let is_relayed = paths.iter().any(|it| it.is_selected() && it.is_relay());
+        is_relayed
+    };
+    while !is_relayed() {
+        tokio::time::sleep(Duration::from_millis(500)).await;
     }
 }
 

@@ -20,7 +20,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { Browser } from './browser.ts'
-import { encoded } from './drawn.ts'
+import { encoded, hears } from './drawn.ts'
 import { helpers } from './in-page.ts'
 
 const { values: args } = parseArgs({
@@ -693,6 +693,9 @@ async function restart() {
     await phone.see('shown to Desk')
     const color = (y: number) => window.run(`[...document.querySelector('canvas').getContext('2d').getImageData(180, ${y}, 1, 1).data].map((it) => it > 120).join()`)
     await until('the picture', async () => (await color(200)) === 'true,false,false,true' && (await color(600)) === 'false,false,true,true')
+    // The example plays the same pieces again and again.
+    await window.run(hears)
+    await until('the sound', () => window.run('heard.filter((it) => it > 0.005 && it < 0.02).length > 20'))
     if (args.shots) writeFileSync(join(args.shots, 'both-phone.png'), await window.picture())
     const first = await window.run('document.querySelector("canvas").getBoundingClientRect().toJSON()')
     const mouse = (type: string, y: number) =>

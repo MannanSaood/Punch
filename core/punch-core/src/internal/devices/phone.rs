@@ -1,14 +1,15 @@
 //! Seeing and using a phone from a paired computer.
 //!
-//! The phone sends its screen as H.264, and gets touches and text back. It is full
+//! The phone sends its screen as H.264 and what it plays as Opus, and gets touches
+//! and text back. It is full
 //! control of the phone: a person there is asked each time, and Android asks as
 //! well. While Punch asks the person there something, nothing of it is done.
 
-use super::reach::{while_allowed, Asked, Called, Caller, Request, UNEXPECTED};
+use super::reach::{relayed, while_allowed, Asked, Called, Caller, Request, UNEXPECTED};
 use super::terminal::End;
 use super::{wire, DeviceInfo, Need, Permission};
 use crate::internal::live::{set_live, ANSWERS, PICTURES};
-use crate::OperationContext;
+use crate::{CancellationToken, OperationContext};
 use anyhow::Context;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,10 @@ const LONGEST_TEXT: usize = 1000;
 /// Of one picture. They are much smaller.
 const LARGEST: usize = 4 * 1024 * 1024;
 const WIDEST: u16 = 4096;
+/// Of one piece of sound. They have 20 ms.
+const LARGEST_SOUND: usize = 4000;
+/// More than that is no sound that somebody hears.
+const MOST_SOUNDS: u32 = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -130,6 +135,51 @@ pub struct Status {
     /// The person there has allowed Punch in the settings of Android to touch the
     /// screen. Without that, it can only be seen.
     pub touches: bool,
+    /// Old phones cannot be typed on from here.
+    pub types: bool,
+}
+
+/// Where a phone puts what it shows. It is over when all of these are gone, or at
+/// once with [`Screen::end`].
+#[derive(Clone)]
+pub struct Screen {
+    pub pictures: mpsc::Sender<Picture>,
+    /// 20 ms of Opus each time. It is fine if nothing ever comes.
+    pub sounds: mpsc::Sender<Vec<u8>>,
+    over: CancellationToken,
+}
+
+/// The other end of a [`Screen`].
+pub struct Shown {
+    pictures: mpsc::Receiver<Picture>,
+    sounds: mpsc::Receiver<Vec<u8>>,
+    over: CancellationToken,
+}
+
+impl Screen {
+    pub fn new() -> (Self, Shown) {
+        let over = CancellationToken::new();
+        let (pictures, seen) = mpsc::channel(4);
+        // What does not fit is late anyway.
+        let (sounds, heard) = mpsc::channel(10);
+        let here = Self {
+            pictures,
+            sounds,
+            over: over.clone(),
+        };
+        let there = Shown {
+            pictures: seen,
+            sounds: heard,
+            over,
+        };
+        (here, there)
+    }
+
+    /// The person or the system has ended it. From now on, nothing of the other
+    /// device is done any more, whatever the network still waits for.
+    pub fn end(&self) {
+        self.over.cancel();
+    }
 }
 
 // ─── THE PHONE ───────────────────────────────────────────────────────────────
@@ -158,20 +208,27 @@ impl PhoneRequest {
         self.asked.turn_away().await;
     }
 
-    /// A person said yes. Sends `pictures` to the other device until one of them
-    /// ends it, and tells through `wishes` what comes back. Nothing comes there
-    /// any more after this has returned. Cancelling the context stops it.
+    /// A person said yes. Sends what is shown to the other device until one of
+    /// them ends it, and tells through `wishes` what comes back. Nothing comes
+    /// there any more after this has returned. Cancelling the context stops it.
+    /// Never through a relay, whatever the other device says.
     pub async fn accept(
-        self,
+        mut self,
         context: &OperationContext,
-        pictures: mpsc::Receiver<Picture>,
+        shown: Shown,
         wishes: mpsc::Sender<Wish>,
         status: watch::Receiver<Status>,
     ) -> anyhow::Result<End> {
+        self.asked.session.only_direct();
         let session = self.asked.accept().await?;
         let pass = session.pass();
         let connection = session.connection.clone();
         set_live(&connection, PICTURES);
+        let Shown {
+            pictures,
+            sounds,
+            over,
+        } = shown;
         let (stopped, all_stopped) = (
             context.cancellation_token(),
             session.context.cancellation_token(),
@@ -188,14 +245,16 @@ impl PhoneRequest {
                 }
                 () = stopped.cancelled() => End::Stopped,
                 () = all_stopped.cancelled() => End::Stopped,
+                () = over.cancelled() => End::Stopped,
                 _ = connection.closed() => End::Left,
+                () = relayed(&connection) => End::Failed,
             }
         };
         let result = tokio::select! {
             biased;
             end = interrupted => Ok(end),
             () = tokio::time::sleep(LONGEST) => Ok(End::TimeUp),
-            end = show(&connection, pictures, &wishes, status) => end,
+            end = show(&connection, pictures, sounds, &wishes, status) => end,
         };
         session.end(*result.as_ref().unwrap_or(&End::Failed)).await;
         result
@@ -205,6 +264,7 @@ impl PhoneRequest {
 async fn show(
     connection: &Connection,
     mut pictures: mpsc::Receiver<Picture>,
+    mut sounds: mpsc::Receiver<Vec<u8>>,
     wishes: &mpsc::Sender<Wish>,
     mut status: watch::Receiver<Status>,
 ) -> anyhow::Result<End> {
@@ -215,6 +275,9 @@ async fn show(
     let beginning = beginning.context("the other device did not begin")??;
     anyhow::ensure!(matches!(beginning, FromCaller::Begin), UNEXPECTED);
     let mut out = connection.open_uni().await?;
+    // One of its own, so that no large picture is in the way.
+    let mut loud = connection.open_uni().await?;
+    loud.set_priority(1)?;
 
     let telling = async move {
         loop {
@@ -244,8 +307,10 @@ async fn show(
     };
     let showing = async {
         let mut pace = Pace::new(Instant::now());
-        let _ = wishes.send(Wish::Bits(pace.bits)).await;
         loop {
+            if let Some(bits) = pace.news() {
+                let _ = wishes.send(Wish::Bits(bits)).await;
+            }
             let wish = tokio::select! {
                 biased;
                 Ok(()) = heard.changed() => {
@@ -271,10 +336,18 @@ async fn show(
             }
         }
     };
+    let playing = async {
+        while let Some(piece) = sounds.recv().await {
+            write_sound(&mut loud, &piece).await?;
+        }
+        // A phone without sound can still be seen.
+        std::future::pending::<anyhow::Result<End>>().await
+    };
     tokio::select! {
         end = hearing => end,
         end = telling => end,
         end = showing => end,
+        end = playing => end,
     }
 }
 
@@ -324,6 +397,8 @@ struct Pace {
     broken: bool,
     /// Somebody heard already that one is needed.
     asked: bool,
+    /// The last `bits` that the camera heard of.
+    told: u32,
 }
 
 impl Pace {
@@ -345,6 +420,7 @@ impl Pace {
             bytes: 0,
             broken: true,
             asked: true,
+            told: 0,
         }
     }
 
@@ -366,6 +442,12 @@ impl Pace {
         true
     }
 
+    /// How many bits to use from now on, if that is new.
+    fn news(&mut self) -> Option<u32> {
+        let before = std::mem::replace(&mut self.told, self.bits);
+        (before != self.bits).then_some(self.bits)
+    }
+
     /// A whole picture, once the way is free again.
     fn wish(&mut self) -> Option<Wish> {
         let ask = self.broken && !self.asked && self.flying.is_empty();
@@ -383,7 +465,6 @@ impl Pace {
     fn seen(&mut self, count: u64, now: Instant) -> anyhow::Result<Option<Wish>> {
         let before = self.count - self.flying.len() as u64;
         anyhow::ensure!((before..=self.count).contains(&count), UNEXPECTED);
-        let before_bits = self.bits;
         for _ in before..count {
             let Some(sent) = self.flying.pop_front() else {
                 break;
@@ -396,8 +477,7 @@ impl Pace {
             }
         }
         self.faster(now);
-        let change = (self.bits != before_bits).then_some(Wish::Bits(self.bits));
-        Ok(self.wish().or(change))
+        Ok(self.wish())
     }
 
     fn slower(&mut self, now: Instant) {
@@ -452,6 +532,38 @@ async fn read(from: &mut RecvStream) -> anyhow::Result<Picture> {
     })
 }
 
+async fn write_sound(out: &mut SendStream, piece: &[u8]) -> anyhow::Result<()> {
+    anyhow::ensure!(piece.len() <= LARGEST_SOUND, "this sound is too large");
+    out.write_u16(piece.len() as u16).await?;
+    out.write_all(piece).await?;
+    Ok(())
+}
+
+async fn read_sound(from: &mut RecvStream) -> anyhow::Result<Vec<u8>> {
+    let length = usize::from(from.read_u16().await?);
+    anyhow::ensure!((1..=LARGEST_SOUND).contains(&length), UNEXPECTED);
+    let mut piece = vec![0; length];
+    from.read_exact(&mut piece).await?;
+    Ok(piece)
+}
+
+/// Lets so many through in each second.
+struct Ration {
+    since: Instant,
+    left: u32,
+}
+
+impl Ration {
+    fn take(&mut self, now: Instant) -> bool {
+        if now - self.since >= Duration::from_secs(1) {
+            (self.since, self.left) = (now, MOST_SOUNDS);
+        }
+        let fits = self.left > 0;
+        self.left = self.left.saturating_sub(1);
+        fits
+    }
+}
+
 // ─── THE COMPUTER ────────────────────────────────────────────────────────────
 
 /// The screen of a phone that said yes.
@@ -488,11 +600,14 @@ impl Caller {
 impl FarPhone {
     /// Hands over each picture, and does there what comes from `hands`, until that
     /// ends or the other side does. Each picture **has to be shown before `show`
-    /// returns**, because that is how the phone learns how much it may send.
+    /// returns**, because that is how the phone learns how much it may send. `play`
+    /// gets each 20 ms of sound as Opus, with two channels at 48 kHz, and nothing
+    /// while the phone is quiet.
     pub async fn run<F>(
         self,
         mut hands: mpsc::Receiver<Hand>,
         mut show: impl FnMut(Picture) -> F + Send,
+        mut play: impl FnMut(Vec<u8>) + Send,
         status: impl Fn(Status) + Send,
     ) -> anyhow::Result<End>
     where
@@ -530,12 +645,32 @@ impl FarPhone {
                 }
             };
             let showing = async {
+                // They arrive in the order in which they were opened.
                 let mut pictures = connection.accept_uni().await?;
-                for count in 1.. {
-                    show(read(&mut pictures).await?).await;
-                    seen.send_replace(count);
+                let seeing = async {
+                    for count in 1.. {
+                        show(read(&mut pictures).await?).await;
+                        seen.send_replace(count);
+                    }
+                    anyhow::Ok(End::Left)
+                };
+                let listening = async {
+                    let mut sounds = connection.accept_uni().await?;
+                    let mut ration = Ration {
+                        since: Instant::now(),
+                        left: MOST_SOUNDS,
+                    };
+                    loop {
+                        let piece = read_sound(&mut sounds).await?;
+                        if ration.take(Instant::now()) {
+                            play(piece);
+                        }
+                    }
+                };
+                tokio::select! {
+                    end = seeing => end,
+                    end = listening => end,
                 }
-                anyhow::Ok(End::Left)
             };
             tokio::select! {
                 end = doing => end,
@@ -572,12 +707,14 @@ pub fn fuzz_phone(data: &[u8]) {
 mod tests {
     use super::*;
 
-    /// A line that takes `limit` bits a second, and 40 ms there and back.
-    fn on_a_line(limit: f64, seconds: u32) -> (u32, Duration) {
+    /// A line that takes so many bits in each second, and 40 ms there and back.
+    /// Returns what the camera uses in the end, and how late the pictures are then.
+    fn on_a_line(line: impl Fn(f64) -> f64, seconds: u32) -> (u32, Duration) {
         let start = Instant::now();
         let mut pace = Pace::new(start);
         let (mut free, mut arrivals) = (0.0_f64, VecDeque::<f64>::new());
         let (mut wants_whole, mut count, mut worst) = (true, 0, 0.0_f64);
+        let (mut bits, mut shown) = (0, 0);
         for frame in 0..seconds * 30 {
             let now = f64::from(frame) / 30.0;
             let at = start + Duration::from_secs_f64(now);
@@ -587,32 +724,48 @@ mod tests {
                 let wish = pace.seen(count, arrived).unwrap();
                 wants_whole |= wish == Some(Wish::Whole);
             }
-            let bytes = f64::from(pace.bits) / 8.0 / 30.0 * if wants_whole { 4.0 } else { 1.0 };
+            bits = pace.news().unwrap_or(bits);
+            let bytes = f64::from(bits) / 8.0 / 30.0 * if wants_whole { 4.0 } else { 1.0 };
             if !pace.may_send(wants_whole, bytes as usize, at) {
                 wants_whole |= pace.wish().is_some();
                 continue;
             }
             wants_whole = false;
-            free = free.max(now) + bytes * 8.0 / limit;
+            free = free.max(now) + bytes * 8.0 / line(now);
             arrivals.push_back(free + 0.04);
             if frame > seconds * 15 {
+                shown += 1;
                 worst = worst.max(free + 0.04 - now);
             }
         }
-        (pace.bits, Duration::from_secs_f64(worst))
+        assert!(shown > seconds * 13, "only {shown} pictures");
+        (bits, Duration::from_secs_f64(worst))
     }
 
     #[test]
     fn the_pictures_get_as_large_as_the_line_allows() {
-        let (bits, late) = on_a_line(50_000_000.0, 60);
+        let (bits, late) = on_a_line(|_| 50_000_000.0, 60);
         assert_eq!(bits, Pace::MOST);
         assert!(late < Duration::from_millis(100), "{late:?}");
         for limit in [1_000_000.0, 2_500_000.0, 5_000_000.0] {
-            let (bits, late) = on_a_line(limit, 60);
+            let (bits, late) = on_a_line(|_| limit, 60);
             let part = f64::from(bits) / limit;
             assert!((0.45..1.45).contains(&part), "{bits} of {limit}");
             assert!(late < Duration::from_millis(450), "{late:?} with {limit}");
         }
+    }
+
+    #[test]
+    fn the_camera_hears_of_every_change() {
+        // Two bad seconds, and then a slower line.
+        let line = |now: f64| match now {
+            0.0..20.0 => 20_000_000.0,
+            20.0..22.0 => 400_000.0,
+            _ => 1_000_000.0,
+        };
+        let (bits, late) = on_a_line(line, 180);
+        assert!((300_000..1_500_000).contains(&bits), "{bits}");
+        assert!(late < Duration::from_millis(700), "{late:?}");
     }
 
     #[test]
@@ -632,6 +785,22 @@ mod tests {
         // More than were sent, or fewer than before
         assert!(pace.seen(4, at(980)).is_err());
         assert!(pace.seen(1, at(980)).is_err());
+    }
+
+    #[test]
+    fn nobody_can_flood_the_sound() {
+        let start = Instant::now();
+        let mut ration = Ration {
+            since: start,
+            left: MOST_SOUNDS,
+        };
+        let mut heard = |from: u64, count: u64| {
+            let at = |it| start + Duration::from_micros(from * 1_000_000 + it * 1_000_000 / count);
+            (0..count).filter(|it| ration.take(at(*it))).count()
+        };
+        assert_eq!(heard(0, 50), 50);
+        assert_eq!(heard(1, 5000), MOST_SOUNDS as usize);
+        assert_eq!(heard(2, 50), 50);
     }
 
     #[test]

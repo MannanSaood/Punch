@@ -817,6 +817,7 @@ impl App {
             unasked: false,
             paused: false,
             touches: false,
+            types: false,
         };
         let entry = Entry {
             session: session.clone(),

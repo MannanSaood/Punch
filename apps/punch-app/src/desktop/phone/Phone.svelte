@@ -11,8 +11,10 @@
   import type { IconName } from '../icons.ts'
   import '../scale.ts'
   import { sentence } from '../words.ts'
+  import { canHear } from './can.ts'
   import { Film } from './film.ts'
   import { keyOf, spot, typed, Wheel } from './finger.ts'
+  import { Sound } from './sound.ts'
 
   let session = $state.raw<Session>()
   let name = $state('')
@@ -27,18 +29,30 @@
   const shows = $derived(!over && session?.state.is === 'running')
 
   let film: Film | undefined
+  let sound: Sound | undefined
+  const end = () => {
+    film?.end()
+    sound?.end()
+    film = sound = undefined
+  }
   /** Goes up when everything from before is not wanted any more. */
   let turn = 0
+  /** In front of what is not a picture. */
+  const SOUND = 2
 
   async function start() {
     const mine = ++turn
-    film?.end()
+    end()
     ;[session, said, size] = [undefined, '', { width: 0, height: 0 }]
     try {
       const peer = await phone.start(
         (it) => mine === turn && (session = it),
         async (picture) => {
-          if (mine !== turn) return
+          if (mine !== turn || !shows) return
+          if (new Uint8Array(picture, 0, 1)[0] === SOUND) {
+            if (canHear()) (sound ??= new Sound()).add(new Uint8Array(picture, 1))
+            return
+          }
           // The canvas is there from the start of the session.
           film ??= canvas && new Film(canvas, (width, height) => width === size.width && height === size.height || (size = { width, height }), () => void phone.whole().catch(() => {}))
           await film?.add(picture)
@@ -53,13 +67,11 @@
   }
   onMount(() => {
     void start()
-    return () => film?.end()
+    return end
   })
   $effect(() => {
-    if (!shows) {
-      film?.end()
-      film = undefined
-    } else keys?.focus()
+    if (shows) keys?.focus()
+    else end()
   })
 
   const act = (...all: PhoneInput[]) => {
@@ -93,8 +105,18 @@
     wheel.turn(box(), event.clientX, event.clientY, { x: event.deltaX * line, y: event.deltaY * line })
   }
 
+  // Only to whoever tries it.
+  let cannot = $state(false)
+  let hides: ReturnType<typeof setTimeout>
+  function write(...all: PhoneInput[]) {
+    if (session?.types || !session?.touches) return act(...all)
+    cannot = true
+    clearTimeout(hides)
+    hides = setTimeout(() => (cannot = false), 4000)
+  }
+
   function written() {
-    act(...typed(keys!.value))
+    write(...typed(keys!.value))
     keys!.value = ''
   }
   function pressed(event: KeyboardEvent) {
@@ -102,7 +124,8 @@
     // While a letter is put together, these belong to that.
     if (!key || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
     event.preventDefault()
-    press(key)
+    if (key === 'back') press(key)
+    else write({ do: 'key', key })
   }
 
   const ended = $derived.by(() => {
@@ -124,7 +147,8 @@
         onwheel={turned} oncontextmenu={(event) => event.preventDefault()}></canvas>
       <textarea bind:this={keys} aria-label="Type on the phone" autocomplete="off" autocapitalize="off" spellcheck="false"
         onkeydown={pressed} oninput={(event) => (event as unknown as InputEvent).isComposing || written()} oncompositionend={written}></textarea>
-      {#if session?.paused}<p class="over" role="status">Answer on the phone</p>{/if}
+      {#if session?.paused}<p class="over" role="status">Answer on the phone</p>
+      {:else if cannot}<p class="over" role="status">Typing needs Android 13. Use the keyboard on the phone's screen.</p>{/if}
     </div>
     {#if session?.touches}
       <div class="bar">

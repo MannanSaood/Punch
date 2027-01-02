@@ -8,18 +8,17 @@
 //! ```
 //!
 //! The file has each picture with its length before it, and then what the page
-//! gets: 1 for a whole one, the size, and H.264. `see` reads what to do there from
+//! gets: 1 for a whole one, the size, and H.264. Or 2, and 20 ms of Opus. `see` reads what to do there from
 //! its input: `whole`, or an input as the page sends it.
 
 use anyhow::Context;
 use punch_app::*;
-use punch_core::devices::phone::{Hand, Picture, Wish};
+use punch_core::devices::phone::{Hand, Picture, Screen, Wish};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::sync::mpsc;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -56,18 +55,31 @@ async fn see(app: &App, device: &str, file: PathBuf) -> anyhow::Result<()> {
     let id = &found.context("no such device")?.id;
     let file = Arc::new(Mutex::new(std::fs::File::create(file)?));
     let count = Arc::new(AtomicU32::new(0));
-    let show = move |it: Picture| {
-        let all = packed(&it);
+    let keep = move |all: &[u8]| {
         let length = u32::try_from(all.len()).unwrap_or_default();
-        let written = file.lock().unwrap().write_all(&length.to_be_bytes());
-        written.and(file.lock().unwrap().write_all(&all)).unwrap();
+        let mut file = file.lock().unwrap();
+        let written = file.write_all(&length.to_be_bytes());
+        written.and(file.write_all(all)).unwrap();
+    };
+    let play = {
+        let (keep, count) = (keep.clone(), AtomicU32::new(0));
+        move |it: Vec<u8>| {
+            keep(&[&[2], it.as_slice()].concat());
+            let number = count.fetch_add(1, Ordering::Relaxed) + 1;
+            if number % 25 == 1 {
+                println!("sound {number}");
+            }
+        }
+    };
+    let show = move |it: Picture| {
+        keep(&packed(&it));
         let number = count.fetch_add(1, Ordering::Relaxed) + 1;
         let whole = if it.is_whole { ", whole" } else { "" };
         println!("picture {number}: {} x {}{whole}", it.width, it.height);
         async {}
     };
     let mut events = app.subscribe();
-    let session = app.open_phone(id, show).await?;
+    let session = app.open_phone(id, show, play).await?;
     {
         let (app, session) = (app.clone(), session.clone());
         std::thread::spawn(move || {
@@ -125,9 +137,15 @@ fn packed(it: &Picture) -> Vec<u8> {
     all
 }
 
-/// Shows the same pictures again and again.
+#[derive(Clone)]
+enum Piece {
+    Picture(Picture),
+    Sound(Vec<u8>),
+}
+
+/// Shows the same pictures again and again, with their sound.
 struct Film {
-    all: Vec<Picture>,
+    all: Vec<Piece>,
     /// Counts up, so that an earlier thread ends.
     turn: Arc<AtomicU32>,
 }
@@ -140,34 +158,46 @@ impl Film {
         while let Some((length, more)) = rest.split_first_chunk::<4>() {
             let length = usize::try_from(u32::from_be_bytes(*length))?;
             let (one, more) = more.split_at_checked(length).context("it breaks off")?;
+            rest = more;
+            if let [2, sound @ ..] = one {
+                all.push(Piece::Sound(sound.to_vec()));
+                continue;
+            }
             let [whole, w1, w2, h1, h2, data @ ..] = one else {
                 anyhow::bail!("this is no picture");
             };
-            all.push(Picture {
+            all.push(Piece::Picture(Picture {
                 is_whole: *whole == 1,
                 width: u16::from_be_bytes([*w1, *w2]),
                 height: u16::from_be_bytes([*h1, *h2]),
                 data: data.to_vec(),
-            });
-            rest = more;
+            }));
         }
-        anyhow::ensure!(all.first().is_some_and(|it| it.is_whole), "no whole one");
+        let begins = matches!(all.first(), Some(Piece::Picture(it)) if it.is_whole);
+        anyhow::ensure!(begins, "no whole one");
         let turn = Arc::default();
         Ok(Self { all, turn })
     }
 }
 
 impl Display for Film {
-    fn start(&self, who: &str, pictures: mpsc::Sender<Picture>) -> anyhow::Result<()> {
+    fn start(&self, who: &str, screen: Screen) -> anyhow::Result<()> {
         println!("shown to {who}");
         let mine = self.turn.fetch_add(1, Ordering::SeqCst) + 1;
         let (all, turn) = (self.all.clone(), Arc::clone(&self.turn));
         std::thread::spawn(move || {
-            for picture in all.iter().cycle() {
+            for piece in all.iter().cycle() {
                 if turn.load(Ordering::SeqCst) != mine {
                     return;
                 }
-                if pictures.blocking_send(picture.clone()).is_err() {
+                let sent = match piece.clone() {
+                    Piece::Picture(it) => screen.pictures.blocking_send(it).is_ok(),
+                    Piece::Sound(it) => {
+                        let _ = screen.sounds.try_send(it);
+                        continue;
+                    }
+                };
+                if !sent {
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(33));
@@ -184,6 +214,10 @@ impl Display for Film {
     }
 
     fn touches(&self) -> bool {
+        true
+    }
+
+    fn types(&self) -> bool {
         true
     }
 
