@@ -680,7 +680,7 @@ impl FarPhone {
         };
         let using = context.cancellable(using);
         let result = while_allowed(&called.pass, &connection, using).await;
-        let result = result.or_else(|error| End::told_by(&connection).ok_or(error));
+        let result = End::settle(result, &connection, &context).await;
         connection.close(End::Left.code(), b"left");
         called.close().await;
         result

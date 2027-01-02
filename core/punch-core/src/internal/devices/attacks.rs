@@ -757,6 +757,38 @@ async fn the_screen_of_a_phone() {
     .await;
 }
 
+/// The network can bring the end of the streams before the reason for it.
+#[tokio::test]
+async fn the_reason_of_an_end_may_come_late() {
+    use super::phone::Picture;
+    use super::terminal::End;
+    within(async {
+        let (mut scene, computer) = Scene::new(None).await;
+        let known = scene.computer.find("phone").unwrap().id;
+        let allowed = scene.computer.allow(&known, Permission::Phone).await;
+        allowed.unwrap();
+        let using = tokio::spawn(async move {
+            let far = computer.phone("computer").await.unwrap();
+            let (_hands, todo) = mpsc::channel(1);
+            let show = |_: Picture| std::future::ready(());
+            far.run(todo, show, |_| {}, |_| {}).await
+        });
+        let Some(Incoming::Phone(request)) = scene.questions.recv().await else {
+            panic!("none came")
+        };
+        let session = request.asked.accept().await.unwrap();
+        drop(session.connection.accept_bi().await.unwrap());
+        for _ in 0..2 {
+            let mut stream = session.connection.open_uni().await.unwrap();
+            stream.write_all(&[0]).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        session.end(End::Revoked).await;
+        assert_eq!(using.await.unwrap().unwrap(), End::Revoked);
+    })
+    .await;
+}
+
 #[test]
 fn damaged_messages_never_cause_a_panic() {
     let valid = [
