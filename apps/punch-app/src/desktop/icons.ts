@@ -4,6 +4,7 @@ export const icons = {
   devices: 'M2 4h11v8H2zM5 16h5M14.5 8H18v8h-3.5z',
   phone: 'M6 2h8v16H6zM9 15.5h2',
   computer: 'M2 3h16v11H2zM7 17h6',
+  person: 'M7 6.5a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3.5 17a6.5 5 0 0 1 13 0',
   port: 'M7 2v5M13 2v5M4.5 7h11v3.5a5.5 5.5 0 0 1-11 0zM10 16v3',
   terminal: 'M2 3h16v14H2zM5 7l3 3-3 3M10 13h5',
   chat: 'M3 3h14v10H9l-4 4v-4H3z',

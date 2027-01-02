@@ -53,8 +53,11 @@ export type ProblemCode =
 export type Kind =
   | 'open' | 'send' | 'receive' | 'share_port' | 'use_port' | 'chat' | 'send_clipboard' | 'receive_clipboard' | 'terminal'
   | 'hosted_terminal' | 'media' | 'pointer' | 'hosted_pointer' | 'phone' | 'hosted_phone' | 'pair'
+  /** One code for several people, who send files here or get the same ones. Its `id` is the `group` of theirs. */
+  | 'collect' | 'hand_out'
 export type SessionState =
-  | { is: 'preparing' | 'calling' | 'asking' | 'trying' | 'running' }
+  /** `joining` is for a code for a group: whoever entered it types a name. */
+  | { is: 'preparing' | 'calling' | 'joining' | 'asking' | 'trying' | 'running' }
   | { is: 'code'; code: string }
   | { is: 'question'; id: string }
   | { is: 'lost'; code: string }
@@ -64,8 +67,14 @@ export type Connection = 'direct' | 'relay'
 export type End = 'exited' | 'left' | 'idle' | 'time_up' | 'stopped' | 'revoked' | 'failed'
 export type Session = {
   id: string
+  /** What was started with one tap has the same one, like the same files for several devices. */
+  group: string | null
   kind: Kind
   peer: Peer | null
+  /** Somebody who is not paired, with the name that they gave themselves. */
+  guest: string | null
+  /** The same ones are on the device of that person, unless somebody is in between. */
+  words: string[]
   state: SessionState
   connection: Connection | null
   files: FileInfo[]
@@ -196,6 +205,8 @@ export type Past = {
   kind: Kind
   /** Empty if a code was used. */
   device: string
+  /** What somebody called themselves who came with a code for a group. */
+  guest: string
   began: string
   ended: string
   outcome: 'done' | 'stopped' | 'declined' | 'failed'

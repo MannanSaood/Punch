@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { chooseWholeFolder, send, unpick } from '../../shared/api.ts'
+  import { chooseWholeFolder, handOut, send, sendToAll, unpick } from '../../shared/api.ts'
   import { size } from '../../shared/format.ts'
   import Back from '../Back.svelte'
   import Cog from '../Cog.svelte'
@@ -10,7 +10,8 @@
 
   const desk = useDesk()
   const { punch } = desk
-  const device = $derived(desk.device(desk.to))
+  /** Those that are still paired. */
+  const devices = $derived(desk.to.filter((id) => desk.device(id)))
   const total = $derived(punch.picked.reduce((sum, it) => sum + it.file.size, 0))
   // More files make it larger, up to a point.
   const large = $derived(Math.min(15 + punch.picked.length, 19))
@@ -27,14 +28,19 @@
     desk.go('home')
   }
 
-  function start() {
+  async function sending(work: (ids: string[]) => Promise<string>) {
     const ids = punch.picked.map((it) => it.id)
-    void desk.begin(async () => {
-      const id = await send(ids, device ? { with: 'device', id: device.id } : { with: 'code' })
-      punch.picked = punch.picked.filter((it) => !ids.includes(it.id))
-      return id
-    })
+    const started = await work(ids)
+    punch.picked = punch.picked.filter((it) => !ids.includes(it.id))
+    return started
   }
+
+  function start() {
+    const [id] = devices
+    if (devices.length < 2) return void desk.begin(() => sending((ids) => send(ids, id ? { with: 'device', id } : { with: 'code' })))
+    void desk.run(async () => desk.go('several', await sending((ids) => sendToAll(ids, $state.snapshot(devices)))))
+  }
+  const share = () => void desk.run(async () => desk.go('several', await sending(handOut)))
 </script>
 
 <Back to="home" label="Home" title="Send files" />
@@ -54,9 +60,10 @@
     {/if}
   </div>
   <div class="stack">
-    <Recipients label="Who gets them?" bind:to={desk.to} />
+    <Recipients label="Who gets them?" bind:to={desk.to} several />
     <div class="buttons">
-      <button class="main large" disabled={!punch.picked.length} onclick={start}>{device ? 'Send' : 'Make a code'}</button>
+      <button class="main large" disabled={!punch.picked.length} onclick={start}>{devices.length > 1 ? `Send to ${devices.length}` : devices.length ? 'Send' : 'Make a code'}</button>
+      {#if !devices.length}<button class="large" disabled={!punch.picked.length} onclick={share}>For several people</button>{/if}
       <button class="large" onclick={cancel}>Cancel</button>
     </div>
   </div>

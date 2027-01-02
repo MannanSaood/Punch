@@ -9,6 +9,7 @@
     right: 'M5 12h14M13 6l6 6-6 6',
     home: 'M4 11l8-7 8 7v9H4z',
     devices: 'M3 5h18v11H3zM8 20h8M12 16v4',
+    person: 'M8.5 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M4.5 20a7.5 6 0 0 1 15 0',
     phone: 'M7 3h10v18H7zM11 18h2',
     history: 'M12 4a8 8 0 1 0 8 8M12 8v4l3 2M20 4v5h-5',
     settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M13 4.5h4v5h-4zM7 14.5h4v5H7z',

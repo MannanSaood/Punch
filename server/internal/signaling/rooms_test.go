@@ -94,7 +94,6 @@ func TestRoomRelaysAndHostOutlivesGuests(t *testing.T) {
 		if got := expectRoom(t, host, "guest").Guest; got != want {
 			t.Fatalf("guest number %d, want %d", got, want)
 		}
-		expectRefused(t, url, slot, reasonBusy)
 
 		sendRoom(t, host, roomMessage{Type: "data", Payload: "a", Guest: want})
 		if got := expectRoom(t, guest, "data").Payload; got != "a" {
@@ -111,6 +110,58 @@ func TestRoomRelaysAndHostOutlivesGuests(t *testing.T) {
 		} else {
 			guest.Close()
 			expectRoom(t, host, "peer_left")
+		}
+	}
+}
+
+func TestGuestsOfOneCodeWaitForTheirTurn(t *testing.T) {
+	url := roomServer(t, func(rooms *Rooms) { rooms.guestLifetime = 300 * time.Millisecond })
+	host, slot := openHost(t, url)
+	join := func() *websocket.Conn {
+		return dialRoom(t, url, roomMessage{Type: "join", Slot: slot})
+	}
+	first := join()
+	expectRoom(t, first, "joined")
+	expectRoom(t, host, "guest")
+
+	// One waits and gives up, and is never introduced.
+	gone := join()
+	gone.Close()
+	time.Sleep(50 * time.Millisecond)
+	second := join()
+	time.Sleep(50 * time.Millisecond)
+	third := join()
+	time.Sleep(50 * time.Millisecond)
+
+	// It makes no difference who ends it. Waiting does not count as a visit.
+	sendRoom(t, host, roomMessage{Type: "next", Guest: 1})
+	expectRoom(t, second, "joined")
+	if got := expectRoom(t, host, "guest").Guest; got != 2 {
+		t.Fatalf("guest number %d", got)
+	}
+	time.Sleep(50 * time.Millisecond)
+	second.Close()
+	expectRoom(t, host, "peer_left")
+	expectRoom(t, third, "joined")
+	if got := expectRoom(t, host, "guest").Guest; got != 3 {
+		t.Fatalf("guest number %d", got)
+	}
+	sendRoom(t, third, roomMessage{Type: "data", Payload: "hello"})
+	if got := expectRoom(t, host, "data"); got.Payload != "hello" || got.Guest != 3 {
+		t.Fatalf("host got %+v", got)
+	}
+
+	// There is an end to it, and nobody waits for a host that left.
+	var waiting []*websocket.Conn
+	for range maxWaitingGuests {
+		waiting = append(waiting, join())
+		time.Sleep(2 * time.Millisecond)
+	}
+	expectRefused(t, url, slot, reasonBusy)
+	host.Close()
+	for _, guest := range waiting {
+		if got := expectRoom(t, guest, "error").Reason; got != reasonNoHost {
+			t.Fatalf("got reason %q", got)
 		}
 	}
 }

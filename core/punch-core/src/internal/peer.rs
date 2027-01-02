@@ -12,6 +12,7 @@ use super::rendezvous::{self, Host, Paired};
 use crate::{ConnectionKind, Failure, FailureKind, OperationContext, SessionEvent};
 use anyhow::Context;
 use data_encoding::BASE64;
+use futures_util::future::BoxFuture;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use iroh::endpoint::{
     presets, AckFrequencyConfig, Builder, Connection, ConnectionError, Endpoint, PortmapperConfig,
@@ -37,7 +38,7 @@ pub const RELAY_VARIABLE: &str = "PUNCH_RELAY";
 pub const PORT_VARIABLE: &str = "PUNCH_UDP_PORT";
 
 /// Long enough for a person to read the consent question first.
-const ARRIVAL_TIMEOUT: Duration = Duration::from_secs(120);
+pub(super) const ARRIVAL_TIMEOUT: Duration = Duration::from_secs(120);
 /// A paired device connects without asking anybody.
 const CALLER_TIMEOUT: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -52,7 +53,7 @@ const ASK_ROUTER_AGAIN: Duration = Duration::from_secs(60);
 const PREFER_DIRECT: Duration = Duration::from_secs(12);
 const ONLY_DIRECT: Duration = Duration::from_secs(25);
 /// For the guest's first message on a new connection.
-const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
 /// A device has a handful of addresses. More would make this device send
 /// packets to whomever the other one likes.
 const MAX_ADDRESSES: usize = 16;
@@ -77,6 +78,8 @@ pub enum Purpose {
     Pair,
     /// Any session with a device that is known already.
     Paired,
+    /// Files from or for several people, who all have the same code.
+    Group,
 }
 
 impl Purpose {
@@ -88,6 +91,7 @@ impl Purpose {
             Self::Pipe => b"punch/pipe/3",
             Self::Pair => b"punch/pair/1",
             Self::Paired => b"punch/paired/3",
+            Self::Group => b"punch/group/1",
         }
     }
 
@@ -99,6 +103,7 @@ impl Purpose {
             Self::Pipe => "that code is for a pipe; use: punch pipe receive <code>",
             Self::Pair => "that code is for pairing two devices; use: punch pair <code>",
             Self::Paired => "that is not a code for this",
+            Self::Group => "that code is for a group; enter it in the Punch app",
         }
     }
 }
@@ -142,12 +147,12 @@ fn same_version<T: DeserializeOwned>(message: serde_json::Value) -> anyhow::Resu
 }
 
 #[derive(Serialize, Deserialize)]
-struct Hello {
+pub(super) struct Hello {
     version: u32,
     /// Nothing if the person only typed a code and will see what it is.
     purpose: Option<Purpose>,
-    address: EndpointAddr,
-    direct_only: bool,
+    pub(super) address: EndpointAddr,
+    pub(super) direct_only: bool,
 }
 
 /// Used by the fuzzers: nothing that another device sends may cause a panic.
@@ -164,6 +169,7 @@ pub fn fuzz_introductions(data: &[u8]) {
     if let Ok(files) = serde_json::from_slice(data) {
         let _ = super::transfer::check_offer(files);
     }
+    super::group::fuzz(data);
     let _ = serde_json::from_slice::<crate::ForwardOffer>(data);
 }
 
@@ -343,7 +349,7 @@ pub(crate) fn endpoint_builder(purpose: Purpose, mode: RelayMode) -> Builder {
     let builder = Endpoint::builder(presets::Minimal)
         .relay_mode(mode)
         .portmapper_config(PortmapperConfig::Disabled) // See map_port.
-        .transport_config(transport())
+        .transport_config(transport(purpose))
         .alpns(vec![purpose.alpn().to_vec()]);
     #[cfg(feature = "nat-lab")]
     let builder = lab::adjust(builder);
@@ -369,10 +375,19 @@ pub(crate) fn make_room(connection: &Connection, streams: usize) {
     connection.set_receive_window(STREAM_WINDOW.saturating_mul(streams).into());
 }
 
+/// The same for somebody who came with the code of a group and was not let in
+/// yet. They only say who they are.
+const STRANGERS_WINDOW: u32 = 256 * 1024;
+
+/// For a connection that had only [`STRANGERS_WINDOW`] so far.
+pub(super) fn let_in(connection: &Connection) {
+    connection.set_receive_window(WINDOW.into());
+}
+
 /// The usual way, CUBIC, takes each lost packet as a sign of a full line and slows
 /// down a lot. Wi-Fi and mobile data lose some all the time. So `flow` goes by how
 /// fast packets arrive instead.
-fn transport() -> QuicTransportConfig {
+fn transport(purpose: Purpose) -> QuicTransportConfig {
     #[cfg(feature = "nat-lab")]
     if std::env::var_os("NAT_LAB_OLD").is_some() {
         return QuicTransportConfig::default();
@@ -385,9 +400,18 @@ fn transport() -> QuicTransportConfig {
         .ack_eliciting_threshold(10u32.into())
         .max_ack_delay(Some(Duration::from_millis(5)))
         .reordering_threshold(0u32.into());
-    QuicTransportConfig::builder()
+    let mut builder = QuicTransportConfig::builder();
+    // Only the device with the code is opened for this purpose.
+    let window = match purpose {
+        Purpose::Group => {
+            builder = builder.datagram_receive_buffer_size(None);
+            STRANGERS_WINDOW
+        }
+        _ => WINDOW,
+    };
+    builder
         .stream_receive_window(STREAM_WINDOW.into())
-        .receive_window(WINDOW.into())
+        .receive_window(window.into())
         .send_window(WINDOW.into())
         .packet_threshold(u32::MAX)
         .time_threshold(LOST_AFTER)
@@ -419,7 +443,7 @@ async fn open_endpoint(
 
 /// Send packets to the guest's addresses until it gets through. They open this
 /// device's router for the guest, which knocks at the same moment.
-async fn knock(endpoint: Endpoint, guest: EndpointAddr) {
+pub(super) async fn knock(endpoint: &Endpoint, guest: EndpointAddr) {
     let addresses: Vec<_> = guest.ip_addrs().copied().take(MAX_ADDRESSES).collect();
     if addresses.is_empty() {
         return;
@@ -434,7 +458,7 @@ async fn knock(endpoint: Endpoint, guest: EndpointAddr) {
 }
 
 /// Hold the connection back if it should not start on a relay.
-async fn wait_for_direct(
+pub(super) async fn wait_for_direct(
     connection: &Connection,
     link: &Link,
     direct_only: bool,
@@ -486,7 +510,7 @@ pub mod lab {
 
 /// An endpoint that says goodbye when it is dropped. Otherwise the other device
 /// would only notice after half a minute of silence.
-struct Polite(Endpoint);
+pub(super) struct Polite(Endpoint);
 
 impl std::ops::Deref for Polite {
     type Target = Endpoint;
@@ -505,6 +529,9 @@ impl Drop for Polite {
         }
     }
 }
+
+/// An endpoint, and what keeps the port of the router open for it.
+pub(super) type Gate = (Arc<Polite>, Arc<JoinSet<()>>);
 
 /// The side that made the code, or that a paired device calls.
 pub(crate) struct Hosting {
@@ -610,6 +637,12 @@ impl Hosting {
             .code()
     }
 
+    /// The parts, for a code that several people use at the same time.
+    pub(super) fn for_many(self) -> anyhow::Result<(Gate, Host)> {
+        let host = self.host.context("this session has no code")?;
+        Ok(((Arc::new(self.endpoint), Arc::new(self._port)), host))
+    }
+
     /// Let nobody else use the code, and forget it on the server.
     pub fn retire_code(&mut self) {
         self.host = None;
@@ -651,7 +684,7 @@ impl Hosting {
                 tokio::select! {
                     arrived = arrival => arrived,
                     never = async {
-                        knock(endpoint.clone(), guest.address.clone()).await;
+                        knock(&endpoint, guest.address.clone()).await;
                         std::future::pending::<Infallible>().await
                     } => match never {},
                 }
@@ -750,7 +783,7 @@ impl Hosting {
 }
 
 /// Learn where the guest is, and tell it where this device is.
-async fn exchange(
+pub(super) async fn exchange(
     paired: &mut Paired<'_>,
     endpoint: &Endpoint,
     purpose: Purpose,
@@ -808,15 +841,28 @@ async fn exchange(
 
 /// Accept the connection made by `expected`. Others cannot hold it up.
 async fn accept_from(endpoint: &Endpoint, expected: EndpointId) -> anyhow::Result<Connection> {
-    let mut handshakes = FuturesUnordered::new();
+    accept_any(endpoint, &mut Handshakes::new(), |id| *id == expected).await
+}
+
+/// Connections that are being made. Dropping this breaks them off.
+pub(super) type Handshakes = FuturesUnordered<BoxFuture<'static, HandshakeResult>>;
+type HandshakeResult = Result<Connection, iroh::endpoint::ConnectingError>;
+
+/// The same for several who are expected. Use the same `handshakes` for all of
+/// them, or the first one who is here breaks off those who are not yet.
+pub(super) async fn accept_any(
+    endpoint: &Endpoint,
+    handshakes: &mut Handshakes,
+    expected: impl Fn(&EndpointId) -> bool,
+) -> anyhow::Result<Connection> {
     loop {
         tokio::select! {
             incoming = endpoint.accept(), if handshakes.len() < MAX_PENDING_HANDSHAKES => {
                 let incoming = incoming.context("the network endpoint was closed")?;
-                handshakes.push(async move { incoming.await });
+                handshakes.push(Box::pin(async move { incoming.await }));
             }
             Some(result) = handshakes.next() => match result {
-                Ok(connection) if connection.remote_id() == expected => return Ok(connection),
+                Ok(connection) if expected(&connection.remote_id()) => return Ok(connection),
                 Ok(connection) => {
                     tracing::warn!("refused a device that was not paired");
                     connection.close(CLOSE_NOT_PAIRED.into(), b"not paired");

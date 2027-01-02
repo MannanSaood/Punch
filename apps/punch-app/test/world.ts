@@ -26,7 +26,7 @@ export const file = (name: string, size = 2_400_000, more: Partial<T.FileInfo> =
 })
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
 export const session = (change: Partial<T.Session>): T.Session => ({
-  id: 's1', kind: 'send', peer: null, state: { is: 'running' }, connection: null, files: [], progress: null, saved: [],
+  id: 's1', group: null, guest: null, words: [], kind: 'send', peer: null, state: { is: 'running' }, connection: null, files: [], progress: null, saved: [],
   port: null, streams: 0, traffic: 0, can_relay: false, unasked: false, paused: false, touches: false, types: false, end: null, since: ago(3), ended: null, ...change,
 })
 export const pixel = { id: 'd1', name: 'Pixel' }
@@ -46,10 +46,10 @@ export function world(): World {
     },
     messages: {},
     history: [
-      { kind: 'send', device: 'Pixel', began: ago(65), ended: ago(60), outcome: 'done', connection: 'direct', files: [{ name: 'invoice.pdf', size: 2_400_000 }], port: null, traffic: 0, unattended: false },
-      { kind: 'share_port', device: '', began: ago(300), ended: ago(250), outcome: 'stopped', connection: 'relay', files: [], port: 3000, traffic: 48_300_000, unattended: false },
-      { kind: 'receive', device: 'work-laptop', began: ago(1500), ended: ago(1499), outcome: 'declined', connection: null, files: [{ name: 'setup.exe', size: 1 }, { name: 'b', size: 1 }], port: null, traffic: 0, unattended: false },
-      { kind: 'hosted_terminal', device: 'work-laptop', began: ago(3000), ended: ago(2900), outcome: 'done', connection: 'direct', files: [], port: null, traffic: 0, unattended: true },
+      { kind: 'send', device: 'Pixel', guest: '', began: ago(65), ended: ago(60), outcome: 'done', connection: 'direct', files: [{ name: 'invoice.pdf', size: 2_400_000 }], port: null, traffic: 0, unattended: false },
+      { kind: 'share_port', device: '', guest: '', began: ago(300), ended: ago(250), outcome: 'stopped', connection: 'relay', files: [], port: 3000, traffic: 48_300_000, unattended: false },
+      { kind: 'receive', device: 'work-laptop', guest: '', began: ago(1500), ended: ago(1499), outcome: 'declined', connection: null, files: [{ name: 'setup.exe', size: 1 }, { name: 'b', size: 1 }], port: null, traffic: 0, unattended: false },
+      { kind: 'hosted_terminal', device: 'work-laptop', guest: '', began: ago(3000), ended: ago(2900), outcome: 'done', connection: 'direct', files: [], port: null, traffic: 0, unattended: true },
     ],
     here: { name: 'Desk', hosting: true, can_host: true, can_paste: true, can_control: true, administrator: false, idle_minutes: 10, max_minutes: 60 },
     settings: { server: 'wss://punch.example', relay: '', direct_only: false, chat_log: false, keep_history: true, warn_mobile_data: true, haptics: { animations: true, touchpad: true, scrolling: true, remote: true }, keep_running: true, look_for_updates: false, folder: null, clipboard_to: null, saved_ports: [], saved_in: 'C:\\Users\\Sam\\Downloads' },

@@ -77,6 +77,14 @@ export async function copy(text: string) {
 // These return the number of the new session at once. The rest arrives as events.
 export const send = (files: string[], to: T.Target, copies = 1) =>
   invoke<string>('send', { files, to, copies })
+/** To several paired devices at once. Each has a session of its own. This returns the `group` of them all. */
+export const sendToAll = (files: string[], devices: string[]) => invoke<string>('send_to_all', { files, devices })
+/** A code for several people, who send files here. This returns the `group` of theirs. */
+export const collect = () => invoke<string>('collect')
+/** A code for several people, who get these files. */
+export const handOut = (files: string[]) => invoke<string>('hand_out', { files })
+/** For a session that is `joining`. No files for whoever gets some. */
+export const joinGroup = (id: string, name: string, files: string[]) => invoke<void>('join_group', { id, name, files })
 export const retry = (id: string) => invoke<string>('retry', { id })
 /** For a session with `can_relay`. Asks in a question of its own, and starts the
  * same again. Nothing if the person said no. "Direct only" stays on. */

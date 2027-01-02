@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { showSaved } from '../../shared/api.ts'
+  import { collect, showSaved } from '../../shared/api.ts'
   import { seen } from '../../shared/alive/guide.svelte.ts'
   import CodeField from '../CodeField.svelte'
   import Cog from '../Cog.svelte'
@@ -16,6 +16,7 @@
     void desk.loadPast()
   })
   let letters = $state(0)
+  const gather = () => desk.run(async () => desk.go('several', await collect()))
   const known = seen()
   const first = $derived(!known && desk.past?.length === 0 && !desk.punch.devices.length)
   // Files that nobody was asked about are shown even if the rest never came.
@@ -40,7 +41,7 @@
   {#snippet second()}
     <Icon name="down" />
     <h2 class="word get">Receive</h2>
-    <CodeField bind:letters />
+    <CodeField bind:letters><button type="button" class="link" onclick={gather}>From several people?</button></CodeField>
   {/snippet}
   {#snippet below()}
     <div class="more">

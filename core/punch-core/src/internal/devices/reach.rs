@@ -18,7 +18,7 @@ use crate::internal::peer::{Hosting, Joined, Patience, Purpose, CLOSE_DECLINED, 
 use crate::internal::rendezvous::{Heard, Listener, RendezvousError};
 use crate::safety;
 use crate::transfer::{
-    check_offer, fetch_files, offer, serve_files, Delivery, FileOffer, OnConflict, Outgoing,
+    check_offer, fetch_files, offer, serve_files, Delivery, FileOffer, OnConflict, Prepared,
     Source, TransferMeta, Wanted,
 };
 use crate::{ConnectionResult, Failure, FailureKind, OperationContext, SessionEvent};
@@ -1747,7 +1747,13 @@ impl Caller {
 
     /// Offer files, and send those that the other person chooses.
     pub async fn send_files(&self, name: &str, sources: Vec<Source>) -> anyhow::Result<()> {
-        let files = Outgoing::describe(sources, &self.context).await?;
+        let files = Prepared::new(sources, &self.context).await?;
+        self.send_prepared(name, &files).await
+    }
+
+    /// The same, if the files go to others too.
+    pub async fn send_prepared(&self, name: &str, files: &Prepared) -> anyhow::Result<()> {
+        let files = &*files.0;
         let request = Request::Files {
             files: offer(&files.metas()),
         };
@@ -1759,7 +1765,7 @@ impl Caller {
                 .joined
                 .prefer_direct(&called.connection, patience, &self.context)
                 .await?;
-            let serving = serve_files(&files, &called.connection, &self.context);
+            let serving = serve_files(files, &called.connection, &self.context);
             match while_allowed(&called.pass, &called.connection, serving).await? {
                 Delivery::Delivered => Ok(()),
                 Delivery::Declined => Err(CallError::Declined.into()),

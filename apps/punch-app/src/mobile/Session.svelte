@@ -3,7 +3,6 @@
   // they are dialogs of the system, which no script can answer.
   import * as api from '../shared/api.ts'
   import Drops from '../shared/alive/Drops.svelte'
-  import Qr from '../shared/Qr.svelte'
   import Tick from '../shared/alive/Tick.svelte'
   import Wall from '../shared/alive/Wall.svelte'
   import Wave from '../shared/alive/Wave.svelte'
@@ -18,11 +17,13 @@
   import { nav } from './nav.svelte.ts'
   import Problem from './Problem.svelte'
   import Row from './Row.svelte'
+  import Join from './Join.svelte'
   import { Rate } from './rate.svelte.ts'
   import StayReachable from './StayReachable.svelte'
   import Step from './Step.svelte'
   import Talk from './Talk.svelte'
   import { say } from './text.ts'
+  import Ticket from './Ticket.svelte'
   import Wait from './Wait.svelte'
 
   let { session }: { session: Session } = $props()
@@ -68,6 +69,8 @@
         return session.kind === 'open'
           ? [say.receive.checking, say.receive.checkingNote]
           : [say.wait.calling(name), say.wait.callingNote]
+      case 'joining':
+        return [say.group.joining, say.group.joiningNote]
       case 'asking':
         return session.kind === 'pair' ? [say.wait.pairing, say.wait.pairingNote] : [say.wait.asking, say.wait.askingNote(name)]
       case 'question':
@@ -85,8 +88,6 @@
     if (session.kind === 'share_port') return say.code.port(subject(session))
     return session.kind === 'chat' ? say.code.chat : say.code.pair
   })
-  /** Read one by one, and not as a number. */
-  const spelled = $derived(code.replaceAll('-', ',').split('').join(' '))
 
   const over = $derived.by((): { title: string; what: [string, string] } | undefined => {
     if (!isOver(session) || phase.is === 'done') return undefined
@@ -139,12 +140,6 @@
     <p>{say.code.fingerprintNote}</p>
   {/if}
 {/snippet}
-{#snippet theCode()}
-  <div class="ticket">
-    <div class="scan"><Qr {code} /></div>
-    <p class="code"><span class="sr">{spelled}</span><span aria-hidden="true">{#each code as letter, index}<i style:--n={index}>{letter}</i>{/each}</span></p>
-  </div>
-{/snippet}
 
 {#if stopping.has(session.id) && !isOver(session)}
   <Step title={say.stopping}>
@@ -153,10 +148,16 @@
   </Step>
 {:else if session.kind === 'chat' && (phase.is === 'running' || (isOver(session) && punch.messages[session.id]?.length))}
   <Talk {session} />
+{:else if phase.is === 'joining' && !session.group}
+  <Join {session} />
 {:else if waiting}
   <Step title={waiting[0]}>
     <Wait title={waiting[0]} text={waiting[1]} scene={phase.is === 'preparing' ? undefined : drawing(session)}>
       {#if phase.is === 'trying'}<p class="n t3">{onlyDirect && !relayed.has(session.id) ? say.wait.tryingOnly : say.wait.tryingRelay}</p>{/if}
+      {#if phase.is === 'asking' && session.words.length && !session.group}
+        <p class="n t2">{say.join.words}</p>
+        <p class="b large">{session.words.join(' ')}</p>
+      {/if}
       {#if session.kind === 'send' && phase.is === 'preparing'}<p class="name">{subject(session)}</p>{/if}
     </Wait>
     {#snippet foot()}<button class="btn" onclick={() => stopAndLeave(session.id)}>{say.cancel}</button>{/snippet}
@@ -166,7 +167,7 @@
     <div class="scroll">
       <div class="stack">
         <div>
-          {@render theCode()}
+          <Ticket {code} />
           <p class="mid-text" style="margin-top:12px">{session.kind === 'pair' ? say.code.howPair : session.kind === 'share_port' ? say.code.howPort : session.kind === 'chat' ? say.code.howChat : say.code.how}</p>
         </div>
         <div>
@@ -190,7 +191,7 @@
     <div class="scroll">
       <div class="stack">
         <div>
-          {@render theCode()}
+          <Ticket {code} />
           <p class="mid-text" style="margin-top:12px">{say.lost.note}</p>
         </div>
         <div>
@@ -228,7 +229,7 @@
             <button class="btn s" onclick={() => nav.go({ at: 'network' })}>{say.connection.check}</button>
           {/if}
           {#if arrived && receives}
-            <p class="n t2">{say.transfer.savedIn(place)}</p>
+            <p class="n t2">{say.transfer.savedIn(session.guest && session.group ? `${place}/${visible(session.saved[0] ?? '')}` : place)}</p>
             {#if session.unasked}<p class="n t2">{say.transfer.unasked(name)}</p>{/if}
           {/if}
           {#if arrived && session.files.some((it) => it.fingerprint)}
@@ -358,11 +359,6 @@
 {/if}
 
 <style>
-  .ticket { margin-inline: -4px; padding: 18px 4px; border-radius: 28px; background: var(--card); text-align: center; overflow: hidden; }
-  /* Large enough for the camera of another phone. */
-  .scan { width: min(62cqw, 32dvh, 280px); min-width: 150px; margin: 0 auto 14px; }
-  .ticket i { font-style: normal; display: inline-block; animation: drop .55s calc(var(--n) * 28ms) var(--spring) backwards; }
-  @keyframes drop { from { transform: translateY(-.7em) scale(.7); opacity: 0; } }
   .way { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100%; gap: 28px; }
   .way > :global(*) { margin: 0; }
   .way { --wide: min(68cqw, 34dvh, 300px); }
@@ -374,9 +370,6 @@
   /* Large text needs the room more. */
   :global(.big) .way { --wide: min(56cqw, 22dvh); gap: 20px; }
   @media (max-height: 480px) and (orientation: landscape) {
-    .ticket { display: flex; align-items: center; justify-content: center; gap: 20px; }
-    .scan { margin: 0; }
-    .ticket .code { font-size: calc(min(100cqw - 280px, 400px) / 7.25 / var(--z)); }
     .way { flex-direction: row; gap: 32px; --wide: 46dvh; }
     .way .about { width: auto; flex: 1; justify-items: start; text-align: left; }
   }

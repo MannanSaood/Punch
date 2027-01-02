@@ -4,7 +4,7 @@
   import Shape from '../shared/alive/Shape.svelte'
   import { size, visible } from '../shared/format.ts'
   import type { Target } from '../shared/types.ts'
-  import { deviceName, punch, run, sendPicked } from './app.svelte.ts'
+  import { deviceName, handOutPicked, punch, run, sendPicked, sendPickedTo } from './app.svelte.ts'
   import Icon from './Icon.svelte'
   import { Looks } from './look.svelte.ts'
   import Row from './Row.svelte'
@@ -14,6 +14,12 @@
   let { to }: { to?: string } = $props()
   const looks = new Looks()
   $effect(() => looks.watch(() => [], false))
+
+  /** With one paired device, a tap sends. With more of them, it ticks. */
+  const several = $derived(punch.devices.length > 1)
+  let ticked = $state<string[]>([])
+  const chosen = $derived(ticked.filter((id) => punch.devices.some((it) => it.id === id)))
+  const tick = (id: string) => (ticked = ticked.includes(id) ? ticked.filter((it) => it !== id) : [...ticked, id])
 
   let choosing = $state(false)
   let gone = false
@@ -76,7 +82,7 @@
         <section>
           <h2 class="lab">{say.send.to}</h2>
           {#each punch.devices as it (it.id)}
-            <Row device={it} near={looks.near(it.id)} title={visible(it.name)} note={looks.reach(it.id)} onclick={() => sendPicked({ with: 'device', id: it.id })} />
+            <Row device={it} near={looks.near(it.id)} title={visible(it.name)} note={looks.reach(it.id)} ticked={several ? chosen.includes(it.id) : undefined} onclick={() => (several ? tick(it.id) : sendPickedTo([it.id]))} />
           {/each}
         </section>
       {/if}
@@ -87,9 +93,12 @@
       <button class="btn" disabled={choosing} onclick={() => choose(api.chooseWholeFolder)}>{say.send.folder}</button>
       <button class="btn p" disabled={choosing} onclick={() => choose()}>{say.send.choose}</button>
     {:else if to}
-      <button class="btn p" onclick={() => sendPicked({ with: 'device', id: to })}>{say.send.toDevice(deviceName(to))}</button>
+      <button class="btn p" onclick={() => sendPickedTo([to])}>{say.send.toDevice(deviceName(to))}</button>
+    {:else if chosen.length}
+      <button class="btn p" onclick={() => sendPickedTo(chosen)}>{chosen.length === 1 ? say.send.toDevice(deviceName(chosen[0]!)) : say.send.toSeveral(chosen.length)}</button>
     {:else}
       <button class="btn p" onclick={() => sendPicked({ with: 'code' })}>{punch.devices.length ? say.send.someoneElse : say.send.code}</button>
+      <button class="btn quiet" onclick={handOutPicked}>{say.group.handOutShort}</button>
     {/if}
   {/snippet}
 </Step>

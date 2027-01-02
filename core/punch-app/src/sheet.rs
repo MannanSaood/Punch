@@ -140,6 +140,20 @@ fn port(port: &Port) -> String {
     }
 }
 
+/// Never like the name of a paired device.
+fn typed(guest: &Stranger) -> String {
+    format!("\u{201c}{}\u{201d}", visible(&guest.name))
+}
+
+fn unproven(guest: &Stranger) -> String {
+    let words = guest.words.iter().map(|it| visible(it));
+    let words = words.collect::<Vec<_>>().join(" ");
+    format!(
+        "This is not a paired device. Anyone with your code can type any name. If it matters who \
+         it is, ask them for the words on their screen: {words}"
+    )
+}
+
 fn is_careful(file: &FileInfo) -> bool {
     file.disguised || file.risk == Risk::High
 }
@@ -218,7 +232,12 @@ impl Question {
                 files,
                 folder,
                 existing,
+                guest,
             } => {
+                let who = match guest {
+                    Some(guest) => typed(guest),
+                    None => who,
+                };
                 let folders = files.iter().filter(|it| it.folder.is_some()).count();
                 sheet.title = match (files.len(), folders) {
                     (1, 0) => format!("{who} sends you a file"),
@@ -228,6 +247,7 @@ impl Question {
                     (count, _) => format!("{who} sends you {count} files and folders"),
                 };
                 sheet.details = vec![format!("Saved in: {}", visible(folder))];
+                sheet.lines.extend(guest.as_ref().map(unproven));
                 for index in in_order(files) {
                     let file = &files[index];
                     let risk = match file.risk {
@@ -293,6 +313,20 @@ impl Question {
                     let text = "High risk. Accept only if you know the sender and expected this.";
                     sheet.warning = Some(text.into());
                 }
+            }
+            Ask::LetIn {
+                guest,
+                files,
+                bytes,
+            } => {
+                let files = match files {
+                    1 => "your file".to_string(),
+                    files => format!("your {files} files"),
+                };
+                sheet.title = format!("Send {files} to {}?", typed(guest));
+                sheet.lines = vec![format!("{} in total.", size(*bytes)), unproven(guest)];
+                sheet.yes = "Send".into();
+                sheet.no = "Do not send".into();
             }
             Ask::Port { port: offered } => {
                 sheet.title = format!("{who} offers you a port");
@@ -826,12 +860,45 @@ mod tests {
     }
 
     #[test]
+    fn nobody_passes_for_a_paired_device_by_typing_its_name() {
+        let guest = || Stranger {
+            name: "Pixel\u{202e}".into(),
+            words: ["apple", "river"].map(String::from).to_vec(),
+        };
+        let files = question(Ask::Files {
+            files: vec![FileInfo::new("a.txt", 5, None)],
+            folder: "Downloads/Pixel".into(),
+            existing: vec![],
+            guest: Some(guest()),
+        });
+        let let_in = question(Ask::LetIn {
+            guest: guest(),
+            files: 2,
+            bytes: 2_400_000,
+        });
+        let (files, let_in) = (files.sheet_on(true), let_in.sheet_on(true));
+        assert_eq!(
+            files.title,
+            "\u{201c}Pixel\u{fffd}\u{201d} sends you a file"
+        );
+        assert_eq!(
+            let_in.title,
+            "Send your 2 files to \u{201c}Pixel\u{fffd}\u{201d}?"
+        );
+        for sheet in [files, let_in] {
+            let about = sheet.lines.last().unwrap();
+            assert!(about.contains("not a paired device") && about.ends_with("apple river"));
+        }
+    }
+
+    #[test]
     fn a_disguised_program_is_not_accepted_by_accident() {
         let files = ["photo.jpg", "invoice\u{202e}fdp.exe"];
         let asked = question(Ask::Files {
             files: files.map(|it| FileInfo::new(it, 2_400_000, None)).to_vec(),
             folder: "Downloads".into(),
             existing: vec![0],
+            guest: None,
         });
         let sheet = asked.sheet_on(true);
         assert!(sheet.careful && sheet.warning.is_some());
@@ -876,6 +943,7 @@ mod tests {
             files: vec![file],
             folder: "Downloads".into(),
             existing: vec![0],
+            guest: None,
         });
         let sheet = asked.sheet_on(true);
         assert!(sheet.careful && sheet.warning.is_some());
@@ -892,6 +960,7 @@ mod tests {
             files: vec![FileInfo::new("a.iso", 42_000_000, None)],
             folder: "Downloads".into(),
             existing: vec![],
+            guest: None,
         });
         assert!(files.sheet_on_mobile_data().lines[0].contains("up to 42.0 MB"));
         assert!(files.sheet().lines.is_empty());

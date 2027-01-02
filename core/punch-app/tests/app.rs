@@ -437,6 +437,248 @@ async fn pictures_stop_when_the_network_starts_to_cost_money() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn several_devices_get_the_same_files_and_each_decides_for_itself() {
+    within(async {
+        let server = switchboard().await;
+        let mut phone = Side::new(&server, "phone").await;
+        let mut yes_side = Side::new(&server, "laptop").await;
+        let mut no_side = Side::new(&server, "office").await;
+        let mut later = Side::new(&server, "studio").await;
+        let files = [Permission::Files];
+        pair(&mut yes_side, &mut phone, &files).await;
+        pair(&mut no_side, &mut phone, &files).await;
+        let (known, _) = pair(&mut later, &mut phone, &[]).await;
+        let mut all = vec![];
+        for it in phone.app.list_devices().await.unwrap() {
+            all.push(it.id);
+        }
+        assert_eq!(all.len(), 3);
+
+        let picked = [phone.pick("plan.txt", b"the plan").await];
+        assert!(phone.app.send_to_all(&picked, &[]).await.is_err());
+        let group = phone.app.send_to_all(&picked, &all).await.unwrap();
+        // They cannot be sent twice by accident.
+        assert!(phone.app.send_to_all(&picked, &all).await.is_err());
+        let members = |side: &Side| {
+            let all = side.app.overview().sessions.into_iter();
+            all.filter(|it| it.group.as_ref() == Some(&group))
+                .map(|it| (it.peer.clone().unwrap().name, it.id))
+                .collect::<std::collections::HashMap<_, _>>()
+        };
+        let sessions = members(&phone);
+        assert_eq!(sessions.len(), 3);
+        let (accepted, declined) = tokio::join!(yes_side.yes(), no_side.answer(Answer::default()));
+        for it in [accepted, declined] {
+            assert!(matches!(it.ask, Ask::Files { .. }));
+        }
+        assert_eq!(phone.over(&sessions["laptop"]).await.state, State::Done);
+        assert_eq!(phone.over(&sessions["office"]).await.state, State::Declined);
+        assert_eq!(yes_side.downloaded("plan.txt"), b"the plan");
+        let failed = phone.over(&sessions["studio"]).await;
+        assert!(matches!(failed.state, State::Failed { .. }), "{failed:?}");
+
+        // Only that one again. It stays with the others.
+        allow_files(&mut later, &known).await;
+        let again = phone.app.retry(&sessions["studio"]).await.unwrap();
+        later.yes().await;
+        assert_eq!(phone.over(&again).await.state, State::Done);
+        assert_eq!(later.downloaded("plan.txt"), b"the plan");
+        let now = members(&phone);
+        assert_eq!((now.len(), &now["studio"]), (3, &again));
+    })
+    .await;
+}
+
+/// Enter a code for a group, and wait until a name is wanted.
+async fn enter(side: &mut Side, code: &str) -> Session {
+    let id = side.app.open_code(code).unwrap();
+    side.session(&id, |it| it.state == State::Joining).await
+}
+
+/// The session of the host with the person of this name.
+fn person(side: &Side, group: &str, name: &str) -> Session {
+    let mut all = side.app.overview().sessions.into_iter();
+    let its =
+        |it: &Session| it.group.as_deref() == Some(group) && it.guest.as_deref() == Some(name);
+    all.find(its).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_of_several_people_go_into_a_folder_each() {
+    within(async {
+        let server = switchboard().await;
+        let mut host = Side::new(&server, "studio").await;
+        let mut guests = [
+            Side::new(&server, "one").await,
+            Side::new(&server, "two").await,
+            Side::new(&server, "three").await,
+        ];
+        let group = host.app.collect();
+        let code = host.code(&group).await;
+        let mut sessions = vec![];
+        for guest in &mut guests {
+            let its = enter(guest, &code).await;
+            assert_eq!(
+                (its.kind, its.guest.as_deref()),
+                (Kind::Send, Some("studio"))
+            );
+            sessions.push(its);
+        }
+        // Two of them call themselves the same. The name of a folder is never a path.
+        let names = ["../Ann", "../Ann", "Bo"];
+        for ((guest, its), name) in guests.iter().zip(&sessions).zip(names) {
+            let picked = [guest.pick("notes.txt", its.id.as_bytes()).await];
+            assert!(guest.app.join_group(&its.id, " \u{200b}", &picked).is_err());
+            assert!(guest.app.join_group(&its.id, name, &[]).is_err());
+            guest.app.join_group(&its.id, name, &picked).unwrap();
+            assert!(guest.app.join_group(&its.id, name, &picked).is_err());
+        }
+        for _ in names {
+            let asked = host.question().await;
+            // However many wait, there is one question at a time.
+            assert_eq!(host.app.overview().questions.len(), 1);
+            let Ask::Files {
+                guest: Some(guest),
+                folder,
+                ..
+            } = &asked.ask
+            else {
+                panic!("{asked:?}");
+            };
+            assert!(asked.peer.is_none());
+            let same = sessions.iter().filter(|it| it.words == guest.words).count();
+            assert_eq!((same, guest.words.len()), (1, 4));
+            assert!(!folder.contains(".."), "{folder}");
+            let its = asked.session.clone().unwrap();
+            let answer = match guest.name.as_str() {
+                "Bo" => Answer::default(),
+                _ => yes(),
+            };
+            host.answer(answer).await;
+            host.over(&its).await;
+        }
+        for ((guest, its), name) in guests.iter_mut().zip(&sessions).zip(names) {
+            let wanted = match name {
+                "Bo" => State::Declined,
+                _ => State::Done,
+            };
+            assert_eq!(guest.over(&its.id).await.state, wanted);
+        }
+        let all = ["_Ann", "_Ann (2)"].map(|it| host.downloaded(&format!("{it}/notes.txt")));
+        assert!(all.iter().all(|it| !it.is_empty()));
+        let folders = std::fs::read_dir(host.folder.join("downloads")).unwrap();
+        assert_eq!(folders.count(), 2);
+
+        // Nothing is kept about somebody who was not answered.
+        let its = enter(&mut guests[0], &code).await;
+        let picked = [guests[0].pick("more.txt", b"more").await];
+        let name = "Gone \u{201d}soon";
+        guests[0].app.join_group(&its.id, name, &picked).unwrap();
+        let asked = host.question().await;
+        let title = asked.sheet().title;
+        assert!(title.starts_with("\u{201c}Gone 'soon\u{201d} "), "{title}");
+        guests[0].app.stop(&its.id).await.unwrap();
+        host.over(&asked.session.unwrap()).await;
+        let past = host.app.history().await.unwrap();
+        assert!(past.iter().any(|it| it.guest == "Bo"));
+        assert!(!past.iter().any(|it| it.guest.starts_with("Gone")));
+
+        // The code ends, and who was there stays in the list.
+        host.app.stop(&group).await.unwrap();
+        assert_eq!(host.over(&group).await.state, State::Stopped);
+        assert_eq!(person(&host, &group, "Bo").state, State::Declined);
+        let past = host.app.history().await.unwrap();
+        assert!(past
+            .iter()
+            .any(|it| it.guest == "Bo" && it.device.is_empty()));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn several_people_get_the_same_files_with_one_code() {
+    within(async {
+        let server = switchboard().await;
+        let mut host = Side::new(&server, "studio").await;
+        let mut ann = Side::new(&server, "one").await;
+        let mut bo = Side::new(&server, "two").await;
+        let picked = [host.pick("plan.txt", b"the plan").await];
+        let group = host.app.hand_out(&picked).unwrap();
+        let code = host.code(&group).await;
+        let (at_ann, at_bo) = (enter(&mut ann, &code).await, enter(&mut bo, &code).await);
+        // Nobody sees what there is before they were let in.
+        assert_eq!((at_ann.kind, at_ann.files.len()), (Kind::Receive, 0));
+        ann.app.join_group(&at_ann.id, "Ann", &[]).unwrap();
+        let asked = host.yes().await;
+        let Ask::LetIn {
+            guest,
+            files: 1,
+            bytes: 8,
+        } = asked.ask
+        else {
+            panic!("{asked:?}");
+        };
+        assert_eq!((guest.name.as_str(), &guest.words), ("Ann", &at_ann.words));
+        // The other one does not have to wait for this one.
+        bo.app.join_group(&at_bo.id, "Bo", &[]).unwrap();
+        host.answer(Answer::default()).await;
+        assert_eq!(bo.over(&at_bo.id).await.state, State::Declined);
+        let asked = ann.yes().await;
+        assert!(matches!(asked.ask, Ask::Files { guest: None, .. }));
+        assert_eq!(ann.over(&at_ann.id).await.state, State::Done);
+        assert_eq!(ann.downloaded("plan.txt"), b"the plan");
+        let its = person(&host, &group, "Ann").id;
+        assert_eq!(host.over(&its).await.state, State::Done);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_gets_the_folder_of_a_person_in_one_piece() {
+    within(async {
+        let server = switchboard().await;
+        let moved = Arc::new(Mutex::new(vec![]));
+        let log = Arc::clone(&moved);
+        let deliver: Deliver = Arc::new(move |path| {
+            let files = std::fs::read_dir(path)?.count();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            log.lock().unwrap().push((name.clone(), files));
+            std::fs::remove_dir_all(path)?;
+            Ok(name)
+        });
+        let mut phone = Side::with(&server, "phone", Some(deliver)).await;
+        let mut ann = Side::new(&server, "one").await;
+        let group = phone.app.collect();
+        let code = phone.code(&group).await;
+        let its = enter(&mut ann, &code).await;
+        let picked = [ann.pick("a.txt", b"a").await, ann.pick("b.txt", b"b").await];
+        ann.app.join_group(&its.id, "Ann", &picked).unwrap();
+        phone.yes().await;
+        ann.over(&its.id).await;
+        let id = person(&phone, &group, "Ann").id;
+        assert_eq!(phone.over(&id).await.saved, ["Ann"]);
+        assert_eq!(*moved.lock().unwrap(), [("Ann".to_string(), 2)]);
+
+        // What was left when the app ended, without what had not arrived.
+        let folder = phone.folder.join("downloads");
+        for name in [
+            "Bo/c.txt",
+            "Bo/d.txt.01.punch_partial",
+            "Cy/e.txt.02.punch_partial",
+        ] {
+            std::fs::create_dir_all(folder.join(name).parent().unwrap()).unwrap();
+            std::fs::write(folder.join(name), b"data").unwrap();
+        }
+        let mut late = phone.app.late();
+        phone.app.start().await.unwrap();
+        late.changed().await.unwrap();
+        assert_eq!(*late.borrow(), ["Bo"]);
+        assert_eq!(moved.lock().unwrap()[1..], [("Bo".to_string(), 1)]);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn pictures_come_without_a_question_only_after_a_yes() {
     within(async {
         let server = switchboard().await;

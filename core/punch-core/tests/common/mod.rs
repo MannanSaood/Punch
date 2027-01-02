@@ -141,7 +141,27 @@ struct Switchboard {
     names: std::collections::HashMap<String, (u64, Line)>,
     /// The guest of every host.
     guests: std::collections::HashMap<u64, (u64, Line)>,
+    /// Those who wait until the host has time for them.
+    waiting: Vec<(u64, String, u64, Line)>,
     last: u64,
+}
+
+impl Switchboard {
+    fn seat(&mut self, host: u64, slot: &str, guest: u64, line: Line) {
+        let Some((_, to_host)) = self.names.get(slot) else {
+            return;
+        };
+        let _ = line.send(json!({"type": "joined"}));
+        let _ = to_host.send(json!({"type": "guest", "guest": guest, "slot": slot}));
+        self.guests.insert(host, (guest, line));
+    }
+
+    fn seat_next(&mut self, host: u64) {
+        if let Some(next) = self.waiting.iter().position(|it| it.0 == host) {
+            let (_, slot, guest, line) = self.waiting.remove(next);
+            self.seat(host, &slot, guest, line);
+        }
+    }
 }
 
 async fn serve(stream: TcpStream, rooms: Rooms) {
@@ -182,14 +202,15 @@ async fn serve(stream: TcpStream, rooms: Rooms) {
             let mut rooms = rooms.lock().unwrap();
             match rooms.names.get(&slot).cloned() {
                 None => drop(line.send(json!({"type": "error", "reason": "no_host"}))),
-                Some((id, _)) if rooms.guests.contains_key(&id) => {
+                Some((id, _)) if rooms.guests.contains_key(&id) && slot.len() > 4 => {
                     drop(line.send(json!({"type": "error", "reason": "busy"})))
                 }
                 Some((id, to_host)) => {
-                    rooms.guests.insert(id, (own, line.clone()));
-                    let _ = line.send(json!({"type": "joined"}));
-                    let news = json!({"type": "guest", "guest": own, "slot": slot});
-                    let _ = to_host.send(news);
+                    if rooms.guests.contains_key(&id) {
+                        rooms.waiting.push((id, slot, own, line.clone()));
+                    } else {
+                        rooms.seat(id, &slot, own, line.clone());
+                    }
                     host = Some((id, to_host));
                 }
             }
@@ -216,8 +237,11 @@ async fn serve(stream: TcpStream, rooms: Rooms) {
                     ("data", None) => if let Some((_, guest)) = rooms.guests.get(&own) {
                         let _ = guest.send(json!({"type": "data", "payload": message["payload"]}));
                     },
+                    // It may be about somebody who has just left.
+                    ("next", None) if rooms.guests.get(&own).is_none_or(|it| message["guest"] != it.0) => {}
                     ("next", None) => if let Some((_, guest)) = rooms.guests.remove(&own) {
                         let _ = guest.send(json!({"type": "peer_left"}));
+                        rooms.seat_next(own);
                     },
                     ("listen", None) => {
                         rooms.names.retain(|_, (id, _)| *id != own);
@@ -238,6 +262,12 @@ async fn serve(stream: TcpStream, rooms: Rooms) {
     }
     let mut rooms = rooms.lock().unwrap();
     rooms.names.retain(|_, (id, _)| *id != own);
+    rooms.waiting.retain(|(host, _, guest, line)| {
+        if *host == own {
+            let _ = line.send(json!({"type": "error", "reason": "no_host"}));
+        }
+        *host != own && *guest != own
+    });
     match host {
         None => {
             if let Some((_, guest)) = rooms.guests.remove(&own) {
@@ -252,6 +282,7 @@ async fn serve(stream: TcpStream, rooms: Rooms) {
             {
                 rooms.guests.remove(&id);
                 let _ = host.send(json!({"type": "peer_left", "guest": own}));
+                rooms.seat_next(id);
             }
         }
     }

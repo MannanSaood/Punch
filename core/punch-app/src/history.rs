@@ -31,6 +31,9 @@ pub struct Past {
     pub kind: Kind,
     /// The name of the paired device. Empty if a code was used.
     pub device: String,
+    /// What somebody called themselves who came with a code for a group.
+    #[serde(default)]
+    pub guest: String,
     pub began: DateTime<Utc>,
     pub ended: DateTime<Utc>,
     pub outcome: Outcome,
@@ -61,6 +64,7 @@ impl Past {
                 .as_ref()
                 .map(|it| it.name.clone())
                 .unwrap_or_default(),
+            guest: session.guest.clone().unwrap_or_default(),
             began: session.since,
             ended: session.ended.unwrap_or_else(Utc::now),
             outcome: match session.state {
@@ -84,6 +88,8 @@ impl App {
         let wanted = match past.kind {
             // The core keeps its own log of these, which cannot be turned off.
             Kind::HostedTerminal | Kind::HostedPointer => false,
+            // Everybody who came has an entry of their own.
+            Kind::Collect | Kind::HandOut => false,
             // Somebody wanted more or less sound.
             Kind::Media => false,
             // It is how a person finds out about them.
@@ -124,6 +130,7 @@ async fn terminals() -> anyhow::Result<Vec<Past>> {
                 Access::Pointer => Kind::HostedPointer,
             },
             device: record.device,
+            guest: String::new(),
             began: record.time - lasted,
             ended: record.time,
             outcome: match end {

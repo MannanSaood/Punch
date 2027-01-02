@@ -53,6 +53,8 @@ fn doing(session: &Session) -> (String, &'static str) {
         Kind::Pair => ("Pairing".into(), "Pairing"),
         Kind::SendClipboard => (with("Sending text", "to"), "Sending text"),
         Kind::ReceiveClipboard => (with("Text", "from"), "Receiving text"),
+        Kind::Collect => ("Collecting files".into(), "Collecting files"),
+        Kind::HandOut => ("Files for several people".into(), "Sending files"),
         Kind::Open => ("Checking a code".into(), "Checking a code"),
     }
 }
@@ -75,6 +77,7 @@ fn state(session: &Session) -> &'static str {
         State::Preparing => "Checking the file",
         State::Code { .. } => "Waiting for the other device",
         State::Calling => "Looking for the other device",
+        State::Joining => "Waiting for a name",
         State::Asking => "Waiting for approval",
         State::Question { .. } => "Punch asks you",
         State::Trying => "Trying a direct connection",
@@ -240,6 +243,9 @@ mod tests {
             streams: 0,
             traffic: 0,
             can_relay: false,
+            group: None,
+            guest: None,
+            words: vec![],
             unasked: false,
             paused: false,
             touches: false,

@@ -57,8 +57,8 @@ pub use api::{
 pub use internal::logger::{append_log, clear_history, read_log, HISTORY};
 pub(crate) use internal::{active_state, logger};
 pub use internal::{
-    chat, code, dashboard_server, devices, doctor, folder, forward, opened, pairing, path, peer,
-    pipe, private_fs, rendezvous, safety, transfer,
+    chat, code, dashboard_server, devices, doctor, folder, forward, group, opened, pairing, path,
+    peer, pipe, private_fs, rendezvous, safety, transfer,
 };
 
 pub use forward::{ForwardOffer, ForwardProtocol};

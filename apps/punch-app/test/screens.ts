@@ -54,7 +54,18 @@ const show = (change: Partial<T.Session>) => (all: World) => {
   all.answers.open_code = 's1'
   one(change)(all)
 }
+const together = (...all: Partial<T.Session>[]) => (world: World) =>
+  world.overview.sessions.push(...all.map((it, index) => session({ id: `g${index}`, group: 'g', files: [invoice], peer: [pixel, laptop, { id: 'd3', name: 'Studio' }][index]!, ...it })))
 const start = ['press("Receive")']
+/** One code for several people. */
+const crowd = (kind: 'collect' | 'hand_out', state: T.SessionState, ...all: Partial<T.Session>[]) => (world: World) => {
+  world.answers.collect = 'g'
+  const its = all.map((it, index) => session({ id: `p${index}`, group: 'g', kind: kind === 'collect' ? 'receive' : 'send', files: [invoice], guest: ['Ann', 'Bo with a very long name for a person', null][index]!, ...it }))
+  world.overview.sessions.push(session({ id: 'g', group: 'g', kind, files: kind === 'collect' ? [] : [invoice], state }), ...its)
+}
+const joining = { guest: 'Studio', words: ['apple', 'river', 'stone', 'cloud'], files: [], state: { is: 'joining' } } as const
+const typed = `(() => { const it = document.querySelector('.page input'); it.value = 'Ann'; it.dispatchEvent(new Event('input', { bubbles: true })) })()`
+const codeOf = { is: 'code', code: '7421-K7M-Q2X' } as const
 const laptop = { id: 'd2', name: 'work-laptop' }
 const saved = (all: World) => {
   const port = { protocol: 'tcp' as const, local_port: 8096 }
@@ -110,6 +121,20 @@ const scenes: Scene[] = [
   { name: 'home-question', open: ['emit({ type: "question", question: { id: "q" } })'] },
   { name: 'home-wrong-code', set: (all) => { all.answers.open_code = { code: 'invalid_code', message: 'a code looks like 1234-ABC-DEF' } }, open: start },
   { name: 'send', set: (all) => { all.overview.picked = [{ id: 'f1', file: invoice }, { id: 'f2', file: trick }, { id: 'f3', file: long }] } },
+  { name: 'send-several', set: (all) => { all.overview.picked = [{ id: 'f1', file: invoice }]; all.answers.send_to_all = 'g'; together({ state: { is: 'done' } }, { progress })(all) }, open: ['press("Pixel")', 'press("work-laptop")', 'press("Anyone with a code")', 'press("Anyone with a code")', 'press("Pixel")', 'press("work-laptop")', 'press("Send to 2")', waits('Sending to 2 devices'), `if (JSON.stringify(calls.filter((it) => it[0] === 'send_to_all').map((it) => it[1].devices)) !== '[["d1","d2"]]') throw Error(JSON.stringify(calls))`] },
+  { name: 'several', set: together({ state: { is: 'done' } }, { progress }, { state: { is: 'asking' } }), open: ['press("Sending invoice.pdf to 3")'] },
+  { name: 'several-over', set: together({ state: { is: 'done' } }, { state: { is: 'declined' } }, { progress }), open: ['press("Sending invoice.pdf to 3")', `emit({ type: 'session', session: { ...world.overview.sessions[2], state: { is: 'failed', error: { code: 'not_reachable', message: 'x' } } } })`, waits('Sent to 1 of 3 devices')] },
+  { name: 'several-one', set: together({ progress }, { state: { is: 'asking' } }), open: ['press("Sending invoice.pdf to 2")', 'press("Pixel")', waits('Sending')] },
+  { name: 'collect', set: crowd('collect', codeOf), open: ['press("From several people?")', waits('You say yes to each of them')] },
+  { name: 'collect-some', set: crowd('collect', codeOf, { progress }, { state: { is: 'question', id: 'q' } }, { files: [], state: { is: 'joining' } }), open: ['press("Collecting files")', waits('Waiting for your yes')] },
+  { name: 'collect-over', set: crowd('collect', codeOf, { state: { is: 'done' } }, { state: { is: 'declined' } }), open: ['press("Collecting files")', `emit({ type: 'session', session: { ...world.overview.sessions[0], state: { is: 'done' } } })`, waits('Files from 1 of 2 people')] },
+  { name: 'collect-nobody', set: crowd('collect', codeOf), open: ['press("Collecting files")', `emit({ type: 'session', session: { ...world.overview.sessions[0], state: { is: 'stopped' } } })`, waits('Nobody came')] },
+  { name: 'collect-one', set: crowd('collect', codeOf, { progress }), open: ['press("Collecting files")', 'press("Ann")', waits('Receiving')] },
+  { name: 'hand-out', set: (all) => { all.overview.picked = [{ id: 'f1', file: invoice }]; all.answers.hand_out = 'g'; crowd('hand_out', codeOf)(all) }, open: ['press("For several people")', waits('Send to several people'), `if (JSON.stringify(calls.filter((it) => it[0] === 'hand_out').map((it) => it[1].files)) !== '[["f1"]]') throw Error(JSON.stringify(calls))`] },
+  { name: 'hand-out-preparing', set: crowd('hand_out', { is: 'preparing' }), open: ['press("Files for several people")'] },
+  { name: 'join-send', set: (all) => { all.answers.choose_files = [{ id: 'f1', file: invoice }]; show({ ...joining, files: [] })(all) }, open: [...start, 'press("Choose files")', waits('invoice.pdf'), typed, 'press("Send")', `if (JSON.stringify(calls.filter((it) => it[0] === 'join_group').map((it) => it[1])) !== '[{"id":"s1","name":"Ann","files":["f1"]}]') throw Error(JSON.stringify(calls))`] },
+  { name: 'join-get', set: show({ ...joining, kind: 'receive', files: [] }), open: start },
+  { name: 'join-asking', set: show({ ...joining, files: [invoice], state: { is: 'asking' } }), open: start },
   { name: 'send-folder', set: (all) => { all.overview.picked = [{ id: 'f1', file: trip }, { id: 'f2', file: invoice }] } },
   { name: 'receive-folder', set: show({ kind: 'receive', files: [trip], saved: ['trip'], state: { is: 'done' } }), open: start },
   { name: 'send-preparing', set: show({ files: [invoice], state: { is: 'preparing' } }), open: start },
@@ -333,8 +358,8 @@ const tasks: Task[] = [
   ['send to a device', (all) => { all.answers.choose_files = [{ id: 'f1', file: invoice }]; all.answers.send = 's9' }, async (browser) => {
     await browser.key('Ctrl+o')
     await browser.until(title('Send files'))
-    await tabTo(browser, 'Anyone with a code')
-    await browser.key('ArrowDown')
+    await tabTo(browser, 'Pixel')
+    await browser.key(' ')
     await tabTo(browser, 'Send')
     assert.equal(await focus(browser), 'Send')
     await browser.key('Enter')

@@ -227,6 +227,11 @@ pub enum Kind {
     /// Text of this clipboard for that of a paired device.
     SendClipboard,
     ReceiveClipboard,
+    /// A code with which several people send files to this device. Each of them
+    /// has a session of their own in the same group.
+    Collect,
+    /// A code with which several people get the same files.
+    HandOut,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -240,6 +245,9 @@ pub enum State {
     },
     /// Looking for the other device.
     Calling,
+    /// With a code for a group: the person who entered it types a name, and
+    /// chooses files for [`Kind::Send`]. See [`crate::App::join_group`].
+    Joining,
     /// The other side has to say yes.
     Asking,
     /// A question for the person here is open. See [`Question`].
@@ -283,8 +291,17 @@ pub struct Progress {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Session {
     pub id: String,
+    /// What was started together with one tap has the same one: the same files
+    /// for several devices, for example.
+    pub group: Option<String>,
     pub kind: Kind,
     pub peer: Option<Peer>,
+    /// Somebody who is not paired and came with a code for a group, or whoever
+    /// made that code. They chose the name themselves, and it proves nothing.
+    pub guest: Option<String>,
+    /// The same ones are on the device of that person, unless somebody is in
+    /// between.
+    pub words: Vec<String>,
     pub state: State,
     pub connection: Option<ConnectionKind>,
     pub files: Vec<FileInfo>,
@@ -328,6 +345,15 @@ pub struct Question {
     pub until: DateTime<Utc>,
 }
 
+/// Somebody who is not paired.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Stranger {
+    /// They typed it themselves.
+    pub name: String,
+    /// To compare, if it matters who it is.
+    pub words: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Ask {
@@ -337,6 +363,14 @@ pub enum Ask {
         folder: String,
         /// Which of them have a name that exists there already. Both are kept.
         existing: Vec<usize>,
+        /// Who sends them, if they came with a code for a group.
+        guest: Option<Stranger>,
+    },
+    /// Give these files to somebody who came with a code for a group?
+    LetIn {
+        guest: Stranger,
+        files: u32,
+        bytes: u64,
     },
     /// Open this port of the other device here?
     Port {

@@ -13,9 +13,11 @@
     device?: Device
     near?: boolean
     disabled?: boolean
+    /** It can be chosen, together with others. */
+    ticked?: boolean
     onclick?: () => void
   }
-  let { icon, title, note, device, near = true, disabled = false, onclick }: Props = $props()
+  let { icon, title, note, device, near = true, disabled = false, ticked, onclick }: Props = $props()
 </script>
 
 {#snippet inside()}
@@ -31,7 +33,16 @@
 {/snippet}
 
 {#if onclick}
-  <button class="item" {disabled} {onclick}>{@render inside()}{#if !disabled}<Icon name="go" size={18} />{/if}</button>
+  <button class="item" {disabled} {onclick} role={ticked === undefined ? undefined : 'checkbox'} aria-checked={ticked}>
+    {@render inside()}
+    {#if ticked !== undefined}<span class={['tick-box', { ticked }]}>{#if ticked}<Icon name="ok" size={16} />{/if}</span>
+    {:else if !disabled}<Icon name="go" size={18} />{/if}
+  </button>
 {:else}
   <div class="item">{@render inside()}</div>
 {/if}
+
+<style>
+  .tick-box { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border: 2px solid var(--control); border-radius: 14px; transition: border-radius .5s var(--spring), background .15s, border-color .15s; }
+  .ticked { background: var(--text); border-color: var(--text); color: var(--bg); border-radius: 9px; }
+</style>

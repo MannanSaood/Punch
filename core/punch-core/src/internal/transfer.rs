@@ -452,6 +452,17 @@ struct OfferedFolder {
 /// The files of one offer, each of them read once to describe it.
 pub(crate) struct Outgoing(Vec<Offered>);
 
+/// Files that were read once to describe them, and can go to several devices.
+#[derive(Clone)]
+pub struct Prepared(pub(crate) Arc<Outgoing>);
+
+impl Prepared {
+    pub async fn new(sources: Vec<Source>, context: &OperationContext) -> anyhow::Result<Self> {
+        let files = Outgoing::describe(sources, context).await?;
+        Ok(Self(Arc::new(files)))
+    }
+}
+
 /// Read all files of a folder once.
 async fn describe_folder(
     source: Folder,

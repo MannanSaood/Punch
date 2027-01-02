@@ -6,12 +6,13 @@
   import { feel, feelWith } from '../shared/alive/feel.ts'
   import * as api from '../shared/api.ts'
   import { isOver, size, visible } from '../shared/format.ts'
-  import { find, loadHere, punch, run, ui } from './app.svelte.ts'
+  import { find, loadHere, punch, run, together, ui } from './app.svelte.ts'
   import Chat from './Chat.svelte'
   import Device from './Device.svelte'
   import Devices from './Devices.svelte'
   import { watchEdges } from './edges.svelte.ts'
   import Edit from './Edit.svelte'
+  import Group from './Group.svelte'
   import Guide from './Guide.svelte'
   import History from './History.svelte'
   import Home from './Home.svelte'
@@ -26,6 +27,7 @@
   import Send from './Send.svelte'
   import SendText from './SendText.svelte'
   import Session from './Session.svelte'
+  import Several from './Several.svelte'
   import Settings from './Settings.svelte'
   import { watchTextSize } from './size.ts'
   import Terminals from './Terminals.svelte'
@@ -75,6 +77,8 @@
   const asked = new Set<string>()
   $effect(() => {
     for (const it of punch.sessions) {
+      // Those of a group are all on one screen.
+      if (it.group) continue
       if (it.state.is === 'question') asked.add(it.id)
       else if (asked.delete(it.id) && (!isOver(it) || it.state.is === 'done') && nav.isTab) nav.go({ at: 'session', id: it.id })
     }
@@ -123,6 +127,8 @@
       {:else if it.at === 'history'}<History />
       {:else if it.at === 'settings'}<Settings />
       {:else if it.at === 'device' && known(it.id)}<Device id={it.id} />
+      {:else if it.at === 'several' && find(it.group)}<Group host={find(it.group)!} />
+      {:else if it.at === 'several' && together(it.group).length}<Several group={it.group} />
       {:else if it.at === 'session' && find(it.id)}<Session session={find(it.id)!} />
       {:else}<Home />{/if}
     {/key}

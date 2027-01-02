@@ -22,6 +22,10 @@ use tokio_tungstenite::{
 /// server included, therefore has at most this many tries at 32^6 secrets.
 pub const MAX_WRONG_CODES: u32 = 5;
 const STEP_TIMEOUT: Duration = Duration::from_secs(20);
+/// For devices that only have to answer, while others wait behind them.
+const SHORT_STEP: Duration = Duration::from_secs(8);
+/// Until it is this device's turn, if several use one code at the same time.
+const TURN_TIMEOUT: Duration = Duration::from_secs(60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// The server says something every 25 seconds, and gives up after 70 itself.
 const SILENCE: Duration = Duration::from_secs(75);
@@ -137,6 +141,8 @@ struct Room {
     ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
     /// The current guest's number. Always zero on the guest's side.
     guest: u64,
+    /// How long the other device may take for each answer.
+    step: Duration,
 }
 
 impl Room {
@@ -162,7 +168,11 @@ impl Room {
                 }
                 error => offline(format!("could not reach the server: {error}")),
             })?;
-        Ok(Self { ws, guest: 0 })
+        Ok(Self {
+            ws,
+            guest: 0,
+            step: STEP_TIMEOUT,
+        })
     }
 
     async fn send(&mut self, message: &RoomMessage) -> anyhow::Result<()> {
@@ -205,7 +215,7 @@ impl Room {
     }
 
     async fn recv_peer(&mut self) -> anyhow::Result<PeerMessage> {
-        tokio::time::timeout(STEP_TIMEOUT, async {
+        tokio::time::timeout(self.step, async {
             loop {
                 let message = self.recv().await?;
                 match message.kind.as_str() {
@@ -223,6 +233,25 @@ impl Room {
         })
         .await
         .map_err(|_| RendezvousError::PeerLeft)?
+    }
+}
+
+impl Room {
+    /// Wait until the host is not busy with somebody else.
+    async fn turn(&mut self) -> anyhow::Result<()> {
+        let turn = async {
+            loop {
+                let message = self.recv().await?;
+                match message.kind.as_str() {
+                    "joined" => return Ok(()),
+                    "peer_left" => return Err(RendezvousError::PeerLeft.into()),
+                    "error" => return Err(server_error(message.reason).into()),
+                    _ => {}
+                }
+            }
+        };
+        let turn = tokio::time::timeout(TURN_TIMEOUT, turn).await;
+        turn.map_err(|_| RendezvousError::Busy)?
     }
 }
 
@@ -276,6 +305,11 @@ impl Host {
         &self.code
     }
 
+    /// Nobody may keep the others waiting for long.
+    pub(crate) fn hurry(&mut self) {
+        self.room.step = SHORT_STEP;
+    }
+
     /// Wait for a device that knows the code. Devices that do not are turned
     /// away; after [`MAX_WRONG_CODES`] of them the code stops working for good.
     ///
@@ -324,6 +358,24 @@ impl Host {
                 }
                 Ok(_) => {}
                 Err(error) => return error,
+            }
+        }
+    }
+
+    /// Wait until the current guest has read everything and left. Safe to drop at
+    /// any time.
+    pub(crate) async fn until_left(&mut self) -> anyhow::Result<()> {
+        loop {
+            let message = self.room.recv().await?;
+            match message.kind.as_str() {
+                "error" => return Err(server_error(message.reason).into()),
+                "peer_left" if message.guest == self.room.guest => return Ok(()),
+                "guest" => {
+                    self.room.guest = message.guest;
+                    self.guest_waiting = true;
+                    return Ok(());
+                }
+                _ => {}
             }
         }
     }
@@ -492,6 +544,7 @@ pub async fn join(server: &str, code: &PairingCode) -> anyhow::Result<Paired<'st
         ..Default::default()
     })
     .await?;
+    room.turn().await?;
     let PeerMessage::Hello { share } = room.recv_peer().await? else {
         anyhow::bail!("unexpected pairing message");
     };

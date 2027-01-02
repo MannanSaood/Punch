@@ -1,6 +1,6 @@
 // What the desktop pages call things. Only words, so that it can be tested
 // without a window.
-import { connection, isOver, visible } from '../shared/format.ts'
+import { connection, isOver, level, visible } from '../shared/format.ts'
 import type { FolderInfo, Port, Problem, Protocol, Session, SharedPort } from '../shared/types.ts'
 
 /** Messages of Rust are sometimes parts of a sentence. */
@@ -33,7 +33,9 @@ export const checking = (all: Named[]) =>
   all.length !== 1 ? 'Checking the files' : all[0]!.folder ? 'Checking the folder' : 'Checking the file'
 
 export const who = (session: Session, other = 'the other device') =>
-  session.peer ? visible(session.peer.name) : other
+  session.peer ? visible(session.peer.name)
+  // Never like the name of a paired device: they typed it themselves.
+  : session.guest ? `\u201c${visible(session.guest)}\u201d` : other
 
 /** What a session is, for a list. */
 export function title(session: Session): string {
@@ -43,6 +45,7 @@ export function title(session: Session): string {
   if (kind === 'share_port') return `Sharing port ${port ? portName(port) : ''}`.trim()
   if (kind === 'use_port') return `Port ${port ? portName(port) : ''}`.trim()
   return {
+    collect: 'Collecting files', hand_out: 'Files for several people',
     open: 'A code', chat: 'Chat', terminal: 'Terminal', hosted_terminal: 'Terminal on this computer', pair: 'Pairing',
     media: 'Remote', pointer: 'Remote', hosted_pointer: 'Pointer of this computer',
     phone: 'Screen of a phone', hosted_phone: 'This screen',
@@ -57,6 +60,7 @@ export function status(session: Session): string {
     case 'preparing': return session.kind === 'send' ? checking(session.files) : 'Starting'
     case 'code': return 'Waiting for the other device'
     case 'calling': return `Looking for ${who(session)}`
+    case 'joining': return session.group ? 'Joining' : 'Waiting for your name'
     case 'asking': return 'Waiting for approval'
     case 'question': return 'Punch asks you in a window of its own'
     case 'lost': return 'Connection lost. The code still works'
@@ -72,12 +76,28 @@ export function status(session: Session): string {
   }
 }
 
+/** The same in two or three words, next to the name of the device. */
+export function shortly(session: Session): string {
+  const { state } = session
+  if (state.is === 'failed') {
+    const why: Partial<Record<Problem['code'], string>> = {
+      not_reachable: 'Not reachable', not_allowed: 'Not allowed there', needs_permission: 'Not allowed there', busy: 'Busy', removed: 'Not paired any more', lost: 'Connection lost', no_direct_path: 'No direct connection', offline: 'You are offline',
+    }
+    return why[state.error.code] ?? (session.kind === 'receive' ? 'Not received' : 'Not sent')
+  }
+  if (state.is === 'joining') return session.guest ? 'Next' : 'Joining'
+  if (state.is === 'done' && session.kind === 'receive') return 'Received'
+  const words: Partial<Record<typeof state.is, string>> = { preparing: 'Checking the files', calling: 'Looking for it', question: 'Waiting for your yes', asking: 'Waiting for a yes', trying: 'Connecting', done: 'Sent', declined: 'Declined', stopped: 'Stopped' }
+  return words[state.is] ?? `${level(session)}%`
+}
+
 /** What to say when something ended while another page was open. */
 export function ended(session: Session): string {
   const { state, kind } = session
   const what = files(session.files)
   if (kind === 'hosted_terminal' || kind === 'hosted_pointer') return `${who(session, 'The other device')} no longer controls this computer.`
   if (kind === 'terminal' || !isOver(session)) return ''
+  if ((kind === 'collect' || kind === 'hand_out') && state.is !== 'failed') return 'The code is closed.'
   if (state.is === 'failed') return `${title(session)}: ${sentence(state.error.message)}`
   if (state.is === 'done' && kind === 'send') return `${what} ${session.files.length === 1 ? 'was' : 'were'} sent.`
   if (state.is === 'done' && kind === 'receive') return `${what} ${session.files.length === 1 ? 'was' : 'were'} saved.`
@@ -89,7 +109,7 @@ export function ended(session: Session): string {
 
 /** The title of a page about something that went wrong. */
 export function trouble(problem: Problem, session?: Session): string {
-  const other = session?.peer ? visible(session.peer.name) : 'The other device'
+  const other = session ? who(session, 'The other device') : 'The other device'
   switch (problem.code) {
     case 'invalid_code':
     case 'wrong_code': return 'That code is not correct'

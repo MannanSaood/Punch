@@ -1,3 +1,4 @@
+import { tick } from 'svelte'
 import { SvelteSet } from 'svelte/reactivity'
 import * as api from '../shared/api.ts'
 import { isOver, visible } from '../shared/format.ts'
@@ -50,7 +51,7 @@ export const loadHere = () =>
 
 /** What the drawing of a connection has to show. */
 export function drawing(session: Session): { how: How; mine: Form; theirs: Form; flow?: 'in' | 'out' | 'both' } {
-  const forms = { mine: here.form, theirs: session.peer ? formOf(session.peer.name) : ('circle' as Form) }
+  const forms = { mine: here.form, theirs: session.peer || session.guest ? formOf(session.peer?.name ?? session.guest ?? '') : ('circle' as Form) }
   switch (session.state.is) {
     case 'calling': return { how: 'look', ...forms }
     case 'asking': return { how: 'ask', ...forms }
@@ -74,6 +75,9 @@ export const deviceName = (id: string) => {
 /** Who is on the other side, never more than what is known. */
 export function who(session: Session): string {
   if (session.peer) return visible(session.peer.name)
+  // Never like the name of a paired device: they typed it themselves.
+  if (session.guest) return `\u201c${visible(session.guest)}\u201d`
+  if (session.group) return say.group.someone
   if (session.kind === 'chat' || session.kind === 'pair' || session.kind === 'open') return say.otherSide
   return session.kind === 'receive' || session.kind === 'use_port' ? say.giver : say.someone
 }
@@ -110,12 +114,22 @@ export function subject(session: Session): string {
     case 'send_clipboard':
     case 'receive_clipboard':
       return say.clipboard
+    case 'collect':
+      return say.group.collect
+    case 'hand_out':
+      return say.group.handOut
     case 'open':
       return say.receive.checking
   }
 }
 
 export const active = () => punch.sessions.filter((it) => !isOver(it))
+/** Everybody in a group, without the code of it. Devices are always in the same
+ * order, and people in the order in which they came. */
+export const together = (group: string) => {
+  const all = punch.sessions.filter((it) => it.group === group && it.id !== group)
+  return all.some((it) => !it.peer) ? all : all.toSorted((a, b) => who(a).localeCompare(who(b)))
+}
 export const find = (id: string) => punch.sessions.find((it) => it.id === id)
 /** The code, while it can be used. */
 export const codeOf = (state: SessionState) => (state.is === 'code' ? state.code : '')
@@ -150,6 +164,44 @@ export function sendPicked(to: Target) {
   )
 }
 
+/** The files that are picked, for whoever comes with one code. */
+export function handOutPicked() {
+  const picked = $state.snapshot(punch.picked)
+  const size = picked.reduce((sum, it) => sum + it.file.size, 0)
+  return run(() =>
+    mind(size, () =>
+      void run(async () => {
+        const group = await api.handOut(picked.map((it) => it.id))
+        punch.picked = []
+        // Or the screen that goes away still sees them, and forgets them.
+        await tick()
+        nav.replace({ at: 'several', group })
+      }),
+    ),
+  )
+}
+
+/** To one or more paired devices. Each gets a copy of its own. */
+export function sendPickedTo(devices: string[]) {
+  const [id] = devices
+  if (id && devices.length === 1) return sendPicked({ with: 'device', id })
+  const picked = $state.snapshot(punch.picked)
+  const size = picked.reduce((sum, it) => sum + it.file.size, 0)
+  return run(() =>
+    mind(size * devices.length, () =>
+      void run(async () => {
+        const group = await api.sendToAll(picked.map((it) => it.id), devices)
+        punch.picked = []
+        await tick()
+        nav.replace({ at: 'several', group })
+      }),
+    ),
+  )
+}
+
+/** Back to where this one is among others, or home. */
+const leave = (id: string) => (find(id)?.group ? nav.back() : nav.home())
+
 /** What somebody stopped here. It still takes a moment to end, and longer over a
  * relay. */
 export const stopping = new SvelteSet<string>()
@@ -166,13 +218,14 @@ export const stop = (id: string) =>
 
 /** Leaves at once. What runs is stopped, and its row goes once it ended. */
 export const stopAndLeave = (id: string) => {
-  nav.home()
+  leave(id)
   return stop(id)
 }
 
 /** The person has seen how it ended. */
 export const finish = (id: string) =>
   run(async () => {
-    nav.home()
-    await api.dismiss(id)
+    leave(id)
+    // The screen of all of them still shows it.
+    if (!find(id)?.group) await api.dismiss(id)
   })

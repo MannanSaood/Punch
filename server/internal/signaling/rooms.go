@@ -17,7 +17,8 @@ import (
 )
 
 // Rooms is the rendezvous service. A host is given a slot (the four public
-// digits of a code) and guests join it one at a time. The server only relays
+// digits of a code) and guests join it one at a time; a few more can wait for
+// their turn. The server only relays
 // opaque data between the two: the secret half of the code is never sent here,
 // and clients must not send it.
 //
@@ -34,7 +35,10 @@ const (
 
 	maxRoomMessageBytes = 16 * 1024
 	maxMessagesPerGuest = 64
-	roomPeerBuffer      = 16
+	// Guests of a code for several people who wait behind the one that the host
+	// is busy with. That takes a second or two for each of them.
+	maxWaitingGuests = 16
+	roomPeerBuffer   = 16
 	// A guest that sends faster than the host reads loses its place. Otherwise
 	// one guest could fill the buffer, which costs the host its connection.
 	maxUnreadFromGuest   = 8
@@ -144,6 +148,7 @@ type Rooms struct {
 type room struct {
 	host        *roomPeer
 	guest       *roomPeer
+	waiting     []*roomPeer
 	guestNumber uint64
 	forwarded   int
 	names       []string
@@ -154,6 +159,7 @@ type roomPeer struct {
 	send      chan []byte
 	done      chan struct{}
 	closeOnce sync.Once
+	expiry    *time.Timer // Only for guests
 
 	deadlineMu sync.Mutex
 	closing    bool
@@ -332,14 +338,14 @@ func (s *Rooms) serveGuest(peer *roomPeer, slot string) {
 		peer.fail(reasonBadRequest)
 		return
 	}
+	peer.expiry = time.AfterFunc(s.guestLifetime, func() { peer.fail(reasonGuestExpiry) })
+	defer peer.expiry.Stop()
 	current, reason := s.joinRoom(slot, peer)
 	if reason != "" {
 		peer.fail(reason)
 		return
 	}
 	defer s.leaveRoom(current, peer)
-	expiry := time.AfterFunc(s.guestLifetime, func() { peer.fail(reasonGuestExpiry) })
-	defer expiry.Stop()
 
 	for {
 		var msg roomMessage
@@ -430,6 +436,10 @@ func (s *Rooms) closeRoom(current *room) {
 		current.guest.finish()
 		current.guest = nil
 	}
+	for _, guest := range current.waiting {
+		guest.fail(reasonNoHost)
+	}
+	current.waiting = nil
 	current.host = nil
 	s.dropNames(current)
 }
@@ -442,8 +452,19 @@ func (s *Rooms) joinRoom(name string, guest *roomPeer) (*room, string) {
 		return nil, reasonNoHost
 	}
 	if current.guest != nil {
-		return nil, reasonBusy
+		// A paired device that is called says itself when it is busy.
+		if validBox(name) || len(current.waiting) >= maxWaitingGuests {
+			return nil, reasonBusy
+		}
+		current.waiting = append(current.waiting, guest)
+		return current, ""
 	}
+	current.seat(guest, name)
+	return current, ""
+}
+
+// seat introduces a guest to the host. It needs the lock.
+func (current *room) seat(guest *roomPeer, name string) {
 	current.guest = guest
 	current.guestNumber++
 	current.forwarded = 0
@@ -453,7 +474,19 @@ func (s *Rooms) joinRoom(name string, guest *roomPeer) (*room, string) {
 		arrival.Slot = name // The host has several.
 	}
 	current.host.write(arrival)
-	return current, ""
+}
+
+// seatNext is for when the last guest has gone.
+func (s *Rooms) seatNext(current *room) {
+	current.guest = nil
+	if len(current.waiting) == 0 {
+		return
+	}
+	next := current.waiting[0]
+	current.waiting = current.waiting[1:]
+	// One that has just run out of time is about to leave by itself.
+	next.expiry.Reset(s.guestLifetime)
+	current.seat(next, "")
 }
 
 func (s *Rooms) leaveRoom(current *room, guest *roomPeer) {
@@ -461,9 +494,11 @@ func (s *Rooms) leaveRoom(current *room, guest *roomPeer) {
 	defer s.mu.Unlock()
 	// The host may already have dismissed this guest or left.
 	if current.guest == guest {
-		current.guest = nil
 		current.host.write(roomMessage{Type: "peer_left", Guest: current.guestNumber})
+		s.seatNext(current)
+		return
 	}
+	current.waiting = slices.DeleteFunc(current.waiting, func(it *roomPeer) bool { return it == guest })
 }
 
 func (s *Rooms) dismissGuest(current *room, number uint64) {
@@ -472,7 +507,7 @@ func (s *Rooms) dismissGuest(current *room, number uint64) {
 	if current.guest != nil && current.guestNumber == number {
 		current.guest.write(roomMessage{Type: "peer_left"})
 		current.guest.finish()
-		current.guest = nil
+		s.seatNext(current)
 	}
 }
 

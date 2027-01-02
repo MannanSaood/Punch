@@ -12,6 +12,7 @@
 
 mod copied;
 mod error;
+mod group;
 mod history;
 mod model;
 mod nearby;
@@ -161,7 +162,9 @@ struct List {
     online: bool,
 }
 
-/// What a person chose to send.
+/// What a person picked. Several sessions can send the same.
+type Files = Arc<Vec<(FileInfo, Chosen)>>;
+
 enum Chosen {
     File(File),
     Folder(Folder),
@@ -191,6 +194,8 @@ struct Entry {
     terminal: Option<mpsc::Sender<TerminalInput>>,
     hands: Option<mpsc::Sender<Action>>,
     phone: Option<mpsc::Sender<punch_core::devices::phone::Hand>>,
+    /// For a code for a group: who the person here is, and what they send.
+    join: Option<oneshot::Sender<(String, Files)>>,
     /// How much more output the page can take.
     room: Arc<Semaphore>,
     /// The person here stopped it.
@@ -205,7 +210,7 @@ struct Entry {
     /// For a terminal or a pointer: until when the next one to this device may use a relay.
     relay_next: Option<Instant>,
     /// What is being sent, to try again.
-    sources: Vec<(FileInfo, Chosen)>,
+    sources: Files,
     /// Files that are complete.
     arrived: Vec<PathBuf>,
 }
@@ -461,12 +466,13 @@ impl App {
         self.list().picked.remove(id);
     }
 
-    fn take_picked(&self, ids: &[String]) -> Result<Vec<(FileInfo, Chosen)>> {
+    fn take_picked(&self, ids: &[String]) -> Result<Files> {
         let mut list = self.list();
         if ids.is_empty() || !ids.iter().all(|id| list.picked.contains_key(id)) {
             return Err(Error::unknown());
         }
-        Ok(ids.iter().filter_map(|id| list.picked.remove(id)).collect())
+        let taken = ids.iter().filter_map(|id| list.picked.remove(id));
+        Ok(Arc::new(taken.collect()))
     }
 
     /// Where a received file is, to open or show it. **Not for pages.** Nothing
@@ -790,6 +796,11 @@ impl App {
         }
     }
 
+    /// Nothing else gets the same one while this runs.
+    fn new_number(&self) -> u64 {
+        self.0.numbers.fetch_add(1, Ordering::Relaxed)
+    }
+
     fn add(
         &self,
         kind: Kind,
@@ -797,11 +808,14 @@ impl App {
         context: OperationContext,
         again: Option<Again>,
     ) -> String {
-        let number = self.0.numbers.fetch_add(1, Ordering::Relaxed);
+        let number = self.new_number();
         let session = Session {
             id: number.to_string(),
+            group: None,
             kind,
             peer,
+            guest: None,
+            words: vec![],
             state: State::Preparing,
             connection: None,
             files: vec![],
@@ -828,6 +842,7 @@ impl App {
             terminal: None,
             hands: None,
             phone: None,
+            join: None,
             room: Arc::new(Semaphore::new(TERMINAL_WINDOW)),
             stopped: false,
             met: false,
@@ -835,16 +850,32 @@ impl App {
             uses: 1,
             again,
             relay_next: None,
-            sources: vec![],
+            sources: Files::default(),
             arrived: vec![],
         };
         let mut list = self.list();
-        let over = list
-            .sessions
-            .iter()
-            .filter(|(_, it)| it.session.state.is_over());
-        let over: Vec<u64> = over.map(|(number, _)| *number).collect();
-        for old in over.iter().take((over.len() + 1).saturating_sub(MAX_OVER)) {
+        let open = |group: &String| {
+            let host = list.sessions.values().find(|it| it.session.id == *group);
+            host.is_some_and(|it| !it.session.state.is_over())
+        };
+        let over = list.sessions.iter().filter_map(|(number, it)| {
+            let group = it
+                .session
+                .group
+                .as_ref()
+                .filter(|_| it.session.peer.is_none());
+            match (it.session.state.is_over(), group) {
+                (false, _) => None,
+                // Whoever was answered stays as long as the code of their group,
+                (true, Some(group)) if it.met => (!open(group)).then_some((1, *number)),
+                // and whoever only came and went is the first to go.
+                (true, Some(_)) => Some((0, *number)),
+                (true, None) => Some((1, *number)),
+            }
+        });
+        let mut over: Vec<(u8, u64)> = over.collect();
+        over.sort_unstable();
+        for (_, old) in over.iter().take((over.len() + 1).saturating_sub(MAX_OVER)) {
             list.sessions.remove(old);
             self.tell(Event::SessionRemoved {
                 id: old.to_string(),

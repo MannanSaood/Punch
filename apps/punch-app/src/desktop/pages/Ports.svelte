@@ -17,7 +17,7 @@
   let picked = $state<number>()
   let typed = $state('')
   let protocol = $state<Protocol>('tcp')
-  let to = $state('')
+  let to = $state<string[]>([])
   let wrong = $state('')
   let blocked = $state('')
   let field = $state<HTMLInputElement>()
@@ -37,7 +37,7 @@
     desk.say(`${visible(it.name)} is not saved any more`)
   }
 
-  const device = $derived(desk.device(to))
+  const device = $derived(desk.device(to[0] ?? ''))
   const near = $derived(desk.punch.devices.filter((it) => desk.reachable?.includes(it.id)))
   // Ports come and go there, so also after everything that ended.
   const look = () => near.forEach((it) => void desk.look(it.id))
