@@ -144,10 +144,14 @@ class Question(
       list.addView(box(warning, R.color.careful))
     }
     val code = activity.resources.getFont(R.font.punch_code_bold)
+    // A TV is wide and not high. There, all of them are in one row.
+    val row = if (far) LinearLayout(activity).also { list.addView(it) } else null
     for (word in strings("words")) {
       // Large, but in one piece on every screen.
-      val size = if (large) 20f else 28f
-      list.addView(text(word, size, code).apply { gravity = Gravity.CENTER })
+      val size = if (large) 20f else if (far) 24f else 28f
+      val view = text(word, size, code).apply { gravity = Gravity.CENTER }
+      if (row == null) list.addView(view)
+      else row.addView(view, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
     }
     val choices = sheet.getJSONArray("choices")
     single = choices.length() == 1 && choices.getJSONObject(0).getBoolean("chosen")
@@ -211,15 +215,16 @@ class Question(
     // The one that stands out is the safe one, if there is a reason for care.
     yes.background = shape(activity.getColor(if (careful) R.color.careful else R.color.text))
     yes.setTextColor(activity.getColor(if (careful) R.color.warn else R.color.background))
-    // Long words and large text need the whole width.
+    // Long words and large text need the whole width, but not that of a TV.
     val long = maxOf(yes.text.length, no.text.length) > 14
+    val stacked = !far && (large || long)
     val row = LinearLayout(activity)
-    row.orientation = if (large || long) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+    row.orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
     row.setPadding(0, dp(8), 0, 0)
     for (button in listOf(no, yes)) {
-      val size = if (large || long) LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+      val size = if (stacked) LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
       else LinearLayout.LayoutParams(0, MATCH_PARENT, 1f)
-      if (button === yes) if (large || long) size.topMargin = dp(10) else size.marginStart = dp(10)
+      if (button === yes) if (stacked) size.topMargin = dp(10) else size.marginStart = dp(10)
       row.addView(button, size)
     }
     return row
