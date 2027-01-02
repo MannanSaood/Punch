@@ -41,6 +41,8 @@ begin 'https://example.com/PUNCH:7421-K7M-Q2X'
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put secure show_ime_with_hard_keyboard 1
+# Otherwise it stays with mobile data if that is ready first, and then Punch asks more.
+adb shell svc data disable
 
 PUNCH_PORT=18470 "$server" &
 # With every permission, so that no question of Android is in the way.
