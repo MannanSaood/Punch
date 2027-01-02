@@ -1080,7 +1080,7 @@ export async function phone(tools: Tools, camera: boolean) {
     const file = join(work, 'seen')
     const ask = async (audio = false) => {
       const it = seeing('pc', device!.phone, file)
-      await answer('Allow this once')
+      await answer('Allow this once').catch((error) => { throw new Error(`${error.message}. The computer said: ${it.said}`) })
       if (audio) {
         // Without that, it goes on, and nothing is heard.
         await until('the question for the sound', () => screen().includes('record audio'))
@@ -1095,6 +1095,8 @@ export async function phone(tools: Tools, camera: boolean) {
     await tap('Cancel')
     await until('the end of it', () => refused.ended !== undefined)
     assert(refused.said.includes('Declined') && !refused.said.includes('picture'), refused.said)
+    // After a no, the phone asks nothing for half a minute.
+    await sleep(31_000)
 
     shell('pm', 'grant', PACKAGE, 'android.permission.RECORD_AUDIO')
     const seen = await ask()
@@ -1116,6 +1118,25 @@ export async function phone(tools: Tools, camera: boolean) {
         shot(`failed-screen-${wrong.length}`)
         shell('wm', 'user-rotation', 'lock', '0')
       }
+    }
+    /** What it says last counts. Reading the screen turns the touches off for a moment. */
+    const usable = () =>
+      until('that it can be touched', () => {
+        const last = seen.said.split('\n').findLast((it) => it.startsWith('now '))
+        return last?.includes('paused false, touches true')
+      })
+    /** Where the page is, because it does not go behind the bars of Android. */
+    const frame = async () => {
+      const box = await until('the page on the screen', () =>
+        screen().match(/class="android\.webkit\.WebView"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1).map(Number))
+      const size = shell('wm', 'size').match(/(\d+)x(\d+)\s*$/)!.slice(1).map(Number)
+      await sleep(1500)
+      await usable()
+      const [left, top, right, bottom] = box as [number, number, number, number]
+      const sides = [Math.min(...size), Math.max(...size)]
+      const [width, height] = (right - left > bottom - top ? sides.toReversed() : sides) as [number, number]
+      console.log(`  the page is at ${box} of ${width} x ${height}`)
+      return { left: left / width, top: top / height, width: (right - left) / width, height: (bottom - top) / height }
     }
     const act = (it: object | string) => void seen.child.stdin!.write(`${typeof it === 'string' ? it : JSON.stringify(it)}\n`)
     const wholes = () => seen.said.match(/, whole/g)?.length ?? 0
@@ -1173,6 +1194,7 @@ export async function phone(tools: Tools, camera: boolean) {
     show()
     await until('the app', () => !isAway())
     await home()
+    let at = await frame()
     const point = async (what: string) => {
       const { x, y } = await until(what, () => page.run(`(() => {
         const it = [...document.querySelectorAll('main button, main input')].find((it) => (it.getAttribute('aria-label') ?? it.innerText).trim().startsWith('${what}') || it.tagName === '${what}')
@@ -1180,12 +1202,12 @@ export async function phone(tools: Tools, camera: boolean) {
         const box = it?.getBoundingClientRect()
         return box && { x: (box.x + box.width / 2) / innerWidth, y: (box.y + box.height / 2) / innerHeight }
       })()`))
-      return { x: Math.round(x * 65535), y: Math.round(y * 65535) }
+      return { x: Math.round((at.left + x * at.width) * 65535), y: Math.round((at.top + y * at.height) * 65535) }
     }
     const touch = async (what: string) => {
-      const at = await point(what)
-      act({ do: 'touch', phase: 'down', ...at })
-      act({ do: 'touch', phase: 'up', ...at })
+      const to = await point(what)
+      act({ do: 'touch', phase: 'down', ...to })
+      act({ do: 'touch', phase: 'up', ...to })
     }
     await look('the computer touches and types', async () => {
       await sleep(1000)
@@ -1203,8 +1225,10 @@ export async function phone(tools: Tools, camera: boolean) {
 
     // What apps play arrives, here a tone of the page. No page gets the
     // microphone, although the app may record now.
-    const microphone = await page.run(`navigator.mediaDevices?.getUserMedia({ audio: true }).then(() => 'it has it', (it) => it.name) ?? 'NotAllowedError'`)
-    assert.equal(microphone, 'NotAllowedError')
+    await look('no page gets the microphone', async () => {
+      const microphone = await page.run(`navigator.mediaDevices?.getUserMedia({ audio: true }).then(() => 'it has it', (it) => it.name) ?? 'NotAllowedError'`)
+      assert.equal(microphone, 'NotAllowedError')
+    })
     await look('what apps play is heard', async () => {
       const quiet = arrived().length
       const state = await page.run(`(async () => {
@@ -1258,6 +1282,7 @@ export async function phone(tools: Tools, camera: boolean) {
       await until('a wide picture', isWide, 20_000)
       await home()
       await sleep(2000)
+      at = await frame()
       await touch('Receive')
       await until('the page for a code again', () => page.run(`!!document.querySelector('main input')`), 20_000)
       shell('wm', 'user-rotation', 'lock', '0')
@@ -1274,7 +1299,7 @@ export async function phone(tools: Tools, camera: boolean) {
       await sleep(2500)
       assert(!isAway(), 'it can be used during a question')
       await answer('Cancel')
-      await says(seen, 'paused false, touches true')
+      await usable()
     })
 
     const shown = await session((it) => it.kind === 'hosted_phone' && it.state.is === 'running')
