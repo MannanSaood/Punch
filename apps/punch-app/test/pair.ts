@@ -513,7 +513,7 @@ async function main() {
   await sleep(1500)
   await laptop.start('--send', report)
   await desk.go('Home')
-  await desk.press('Collect files')
+  await desk.press('From several people?')
   const enter = async (host: Side, guest: Side, name: string, go: string) => {
     const code = await until('the code', () => host.main.run('document.querySelector(".big-code span")?.textContent'))
     await guest.go('Home')

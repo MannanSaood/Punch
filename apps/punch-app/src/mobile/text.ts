@@ -81,7 +81,7 @@ export const say = {
 
   group: {
     collect: 'Collect files',
-    collectNote: 'From several people, with one code',
+    from: 'From several people?',
     handOut: 'Send to several people',
     handOutShort: 'Several people, with one code',
     how: 'Everyone scans it, or types it under Receive.',

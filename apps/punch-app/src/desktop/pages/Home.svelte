@@ -41,14 +41,13 @@
   {#snippet second()}
     <Icon name="down" />
     <h2 class="word get">Receive</h2>
-    <CodeField bind:letters />
+    <CodeField bind:letters><button type="button" class="link" onclick={gather}>From several people?</button></CodeField>
   {/snippet}
   {#snippet below()}
     <div class="more">
       {#each more as [page, text, icon], index (page)}
         <button onclick={() => desk.go(page)}><Cog way={index % 2 ? -1 : 1}><Icon name={icon} /></Cog>{text}</button>
       {/each}
-      <button onclick={gather}><Cog way={more.length % 2 ? -1 : 1}><Icon name="receive" /></Cog>Collect files</button>
     </div>
   {/snippet}
 </Two>

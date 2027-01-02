@@ -505,7 +505,7 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.show({ name: 'collects' })
     await tab.tap('Receive')
     await tab.run(`fakeSession({ id: 'g', group: 'g', kind: 'collect', peer: null, files: [], progress: null, state: ${CODE} })`)
-    await tab.tap('Collect files')
+    await tab.tap('From several people?')
     await tab.title('Collect files')
     await tab.run(`fakeSession({ id: 'p', group: 'g', kind: 'receive', peer: null, guest: 'Ann', words: [], state: { is: 'question', id: 'q' } })`)
     await tab.until('the one who came', `document.body.innerText.includes('Waiting for your yes')`)

@@ -125,7 +125,7 @@ const scenes: Scene[] = [
   { name: 'several', set: together({ state: { is: 'done' } }, { progress }, { state: { is: 'asking' } }), open: ['press("Sending invoice.pdf to 3")'] },
   { name: 'several-over', set: together({ state: { is: 'done' } }, { state: { is: 'declined' } }, { progress }), open: ['press("Sending invoice.pdf to 3")', `emit({ type: 'session', session: { ...world.overview.sessions[2], state: { is: 'failed', error: { code: 'not_reachable', message: 'x' } } } })`, waits('Sent to 1 of 3 devices')] },
   { name: 'several-one', set: together({ progress }, { state: { is: 'asking' } }), open: ['press("Sending invoice.pdf to 2")', 'press("Pixel")', waits('Sending')] },
-  { name: 'collect', set: crowd('collect', codeOf), open: ['press("Collect files")', waits('You say yes to each of them')] },
+  { name: 'collect', set: crowd('collect', codeOf), open: ['press("From several people?")', waits('You say yes to each of them')] },
   { name: 'collect-some', set: crowd('collect', codeOf, { progress }, { state: { is: 'question', id: 'q' } }, { files: [], state: { is: 'joining' } }), open: ['press("Collecting files")', waits('Waiting for your yes')] },
   { name: 'collect-over', set: crowd('collect', codeOf, { state: { is: 'done' } }, { state: { is: 'declined' } }), open: ['press("Collecting files")', `emit({ type: 'session', session: { ...world.overview.sessions[0], state: { is: 'done' } } })`, waits('Files from 1 of 2 people')] },
   { name: 'collect-nobody', set: crowd('collect', codeOf), open: ['press("Collecting files")', `emit({ type: 'session', session: { ...world.overview.sessions[0], state: { is: 'stopped' } } })`, waits('Nobody came')] },
