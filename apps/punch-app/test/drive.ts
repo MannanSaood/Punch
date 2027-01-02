@@ -126,7 +126,8 @@ class Page {
     const answer = await new Promise<any>((done, failed) => {
       if (this.#socket.readyState !== WebSocket.OPEN) return failed(new Error('the page is gone'))
       this.#open.set(id, { done, failed })
-      setTimeout(() => failed(new Error(`no answer to ${expression}`)), 30_000).unref()
+      // Some wait for an answer on the screen, and an emulator takes its time.
+      setTimeout(() => failed(new Error(`no answer to ${expression}`)), 120_000).unref()
       const params = { expression, awaitPromise: true, returnByValue: true }
       this.#socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params }))
     })
