@@ -59,7 +59,7 @@ class Screen : Service() {
 
   private fun show(consent: Intent) {
     val manager = getSystemService(MediaProjectionManager::class.java)
-    val projection = manager.getMediaProjection(Activity.RESULT_OK, consent)
+    val projection = checkNotNull(manager.getMediaProjection(Activity.RESULT_OK, consent))
     this.projection = projection
     projection.registerCallback(object : MediaProjection.Callback() {
       // The person ended it in the status bar, or Android did.

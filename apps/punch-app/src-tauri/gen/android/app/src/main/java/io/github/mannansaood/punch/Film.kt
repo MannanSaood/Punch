@@ -30,10 +30,10 @@ class Film(private val context: Context, projection: MediaProjection, private va
 
   // Android 14 allows only one of these for each yes, so it stays when the phone
   // is turned.
-  private val display: VirtualDisplay = projection.createVirtualDisplay(
+  private val display: VirtualDisplay = checkNotNull(projection.createVirtualDisplay(
     "Punch", reel.size.width, reel.size.height, dots,
     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reel.surface, null, null
-  )
+  ))
 
   private fun bounds() = context.getSystemService(WindowManager::class.java)
     .maximumWindowMetrics.bounds.let { Size(it.width(), it.height()) }
@@ -80,7 +80,7 @@ class Film(private val context: Context, projection: MediaProjection, private va
 
     init {
       val can = codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
-      size = fitting(screen, can.videoCapabilities)
+      size = fitting(screen, checkNotNull(can.videoCapabilities))
       codec.setCallback(Pictures(), work)
       codec.configure(format(can), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
       surface = codec.createInputSurface()
@@ -101,7 +101,7 @@ class Film(private val context: Context, projection: MediaProjection, private va
         // The last picture becomes sharp after everything has stopped moving.
         setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000)
         val even = EncoderCapabilities.BITRATE_MODE_CBR
-        if (can.encoderCapabilities.isBitrateModeSupported(even)) setInteger(MediaFormat.KEY_BITRATE_MODE, even)
+        if (can.encoderCapabilities?.isBitrateModeSupported(even) == true) setInteger(MediaFormat.KEY_BITRATE_MODE, even)
       }
 
     fun set(what: Bundle) {
