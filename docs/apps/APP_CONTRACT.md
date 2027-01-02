@@ -64,7 +64,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `pair()` | Makes a code to pair with. To type a code, use `openCode` |
 | `openTerminal(device)` | Opens the page of a terminal |
 | `openPointer(device)` | Android only: opens the page with the touchpad of a computer that gave the permission `control`. Only that page has `pointer.start()` and `pointer.act(action)`. `paused` of the session means that Punch asks something there and ignores everything until then |
-| `openTv()` | Computers only: opens the window `tv.html`, which shows this computer on a TV. Only that page has `tv.*`. It captures the screen itself, and closing it ends everything. Offer it only if `canCast()` says so |
+| `openTv()` | Computers only: opens the window `tv.html`, which shows this computer on a TV. Only that page has `tv.*`. A TV with `through` is in another network, and that paired device passes everything on. It captures the screen itself, and closing it ends everything. Offer it only if `canCast()` says so |
 | `openMedia(device)`, `pressMedia(session, key)` | The keys for music and video of a computer that gave the permission `media`. Use `Remote` in `remote.svelte.ts`, which connects with the first key. These sessions are in `Punch.media`, and not in `Punch.sessions` |
 | `stop(session)`, `stopAll()`, `stopTerminals()` | Always possible, without a question. The last one also ends the control of the pointer |
 | `retry(session)` | Sends the same files again to the same device |

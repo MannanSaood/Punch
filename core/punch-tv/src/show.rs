@@ -1,23 +1,19 @@
 //! A screen that is shown now.
 
-use crate::stream::{Pace, Secret, Stream, DELAY};
+use crate::stream::{self, Pace, Secret, Stream};
+use crate::way::Packets;
 use crate::Connected;
 use anyhow::{ensure, Context};
 use data_encoding::HEXLOWER;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, watch};
 
 /// How often packets go out. Windows is often later than that.
 const STEP: Duration = Duration::from_millis(5);
-/// How many packets go out in a second. That is 46 Mbit/s, so that a large picture
-/// does not fill the Wi-Fi all at once.
-const PACKETS: f64 = 4000.0;
-/// Whatever was not used can not be used later, apart from this many.
-const BURST: f64 = 80.0;
 const REPORTS: Duration = Duration::from_millis(500);
+const AFTER_REPORT: Duration = Duration::from_millis(20);
 /// A TV that is there says something several times a second.
 const SILENCE: Duration = Duration::from_secs(15);
 const SOUND: u32 = 48_000;
@@ -120,22 +116,18 @@ impl Show {
     }
 
     async fn begin(tv: &mut Connected, offer: &Offer) -> anyhow::Result<(Chosen, Running)> {
-        let all = Offered::new(offer);
+        let way = tv.way.take().context("something is shown there already")?;
+        let about = way.about();
+        let all = Offered::new(offer, about);
         let answer = tv.start(all.to_json(offer)).await?;
         let (chosen, [pictures, sound], port, most) = all.chosen(offer, &answer)?;
-        let any: std::net::IpAddr = match tv.address {
-            std::net::SocketAddr::V4(_) => [0; 4].into(),
-            std::net::SocketAddr::V6(_) => [0; 16].into(),
-        };
-        let socket = UdpSocket::bind((any, 0)).await?;
-        // From here on, packets of others do not get in.
-        socket.connect((tv.address.ip(), port)).await?;
+        let packets = way.open(port).await?;
         let now = Instant::now();
         let running = Running {
-            socket,
+            packets,
             pictures: pictures.context("the TV takes no pictures")?,
             sound,
-            pace: Pace::new(most, now),
+            pace: Pace::new(most, about, now),
             heard: now,
             zero: now,
             start: None,
@@ -170,13 +162,13 @@ struct Line {
     mask: [u8; 16],
 }
 
-struct Offered(Vec<Line>);
+struct Offered(Vec<Line>, stream::Way);
 
 /// What comes, its pictures and sound, the port there, and the most bits.
 type Answer = (Chosen, [Option<Stream>; 2], u16, u32);
 
 impl Offered {
-    fn new(offer: &Offer) -> Self {
+    fn new(offer: &Offer, way: stream::Way) -> Self {
         let sound = offer.sound.then_some(None);
         let all = sound
             .into_iter()
@@ -188,14 +180,14 @@ impl Offered {
             key: rand::random(),
             mask: rand::random(),
         };
-        Self(all.enumerate().map(line).collect())
+        Self(all.enumerate().map(line).collect(), way)
     }
 
     fn to_json(&self, offer: &Offer) -> Value {
         let all = self.0.iter().enumerate().map(|(index, line)| {
             let mut it = json!({
                 "index": index, "rtpProfile": "cast", "ssrc": line.ssrc,
-                "targetDelay": DELAY.as_millis() as u64,
+                "targetDelay": self.1.delay.as_millis() as u64,
                 "aesKey": HEXLOWER.encode(&line.key),
                 "aesIvMask": HEXLOWER.encode(&line.mask),
                 "receiverRtcpEventLog": false,
@@ -261,7 +253,9 @@ impl Offered {
                 mask: line.mask,
             };
             let kind = payload(line.codec);
-            *to = Some(Stream::new(line.ssrc, theirs[at], kind, rate, secret));
+            *to = Some(Stream::new(
+                line.ssrc, theirs[at], kind, rate, secret, self.1,
+            ));
         }
         let limits = &answer["constraints"]["video"];
         let most = |value: &Value, own: u32| {
@@ -319,7 +313,7 @@ fn clock() -> u64 {
 }
 
 struct Running {
-    socket: UdpSocket,
+    packets: Packets,
     pictures: Stream,
     sound: Option<Stream>,
     pace: Pace,
@@ -334,7 +328,7 @@ struct Running {
 impl Running {
     fn now(&self) -> Now {
         Now {
-            wait: self.pictures.is_full(Instant::now()),
+            wait: self.pictures.is_stuck(Instant::now()),
             key: self.pictures.needs_key(),
             bits: self.pace.bits(),
             end: None,
@@ -366,8 +360,10 @@ impl Running {
         let mut steps = tokio::time::interval(STEP);
         steps.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let (mut reported, mut begun) = (Instant::now(), 0);
+        // Nothing of a stream may overtake its first report.
+        let mut after = reported;
         let (mut stepped, mut allowed) = (Instant::now(), 0.0);
-        let mut packet = vec![0; 2048];
+        let mut packet = Vec::new();
         loop {
             tokio::select! {
                 over = tv.over() => return if over { End::There } else { End::Lost },
@@ -375,12 +371,9 @@ impl Running {
                     Some(piece) => self.add(piece),
                     None => return End::Stopped,
                 },
-                got = self.socket.recv(&mut packet) => {
-                    // An error is about an earlier packet.
-                    if let Ok(length) = got {
-                        self.hear(&packet[..length]);
-                    }
-                }
+                got = self.packets.receive(&mut packet) => if got {
+                    self.hear(&packet);
+                },
                 _ = steps.tick() => {
                     let now = Instant::now();
                     if now.duration_since(self.heard) > SILENCE {
@@ -388,14 +381,22 @@ impl Running {
                     }
                     let since = now.duration_since(stepped).as_secs_f64();
                     stepped = now;
-                    allowed = (allowed + since * PACKETS).min(BURST);
+                    let most = self.pictures.most_packets(self.pace.bits());
+                    // Whatever was not used can not be used later, apart from some.
+                    allowed = (allowed + since * most).min((most / 50.0).max(4.0));
                     // A TV drops what comes before the first report of a stream.
                     let has = self.streams().filter(|it| it.has_begun()).count();
-                    if has > begun || now.duration_since(reported) >= REPORTS {
+                    // It may get lost, so there are more until the TV has something.
+                    let knows = self.streams().all(|it| it.has_arrived());
+                    let pause = if knows { REPORTS } else { REPORTS / 10 };
+                    if has > begun || now.duration_since(reported) >= pause {
+                        if has > begun {
+                            after = now + AFTER_REPORT;
+                        }
                         (reported, begun) = (now, has);
                         self.report(now).await;
                     }
-                    while allowed >= 1.0 && self.send(now).await {
+                    while now >= after && allowed >= 1.0 && self.packets.has_room() && self.send(now).await {
                         allowed -= 1.0;
                     }
                 }
@@ -450,7 +451,7 @@ impl Running {
         let Some(packet) = sound.or_else(|| self.pictures.next(now)) else {
             return false;
         };
-        let _ = self.socket.send(&packet).await;
+        self.packets.send(packet).await;
         true
     }
 
@@ -461,7 +462,7 @@ impl Running {
     async fn report(&self, now: Instant) {
         for stream in self.streams() {
             if let Some(packet) = stream.report(now, clock()) {
-                let _ = self.socket.send(&packet).await;
+                self.packets.send(packet).await;
             }
         }
     }
@@ -504,8 +505,14 @@ mod tests {
     /// Shows pictures and sound for a while, and returns those pictures that went
     /// out, and all that arrived.
     async fn show(loses: u32) -> (Vec<Vec<u8>>, Vec<Shown>) {
-        let mut fake = Fake::start(Mood::Good, loses).await;
-        let show = Show::start(to(&fake).await, &offer()).await.unwrap();
+        let fake = Fake::start(Mood::Good, loses).await;
+        let tv = to(&fake).await;
+        show_on(fake, tv).await
+    }
+
+    async fn show_on(mut fake: Fake, tv: Connected) -> (Vec<Vec<u8>>, Vec<Shown>) {
+        let is_far = matches!(tv.way, Some(crate::way::Way::Far(_)));
+        let show = Show::start(tv, &offer()).await.unwrap();
         let chosen = Chosen {
             codec: Codec::H264,
             sound: true,
@@ -516,6 +523,7 @@ mod tests {
         assert_eq!(show.chosen, chosen);
         let (mut sent, mut now) = (Vec::new(), show.now());
         assert!(now.key, "it starts with a whole picture");
+        let bits = now.bits;
         for number in 0..90 {
             let time = number as i64 * 33_333;
             if !now.wait {
@@ -539,6 +547,8 @@ mod tests {
             };
             now = show.add(piece).await;
             assert_eq!(now.end, None);
+            // Single lost packets are no reason for worse pictures.
+            assert!(!is_far || now.bits > bits / 2, "{} of {bits}", now.bits);
             sleep(Duration::from_millis(33)).await;
             now = Now {
                 key: show.now().key,
@@ -556,7 +566,10 @@ mod tests {
         let _ = timeout(Duration::from_millis(500), read).await;
         let mut said = Vec::new();
         while let Ok(it) = fake.said.try_recv() {
-            said.push(it);
+            // Far away, packets change places.
+            if !is_far || it != "too early" {
+                said.push(it);
+            }
         }
         let all = "CONNECT LAUNCH PONG CONNECT OFFER STOP CLOSE CLOSE";
         assert_eq!(said.join(" "), all);
@@ -583,6 +596,61 @@ mod tests {
     async fn pictures_and_sound_arrive() {
         let (sent, got) = show(0).await;
         assert!(sent.len() > 70, "only {} pictures", sent.len());
+        check(&sent, &got);
+    }
+
+    /// A device near the TV that passes everything on, 60 ms each way.
+    async fn through(fake: &Fake) -> Connected {
+        let (stream, mut there) = tokio::io::duplex(4096);
+        let mut tcp = tokio::net::TcpStream::connect(fake.address).await.unwrap();
+        tokio::spawn(async move { tokio::io::copy_bidirectional(&mut there, &mut tcp).await });
+        let (port, told) = tokio::sync::oneshot::channel();
+        let (send, mut sent) = mpsc::channel::<Vec<u8>>(64);
+        let (answer, receive) = mpsc::channel(64);
+        let ip = fake.address.ip();
+        tokio::spawn(async move {
+            let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            socket.connect((ip, told.await.unwrap())).await.unwrap();
+            let socket = std::sync::Arc::new(socket);
+            let way = Duration::from_millis(60);
+            let mut packet = vec![0; 2048];
+            loop {
+                tokio::select! {
+                    it = sent.recv() => {
+                        let Some(it) = it else { return };
+                        assert!(it.len() <= 1100);
+                        let socket = socket.clone();
+                        tokio::spawn(async move {
+                            sleep(way).await;
+                            socket.send(&it).await
+                        });
+                    }
+                    Ok(length) = socket.recv(&mut packet) => {
+                        let (answer, it) = (answer.clone(), packet[..length].to_vec());
+                        tokio::spawn(async move {
+                            sleep(way).await;
+                            answer.send(it).await
+                        });
+                    }
+                }
+            }
+        });
+        let stream = Box::new(stream);
+        let packets = crate::FarPackets {
+            port,
+            send,
+            receive,
+        };
+        let far = crate::Far { stream, packets };
+        Connected::through(far).await.unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tv_in_another_network() {
+        let fake = Fake::start(Mood::Good, 3).await;
+        let tv = through(&fake).await;
+        let (sent, got) = show_on(fake, tv).await;
+        assert!(sent.len() > 45, "only {} pictures", sent.len());
         check(&sent, &got);
     }
 

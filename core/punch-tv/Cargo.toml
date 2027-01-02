@@ -8,12 +8,17 @@ license = "AGPL-3.0-only"
 repository = "https://github.com/MannanSaood/punch"
 publish = false
 
+[features]
+# For tests of other parts: a TV that loses packets.
+fake = ["dep:rcgen"]
+
 [dependencies]
 aes             = "0.9"
 anyhow          = "1"
 ctr             = "0.10"
 data-encoding   = "2"
 netdev          = { version = "0.48", default-features = false }
+rcgen           = { version = "0.14", default-features = false, features = ["crypto", "ring"], optional = true }
 rand            = "0.10"
 rustls          = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-webpki   = { version = "0.103", default-features = false, features = ["ring", "std"] }

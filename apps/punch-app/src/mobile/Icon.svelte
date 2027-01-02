@@ -42,6 +42,7 @@
     notice: 'M4 5h16v14H4zM8 10h8M8 14h5',
     ring: 'M6 17v-6a6 6 0 0 1 12 0v6l2 2H4zM10.5 21.5h3',
     link: 'M10 14a4 4 0 0 0 5.7 0l3.5-3.5a4 4 0 0 0-5.7-5.7L12 6.3M14 10a4 4 0 0 0-5.7 0l-3.5 3.5a4 4 0 0 0 5.7 5.7L12 17.7',
+    cast: 'M3 8V4h18v15h-7M3 12a7 7 0 0 1 7 7M3 16a3 3 0 0 1 3 3',
     net: 'M12 19v.1M8 15a6 6 0 0 1 8 0M5 11.5a10 10 0 0 1 14 0',
   }
   export type IconName = keyof typeof PATHS

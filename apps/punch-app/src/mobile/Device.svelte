@@ -24,7 +24,7 @@
 
   const near = $derived(looks.near(id))
   // A phone never lets anybody open a terminal on it, so that is not a choice.
-  const mine: [Permission, IconName][] = [['files', 'file'], ['clipboard', 'clipboard'], ['ports', 'port'], ['chat', 'chat'], ['find', 'ring']]
+  const mine: [Permission, IconName][] = [['files', 'file'], ['clipboard', 'clipboard'], ['ports', 'port'], ['chat', 'chat'], ['find', 'ring'], ['tv', 'cast']]
 
   // What runs with it now, and what it offers besides.
   const open = $derived(active().filter((it) => it.peer?.id === id && (it.kind === 'use_port' || it.kind === 'share_port')))

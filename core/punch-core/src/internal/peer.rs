@@ -392,7 +392,7 @@ fn transport() -> QuicTransportConfig {
         .packet_threshold(u32::MAX)
         .time_threshold(LOST_AFTER)
         .ack_frequency_config(Some(answers))
-        .congestion_controller_factory(Arc::new(super::flow::Config::default()))
+        .congestion_controller_factory(Arc::new(super::live::Config::default()))
         .build()
 }
 

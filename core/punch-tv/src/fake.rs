@@ -35,7 +35,8 @@ pub enum Mood {
 pub struct Fake {
     pub address: SocketAddr,
     pub shown: mpsc::UnboundedReceiver<Shown>,
-    /// Kinds of messages that came.
+    /// Kinds of messages that came, and "too early" for each packet before the
+    /// first report.
     pub said: mpsc::UnboundedReceiver<String>,
 }
 
@@ -157,6 +158,7 @@ async fn stream(
     loses: u32,
     shown: mpsc::UnboundedSender<Shown>,
     ends: Option<(usize, mpsc::Sender<()>)>,
+    say: mpsc::UnboundedSender<String>,
 ) {
     let mut packet = vec![0; 4096];
     let mut ticks = tokio::time::interval(Duration::from_millis(20));
@@ -181,9 +183,7 @@ async fn stream(
                 let ssrc = u32::from_be_bytes(packet[8..12].try_into().unwrap());
                 let line = lines.iter_mut().find(|it| it.ssrc == ssrc).expect("offered");
                 if !line.reported {
-                    // Between two networks, packets can change places.
-                    let in_order = cfg!(test);
-                    assert!(!in_order, "the first report comes too late");
+                    let _ = say.send("too early".into());
                     continue;
                 }
                 line.take(packet);
@@ -337,7 +337,14 @@ async fn answer(
                     Mood::Ends(after) => Some((after, end.clone())),
                     _ => None,
                 };
-                streaming.spawn(stream(socket, lines.collect(), loses, show.clone(), ends));
+                streaming.spawn(stream(
+                    socket,
+                    lines.collect(),
+                    loses,
+                    show.clone(),
+                    ends,
+                    say.clone(),
+                ));
                 let it = json!({ "type": "ANSWER", "seqNum": said["seqNum"], "result": "ok", "answer": {
                     "udpPort": port, "ssrcs": own,
                     "sendIndexes": chosen.iter().map(|it| it["index"].clone()).collect::<Vec<_>>(),

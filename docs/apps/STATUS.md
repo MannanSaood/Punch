@@ -51,7 +51,9 @@ The owner gave the test builds to people. On 1 January 2027 they chose this orde
 | Notifications of the phone on the computer | The same | Built, **not tried with a real phone, a Mac or Linux**. **The owner has not looked at its [design](SECURITY_DESIGN.md#notifications-of-a-phone)** |
 | The screen of a computer live on a TV | The same | Built for Windows and Google Cast, **never tried with a real TV**. Only with one that was pretended, and with the receiver that Google publishes itself. **The owner has not looked at its [design](SECURITY_DESIGN.md#the-screen-on-a-tv)** |
 | Vibration | The owner asked for it, with a switch for each part | Built, **never felt on a real phone**: how strong each one is still has to be judged with a hand |
-| The screen of the computer on a TV, the phone on the computer | Asked for, to take the place of what Apple does between its own devices | Not started |
+| The same on a TV in another network | The owner asked for it, and to leave it out if it is not reliable | Built, through a paired computer near the TV. [Measured](CONNECTIVITY.md) in simulated networks, **never tried with two real ones or a real TV**. **The owner has not looked at its [design](SECURITY_DESIGN.md#a-tv-in-another-network)** |
+| Punch on Android TV, so that no other device is needed there | The owner asked for it | Not started |
+| The phone on the computer: see and use its screen | Asked for, to take the place of what Apple does between its own devices | Not started |
 
 ## Rules
 

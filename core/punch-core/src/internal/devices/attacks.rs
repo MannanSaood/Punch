@@ -501,6 +501,113 @@ async fn notifications_need_a_yes_on_both_sides() {
     .await;
 }
 
+/// Sends everything back, over TCP and over UDP.
+async fn echo() -> std::net::SocketAddr {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (tcp, udp) = loop {
+        let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        // Packets go to the same number here, which may be taken.
+        if let Ok(udp) = tokio::net::UdpSocket::bind(tcp.local_addr().unwrap()).await {
+            break (tcp, udp);
+        }
+    };
+    let address = tcp.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = tcp.accept().await {
+            tokio::spawn(async move {
+                let mut all = [0; 1000];
+                while let Ok(length @ 1..) = stream.read(&mut all).await {
+                    stream.write_all(&all[..length]).await.unwrap();
+                }
+            });
+        }
+    });
+    tokio::spawn(async move {
+        let mut packet = [0; 2000];
+        while let Ok((length, from)) = udp.recv_from(&mut packet).await {
+            let _ = udp.send_to(&packet[..length], from).await;
+        }
+    });
+    address
+}
+
+#[tokio::test]
+async fn a_tv_near_another_device() {
+    use super::tv::Near;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    within(async {
+        let (mut scene, phone) = Scene::new(None).await;
+        let known = scene.computer.find("phone").unwrap().id;
+        scene.computer.deny(&known, Permission::Tv).await.unwrap();
+        let refused = phone.tv_helper("computer").await.err().unwrap();
+        assert_eq!(refused.downcast_ref(), Some(&CallError::NotAllowed));
+        scene.computer.allow(&known, Permission::Tv).await.unwrap();
+
+        let mut tvs = vec![];
+        for id in ["one", "two"] {
+            tvs.push(Near {
+                id: id.into(),
+                name: format!("TV {id}"),
+                model: "Test".into(),
+                address: echo().await,
+            });
+        }
+        let calling = {
+            let phone = phone.clone();
+            tokio::spawn(async move { phone.tv_helper("computer").await })
+        };
+        let Some(Incoming::Tv(request)) = scene.questions.recv().await else {
+            panic!("none came")
+        };
+        let (ports, context) = (tvs.clone(), OperationContext::default());
+        let helping = tokio::spawn(async move {
+            let find = || std::future::ready(tvs.clone());
+            request.help(&context, find).await
+        });
+        let mut helper = calling.await.unwrap().unwrap();
+        // Nothing that was not found there
+        assert!(helper.connect("one").await.is_err());
+        let names: Vec<_> = helper.find().await.unwrap();
+        let names: Vec<_> = names.iter().map(|it| it.name.as_str()).collect();
+        assert_eq!(names, ["TV one", "TV two"]);
+        assert!(helper.connect("three").await.is_err());
+
+        let mut last = None;
+        for tv in &ports {
+            let mut way = helper.connect(&tv.id).await.unwrap();
+            let sent: Vec<u8> = (0..200_000).map(|it| it as u8).collect();
+            let (mut from, mut to) = tokio::io::split(way.stream);
+            let all = sent.clone();
+            tokio::spawn(async move {
+                to.write_all(&all).await.unwrap();
+                to
+            });
+            let mut got = vec![0; sent.len()];
+            from.read_exact(&mut got).await.unwrap();
+            assert!(got == sent);
+            way.port.send(tv.address.port()).unwrap();
+            // Any of them may get lost.
+            let packet = vec![7; 1100];
+            let answer = loop {
+                way.send.send(vec![1; 1101]).await.unwrap();
+                way.send.send(packet.clone()).await.unwrap();
+                let wait = Duration::from_millis(300);
+                if let Ok(it) = tokio::time::timeout(wait, way.receive.recv()).await {
+                    break it.unwrap();
+                }
+            };
+            assert!(answer == packet);
+            last = Some(from);
+        }
+
+        scene.computer.deny(&known, Permission::Tv).await.unwrap();
+        assert!(last.unwrap().read_u8().await.is_err());
+        assert!(helper.find().await.is_err() && !helper.is_open());
+        assert!(helping.await.unwrap().is_err());
+    })
+    .await;
+}
+
 #[test]
 fn damaged_messages_never_cause_a_panic() {
     let valid = [
@@ -509,6 +616,9 @@ fn damaged_messages_never_cause_a_panic() {
         r#"{"reply":"view","view":{"permissions":["files"],"ports":[{"port":1,"protocol":"tcp","name":"x"}]}}"#,
         r#"{"reply":"unlock","challenge":"00"}"#,
         r#"{"signature":"00"}"#,
+        r#"{"say":"connect","id":"1"}"#,
+        r#"{"number":1,"port":1024}"#,
+        r#"{"say":"found","tvs":[{"id":"1","name":"a","model":"b"}]}"#,
     ];
     for _ in 0..20_000 {
         let mut bytes = valid[rand::random_range(0..valid.len())]
@@ -529,5 +639,6 @@ fn damaged_messages_never_cause_a_panic() {
         super::reach::fuzz_messages(&bytes);
         super::terminal::fuzz_frames(&bytes);
         super::remote::fuzz_actions(&bytes);
+        super::tv::fuzz_tv(&bytes);
     }
 }

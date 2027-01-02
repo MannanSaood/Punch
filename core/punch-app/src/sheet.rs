@@ -79,6 +79,10 @@ fn sentence(permission: Permission) -> (&'static str, &'static str) {
             "Can show its notifications here",
             "Nobody is asked. They start with the name of that device.",
         ),
+        Permission::Tv => (
+            "Can show its screen on TVs near this device",
+            "Nobody is asked, and everybody there sees it.",
+        ),
         Permission::Media => (
             "Can play, pause and change the volume here",
             "Nobody is asked.",
@@ -836,8 +840,8 @@ mod tests {
             controls: false,
         });
         let phone = asked.sheet_on(false);
-        assert_eq!(phone.choices.len(), 3);
-        assert_eq!(asked.sheet_on(true).choices.len(), 4);
+        assert_eq!(phone.choices.len(), 4);
+        assert_eq!(asked.sheet_on(true).choices.len(), 5);
         let warned = |wanted| {
             let asked = question(Ask::Permissions {
                 now: vec![],

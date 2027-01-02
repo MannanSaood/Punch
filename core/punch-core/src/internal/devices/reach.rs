@@ -93,6 +93,8 @@ pub(crate) enum Request {
     Notify {
         bytes: u32,
     },
+    /// Look for TVs there, and pass on what goes to one of them.
+    Tv,
     /// Use the keys for media there, or the pointer and the keyboard as well.
     Control {
         pointer: bool,
@@ -363,6 +365,7 @@ pub enum Incoming {
     Clipboard(ClipboardRequest),
     Ring(RingRequest),
     Notify(NotifyRequest),
+    Tv(super::tv::TvRequest),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Terminal(super::shell::TerminalRequest),
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -377,6 +380,7 @@ impl Incoming {
             Self::Clipboard(request) => &request.asked,
             Self::Ring(request) => &request.asked,
             Self::Notify(request) => &request.asked,
+            Self::Tv(request) => &request.asked,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Self::Terminal(request) => request.asked(),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -838,6 +842,7 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
         Request::Clipboard { .. } => Some(Permission::Clipboard),
         Request::Ring => Some(Permission::Find),
         Request::Notify { .. } => Some(Permission::Notifications),
+        Request::Tv => Some(Permission::Tv),
         Request::Control { pointer: false } => Some(Permission::Media),
         Request::Control { pointer: true } => Some(Permission::Control),
     };
@@ -949,6 +954,16 @@ async fn serve(mut hosting: Hosting, place: Place) -> anyhow::Result<()> {
             let _ = desk
                 .questions
                 .try_send(Incoming::Ring(RingRequest { asked }));
+        }
+        Request::Tv => {
+            let Some(place) = Place::unasked(&desk, session.device.id()) else {
+                session.answer(Reply::Busy).await;
+                return Ok(());
+            };
+            let asked = Asked::new(session, Permission::Tv, place);
+            let _ = desk
+                .questions
+                .try_send(Incoming::Tv(super::tv::TvRequest { asked }));
         }
         Request::Notify { bytes } => {
             anyhow::ensure!((1..=super::mirror::MAX_BYTES).contains(&bytes), UNEXPECTED);

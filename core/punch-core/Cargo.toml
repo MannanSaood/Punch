@@ -71,6 +71,9 @@ fuzzing = []
 iroh-relay = { version = "1.7", features = ["server", "test-utils"], optional = true }
 patchbay   = { version = "0.8", optional = true }
 
+[dev-dependencies]
+punch-tv = { path = "../punch-tv", features = ["fake"] }
+
 [[test]]
 name = "nat_lab"
 harness = false

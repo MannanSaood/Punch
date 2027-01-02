@@ -22,6 +22,7 @@
 //! there than in most real networks, so this shows what helps, and not how much.
 //! `-- films` plays films through a forwarded port over such lines, as a media
 //! server sends them: in pieces of three seconds with pauses, and then in one go.
+//! `-- tv` shows a screen for three minutes on a TV in another network.
 #![cfg(target_os = "linux")]
 
 mod common;
@@ -36,6 +37,7 @@ use patchbay::{Nat as Router, RouterPreset};
 use punch_core::chat::{self, ChatHost};
 use punch_core::devices::pair::{self, PairingHost};
 use punch_core::devices::reach::{Caller, Incoming, Reachable, Shares};
+use punch_core::devices::tv::{Near, Through};
 use punch_core::devices::{Devices, Permission};
 use punch_core::doctor::{self, Diagnosis, Nat, PortMapping};
 use punch_core::forward::{ForwardGuest, ForwardHost, ForwardProtocol};
@@ -43,6 +45,9 @@ use punch_core::path::{self, IpVersion, PathRecord, Reach, RelayReason};
 use punch_core::peer::PORT_VARIABLE;
 use punch_core::transfer::{FileReceiver, FileSender};
 use punch_core::{ConnectionKind, OperationContext, SessionEvent, DIRECT_ONLY_VARIABLE};
+use punch_tv::fake::{Fake, Mood};
+use punch_tv::Kind as PieceKind;
+use punch_tv::{Codec, Connected, Far, FarPackets, Now, Offer, Piece, Show};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -215,6 +220,53 @@ async fn run_device(arguments: &[String]) -> Result<()> {
                 Err(_) => last_record().await?,
             }
         }
+        ["tv-helper", server] => {
+            let devices = devices().await?;
+            let context = OperationContext::default();
+            let host = PairingHost::open(server, devices.clone(), None, context.clone()).await?;
+            println!("{}", *host.code().reveal());
+            let phone = host.wait().await?.approve().await?;
+            devices.allow(&phone.id, Permission::Tv).await?;
+            let shares = Shares::default();
+            let (_reachable, mut questions) =
+                Reachable::start(server, devices, shares, context.clone());
+            let Some(Incoming::Tv(request)) = questions.recv().await else {
+                bail!("not for a TV");
+            };
+            let fake = Fake::start(Mood::Good, 0).await;
+            let near = Near {
+                id: "1".into(),
+                name: "TV".into(),
+                model: String::new(),
+                address: fake.address,
+            };
+            let helping = tokio::spawn(async move {
+                let find = || std::future::ready(vec![near.clone()]);
+                request.help(&context, find).await
+            });
+            let answer = look_at(fake).await?;
+            helping.abort();
+            answer
+        }
+        ["tv-caller", server, code] => {
+            let devices = devices().await?;
+            let context = OperationContext::default();
+            let met = pair::join(server, code, devices.clone(), None, context.clone()).await?;
+            let computer = met.approve().await?;
+            let caller = Caller {
+                server: server.to_string(),
+                devices,
+                context: context.with_direct_only(true),
+            };
+            let mut helper = loop {
+                match caller.tv_helper(&computer.name).await {
+                    Ok(helper) => break helper,
+                    Err(_) => tokio::time::sleep(Duration::from_millis(500)).await,
+                }
+            };
+            helper.find().await?;
+            show(helper.connect("1").await?).await?
+        }
         ["film-host", server] => {
             let port = serve_films().await?;
             let context = OperationContext::default();
@@ -348,7 +400,11 @@ impl Program {
     }
 
     async fn line(&mut self) -> Result<String> {
-        tokio::time::timeout(Duration::from_secs(180), self.output.next_line())
+        self.line_in(180).await
+    }
+
+    async fn line_in(&mut self, seconds: u64) -> Result<String> {
+        tokio::time::timeout(Duration::from_secs(seconds), self.output.next_line())
             .await
             .context("a device took too long")??
             .context("a device stopped early")
@@ -836,6 +892,7 @@ async fn run_lab(only: &str) -> Result<()> {
     std::fs::create_dir(&homes)?;
     let result = match only {
         "speed" => measure_speed(&homes).await,
+        "tv" => measure_tv(&homes).await,
         "films" => measure_films(&homes).await,
         _ => measure(&homes, only).await,
     };
@@ -860,6 +917,163 @@ async fn build_internet() -> Result<(Lab, patchbay::Router)> {
         relay(&lab, &internet, name).await?;
     }
     Ok((lab, internet))
+}
+
+/// How long something is shown on a TV.
+fn shown() -> Duration {
+    let seconds = std::env::var("NAT_LAB_SECONDS").ok();
+    Duration::from_secs(seconds.and_then(|it| it.parse().ok()).unwrap_or(180))
+}
+
+/// Shows pictures of the size that they should have, 30 in a second.
+async fn show(through: Through) -> Result<String> {
+    let packets = FarPackets {
+        port: through.port,
+        send: through.send,
+        receive: through.receive,
+    };
+    let stream = Box::new(through.stream);
+    let tv = Connected::through(Far { stream, packets }).await?;
+    let offer = Offer {
+        codecs: vec![Codec::H264],
+        sound: true,
+        width: 1920,
+        height: 1080,
+        frames: 30,
+    };
+    let show = Show::start(tv, &offer).await?;
+    let began = Instant::now();
+    let (mut left_out, mut bits) = (0, vec![]);
+    let mut frames = tokio::time::interval(Duration::from_micros(33_333));
+    while began.elapsed() < shown() {
+        frames.tick().await;
+        let time = began.elapsed().as_micros() as i64;
+        let sound = Piece {
+            kind: PieceKind::Sound,
+            is_key: true,
+            time,
+            data: vec![1; 320],
+        };
+        let now = Now {
+            key: show.now().key,
+            ..show.add(sound).await
+        };
+        ensure!(
+            now.end.is_none(),
+            "it ended after {:?}: {now:?}",
+            began.elapsed()
+        );
+        bits.push(u64::from(now.bits) / 1000);
+        if now.wait {
+            left_out += 1;
+            continue;
+        }
+        // Some show a lot that is new, as when somebody scrolls.
+        let usual = now.bits as usize / 8 / 30;
+        let size = match (now.key, rand::random_range(0..30)) {
+            // A whole screen with text is large, however few bits there should be.
+            (true, _) => (usual * 8).max(150_000),
+            (_, 0) => usual * 4,
+            _ => usual * 8 / 10,
+        };
+        let picture = Piece {
+            kind: PieceKind::Picture,
+            is_key: now.key,
+            time,
+            data: vec![2; size],
+        };
+        show.add(picture).await;
+    }
+    drop(show);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    Ok(format!("{left_out} left out, kbit/s {}", spread(bits)))
+}
+
+/// What a person in front of the TV would see: the longest time with the same
+/// picture, and how often that was longer than a quarter or half of a second.
+async fn look_at(mut fake: Fake) -> Result<String> {
+    let mut came = vec![];
+    let mut sounds = 0;
+    while let Ok(Some(it)) = tokio::time::timeout(Duration::from_secs(60), fake.shown.recv()).await
+    {
+        if it.is_sound {
+            sounds += 1;
+            continue;
+        }
+        came.push((Instant::now(), f64::from(it.time) / 90_000.0));
+    }
+    let first = came.first().context("nothing came")?.0;
+    let at = |it: Instant| it.duration_since(first).as_secs_f64();
+    let early = came.iter().map(|it| at(it.0) - it.1);
+    // A TV shows each one that long after the fastest could come.
+    let begin = early.fold(f64::MAX, f64::min) + 0.7;
+    let shown: Vec<f64> = came.iter().map(|it| at(it.0).max(begin + it.1)).collect();
+    let mut still: Vec<f64> = shown.windows(2).map(|it| it[1] - it[0]).collect();
+    still.sort_unstable_by(f64::total_cmp);
+    let more = |than: f64| still.iter().filter(|it| **it > than).count();
+    Ok(format!(
+        "{} pictures, {sounds} of sound, longest still {:.2} s, {} over 0.25 s, {} over 0.5 s",
+        came.len(),
+        still.last().unwrap_or(&0.0),
+        more(0.25),
+        more(0.5)
+    ))
+}
+
+/// Whether a screen can be shown on a TV in another network.
+async fn measure_tv(homes: &Path) -> Result<()> {
+    let (wifi, mobile) = (LinkCondition::wifi(), LinkCondition::mobile_4g());
+    let fiber = LinkCondition::new().latency_ms(5).buffer_ms(40);
+    let abroad = fiber.latency_ms(40).rate_mbit(50);
+    let cases = [
+        ("fiber to fiber", fiber.rate_mbit(100), fiber.rate_mbit(100)),
+        ("Wi-Fi to Wi-Fi", wifi, wifi),
+        ("abroad, 3% lost", abroad.loss_pct(3.0), abroad),
+        ("mobile data to Wi-Fi", mobile, wifi),
+        (
+            "bad Wi-Fi to fiber",
+            LinkCondition::wifi_bad(),
+            fiber.rate_mbit(100),
+        ),
+        ("slow upload to Wi-Fi", fiber.rate_mbit(3), wifi),
+    ];
+    let only = std::env::var("NAT_LAB_ONLY").unwrap_or_default();
+    let cases = cases.into_iter().filter(|it| it.0.contains(&only));
+    let cases: Vec<_> = cases.collect();
+    let (lab, internet) = build_internet().await?;
+    let network = Network::V4(Router::Moderate);
+    let mut sites = vec![];
+    for (id, (_, caller, helper)) in cases.iter().copied().enumerate() {
+        let routers = [
+            network.build(&lab, &format!("r{id}c")).await?,
+            network.build(&lab, &format!("r{id}h")).await?,
+        ];
+        let caller = device_on(&lab, &routers[0], &format!("d{id}c"), caller).await?;
+        let helper = device_on(&lab, &routers[1], &format!("d{id}h"), helper).await?;
+        let signal = lab.add_device(&format!("s{id}")).uplink(internet.id());
+        sites.push((caller, helper, signal.build().await?));
+    }
+    println!();
+    let sites = cases.iter().zip(&sites).enumerate();
+    let all = sites.map(|(id, ((name, ..), site))| async move {
+        let server = site
+            .2
+            .spawn(async move |_| common::switchboard_at("0.0.0.0:80").await)?;
+        let address = site.2.ip().context("the server has no address")?;
+        let server = server.await?.replace("0.0.0.0", &address.to_string());
+        let homes = homes.join(id.to_string());
+        let (one, other) = (homes.join("helper"), homes.join("caller"));
+        let mut helper = Program::start(&site.1, &one, &["tv-helper", &server], &[])?;
+        let code = helper.line().await.context("the helper")?;
+        let arguments = ["tv-caller", &server, &code];
+        let mut caller = Program::start(&site.0, &other, &arguments, &[])?;
+        let (sent, seen) = tokio::join!(caller.line_in(300), helper.line_in(300));
+        anyhow::Ok(format!("  {name:<22} {}; {}", seen?, sent?))
+    });
+    for line in futures_util::future::join_all(all).await {
+        println!("{}", line.unwrap_or_else(|error| format!("{error:#}")));
+    }
+    Ok(())
 }
 
 /// How long a piece of a film is.
