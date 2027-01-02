@@ -24,6 +24,7 @@ echo no | "$tools/avdmanager" create avd --force --name tv --package "$image" --
 "$sdk/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim -no-snapshot \
     -gpu swiftshader_indirect -memory 2048 > emulator-tv.txt 2>&1 &
 emulator=$!
+SECONDS=0
 PUNCH_PORT=18470 "$server" &
 signalling=$!
 # The next test starts both again, and the image needs a lot of room.
@@ -38,12 +39,17 @@ end() {
     "$tools/sdkmanager" --uninstall "$image" > /dev/null || true
 }
 trap end EXIT
-if ! timeout 300 adb wait-for-device shell \
-    'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'; then
-    adb devices -l
-    tail -50 emulator-tv.txt
-    exit 1
-fi
+# One long command would end when the connection is lost for a moment, and this
+# emulator does that while it starts.
+until [ "$(timeout 20 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; do
+    if [ "$SECONDS" -gt 600 ] || ! kill -0 "$emulator"; then
+        adb devices -l
+        tail -50 emulator-tv.txt
+        exit 1
+    fi
+    sleep 2
+done
+adb wait-for-device
 adb install -g "$apk"
 adb logcat -G 16M
 cd "$(dirname "$0")/../../apps/punch-app"
