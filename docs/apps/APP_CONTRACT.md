@@ -68,6 +68,9 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `openPhone(device)` | Computers only: opens the window `phone.html` with the screen of a paired phone, which asks there. Only that page has `phone.*`. A message that starts with 0 or 1 is a picture, and the page has to call `phone.seen()` once each one is drawn, or the phone waits. With a 2 it is 20 ms of sound. Offer it only if `canSee()` says so and `look` has the permission `phone` |
 | `openFingers()` | Phones only: opens the settings of Android where a person can let Punch touch the screen. `touches` of a session says whether that is so, and `types` whether the phone can be typed on from a computer |
 | `openMedia(device)`, `pressMedia(session, key)` | The keys for music and video of a computer that gave the permission `media`. Use `Remote` in `remote.svelte.ts`, which connects with the first key. These sessions are in `Punch.media`, and not in `Punch.sessions` |
+| `sendToAll(files, devices)` | Picked files for several paired devices. Each gets a session of its own. Returns the `group` that they have in common |
+| `collect()`, `handOut(files)` | One code for several people, who send files here or get the picked ones. Returns the id of the session with the code (`collect` or `hand_out`), which is also the `group` of everybody who comes. That session ends when the code does, and the others go on. Every person is a question of its own (`Ask::Files` with a `guest`, or `Ask::LetIn`), one after the other |
+| `joinGroup(session, name, files)` | For whoever entered such a code: their session is `joining` then. `files` is empty for somebody who gets some. What a name may be is checked in Rust |
 | `stop(session)`, `stopAll()`, `stopTerminals()` | Always possible, without a question. The last one also ends the control of the pointer |
 | `retry(session)` | Sends the same files again to the same device |
 | `relayOnce(session)` | For a session with `can_relay`: a native question, and then the same starts again with a relay allowed for that session only. The setting stays. `null` means that the person said no. Terminals only have it on their own page: `terminal.relay()`, which tells the page that takes its place |
@@ -101,6 +104,7 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `code` | `state.code` can be used now | The code, "Waiting for the other device" |
 | `calling` | Looking for a paired device | "Looking for …" |
 | `asking` | A person on the other side has to say yes | "Waiting for approval" |
+| `joining` | With a code for several people. Without a `group`, it is the person here who has to type a name: `joinGroup`. With one, it is somebody who came, and `guest` is empty until they said who they are | Their name, once it is there |
 | `question` | A question is open **here**, outside this page | That there is a question |
 | `trying` | A direct connection gets a few seconds | "Trying a direct connection" |
 | `running` | It works. `connection` is `direct` or `relay`, and can change at any time | Progress and connection |

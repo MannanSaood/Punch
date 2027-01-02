@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { chooseWholeFolder, send, sendToAll, unpick } from '../../shared/api.ts'
+  import { chooseWholeFolder, handOut, send, sendToAll, unpick } from '../../shared/api.ts'
   import { size } from '../../shared/format.ts'
   import Back from '../Back.svelte'
   import Cog from '../Cog.svelte'
@@ -28,17 +28,19 @@
     desk.go('home')
   }
 
-  function start() {
+  async function sending(work: (ids: string[]) => Promise<string>) {
     const ids = punch.picked.map((it) => it.id)
-    const [id] = devices
-    const sending = async (work: Promise<string>) => {
-      const started = await work
-      punch.picked = punch.picked.filter((it) => !ids.includes(it.id))
-      return started
-    }
-    if (devices.length < 2) return void desk.begin(() => sending(send(ids, id ? { with: 'device', id } : { with: 'code' })))
-    void desk.run(async () => desk.go('several', await sending(sendToAll(ids, $state.snapshot(devices)))))
+    const started = await work(ids)
+    punch.picked = punch.picked.filter((it) => !ids.includes(it.id))
+    return started
   }
+
+  function start() {
+    const [id] = devices
+    if (devices.length < 2) return void desk.begin(() => sending((ids) => send(ids, id ? { with: 'device', id } : { with: 'code' })))
+    void desk.run(async () => desk.go('several', await sending((ids) => sendToAll(ids, $state.snapshot(devices)))))
+  }
+  const share = () => void desk.run(async () => desk.go('several', await sending(handOut)))
 </script>
 
 <Back to="home" label="Home" title="Send files" />
@@ -61,6 +63,7 @@
     <Recipients label="Who gets them?" bind:to={desk.to} several />
     <div class="buttons">
       <button class="main large" disabled={!punch.picked.length} onclick={start}>{devices.length > 1 ? `Send to ${devices.length}` : devices.length ? 'Send' : 'Make a code'}</button>
+      {#if !devices.length}<button class="large" disabled={!punch.picked.length} onclick={share}>For several people</button>{/if}
       <button class="large" onclick={cancel}>Cancel</button>
     </div>
   </div>

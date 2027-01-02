@@ -418,6 +418,18 @@ A paired computer sees the screen of an Android phone and uses it with its mouse
 - **Before it was merged, an AI reviewer who only read the code** found nine defects, and all are fixed. The worst: a manipulated computer that took no pictures could go on touching the phone after it was locked. And only the computer saw to it that no relay was used, here and for a TV in another network. Nobody from outside has reviewed it.
 - What the computer sends is read with fixed limits: places on the screen, ten keys, and text of a limited length without control characters.
 
+### One code for several people
+
+Somebody collects files from several people, or gives the same files to several people, with one code. None of them has to be paired. It went ahead without the owner looking at this design.
+
+- **The code only brings people here. It lets nobody in.** Everybody gets a question of their own on the device with the code, one after the other. Without a yes, nothing is sent in either direction, and whoever waits for files does not even learn what there is: not the names, not how many, not the size.
+- **The code is made and checked like every other one**, so each person proves that they know it and the server never sees it. What is different: it works more than once. It ends after 10 minutes, after 5 wrong tries in total, or with "Close the code". At most 16 people are there at the same time. Who was there when it ended can finish.
+- **Names prove nothing.** People type them, and anyone with the code can type any name, also the one of a paired device. So the question puts the name in quotation marks and says that this is not a paired device.
+- **Words to compare.** Both sides show the same four words for each person, made like those of [pairing](#pairing): each side commits to a random number before it sees the other one, and the words belong to this one encrypted connection. Somebody in between, who knows the code, cannot make them match, apart from luck. **This only helps if people compare them**, and nobody has to. No permanent key is shown to the other side.
+- **Everybody has a connection of their own**, encrypted from end to end. Nobody learns who else is there, or sees the files of others. One that breaks off, declines or misbehaves does not disturb the rest.
+- **Each person gets a new folder** when files are collected, named after them: "Ann", then "Ann (2)". What a name could do to a path is taken out first, and a name that is not safe on every system becomes "Guest". Nothing is ever overwritten. Files that arrive only in part are taken away again.
+- **The same checks as for any file**: names, risk, size and checksum. The question lists the files, risky ones first, with the same warnings, and each can be left out. Which ones were taken is in the log of transfers.
+
 ## The apps
 
 - **Desktop:** questions that give access appear in a separate window with its own small page. Only that window may answer them. Tauri lets every window call every command unless told otherwise, so all commands are declared in the build (`AppManifest::commands`), given to windows one by one, and Rust checks the name of the calling window again. The main page cannot open windows.
@@ -454,6 +466,8 @@ A paired computer sees the screen of an Android phone and uses it with its mouse
 | Failed or abandoned calls from one device | Growing pause, up to a minute |
 | Guessing ports, which sends thousands of packets | Only after a session was allowed, 3 times in 5 minutes for one device |
 | Sessions at once for one device | 8 |
+| One code for several people | 16 people at a time, 10 minutes, 5 wrong tries for all of them together |
+| Typing a name and choosing files with such a code | 10 minutes |
 | Questions at once | One for each device, 8 in total |
 
 A paired device can still annoy: it can keep calling. Remove it.
@@ -502,6 +516,9 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Everybody who sees the TV sees what is on the screen, also codes, questions of Punch and messages that come in. The TV itself could keep it | The window says so. Show one window instead of the whole screen |
 | A device that may use the TVs near another one can show anything there at any time, and nobody is asked | Somebody near the TV may not have the helper in the hand. It is off at first, and ends with one switch |
 | Google Cast does not notice if somebody in the same network changes the pictures on the way | It is how Google Cast works. They cannot see them, but they could make them unreadable |
+| Whoever has a code for several people can take all places, or end it with wrong tries, and learns the name and the IP address of the device that made it | The code is meant to be passed around. Nothing is lost but the code, and a new one takes a moment |
+| Somebody with such a code types the name of somebody else | The question says that names prove nothing, and the words settle it if both sides compare them |
+| No limit to how much one person offers | The question shows the size before anything is sent |
 | A link that somebody opens can lead to a harmful page | The question shows all of it before anything happens |
 | With a shared clipboard, a password without a mark goes to the other device, and so does anything else that is private | The question says so. Only text, only to a device that somebody chose, and it is off at first |
 | With a shared clipboard, the other device can replace what is on the clipboard here at any time, such as an address or a command right before somebody pastes it | Nobody can be asked each time without making it useless. The question says that it is replaced. Only turn it on for your own devices |

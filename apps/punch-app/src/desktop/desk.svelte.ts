@@ -18,6 +18,7 @@ const PARENT: Partial<Record<Page, Page>> = {
   watch: 'terminal', network: 'settings',
 }
 const OF_KIND: Record<Kind, Page> = {
+  collect: 'home', hand_out: 'home',
   open: 'home', send: 'home', receive: 'home', share_port: 'ports', use_port: 'ports', chat: 'chat',
   terminal: 'terminal', hosted_terminal: 'terminal', media: 'devices', pointer: 'devices', hosted_pointer: 'devices', phone: 'devices', hosted_phone: 'devices', pair: 'devices', send_clipboard: 'devices',
   receive_clipboard: 'devices',
@@ -49,9 +50,17 @@ export class Desk {
   #timer: ReturnType<typeof setTimeout> | undefined
 
   session = (id = this.place.id) => this.punch.sessions.find((it) => it.id === id)
-  /** The same files for several devices, always in the same order. */
-  together = (group = this.place.id) =>
-    this.punch.sessions.filter((it) => it.group && it.group === group).toSorted((a, b) => who(a).localeCompare(who(b)))
+  /** Everybody in a group, without the code of it. Devices are always in the
+   * same order, and people in the order in which they came. */
+  together = (group = this.place.id) => {
+    const all = this.punch.sessions.filter((it) => it.group && it.group === group && it.id !== group)
+    return all.some((it) => !it.peer) ? all : all.toSorted((a, b) => who(a).localeCompare(who(b)))
+  }
+  /** The code of a group, if it has one. */
+  host = (group = this.place.id) => {
+    const it = this.session(group)
+    return it?.group === it?.id ? it : undefined
+  }
   device = (id = this.place.id) => this.punch.devices.find((it) => it.id === id)
   /** Whoever controls this computer now: at most one with a terminal and one with the pointer. */
   controllers = $derived(this.punch.sessions.filter((it) => (it.kind === 'hosted_terminal' || it.kind === 'hosted_pointer') && it.state.is === 'running'))

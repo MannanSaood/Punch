@@ -41,6 +41,10 @@ const SAVED = `[{ id: '3000-pc', device: 'pc', port: 3000, protocol: 'tcp', name
 const USED = `kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }, streams: 1, traffic: 1_400_000`
 const several = (...all: string[]) =>
   `{ sessions: [${all.map((it, index) => `session({ id: 's${index}', group: 'g', kind: 'send', peer: [{ id: 'pc', name: 'Studio PC' }, { id: 'phone', name: devices[1].name }, { id: 'old', name: 'Kitchen' }][${index}], ${it} })`).join(', ')}] }`
+/** One code for several people. The first state is the one of the code. */
+const crowd = (kind: string, host: string, ...all: string[]) =>
+  `{ sessions: [session({ id: 'g', group: 'g', kind: '${kind}', peer: null, connection: null, progress: null, state: ${host}${kind === 'collect' ? ', files: []' : ''} }), ${all.map((it, index) => `session({ id: 'p${index}', group: 'g', kind: '${kind === 'collect' ? 'receive' : 'send'}', peer: null, guest: ['Ann', 'Bo with a very long name for a person', null][${index}], words: ['apple', 'river', 'stone', 'cloud'], ${it} })`).join(', ')}] }`
+const JOINING = `peer: null, guest: 'Studio PC', words: ['apple', 'river', 'stone', 'cloud'], connection: null, progress: null`
 const scenes: Scene[] = [
   { name: 'first', make: '{ answers: { devices: [], history: [] } }' },
   { name: 'home', make: over('') },
@@ -71,6 +75,16 @@ const scenes: Scene[] = [
   { ...at('several', { at: 'several', group: 'g' }), make: several(`state: { is: 'done' }`, `progress: { done: 31, total: 48 }`, `state: { is: 'asking' }, progress: null`) },
   { ...at('several-over', { at: 'several', group: 'g' }), make: several(`state: { is: 'done' }`, `state: { is: 'declined' }, progress: null`, `state: { is: 'failed', error: { code: 'not_reachable', message: 'x' } }, progress: null`) },
   { name: 'home-several', make: several(`state: { is: 'done' }`, `progress: { done: 31, total: 48 }`, `state: { is: 'asking' }, progress: null`) },
+  { ...at('collect', { at: 'several', group: 'g' }), make: crowd('collect', CODE) },
+  { ...at('collect-some', { at: 'several', group: 'g' }), make: crowd('collect', CODE, `progress: { done: 31, total: 48 }`, `state: { is: 'question', id: 'q' }, progress: null`, `state: { is: 'joining' }, files: [], progress: null`) },
+  { ...at('collect-over', { at: 'several', group: 'g' }), make: crowd('collect', `{ is: 'done' }`, `state: { is: 'done' }, saved: ['Ann']`, `state: { is: 'declined' }, progress: null`) },
+  { ...at('collect-failed', { at: 'several', group: 'g' }), make: crowd('collect', `{ is: 'failed', error: { code: 'offline', message: 'x' } }`) },
+  { ...at('hand-out', { at: 'several', group: 'g' }), make: crowd('hand_out', CODE) },
+  { ...at('hand-out-preparing', { at: 'several', group: 'g' }), make: crowd('hand_out', `{ is: 'preparing' }`) },
+  { name: 'home-collect', make: crowd('collect', CODE, `progress: { done: 31, total: 48 }`) },
+  s('join-send', `kind: 'send', files: [], state: { is: 'joining' }, ${JOINING}`),
+  s('join-get', `kind: 'receive', files: [], state: { is: 'joining' }, ${JOINING}`),
+  s('join-asking', `kind: 'send', state: { is: 'asking' }, ${JOINING}`),
   s('preparing', `kind: 'send', peer: null, state: { is: 'preparing' }`),
   s('code-send', `kind: 'send', peer: null, connection: null, state: ${CODE}`),
   s('code-pair', `kind: 'pair', files: [], peer: null, state: ${CODE}`),
@@ -474,9 +488,10 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.until('the files on their way', `fakeCalls.some(([name]) => name === 'send_to_all')`)
     assert.deepEqual(await tab.calls('send_to_all'), [{ files: ['1', '2'], devices: ['phone', 'pc'] }])
     assert.deepEqual(await tab.calls('send'), [])
+    assert.deepEqual(await tab.calls('unpick'), [])
     // A look at one of them leads back to all of them, and it stays there.
     await tab.show({ name: 'all', make: several(`state: { is: 'done' }`, `state: { is: 'asking' }, progress: null`) })
-    await tab.tap('Holiday photos')
+    await tab.tap('Open Holiday photos')
     await tab.title('Sending to 2 devices')
     await tab.run(`fakeSession({ id: 's1', group: 'g', kind: 'send', peer: { id: 'phone', name: 'Tablet' }, state: { is: 'declined' } })`)
     await tab.title('Sent to 1 of 2')
@@ -488,6 +503,53 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.tap('Finished')
     await tab.title('Punch')
     assert.equal((await tab.calls('dismiss')).length, 2)
+  },
+  async 'one code collects files from several people'(tab) {
+    await tab.show({ name: 'collects' })
+    await tab.tap('Receive')
+    await tab.run(`fakeSession({ id: 'g', group: 'g', kind: 'collect', peer: null, files: [], progress: null, state: ${CODE} })`)
+    await tab.tap('Collect files')
+    await tab.title('Collect files')
+    await tab.run(`fakeSession({ id: 'p', group: 'g', kind: 'receive', peer: null, guest: 'Ann', words: [], state: { is: 'question', id: 'q' } })`)
+    await tab.until('the one who came', `document.body.innerText.includes('Waiting for your yes')`)
+    await tab.tap('Close the code')
+    assert.deepEqual(await tab.calls('stop'), [{ id: 'g' }])
+    await tab.run(`fakeSession({ id: 'g', group: 'g', kind: 'collect', peer: null, files: [], progress: null, state: { is: 'stopped' } })`)
+    await tab.title('1 person is still here')
+    await tab.run(`fakeSession({ id: 'p', group: 'g', kind: 'receive', peer: null, guest: 'Ann', words: [], saved: ['Ann'], state: { is: 'done' } })`)
+    await tab.title('Files from 1 person')
+    await tab.tap('Ann')
+    await tab.until('the folder', `document.body.innerText.includes('Saved in Downloads/Punch/Ann.')`)
+    await tab.tap('Finished')
+    await tab.title('Files from 1 person')
+    await tab.tap('Finished')
+    await tab.title('Punch')
+    assert.equal((await tab.calls('dismiss')).length, 2)
+  },
+  async 'picked files are for several people'(tab) {
+    await tab.show({ name: 'hands', screen: { at: 'send' }, make: `{ picked: ${PICKED}, answers: { is_metered: false } }` })
+    await tab.run(`fakeSession({ id: 'g', group: 'g', kind: 'hand_out', peer: null, progress: null, state: ${CODE} })`)
+    await tab.tap('Several people')
+    await tab.title('Send to several people')
+    assert.deepEqual(await tab.calls('hand_out'), [{ files: ['1', '2'] }])
+    assert.deepEqual(await tab.calls('unpick'), [])
+  },
+  async 'whoever joins types a name and chooses files'(tab) {
+    await tab.show({ name: 'joins', screen: { at: 'session', id: 's' }, make: `{ answers: { is_metered: false, choose_files: ${PICKED} }, sessions: [session({ kind: 'send', files: [], state: { is: 'joining' }, ${JOINING} })] }` })
+    await tab.title('Send files')
+    await tab.tap('Choose files')
+    await tab.until('two files', `document.body.innerText.includes('setup.exe')`)
+    // They stay on this screen, and nothing goes without a name.
+    await tab.title('Send files')
+    assert.equal(await tab.run(`document.querySelector('.foot button').disabled`), true)
+    await tab.run(`(() => { const it = document.querySelector('input'); it.value = 'Ann'; it.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await tab.until('the button', `!document.querySelector('.foot button').disabled`)
+    await tab.run(`document.querySelector('.foot button').click()`)
+    await tab.until('the answer', `fakeCalls.some(([name]) => name === 'join_group')`)
+    assert.deepEqual(await tab.calls('join_group'), [{ id: 's', name: 'Ann', files: ['1', '2'] }])
+    await tab.run(`fakeSession({ id: 's', kind: 'send', peer: null, guest: 'Studio PC', words: ['apple', 'river'], state: { is: 'asking' } })`)
+    await tab.until('the words', `document.body.innerText.includes('apple river')`)
+    assert.deepEqual(await tab.calls('unpick'), [])
   },
   async 'mobile data is asked about before sending'(tab) {
     await tab.show({ name: 'data', screen: { at: 'send' }, make: `{ picked: ${PICKED}, answers: { is_metered: true } }` })

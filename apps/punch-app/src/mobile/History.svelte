@@ -59,7 +59,7 @@
   }
 
   function what(it: Past) {
-    const name = visible(it.device)
+    const name = it.guest ? `\u201c${visible(it.guest)}\u201d` : visible(it.device)
     const total = size(it.files.reduce((sum, file) => sum + file.size, 0))
     const from = (words: (name: string) => string) => (name ? words(name) : say.history.withCode)
     if (it.kind === 'send') return `${say.history.sent(from(say.history.toName))}, ${total}`

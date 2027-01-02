@@ -88,6 +88,8 @@ impl App {
         let wanted = match past.kind {
             // The core keeps its own log of these, which cannot be turned off.
             Kind::HostedTerminal | Kind::HostedPointer => false,
+            // Everybody who came has an entry of their own.
+            Kind::Collect | Kind::HandOut => false,
             // Somebody wanted more or less sound.
             Kind::Media => false,
             // It is how a person finds out about them.

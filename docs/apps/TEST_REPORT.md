@@ -62,6 +62,9 @@ Both on one computer with Windows. The person's part, such as every click on a q
 | Case | Result |
 |---|---|
 | Send two files and a whole folder to a paired device | Passed. The folder was a small one |
+| The same files for two paired devices at once: one says no, and the other one gets them | Passed on Windows, without windows |
+| One code for three people who send files: two with the same name get a folder each, one is refused, and the code ends. And one code for two people who get files: nothing is said about the files before a yes | Passed on Windows, without windows, with all of them on one computer. The screens in a browser |
+| The same with several real people, computers and phones, or a large group in one Wi-Fi | **Not tested** |
 | Text for the clipboard of the other device: only after a yes, by button and by shortcut | Passed in CI only. On a computer that somebody uses, the test skips it, so that it does not replace what is on the clipboard |
 | Renaming a paired device: names stay unique, permissions stay, and the name also changes in open sessions | Passed on Windows, and its screens in a browser |
 | Two programs want the shortcut for the clipboard, and the second one says so | Passed in CI only |

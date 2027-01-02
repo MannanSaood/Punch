@@ -63,12 +63,11 @@ async fn file(folder: &Path, name: &str, content: &str) -> Prepared {
 async fn meet(server: &str, host: &mut GroupHost) -> (Visit, JoinHandle<anyhow::Result<Person>>) {
     let code = host.code().reveal().to_string();
     let guest = guest(server, &code).await;
-    let arriving = async {
-        let arrival = host.next().await.unwrap().expect("the code still works");
-        tokio::spawn(arrival.meet(OperationContext::default()))
-    };
-    let (visit, person) = tokio::join!(guest.meet(), arriving);
-    (visit.unwrap(), person)
+    // The two have to talk at the same time.
+    let visit = tokio::spawn(guest.meet());
+    let arrival = host.next().await.unwrap().expect("the code still works");
+    let person = tokio::spawn(arrival.meet(OperationContext::default()));
+    (visit.await.unwrap().unwrap(), person)
 }
 
 fn kind(error: &anyhow::Error) -> Option<FailureKind> {

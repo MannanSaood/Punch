@@ -4,7 +4,7 @@
   import { useDesk } from './desk.svelte.ts'
   import Icon from './Icon.svelte'
 
-  let { session, code }: { session: Session; code: string } = $props()
+  let { session, code, cancel = 'Cancel' }: { session: Session; code: string; cancel?: string } = $props()
   const desk = useDesk()
   let copied = $state(false)
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -20,5 +20,5 @@
 
 <div class="buttons">
   <button class="main large" onclick={take}><Icon name={copied ? 'done' : 'copy'} />{copied ? 'Copied' : 'Copy'}</button>
-  <button class="large" onclick={() => desk.stop(session)}>Cancel</button>
+  <button class="large" onclick={() => desk.stop(session)}>{cancel}</button>
 </div>

@@ -4,7 +4,7 @@
   import Shape from '../shared/alive/Shape.svelte'
   import { size, visible } from '../shared/format.ts'
   import type { Target } from '../shared/types.ts'
-  import { deviceName, punch, run, sendPicked, sendPickedTo } from './app.svelte.ts'
+  import { deviceName, handOutPicked, punch, run, sendPicked, sendPickedTo } from './app.svelte.ts'
   import Icon from './Icon.svelte'
   import { Looks } from './look.svelte.ts'
   import Row from './Row.svelte'
@@ -98,6 +98,7 @@
       <button class="btn p" onclick={() => sendPickedTo(chosen)}>{chosen.length === 1 ? say.send.toDevice(deviceName(chosen[0]!)) : say.send.toSeveral(chosen.length)}</button>
     {:else}
       <button class="btn p" onclick={() => sendPicked({ with: 'code' })}>{punch.devices.length ? say.send.someoneElse : say.send.code}</button>
+      <button class="btn quiet" onclick={handOutPicked}>{say.group.handOutShort}</button>
     {/if}
   {/snippet}
 </Step>

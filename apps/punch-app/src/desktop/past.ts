@@ -19,9 +19,9 @@ export function pastTitle(it: Past): string {
 }
 
 export function pastWho(it: Past): string {
-  const device = it.device ? visible(it.device) : 'someone with a code'
+  const device = it.device ? visible(it.device) : it.guest ? `\u201c${visible(it.guest)}\u201d` : 'someone with a code'
   const verb: Record<Kind, string> = {
-    open: 'With', send: 'Sent to', receive: 'From', share_port: 'Shared with', use_port: 'Of', chat: 'With',
+    collect: 'From', hand_out: 'Sent to', open: 'With', send: 'Sent to', receive: 'From', share_port: 'Shared with', use_port: 'Of', chat: 'With',
     terminal: 'On', hosted_terminal: 'Used by', media: 'For', pointer: 'For', hosted_pointer: 'Used by', phone: 'Of', hosted_phone: 'Used by', pair: 'With', send_clipboard: 'Sent to', receive_clipboard: 'From',
   }
   return `${verb[it.kind]} ${device}`

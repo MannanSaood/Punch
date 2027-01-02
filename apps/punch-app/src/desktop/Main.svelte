@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { isOver, visible } from '../shared/format.ts'
   import type { Kind } from '../shared/types.ts'
   import { Desk, keys, KILL, provide, type Page } from './desk.svelte.ts'
@@ -11,6 +11,7 @@
   import Chat from './pages/Chat.svelte'
   import Device from './pages/Device.svelte'
   import Devices from './pages/Devices.svelte'
+  import Group from './pages/Group.svelte'
   import Guide from './pages/Guide.svelte'
   import History from './pages/History.svelte'
   import Home from './pages/Home.svelte'
@@ -38,6 +39,7 @@
   /** With Ctrl and a number. */
   const quick: Page[] = ['home', 'devices', 'ports', 'terminal', 'chat', 'history', 'settings']
   const icon: Record<Kind, IconName> = {
+    collect: 'receive', hand_out: 'send',
     open: 'code', send: 'send', receive: 'receive', share_port: 'port', use_port: 'port', chat: 'chat',
     terminal: 'terminal', hosted_terminal: 'terminal', media: 'play', pointer: 'computer', hosted_pointer: 'computer', phone: 'phone', hosted_phone: 'phone', pair: 'devices',
     send_clipboard: 'clipboard', receive_clipboard: 'clipboard',
@@ -89,6 +91,9 @@
   $effect(() => {
     const more = punch.picked.length > picked
     picked = punch.picked.length
+    // Somebody who sends files with the code of a group chooses them on that page.
+    const session = untrack(() => desk.place.page === 'session' && desk.session())
+    if (more && session && session.state.is === 'joining' && !session.group) return
     if (more && desk.place.page !== 'send') desk.go('send')
   })
 
@@ -228,6 +233,7 @@
           {#if desk.place.page === 'home'}<Home />
           {:else if desk.place.page === 'send'}<Send />
           {:else if desk.place.page === 'guide'}<Guide />
+          {:else if desk.place.page === 'several' && desk.host()}<Group host={desk.host()!} />
           {:else if desk.place.page === 'several' && desk.together().length}<Several all={desk.together()} />
           {:else if desk.place.page === 'session' || desk.place.page === 'several'}
             {const session = $derived(desk.session())}
@@ -268,12 +274,13 @@
               {#if it.kind === 'terminal' || it.kind === 'hosted_pointer'}<span>{title(it)}</span>
               {:else}
                 {const several = $derived(it.group ? desk.together(it.group) : [])}
-                {#if it.group}<button class="link" onclick={() => desk.go('several', it.group!)}>{title(it)} to {several.length} devices</button>
+                {const host = $derived(it.group ? desk.host(it.group) : undefined)}
+                {#if it.group}<button class="link" onclick={() => desk.go('several', it.group!)}>{host ? title(host) : `${title(it)} to ${several.length} devices`}</button>
                 {:else}<button class={['link', { warn: it.kind === 'hosted_terminal' }]} onclick={() => (it.kind === 'hosted_terminal' && it.id === hosted ? desk.go('watch') : desk.go('session', it.id))}>{title(it)}</button>{/if}
               {/if}
             </div>
             {#if !it.group && it.progress && it.progress.total}<span class="note">{Math.floor((it.progress.done / it.progress.total) * 100)}%</span>{/if}
-            <button class="square" aria-label="Stop: {title(it)}" title="{status(it)}. Stop it" onclick={() => (it.group ? desk.together(it.group).filter((one) => !isOver(one)) : [it]).forEach((one) => desk.stop(one))}><Icon name="close" /></button>
+            <button class="square" aria-label="Stop: {title(it)}" title="{status(it)}. Stop it" onclick={() => (it.group ? desk.active.filter((one) => one.group === it.group) : [it]).forEach((one) => desk.stop(one))}><Icon name="close" /></button>
           </li>
         {/each}
       </ul>

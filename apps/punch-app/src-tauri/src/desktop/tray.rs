@@ -74,6 +74,8 @@ fn line(session: &Session) -> String {
     };
     let port = || session.port.as_ref().map_or(0, |it| it.port);
     let what = match session.kind {
+        Kind::Collect => "Collecting files".into(),
+        Kind::HandOut => "Files for several people".into(),
         Kind::Open => "A code".into(),
         Kind::Send => format!("Sending {}", files()),
         Kind::Receive => format!("Receiving {}", files()),
@@ -91,7 +93,7 @@ fn line(session: &Session) -> String {
     };
     let how = match (&session.state, &session.connection) {
         (State::Code { .. } | State::Lost { .. }, _) => "waiting for the other device",
-        (State::Calling | State::Asking | State::Question { .. }, _) => "waiting",
+        (State::Calling | State::Joining | State::Asking | State::Question { .. }, _) => "waiting",
         (State::Trying, _) => "trying a direct connection",
         (_, Some(ConnectionKind::Direct)) => "direct",
         (_, Some(ConnectionKind::Relay)) => "through a relay (encrypted)",
@@ -279,6 +281,8 @@ mod tests {
             traffic: 0,
             can_relay: false,
             group: None,
+            guest: None,
+            words: vec![],
             unasked: false,
             paused: false,
             touches: false,

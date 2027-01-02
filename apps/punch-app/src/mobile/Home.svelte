@@ -5,7 +5,7 @@
   import { seen } from '../shared/alive/guide.svelte.ts'
   import { connection, isOver, level } from '../shared/format.ts'
   import type { Session } from '../shared/types.ts'
-  import { active, here, punch, run, stop, stopping, subject, together, who } from './app.svelte.ts'
+  import { active, find, here, punch, run, stop, stopping, subject, together, who } from './app.svelte.ts'
   import Icon, { type IconName } from './Icon.svelte'
   import { nav } from './nav.svelte.ts'
   import Problem from './Problem.svelte'
@@ -20,22 +20,27 @@
 
   const first = $derived(!used && !hidden && !punch.devices.length && !punch.sessions.length)
   const icons: Partial<Record<Session['kind'], IconName>> = {
-    send: 'up', receive: 'down', open: 'down', share_port: 'port', use_port: 'port', chat: 'chat', terminal: 'terminal', pointer: 'pointer', pair: 'devices', send_clipboard: 'clipboard', receive_clipboard: 'clipboard',
+    send: 'up', receive: 'down', hand_out: 'up', collect: 'down', open: 'down', share_port: 'port', use_port: 'port', chat: 'chat', terminal: 'terminal', pointer: 'pointer', pair: 'devices', send_clipboard: 'clipboard', receive_clipboard: 'clipboard',
   }
   const percent = (it: Session) => (it.progress?.total ? Math.floor((it.progress.done / it.progress.total) * 100) : undefined)
 
   /** Those that were started together are one row. */
-  const rows = $derived(active().filter((it, index, all) => !it.group || all.findIndex((one) => one.group === it.group) === index))
+  const rows = $derived(active().filter((it, index, all) => !it.group || all.findIndex((one) => one.group === it.group) === index).map((it) => (it.group && find(it.group)) || it))
   const percentOf = (it: Session) => {
     if (!it.group) return percent(it)
     const all = together(it.group).filter((one) => !isOver(one) || one.state.is === 'done')
-    return Math.floor(all.reduce((sum, one) => sum + level(one), 0) / all.length)
+    return all.length ? Math.floor(all.reduce((sum, one) => sum + level(one), 0) / all.length) : undefined
   }
-  const stopRow = (it: Session) => (it.group ? together(it.group).forEach((one) => isOver(one) || stop(one.id)) : stop(it.id))
+  const stopRow = (it: Session) => (it.group ? [...together(it.group), find(it.group)].filter((one) => one !== undefined).forEach((one) => isOver(one) || stop(one.id)) : stop(it.id))
 
   function status(it: Session) {
     if (stopping.has(it.id)) return say.stopping
-    if (it.group) return `${say.several.to(together(it.group).length)}, ${percentOf(it)}%`
+    if (it.group) {
+      const count = together(it.group).length
+      if (!find(it.group)) return `${say.several.to(count)}, ${percentOf(it)}%`
+      return count ? `${say.group.people(count)}, ${percentOf(it) ?? 0}%` : say.group.nobody
+    }
+    if (it.state.is === 'joining') return say.join.waiting
     if (it.state.is === 'code') return say.code.waiting
     if (it.state.is === 'lost') return say.lost.title
     if (it.state.is === 'question') return say.wait.question

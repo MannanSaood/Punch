@@ -6,6 +6,7 @@
   import Shape from '../../shared/alive/Shape.svelte'
   import Qr from '../../shared/Qr.svelte'
   import Back from '../Back.svelte'
+  import BigCode from '../BigCode.svelte'
   import CodeBox from '../CodeBox.svelte'
   import Conversation from '../Conversation.svelte'
   import { useDesk } from '../desk.svelte.ts'
@@ -16,6 +17,7 @@
   import NameField from '../NameField.svelte'
   import Path from '../Path.svelte'
   import Progress from '../Progress.svelte'
+  import Join from './Join.svelte'
   import { checking, files, portName, protocols, sentence, title, trouble, who } from '../words.ts'
 
   let { session }: { session: Session } = $props()
@@ -32,6 +34,7 @@
       case 'code':
         return kind === 'pair' ? 'Enter this code on the other device' : 'Give them this code'
       case 'calling': return `Looking for ${other}`
+      case 'joining': return session.group ? 'Joining' : kind === 'send' ? 'Send files' : 'Get files'
       case 'asking': return `Waiting for ${other}`
       case 'question': return 'Punch asks you'
       case 'lost': return 'The connection was lost'
@@ -78,7 +81,7 @@
 </script>
 
 {#snippet heading()}
-  {#if session.group}<Back to="several" id={session.group} label="all devices" />{/if}
+  {#if session.group}<Back to="several" id={session.group} label={session.peer ? 'all devices' : 'everybody'} />{/if}
   {#if kind === 'pair' && now.is !== 'done'}
     <ol class="steps">
       {#each ['Enter the code', 'Compare the words', 'Choose permissions'] as step, index (step)}
@@ -110,9 +113,8 @@
 {#snippet traffic()}{#if session.traffic}{size(session.traffic)} went through it.{/if}{/snippet}
 
 {#if now.is === 'code' || now.is === 'lost'}
-  <!-- Letter by letter, or a screen reader makes words of it. -->
   {@render heading()}
-  <div class="wide"><p class="big-code"><span aria-hidden="true">{#each now.code as letter, index}<i style:--n={index}>{letter}</i>{/each}</span><span class="sr">Code {[...now.code].join(' ')}</span></p></div>
+  <BigCode code={now.code} />
   <div class="spread fill">
     <div class="scan"><Qr code={now.code} /></div>
     <div class="stack">
@@ -162,11 +164,19 @@
       {:else if now.is === 'calling'}
         <p class="lead">{session.peer ? 'It has to be on, with Punch open.' : 'Checking the code with the other device.'}</p>
         <div><button onclick={() => desk.stop(session)}>Cancel</button></div>
+      {:else if now.is === 'joining' && !session.group}<Join {session} />
+      {:else if now.is === 'joining'}
+        <p class="lead">They still type their name.</p>
+        <div><button onclick={() => desk.stop(session)}>Cancel</button></div>
       {:else if now.is === 'asking'}
         <p class="lead">
           {#if kind === 'pair'}Someone has to confirm the words there too. Nothing is paired before that.
           {:else}Someone there has to approve {kind === 'send' ? files(session.files) : 'this'} first.{/if}
         </p>
+        {#if session.words.length && !session.group}
+          <p class="note">If they want to be sure that it is you, tell them these words:</p>
+          <p class="words">{session.words.join(' ')}</p>
+        {/if}
         <div><button onclick={() => desk.stop(session)}>Cancel</button></div>
       {:else if now.is === 'question'}
         <p class="lead">
@@ -291,6 +301,7 @@
 <style>
   /* As large as the window allows, so that a phone reads it from the chair. */
   .scan { justify-self: center; width: min(18rem, 100%, 52vh); min-width: min(9rem, 100%); }
+  .words { font: 600 1.25rem/1.4 var(--sans); }
   .steps { display: flex; flex-wrap: wrap; gap: 0.25rem; color: var(--text-2); font-size: 0.8125rem; }
   .steps li { padding: 0.375rem 0.875rem; border-radius: 1rem; background: var(--card); }
   .steps [aria-current] { color: var(--bg); background: var(--text); font-weight: 600; }

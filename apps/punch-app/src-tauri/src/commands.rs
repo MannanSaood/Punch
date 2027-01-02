@@ -220,6 +220,36 @@ pub async fn send_to_all(
     app.send_to_all(&files, &devices).await
 }
 
+/// A code with which several people send files to this device. A question comes
+/// before the files of each of them.
+#[tauri::command]
+pub fn collect(webview: Webview, app: App<'_>) -> Result<String> {
+    only(Page::Main, &webview)?;
+    Ok(app.collect())
+}
+
+/// A code with which several people get these files. A question comes before each
+/// of them gets any.
+#[tauri::command]
+pub fn hand_out(webview: Webview, app: App<'_>, files: Vec<String>) -> Result<String> {
+    only(Page::Main, &webview)?;
+    app.hand_out(&files)
+}
+
+/// The name that somebody typed, and the files they chose, for the code of a
+/// group that they entered.
+#[tauri::command]
+pub fn join_group(
+    webview: Webview,
+    app: App<'_>,
+    id: String,
+    name: String,
+    files: Vec<String>,
+) -> Result<()> {
+    only(Page::Main, &webview)?;
+    app.join_group(&id, &name, &files)
+}
+
 /// Keep the port that a session uses, with a name.
 #[tauri::command]
 pub async fn save_port(webview: Webview, app: App<'_>, id: String, name: String) -> Result<()> {

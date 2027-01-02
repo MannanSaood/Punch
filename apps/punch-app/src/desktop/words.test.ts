@@ -6,7 +6,7 @@ import { duration, ended, files, inside, moment, sentence, status, title, troubl
 const file = (name: string) => ({ name, size: 1, risk: 'low' as const, about: '', disguised: false, fingerprint: '' })
 const session = (change: Partial<Session>): Session => ({
   id: '1', kind: 'send', peer: null, state: { is: 'running' }, connection: null, files: [file('a.pdf')], progress: null,
-  saved: [], port: null, streams: 0, traffic: 0, can_relay: false, group: null, unasked: false, paused: false, touches: false, types: false, end: null, since: '2026-12-30T10:00:00Z', ended: null, ...change,
+  saved: [], port: null, streams: 0, traffic: 0, can_relay: false, group: null, guest: null, words: [], unasked: false, paused: false, touches: false, types: false, end: null, since: '2026-12-30T10:00:00Z', ended: null, ...change,
 })
 
 test('names of others cannot hide anything in a list', () => {
