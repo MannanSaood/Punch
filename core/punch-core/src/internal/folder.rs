@@ -198,6 +198,23 @@ pub(crate) fn check_folder_name(name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A name for the folder with the files of a person, who can call themselves
+/// whatever they like.
+pub fn name_for(person: &str) -> String {
+    let allowed = |it: char| !matches!(it, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*');
+    let name = person.chars().map(|it| match allowed(it) {
+        true => it,
+        false => '_',
+    });
+    let name: String = name.collect();
+    // A dot at the start hides it on many systems, and Windows drops one at the end.
+    let name = name.trim_matches(['.', ' ']);
+    match check_folder_name(name) {
+        Ok(()) => name.into(),
+        Err(_) => "Guest".into(),
+    }
+}
+
 /// All paths of a folder have to be safe on every system, whatever it is that
 /// runs here, and must not overlap.
 fn check_paths<'a>(
@@ -534,6 +551,25 @@ mod tests {
 
     fn read(list: &FolderList, announced: &TransferMeta) -> anyhow::Result<FolderList> {
         FolderList::read(&serde_json::to_vec(list).unwrap(), announced)
+    }
+
+    #[test]
+    fn the_folder_of_a_person_is_safe_whatever_they_call_themselves() {
+        let names = [
+            ("Ann Lee", "Ann Lee"),
+            ("../../etc", "_.._etc"),
+            ("a/b\\c:d", "a_b_c_d"),
+            (".hidden.", "hidden"),
+            ("CON", "Guest"),
+            ("nul.txt", "Guest"),
+            ("..", "Guest"),
+            ("x.punch_done", "Guest"),
+            ("x.{21EC2020-3AEA-1069-A2DD-08002B30309D}", "Guest"),
+        ];
+        for (person, folder) in names {
+            assert_eq!(name_for(person), folder);
+            check_folder_name(&name_for(person)).unwrap();
+        }
     }
 
     #[test]

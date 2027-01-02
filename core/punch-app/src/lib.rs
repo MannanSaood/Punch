@@ -12,6 +12,7 @@
 
 mod copied;
 mod error;
+mod group;
 mod history;
 mod model;
 mod nearby;
@@ -161,7 +162,6 @@ struct List {
     online: bool,
 }
 
-/// What a person chose to send.
 /// What a person picked. Several sessions can send the same.
 type Files = Arc<Vec<(FileInfo, Chosen)>>;
 
@@ -194,6 +194,8 @@ struct Entry {
     terminal: Option<mpsc::Sender<TerminalInput>>,
     hands: Option<mpsc::Sender<Action>>,
     phone: Option<mpsc::Sender<punch_core::devices::phone::Hand>>,
+    /// For a code for a group: who the person here is, and what they send.
+    join: Option<oneshot::Sender<(String, Files)>>,
     /// How much more output the page can take.
     room: Arc<Semaphore>,
     /// The person here stopped it.
@@ -812,6 +814,8 @@ impl App {
             group: None,
             kind,
             peer,
+            guest: None,
+            words: vec![],
             state: State::Preparing,
             connection: None,
             files: vec![],
@@ -838,6 +842,7 @@ impl App {
             terminal: None,
             hands: None,
             phone: None,
+            join: None,
             room: Arc::new(Semaphore::new(TERMINAL_WINDOW)),
             stopped: false,
             met: false,
