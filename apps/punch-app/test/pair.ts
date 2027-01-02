@@ -112,6 +112,10 @@ class Side {
       throw new Error(`${error.message}. It shows: ${(await this.text()).replace(/\s+/g, ' ')}`)
     })
   press = (text: string) => until(`${text} at ${this.name}`, () => this.main.run(`press(${JSON.stringify(text)}); true`), 15_000)
+  /** Who gets it. Pressed again, it would not be chosen any more. */
+  choose = (device: string) =>
+    until(`${device} as the one who gets it`, () =>
+      this.main.run(`(() => { const on = [...document.querySelectorAll('input:checked')].some((it) => it.value.length > 9); if (!on) press(${JSON.stringify(device)}); return on })()`))
   async go(section: string) {
     // These are on Home, and not at the side.
     if (['Chat', 'Ports', 'Terminal'].includes(section)) await this.press('Home')
@@ -255,7 +259,7 @@ async function main() {
   step('sends two files and a folder to the paired device')
   await desk.go('Home')
   await desk.press('Choose who gets this')
-  await until('the device', () => desk.main.run('press("Laptop"); document.querySelector("input:checked").value !== ""'))
+  await desk.choose('Laptop')
   await desk.press('Send')
   await laptop.asked(/^Desk sends you 3 files and folders/, 'Accept')
   await desk.see('unchanged')
@@ -351,7 +355,7 @@ async function main() {
   await new Promise<void>((done) => web.listen(0, '127.0.0.1', done))
   await desk.go('Ports')
   await desk.type('port', String((web.address() as AddressInfo).port))
-  await until('the device', () => desk.main.run('press("Laptop"); [...document.querySelectorAll("input:checked")].some((it) => it.value.length > 9)'))
+  await desk.choose('Laptop')
   await desk.press('Share this port')
   await desk.see('nothing else')
   await laptop.go('Ports')
@@ -498,7 +502,7 @@ async function main() {
   desk.child.kill()
   await sleep(1500)
   await desk.start('--send', picture)
-  await until('the device', () => desk.main.run('press("Laptop"); document.querySelector("input:checked").value !== ""'))
+  await desk.choose('Laptop')
   await desk.press('Send')
   await desk.see('unchanged')
   assert(!(await laptop.has('/question.html')))

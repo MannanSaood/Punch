@@ -29,13 +29,13 @@
   <h2 class="title" id="{id}-label">{label}</h2>
   <div class="tiles" role={several ? 'group' : 'radiogroup'} aria-labelledby="{id}-label">
     <label class="tile">
-      <input {type} name={id} checked={!to.length} onchange={(event) => choose(event, '')} />
+      <input {type} name={id} value="" checked={!to.length} onchange={(event) => choose(event, '')} />
       <Shape is="circle" look={to.length ? 'soft' : 'full'} size={5.75}><Icon name="code" /></Shape>
       <b>Anyone with a code</b>
     </label>
     {#each desk.punch.devices as device (device.id)}
       <label class="tile">
-        <input {type} name={id} checked={to.includes(device.id)} onchange={(event) => choose(event, device.id)} />
+        <input {type} name={id} value={device.id} checked={to.includes(device.id)} onchange={(event) => choose(event, device.id)} />
         <Shape is={formOf(device.name)} look={to.includes(device.id) ? 'full' : 'soft'} size={5.75} alive={to.includes(device.id)}><Icon name={isPhone(device.platform) ? 'phone' : 'computer'} /></Shape>
         <span class="name">{visible(device.name)}</span>
         <span class="note">{near(device.id)}</span>
