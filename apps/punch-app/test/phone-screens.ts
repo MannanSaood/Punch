@@ -31,6 +31,8 @@ const fake = readFileSync(new URL('fake.js', import.meta.url), 'utf8')
 
 // ─── What to look at ───
 
+/** The version for phones without touching and notifications. */
+const BASIC = `{ answers: { this_device: { name: 'Pixel 6', hosting: false, can_host: false, can_paste: true, can_control: false, television: false, basic: true, administrator: false, idle_minutes: 15, max_minutes: 120 } } }`
 type Scene = { name: string; page?: string; screen?: object; make?: string }
 const CODE = `{ is: 'code', code: '7421-K7M-Q2X' }`
 const over = (it: string) => `{ sessions: [session({ ${it} })] }`
@@ -100,7 +102,14 @@ const scenes: Scene[] = [
   s('sent', `kind: 'send', state: { is: 'done' }`),
   s('declined', `kind: 'send', state: { is: 'declined' }`),
   s('declined-here', `state: { is: 'declined' }`),
+  { ...at('device-basic', { at: 'device', id: 'pc' }), make: BASIC },
   s('screen-seen', `kind: 'hosted_phone', files: [], progress: null, touches: false`),
+  at('tv-look', { at: 'tv' }),
+  { ...at('tv-list', { at: 'tv' }), make: `{ answers: { find_tvs: [{ id: 'a', name: 'Living room', model: 'Chromecast', through: null }, { id: 'b', name: 'A very long name of a TV that does not fit into one line', model: 'Google TV', through: null }, { id: 'c', name: 'Bedroom', model: 'Chromecast', through: 'Work laptop' }] } }` },
+  s('tv-starting', `kind: 'tv', peer: null, files: [], progress: null, state: { is: 'calling' }`),
+  s('tv-shown', `kind: 'tv', peer: null, guest: 'Living room', files: [], progress: null`),
+  s('tv-over', `kind: 'tv', peer: null, guest: 'Living room', files: [], progress: null, state: { is: 'done' }`),
+  s('tv-failed', `kind: 'tv', peer: null, files: [], progress: null, state: { is: 'failed', error: { code: 'not_reachable', message: 'x' } }`),
   s('screen-used', `kind: 'hosted_phone', files: [], progress: null, touches: true, types: true`),
   s('failed', `kind: 'send', state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`),
   s('failed-partly', `kind: 'receive', unasked: true, saved: ['Beach.jpg', 'Sunset.jpg'], files: [file('Beach.jpg', 2400000), file('Sunset.jpg', 2400000), file('Long.mp4', 900000000)], state: { is: 'failed', error: { code: 'lost', message: 'x' } }`),
@@ -392,6 +401,28 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.tap('Save')
     await tab.title('Device')
     assert.deepEqual(await tab.calls('rename_device'), [{ device: 'pc', name: 'My computer' }])
+  },
+  async 'the basic version offers neither its screen nor notifications'(tab) {
+    const offers = (text: string) => tab.run(`document.body.innerText.includes(${JSON.stringify(text)}) || !!document.querySelector('[aria-label^=${JSON.stringify(text)}]')`)
+    for (const basic of [true, false]) {
+      const make = basic ? BASIC : '{}'
+      await tab.show({ name: `device-${basic}`, screen: { at: 'device', id: 'pc' }, make })
+      await tab.says('Files')
+      for (const it of ['Show my notifications', 'May show and use the screen']) assert.equal(await offers(it), !basic, it)
+    }
+  },
+  async 'this phone goes to a TV'(tab) {
+    await tab.show({ name: 'tv', make: `{ sessions: [session({ id: 's', kind: 'tv', peer: null, files: [], progress: null, state: { is: 'calling' } })], answers: { find_tvs: [{ id: 'a', name: 'Living room', model: 'Chromecast', through: null }] } }` })
+    await tab.tap('Devices')
+    await tab.tap('Show on a TV')
+    await tab.title('Show on a TV')
+    await tab.tap('Living room')
+    await tab.title('Starting')
+    assert.deepEqual(await tab.calls('show_on_tv'), [{ id: 'a' }])
+    await tab.run(`fakeSession({ id: 's', kind: 'tv', peer: null, guest: 'Living room', files: [], progress: null, state: { is: 'running' } })`)
+    await tab.says('shows this phone')
+    await tab.tap('Stop')
+    await tab.until('the end of it', `fakeCalls.some(([name, it]) => name === 'stop' && it.id === 's')`)
   },
   async 'notifications need a yes, and then Android'(tab) {
     await tab.show({ name: 'notices', screen: { at: 'device', id: 'pc' } })
@@ -919,11 +950,11 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.run(`document.querySelector('.xterm-helper-textarea').focus()`)
     await tab.run(`${stop}.focus()`)
     assert(await tab.run(`document.activeElement.matches('.xterm-helper-textarea')`), 'the terminal keeps the focus')
-    for (const it of [[' ', 'Space', 32, ' '], ['Enter', 'Enter', 13, '\r'], ['l', 'KeyL', 76, 'l']] as const) {
+    for (const [name, code, number, text] of [[' ', 'Space', 32, ' '], ['Enter', 'Enter', 13, '\r'], ['l', 'KeyL', 76, 'l']] as const) {
       await tab.run(`document.activeElement.blur()`)
       await tab.run(`${stop}.focus()`)
       assert(await tab.run(`document.activeElement.matches('.xterm-helper-textarea')`), 'also from nowhere')
-      await key(...it)
+      await key(name, code, number, text)
     }
     // Nothing has the focus.
     await tab.run(`document.activeElement.blur()`)

@@ -37,13 +37,13 @@ const script = fileURLToPath(new URL('windows.ps1', import.meta.url))
 const shell = (id: number, what: string) => ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-do', what, '-id', String(id)]
 const windows = (id: number, what: string) => execFileSync('powershell', shell(id, what), { encoding: 'utf8' })
 
-async function until<T>(what: string, look: () => T | Promise<T>, time = 30_000): Promise<NonNullable<T>> {
+async function until<T>(what: string, look: () => T | Promise<T>, time = 30_000): Promise<Exclude<NonNullable<T>, false>> {
   const end = Date.now() + time
   let last: unknown
   for (;;) {
     try {
       const found = await look()
-      if (found) return found as NonNullable<T>
+      if (found) return found as Exclude<NonNullable<T>, false>
       last = undefined
     } catch (error) {
       last = error

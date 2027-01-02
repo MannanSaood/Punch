@@ -1,7 +1,7 @@
 //! Notifications of this phone on a computer, and those of a phone here. Both
 //! sides turned that on. Nothing of it is listed, logged or kept.
 
-use crate::{lock, App, Ask, Result};
+use crate::{lock, App, Ask, Code, Error, Result};
 use punch_core::devices::mirror::{Notification, NotifyRequest, MOST};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -99,6 +99,10 @@ fn words(device: &str, it: &Notification) -> (String, String) {
 impl App {
     /// Ask whether a computer gets the notifications of this phone.
     pub async fn ask_notifications(&self, device: &str) -> Result<bool> {
+        if self.0.options.basic {
+            let message = "this version of Punch cannot read notifications";
+            return Err(Error::new(Code::Other, message));
+        }
         let device = self.device(device).await?;
         let asked = self.ask_here(Some(&device), Ask::Notifications).await?;
         if asked.is_none() {

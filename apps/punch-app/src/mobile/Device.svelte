@@ -2,7 +2,7 @@
   import * as api from '../shared/api.ts'
   import { visible } from '../shared/format.ts'
   import type { Permission } from '../shared/types.ts'
-  import { active, deviceName, punch, run, start, stopping, subject } from './app.svelte.ts'
+  import { active, deviceName, here, punch, run, start, stopping, subject } from './app.svelte.ts'
   import { formOf } from '../shared/alive/body.ts'
   import Shape from '../shared/alive/Shape.svelte'
   import Icon, { type IconName } from './Icon.svelte'
@@ -25,7 +25,7 @@
   const near = $derived(looks.near(id))
   const computer = $derived(device && device.platform !== 'android' && device.platform !== 'ios')
   // A phone never lets anybody open a terminal on it, so that is not a choice.
-  const mine = $derived<[Permission, IconName][]>([['files', 'file'], ['clipboard', 'clipboard'], ['ports', 'port'], ['chat', 'chat'], ['find', 'ring'], ['tv', 'cast'], ...(computer ? ([['phone', 'phone']] as [Permission, IconName][]) : [])])
+  const mine = $derived<[Permission, IconName][]>([['files', 'file'], ['clipboard', 'clipboard'], ['ports', 'port'], ['chat', 'chat'], ['find', 'ring'], ['tv', 'cast'], ...(computer && !here.basic ? ([['phone', 'phone']] as [Permission, IconName][]) : [])])
 
   // What runs with it now, and what it offers besides.
   const open = $derived(active().filter((it) => it.peer?.id === id && (it.kind === 'use_port' || it.kind === 'share_port')))
@@ -128,7 +128,7 @@
               <Switch icon="devices" title={say.device.shared} note={device.unasked_text ? say.device.sharedNote(device.platform === 'linux') : say.off} on={device.unasked_text} {busy} change={shared} />
             {/if}
           {/each}
-          {#if computer}
+          {#if computer && !here.basic}
             <Switch icon="notice" title={say.device.notices} note={device.notified ? say.device.noticesNote : say.off} on={device.notified} {busy} change={notices} />
             {#if device.notified && !readable}<Row icon="warn" title={say.device.noticesOff} note={say.device.noticesOffNote} onclick={() => run(api.openNotifications)} />{/if}
           {/if}

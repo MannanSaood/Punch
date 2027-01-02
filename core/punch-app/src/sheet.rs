@@ -469,6 +469,35 @@ impl Question {
                 sheet.yes = "Allow this once".into();
                 sheet.careful = true;
             }
+            Ask::Tv {
+                name,
+                through,
+                is_real,
+            } => {
+                sheet.title = format!("Show this phone on {}?", visible(name));
+                sheet.lines = vec![
+                    "Everybody there sees all that is on the screen, also messages, codes and \
+                     what you type, and hears what apps play."
+                        .into(),
+                    "Android asks you once more after this, and maybe about recording audio. \
+                     Punch only takes the sound of apps for that, never the microphone."
+                        .into(),
+                    "It ends when you lock the phone, and you can stop it at any time.".into(),
+                ];
+                if let Some(through) = through {
+                    let text = format!("This TV is near {}.", visible(through));
+                    sheet.lines.insert(0, text);
+                }
+                if !is_real {
+                    let text = "It could not prove that it is a TV. Somebody in that network \
+                                could pretend to be one, and would see all of it. Only go on if \
+                                you know this TV.";
+                    sheet.warning = Some(text.into());
+                    sheet.careful = true;
+                }
+                sheet.yes = "Show it".into();
+                sheet.no = "Cancel".into();
+            }
             Ask::Pair {
                 name,
                 platform,
@@ -1014,6 +1043,25 @@ mod tests {
         };
         let answer = asked.answer_on(false, &reply).unwrap();
         assert_eq!(answer.permissions, Some(vec![Permission::Chat]));
+    }
+
+    #[test]
+    fn a_tv_that_may_be_something_else() {
+        let all = |is_real: bool| {
+            let ask = question(Ask::Tv {
+                name: "Living\u{202e} room".into(),
+                through: (!is_real).then(|| "Mum's laptop".into()),
+                is_real,
+            });
+            ask.sheet()
+        };
+        let real = all(true);
+        assert!(real.title.starts_with("Show this phone on Living"));
+        assert!(!real.title.contains('\u{202e}'));
+        assert!(real.warning.is_none() && !real.careful && real.lines.len() == 3);
+        let other = all(false);
+        assert!(other.careful && other.warning.unwrap().contains("pretend"));
+        assert_eq!(other.lines[0], "This TV is near Mum's laptop.");
     }
 
     #[test]

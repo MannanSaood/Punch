@@ -112,7 +112,6 @@ export const messages = (id: string) => invoke<T.Message[]>('messages', { id })
 /** Opens the page of the terminal. On Android it replaces this one. */
 export const openTerminal = (device: string) => invoke<void>('open_terminal', { device })
 
-/** Computers only: opens the window that shows this one on a TV. */
 /** Computers only: opens a window with the screen of a paired phone, which asks there. */
 export const openPhone = (device: string) => invoke<void>('open_phone', { device })
 /** Phones only: the settings of Android where Punch may be allowed to touch the screen. */
@@ -132,6 +131,12 @@ export const phone = {
   act: (input: T.PhoneInput) => invoke<void>('phone_act', { input }),
 }
 
+/** TVs here and near paired devices. Takes some seconds. */
+export const findTvs = () => invoke<T.Tv[]>('find_tvs')
+/** Phones only: shows this screen there, after a question here and one of Android. */
+export const showOnTv = (id: string) => invoke<string>('show_on_tv', { id })
+
+/** Computers only: opens the window that shows this one on a TV. */
 export const openTv = () => invoke<void>('open_tv')
 /** Only for that window. */
 export const tv = {

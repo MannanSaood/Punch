@@ -156,7 +156,7 @@
           <button class="square" aria-label={label} title={label} onclick={(event) => { press(key); if (event.detail) keys?.focus() }}><Icon name={icon} /></button>
         {/each}
       </div>
-    {:else}<p class="note" role="status">To use it from here, open Punch on the phone.</p>{/if}
+    {:else}<p class="note" role="status">You can only look. Punch on the phone says why.</p>{/if}
   </main>
 {:else}
   <main>

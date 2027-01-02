@@ -8,7 +8,7 @@ type Tools = {
   PACKAGE: string
   server: string
   adb: (...rest: string[]) => string
-  until: <T>(what: string, look: () => T | Promise<T>, time?: number) => Promise<NonNullable<T>>
+  until: <T>(what: string, look: () => T | Promise<T>, time?: number) => Promise<Exclude<NonNullable<T>, false>>
   step: (text: string) => void
   shot: (name: string) => void
   nodes: () => string[]

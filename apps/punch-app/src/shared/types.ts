@@ -52,7 +52,7 @@ export type ProblemCode =
 
 export type Kind =
   | 'open' | 'send' | 'receive' | 'share_port' | 'use_port' | 'chat' | 'send_clipboard' | 'receive_clipboard' | 'terminal'
-  | 'hosted_terminal' | 'media' | 'pointer' | 'hosted_pointer' | 'phone' | 'hosted_phone' | 'pair'
+  | 'hosted_terminal' | 'media' | 'pointer' | 'hosted_pointer' | 'phone' | 'hosted_phone' | 'tv' | 'pair'
   /** One code for several people, who send files here or get the same ones. Its `id` is the `group` of theirs. */
   | 'collect' | 'hand_out'
 export type SessionState =
@@ -154,6 +154,8 @@ export type ThisDevice = {
   can_control: boolean
   /** It only shows the screens of others. */
   television: boolean
+  /** The version for phones that can neither touch the screen nor read notifications. */
+  basic: boolean
   administrator: boolean
   idle_minutes: number
   max_minutes: number

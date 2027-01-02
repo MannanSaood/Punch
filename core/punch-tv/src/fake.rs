@@ -299,6 +299,8 @@ async fn answer(
                     body: Body::Bytes(answer.0),
                 };
                 let _ = it.send(&mut write).await;
+                // It wants an answer long before anything is shown.
+                send(&mut write, "receiver-0", ALIVE, json!({ "type": "PING" })).await;
                 continue;
             }
             Body::Text(it) => serde_json::from_str(it).unwrap(),

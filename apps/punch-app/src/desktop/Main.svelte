@@ -41,7 +41,7 @@
   const icon: Record<Kind, IconName> = {
     collect: 'receive', hand_out: 'send',
     open: 'code', send: 'send', receive: 'receive', share_port: 'port', use_port: 'port', chat: 'chat',
-    terminal: 'terminal', hosted_terminal: 'terminal', media: 'play', pointer: 'computer', hosted_pointer: 'computer', phone: 'phone', hosted_phone: 'phone', pair: 'devices',
+    terminal: 'terminal', hosted_terminal: 'terminal', media: 'play', pointer: 'computer', hosted_pointer: 'computer', phone: 'phone', hosted_phone: 'phone', tv: 'phone', pair: 'devices',
     send_clipboard: 'clipboard', receive_clipboard: 'clipboard',
   }
   /** Pages that show who can be reached now. */

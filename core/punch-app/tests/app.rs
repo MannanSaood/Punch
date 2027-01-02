@@ -4,6 +4,7 @@
 mod common;
 use common::{setup, switchboard};
 
+use punch_app::tv::{Film, Taken};
 use punch_app::*;
 use punch_core::devices::find::Battery;
 use punch_core::devices::phone::{Hand, Input, Phase, Picture, Screen as Shown, Wish};
@@ -11,6 +12,7 @@ use punch_core::devices::remote::{Action, Button, MediaKey};
 use punch_core::devices::terminal::End;
 use punch_core::devices::Permission;
 use punch_core::ForwardProtocol;
+use punch_tv::fake::{Fake, Mood};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
@@ -1722,6 +1724,154 @@ async fn a_phone_is_seen_and_used_only_after_a_yes_each_time() {
         phone.yes().await;
         assert_eq!(computer.over(&again).await.state, State::Declined);
         assert!(seen.lock().unwrap().is_empty());
+    })
+    .await;
+}
+
+/// Films as long as somebody wants it, and remembers what was asked of it.
+#[derive(Default)]
+struct Camera {
+    runs: Arc<std::sync::atomic::AtomicBool>,
+    asked: Mutex<Vec<String>>,
+    refuses: bool,
+}
+
+impl Filming for Camera {
+    fn start(&self, film: Film) -> anyhow::Result<bool> {
+        self.asked.lock().unwrap().push("start".into());
+        anyhow::ensure!(!self.refuses, "the person said no to Android");
+        self.runs.store(true, SeqCst);
+        let runs = self.runs.clone();
+        std::thread::spawn(move || {
+            // All of it: what is gone counts as the end.
+            let film = film;
+            for number in 0i64.. {
+                if !runs.load(SeqCst) {
+                    return;
+                }
+                let taken = |data| Taken {
+                    is_whole: true,
+                    time: 5_000_000 + number * 33_000,
+                    data,
+                };
+                let _ = film.sounds.try_send(taken(vec![3; 100]));
+                let _ = film.pictures.blocking_send(taken(vec![1; 3000]));
+                std::thread::sleep(Duration::from_millis(33));
+            }
+        });
+        Ok(true)
+    }
+
+    fn fit(&self, width: u32, height: u32) -> anyhow::Result<()> {
+        let size = format!("{width}x{height}");
+        self.asked.lock().unwrap().push(size);
+        Ok(())
+    }
+
+    fn wish(&self, wish: &Wish) -> anyhow::Result<()> {
+        let bits = matches!(wish, Wish::Bits(1..));
+        let wish = if bits { "bits" } else { "other" };
+        self.asked.lock().unwrap().push(wish.into());
+        Ok(())
+    }
+
+    fn stop(&self) {
+        self.runs.store(false, SeqCst);
+    }
+}
+
+/// A phone and a TV near it, which it has found.
+async fn near_a_tv(mood: Mood, camera: Camera) -> (Side, Fake, Arc<Camera>) {
+    let camera = Arc::new(camera);
+    let options = Options {
+        film: Some(camera.clone()),
+        ..Options::default()
+    };
+    let phone = Side::with_options("ws://127.0.0.1:1", "phone", options).await;
+    let tv = Fake::start(mood, 0).await;
+    let file = phone.folder.join("home").join("test-tv");
+    std::fs::write(file, tv.address.to_string()).unwrap();
+    let found = phone.app.find_tvs().await;
+    let found = found.iter().find(|it| it.id == "test").unwrap();
+    assert_eq!((found.name.as_str(), &found.through), ("Test TV", &None));
+    (phone, tv, camera)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tv_shows_this_phone_after_a_yes_until_somebody_ends_it() {
+    within(async {
+        let (mut phone, mut tv, camera) = near_a_tv(Mood::Good, Camera::default()).await;
+        assert!(phone.app.show_on_tv("other").is_ok());
+        let id = loop {
+            // Until the one that does not exist is over
+            match phone.app.show_on_tv("test") {
+                Ok(id) => break id,
+                Err(error) => assert_eq!(error.code, Code::Busy),
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        let question = phone.question().await;
+        let real =
+            matches!(&question.ask, Ask::Tv { name, is_real: false, .. } if name == "Test TV");
+        assert!(real && question.sheet().careful);
+        assert!(camera.asked.lock().unwrap().is_empty());
+        let again = phone.app.show_on_tv("test").unwrap_err();
+        assert_eq!(again.code, Code::Busy);
+        phone.yes().await;
+        let runs = |it: &Session| it.state == State::Running;
+        let session = phone.session(&id, runs).await;
+        assert_eq!(
+            (session.kind, session.guest.as_deref()),
+            (Kind::Tv, Some("Test TV"))
+        );
+        let (mut pictures, mut sounds) = (0, 0);
+        while pictures < 20 || sounds < 20 {
+            let it = tv.shown.recv().await.unwrap();
+            let (count, data) = match it.is_sound {
+                true => (&mut sounds, vec![3; 100]),
+                false => (&mut pictures, vec![1; 3000]),
+            };
+            assert!(it.data == data);
+            *count += 1;
+        }
+        let asked = camera.asked.lock().unwrap().clone();
+        assert_eq!(asked[..2], ["start", "1280x720"]);
+        assert!(asked.contains(&"bits".to_string()), "{asked:?}");
+        assert!(asked.len() < 8, "{asked:?}");
+        phone.app.stop(&id).await.unwrap();
+        let over = phone.over(&id).await;
+        assert_eq!(over.state, State::Stopped);
+        assert!(!camera.runs.load(SeqCst), "it still films");
+        while tv.said.recv().await.unwrap() != "STOP" {}
+        let past = phone.app.history().await.unwrap();
+        assert_eq!(
+            (past[0].kind, past[0].guest.as_str()),
+            (Kind::Tv, "Test TV")
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tv_or_android_can_end_it() {
+    within(async {
+        let (mut phone, _tv, camera) = near_a_tv(Mood::Ends(5), Camera::default()).await;
+        let id = phone.app.show_on_tv("test").unwrap();
+        phone.yes().await;
+        assert_eq!(phone.over(&id).await.state, State::Done);
+        assert!(!camera.runs.load(SeqCst));
+
+        let refuses = Camera {
+            refuses: true,
+            ..Camera::default()
+        };
+        let (mut phone, mut tv, _) = near_a_tv(Mood::Good, refuses).await;
+        let id = phone.app.show_on_tv("test").unwrap();
+        phone.yes().await;
+        assert_eq!(phone.over(&id).await.state, State::Declined);
+        while let Some(said) = tv.said.recv().await {
+            assert!(said != "LAUNCH" && said != "OFFER", "{said}");
+        }
     })
     .await;
 }

@@ -9,7 +9,7 @@ export type Screen =
   | { at: 'send'; to?: string }
   /** What the code is for, if the person came from there. Any code works. */
   | { at: 'receive'; for?: 'chat' | 'ports' }
-  | { at: 'chat' | 'terminal' | 'ports' | 'pair' | 'network' | 'vibration' | 'guide' | 'text' }
+  | { at: 'chat' | 'terminal' | 'ports' | 'pair' | 'network' | 'vibration' | 'guide' | 'text' | 'tv' }
   | { at: 'session' | 'device' | 'remote'; id: string }
   /** Several sessions that were started together. */
   | { at: 'several'; group: string }

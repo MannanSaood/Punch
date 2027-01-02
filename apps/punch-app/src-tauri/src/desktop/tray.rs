@@ -87,7 +87,7 @@ fn line(session: &Session) -> String {
         Kind::Media | Kind::Pointer => "Remote".into(),
         Kind::HostedPointer => "Pointer of this computer".into(),
         Kind::Phone => "Screen of a phone".into(),
-        Kind::HostedPhone => "This screen".into(),
+        Kind::HostedPhone | Kind::Tv => "This screen".into(),
         Kind::Pair => "Pairing".into(),
         Kind::SendClipboard | Kind::ReceiveClipboard => "Clipboard".into(),
     };

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{ReadHalf, WriteHalf};
 use tokio::net::TcpStream;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tokio_rustls::client::TlsStream;
@@ -93,9 +93,11 @@ impl ServerCertVerifier for Any {
     }
 }
 
+type Write = Arc<Mutex<WriteHalf<TlsStream<Box<dyn Both>>>>>;
+
 /// A TV that nothing was shown on yet.
 pub struct Connected {
-    write: WriteHalf<TlsStream<Box<dyn Both>>>,
+    write: Write,
     /// Ends when the connection does.
     heard: mpsc::Receiver<Message>,
     reading: JoinHandle<()>,
@@ -114,17 +116,45 @@ impl Drop for Connected {
     }
 }
 
-async fn read(mut from: ReadHalf<TlsStream<Box<dyn Both>>>, to: mpsc::Sender<Message>) {
+/// Passes on what the TV says. It hangs up if nobody answers when it asks whether
+/// somebody is still there, and a person may think for a while before anything is
+/// shown. So that is answered here, whoever waits for what.
+async fn read(
+    mut from: ReadHalf<TlsStream<Box<dyn Both>>>,
+    write: Write,
+    to: mpsc::Sender<Message>,
+) {
     loop {
-        match Message::receive(&mut from).await {
-            Ok(message) => {
-                if to.send(message).await.is_err() {
-                    return;
-                }
-            }
+        let message = match Message::receive(&mut from).await {
+            Ok(message) => message,
             Err(error) => return tracing::debug!("the TV says nothing more: {error:#}"),
+        };
+        if message.space != space::ALIVE {
+            if to.send(message).await.is_err() {
+                return;
+            }
+        } else if said(&message).is_some_and(|it| it["type"] == "PING") {
+            let body = Body::Text(json!({ "type": "PONG" }).to_string());
+            if send(&write, &message.from, space::ALIVE, body)
+                .await
+                .is_err()
+            {
+                return;
+            }
         }
     }
+}
+
+async fn send(write: &Write, to: &str, space: &str, body: Body) -> anyhow::Result<()> {
+    let message = Message {
+        from: OWN.into(),
+        to: to.into(),
+        space: space.into(),
+        body,
+    };
+    let sending = async { message.send(&mut *write.lock().await).await };
+    let sending = timeout(TIME, sending).await;
+    sending.context("the TV takes nothing more")?
 }
 
 impl Connected {
@@ -165,10 +195,11 @@ impl Connected {
         let own = own.to_vec();
         let (from, write) = tokio::io::split(tls);
         let (to, heard) = mpsc::channel(32);
+        let write = Arc::new(Mutex::new(write));
         let mut it = Self {
-            write,
+            write: write.clone(),
             heard,
-            reading: tokio::spawn(read(from, to)),
+            reading: tokio::spawn(read(from, write, to)),
             next: 1,
             app: None,
             is_real: false,
@@ -196,14 +227,7 @@ impl Connected {
     }
 
     async fn send(&mut self, to: &str, space: &str, body: Body) -> anyhow::Result<()> {
-        let message = Message {
-            from: OWN.into(),
-            to: to.into(),
-            space: space.into(),
-            body,
-        };
-        let sending = timeout(TIME, message.send(&mut self.write)).await;
-        sending.context("the TV takes nothing more")?
+        send(&self.write, to, space, body).await
     }
 
     async fn say(&mut self, to: &str, space: &str, what: Value) -> anyhow::Result<()> {
@@ -218,21 +242,8 @@ impl Connected {
     /// The next message that is not only there to keep the connection. Nothing is
     /// lost if somebody stops waiting.
     async fn next(&mut self) -> anyhow::Result<Message> {
-        loop {
-            let message = self
-                .heard
-                .recv()
-                .await
-                .context("the TV ended the connection")?;
-            if message.space != space::ALIVE {
-                return Ok(message);
-            }
-            if said(&message).is_some_and(|it| it["type"] == "PING") {
-                let from = message.from.clone();
-                self.say(&from, space::ALIVE, json!({ "type": "PONG" }))
-                    .await?;
-            }
-        }
+        let next = self.heard.recv().await;
+        next.context("the TV ended the connection")
     }
 
     /// Start the app that shows a screen, and tell it what comes.

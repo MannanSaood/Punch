@@ -281,6 +281,22 @@ export const say = {
     touchNote: 'Turn on Punch in the Accessibility settings. If it is grey, open the app info of Punch, tap the three dots, and then "Allow restricted settings".',
   },
 
+  tv: {
+    title: 'Show on a TV',
+    looking: 'Looking for TVs',
+    none: 'No TV found yet',
+    noneNote: 'Turn it on, in the same Wi-Fi. It needs Google Cast, as Chromecast and Google TV have.',
+    through: (name: string) => `Through ${name}`,
+    starting: 'Starting',
+    startingNote: 'Some TVs ask there as well.',
+    shown: (name: string) => `${name} shows this phone`,
+    note: 'Everybody there sees the whole screen, also messages that come in. You can leave Punch now.',
+    over: 'Not shown any more',
+    overNote: 'It was ended.',
+    notStarted: ['The TV did not start', 'Check that it is on and in the same Wi-Fi, and try again.'] as [string, string],
+    lost: ['The TV does not answer any more', 'Check that it is on, and try again.'] as [string, string],
+  },
+
   device: {
     title: 'Device',
     name: 'Your name for it',

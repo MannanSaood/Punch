@@ -223,6 +223,8 @@ pub enum Kind {
     Phone,
     /// Another device sees this phone, and can use it.
     HostedPhone,
+    /// A TV shows this phone. Its name is in [`Session::guest`].
+    Tv,
     Pair,
     /// Text of this clipboard for that of a paired device.
     SendClipboard,
@@ -413,6 +415,15 @@ pub enum Ask {
         touches: bool,
         types: bool,
     },
+    /// Show the screen of this phone on this TV? The person here chose it.
+    Tv {
+        /// **Anybody in that network can say that they are a TV, with any name.**
+        name: String,
+        /// The paired device near it, if it is in another network.
+        through: Option<String>,
+        /// Google vouches for it.
+        is_real: bool,
+    },
     /// Do both devices show these words?
     Pair {
         name: String,
@@ -590,6 +601,9 @@ pub struct ThisDevice {
     pub can_control: bool,
     /// It is a TV, which only shows the screens of others.
     pub television: bool,
+    /// The version for phones that can neither touch the screen nor read
+    /// notifications.
+    pub basic: bool,
     pub administrator: bool,
     pub idle_minutes: u32,
     pub max_minutes: u32,

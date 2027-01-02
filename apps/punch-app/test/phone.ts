@@ -14,7 +14,7 @@ type Tools = {
   PACKAGE: string
   work: string
   adb: (...rest: string[]) => string
-  until: <T>(what: string, look: () => T | Promise<T>, time?: number) => Promise<NonNullable<T>>
+  until: <T>(what: string, look: () => T | Promise<T>, time?: number) => Promise<Exclude<NonNullable<T>, false>>
   step: (text: string) => void
   shot: (name: string) => void
   /** A picture that was made here. */
@@ -24,6 +24,9 @@ type Tools = {
   command: (home: string, ...rest: string[]) => Command
   clipboard: (home: string, ...rest: string[]) => Command
   seeing: (home: string, ...rest: string[]) => Command
+  pretendedTv: (...rest: string[]) => Command
+  /** Puts the full version over the one that is there. */
+  becomeFull: () => void
   open: (byIcon?: boolean) => Promise<void>
   attach: () => Promise<Page>
   /** How many pages there are. */
@@ -68,7 +71,7 @@ const WATCH = `(() => {
 })()`
 
 export async function phone(tools: Tools, camera: boolean) {
-  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, clipboard, seeing, open, attach, pages } = tools
+  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, clipboard, seeing, pretendedTv, becomeFull, open, attach, pages } = tools
   let page = await attach()
   const shell = (...rest: string[]) => adb('shell', ...rest)
   const key = (name: string) => shell('input', 'keyevent', name)
@@ -1052,6 +1055,78 @@ export async function phone(tools: Tools, camera: boolean) {
     await press('May send files')
     await tap('Save')
     await until('that it is on', async () => (await page.invoke('devices'))[0].permissions.includes('files'))
+  })
+
+  // Everything until here was the basic version, which most people get.
+  await part('the basic version neither gives the screen away nor reads notifications', async () => {
+    assert.equal((await page.invoke('this_device')).basic, true)
+    const known = shell('dumpsys', 'package', PACKAGE)
+    for (const it of ['.Fingers', '.Mirror']) assert(!known.includes(PACKAGE + it) && !known.includes(`/${it}`), `it has ${it}`)
+    await assert.rejects(page.invoke('ask_notifications', { device: device!.id }))
+    await home()
+    await press('Devices')
+    await press(device!.name)
+    await title('Device')
+    const text = await page.run('document.body.innerText')
+    for (const it of ['Show my notifications', 'This screen']) assert(!text.includes(it), `it offers ${it}`)
+    await home()
+  })
+
+  await part('a TV shows this phone', async () => {
+    const film = join(work, 'tv.h264')
+    // For the emulator, this computer is 10.0.2.2.
+    const tv = pretendedTv('127.0.0.1:18009', film)
+    await says(tv, 'waits')
+    shell(`run-as ${PACKAGE} sh -c 'echo 10.0.2.2:18009 > no_backup/punch/test-tv'`)
+    try {
+      await press('Devices')
+      await press('Show on a TV')
+      await title('Show on a TV')
+      await press('Test TV')
+      await until('the question', () => screen().includes('Show this phone on Test TV'))
+      // It has no key of Google, so a person has to know that.
+      assert(screen().includes('could not prove'), 'it does not warn')
+      await answer('Show it')
+      await until('the question of Android', () => CASTING.test(screen()))
+      shot('phone-tv-android')
+      assert(!tv.said.includes('said LAUNCH'), 'the TV started before the yes to Android')
+      await tap('(Start|Start now|Share screen|Next)')
+      await says(tv, 'picture 1 whole')
+      await until('the page of it', () => page.run(`document.body.innerText.includes('shows this phone')`))
+      shot('phone-tv-shown')
+      // It goes on without Punch in front.
+      key('KEYCODE_HOME')
+      await until('the launcher', isAway)
+      await until('the notification', () => notices().some((it) => it.includes('This phone on Test TV')))
+      const count = () => Number(tv.said.match(/picture (\d+)/g)?.at(-1)?.slice(8) ?? 0)
+      const before = count()
+      shell('cmd', 'statusbar', 'expand-notifications')
+      await until('more pictures', () => count() > before + 2)
+      shot('phone-tv-notification')
+      shell('cmd', 'statusbar', 'collapse')
+      show()
+      await title('This screen')
+      await press('Stop')
+      await says(tv, 'over, ')
+      await until('that nothing is filmed', () => !shell('dumpsys', 'media_projection').includes(PACKAGE), 20_000)
+      assert((await page.invoke('history')).some((it: any) => it.kind === 'tv' && it.guest === 'Test TV'))
+    } finally {
+      shell(`run-as ${PACKAGE} rm -f no_backup/punch/test-tv`)
+      tv.child.kill()
+      console.log(`  the TV said at last: ${tv.said.slice(-400)}`)
+    }
+    await home()
+  })
+
+  await part('the full version goes over the basic one, and keeps everything', async () => {
+    const before = await page.invoke('this_device')
+    page.close()
+    becomeFull()
+    await open()
+    page = await attach()
+    await title('Punch')
+    assert.deepEqual(await page.invoke('this_device'), { ...before, basic: false })
+    assert.deepEqual((await page.invoke('devices')).map((it: any) => it.id), [device!.id])
   })
 
   await part('a computer sees and uses the screen of this phone', async () => {
