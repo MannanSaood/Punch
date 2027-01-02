@@ -30,6 +30,8 @@ type Tools = {
   pages: () => Promise<number>
 }
 const sleep = (time: number) => new Promise((done) => setTimeout(done, time))
+/** How Android asks whether an app may see the screen. */
+const CASTING = /recording or casting with/i
 const CODE = /\b[0-9]{4}-[0-9A-Z]{3}-[0-9A-Z]{3}\b/
 
 /** Scans the code that the camera sees. */
@@ -160,8 +162,10 @@ export async function phone(tools: Tools, camera: boolean) {
     } catch (error) {
       failed.push(name)
       console.error(error)
+      let shown = ''
       try {
-        console.error(`on the phone: ${[...screen().matchAll(/(?:text|content-desc)="([^"]+)"/g)].map((it) => it[1]).join(' | ')}`)
+        shown = screen()
+        console.error(`on the phone: ${[...shown.matchAll(/(?:text|content-desc)="([^"]+)"/g)].map((it) => it[1]).join(' | ')}`)
       } catch {
         // The tool that reads the screen fails now and then.
       }
@@ -170,7 +174,7 @@ export async function phone(tools: Tools, camera: boolean) {
       shell('settings', 'put', 'system', 'font_scale', '1.0')
       shell('wm', 'user-rotation', 'lock', '0')
       // A question of Android stays, even without the app, and covers what comes next.
-      if (/mCurrentFocus=.*mediaprojection/i.test(shell('dumpsys', 'window'))) key('KEYCODE_BACK')
+      if (CASTING.test(shown)) key('KEYCODE_BACK')
       page.close()
       // It may still have a terminal open, and would be busy for the next part.
       host?.child.kill()
@@ -1083,7 +1087,7 @@ export async function phone(tools: Tools, camera: boolean) {
         shot('phone-screen-audio')
         await tap('Don.t allow')
       }
-      await until('the question of Android', () => /mediaprojection/i.test(shell('dumpsys', 'window').match(/mCurrentFocus=.*/)?.[0] ?? ''))
+      await until('the question of Android', () => CASTING.test(screen()))
       shot('phone-screen-android')
       return it
     }
