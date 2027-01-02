@@ -63,7 +63,7 @@ const crowd = (kind: 'collect' | 'hand_out', state: T.SessionState, ...all: Part
   const its = all.map((it, index) => session({ id: `p${index}`, group: 'g', kind: kind === 'collect' ? 'receive' : 'send', files: [invoice], guest: ['Ann', 'Bo with a very long name for a person', null][index]!, ...it }))
   world.overview.sessions.push(session({ id: 'g', group: 'g', kind, files: kind === 'collect' ? [] : [invoice], state }), ...its)
 }
-const joining = { guest: 'Studio', words: ['apple', 'river', 'stone', 'cloud'], files: [], state: { is: 'joining' } } as const
+const joining = { guest: 'Studio', words: ['apple', 'river', 'stone', 'cloud'], files: [], state: { is: 'joining' as const } }
 const typed = `(() => { const it = document.querySelector('.page input'); it.value = 'Ann'; it.dispatchEvent(new Event('input', { bubbles: true })) })()`
 const codeOf = { is: 'code', code: '7421-K7M-Q2X' } as const
 const laptop = { id: 'd2', name: 'work-laptop' }

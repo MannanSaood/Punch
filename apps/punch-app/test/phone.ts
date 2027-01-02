@@ -14,7 +14,7 @@ type Tools = {
   PACKAGE: string
   work: string
   adb: (...rest: string[]) => string
-  until: <T>(what: string, look: () => T | Promise<T>, time?: number) => Promise<NonNullable<T>>
+  until: <T>(what: string, look: () => T | Promise<T>, time?: number) => Promise<Exclude<NonNullable<T>, false>>
   step: (text: string) => void
   shot: (name: string) => void
   /** A picture that was made here. */
@@ -71,7 +71,7 @@ const WATCH = `(() => {
 })()`
 
 export async function phone(tools: Tools, camera: boolean) {
-  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, clipboard, seeing, becomeFull, open, attach, pages } = tools
+  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, clipboard, seeing, pretendedTv, becomeFull, open, attach, pages } = tools
   let page = await attach()
   const shell = (...rest: string[]) => adb('shell', ...rest)
   const key = (name: string) => shell('input', 'keyevent', name)

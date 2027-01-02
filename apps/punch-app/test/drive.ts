@@ -64,13 +64,13 @@ function adbRaw(...rest: string[]): Buffer {
 }
 const adb = (...rest: string[]) => adbRaw(...rest).toString()
 
-async function until<T>(what: string, look: () => T | Promise<T>, time = 60_000): Promise<NonNullable<T>> {
+async function until<T>(what: string, look: () => T | Promise<T>, time = 60_000): Promise<Exclude<NonNullable<T>, false>> {
   const end = Date.now() + time
   let last: unknown
   while (Date.now() < end) {
     try {
       const found = await look()
-      if (found) return found as NonNullable<T>
+      if (found) return found as Exclude<NonNullable<T>, false>
     } catch (error) {
       last = error
     }

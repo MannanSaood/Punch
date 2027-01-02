@@ -950,11 +950,11 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.run(`document.querySelector('.xterm-helper-textarea').focus()`)
     await tab.run(`${stop}.focus()`)
     assert(await tab.run(`document.activeElement.matches('.xterm-helper-textarea')`), 'the terminal keeps the focus')
-    for (const it of [[' ', 'Space', 32, ' '], ['Enter', 'Enter', 13, '\r'], ['l', 'KeyL', 76, 'l']] as const) {
+    for (const [name, code, number, text] of [[' ', 'Space', 32, ' '], ['Enter', 'Enter', 13, '\r'], ['l', 'KeyL', 76, 'l']] as const) {
       await tab.run(`document.activeElement.blur()`)
       await tab.run(`${stop}.focus()`)
       assert(await tab.run(`document.activeElement.matches('.xterm-helper-textarea')`), 'also from nowhere')
-      await key(...it)
+      await key(name, code, number, text)
     }
     // Nothing has the focus.
     await tab.run(`document.activeElement.blur()`)

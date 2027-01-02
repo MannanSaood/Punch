@@ -43,13 +43,13 @@ const began = Date.now()
 const sleep = (time: number) => new Promise((done) => setTimeout(done, time))
 const say = (text: string) => console.log(`${((Date.now() - began) / 1000).toFixed(0).padStart(4)} s  ${text}`)
 
-async function until<T>(what: string, look: () => T | Promise<T>, time = 45_000): Promise<NonNullable<T>> {
+async function until<T>(what: string, look: () => T | Promise<T>, time = 45_000): Promise<Exclude<NonNullable<T>, false>> {
   const end = Date.now() + time
   let last: unknown
   for (;;) {
     try {
       const found = await look()
-      if (found) return found as NonNullable<T>
+      if (found) return found as Exclude<NonNullable<T>, false>
       last = undefined
     } catch (error) {
       last = error
@@ -730,7 +730,7 @@ try {
   await open('--send', ...all)
   await until('the picked files', async () => (await invoke('overview')).picked.length === all.length)
   for (const [name, part] of Object.entries({ files, devices, restart })) if (args.only.split(',').includes(name)) await part()
-  assert.deepEqual(main.problems, [], 'the page had errors')
+  assert.deepEqual(main!.problems, [], 'the page had errors')
 } catch (error) {
   console.error(error)
   results.push({ name: 'the test itself', result: 'FAILED', why: String(error) })
