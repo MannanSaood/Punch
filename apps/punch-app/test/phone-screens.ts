@@ -288,9 +288,10 @@ async function examineAll() {
     try {
       await tab.show(it.scene, it.look)
       let wrong = await tab.run(examine)
-      for (let it = 0; it < 6 && wrong.length; it += 1) {
-        // The first page of a browser that has just started takes longer to settle.
+      for (let more = 0; more < 3 && wrong.length; more += 1) {
+        // A browser that has just started still changes its size under the first page.
         await sleep(500)
+        await tab.show(it.scene, it.look)
         wrong = await tab.run(examine)
       }
       for (const it of wrong) report(`${name}: ${it}`)
