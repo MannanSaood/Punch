@@ -33,7 +33,26 @@ export async function television(tools: Tools) {
   await open()
   let page = await attach()
   const title = (text: string) =>
-    until(`the title ${text}`, () => page.run(`document.querySelector('main h1')?.innerText === ${JSON.stringify(text)}`))
+    until(`the title ${text}`, () => page.run(`document.querySelector('main h1')?.innerText === ${JSON.stringify(text)}`)).catch(async (error) => {
+      const heard = await page.run('window.heard ?? []').catch(() => 'nothing any more')
+      throw new Error(`${error.message}, and the page heard ${JSON.stringify(heard)}`)
+    })
+  /** An app that just started may miss a key. A person presses again, but not
+   * for long. "Up" changes nothing at the top of the page. */
+  const hears = async () => {
+    await page.run(`(() => {
+      window.heard = []
+      for (const name of ['keydown', 'click', 'popstate'])
+        addEventListener(name, (it) => window.heard.push([name, it.key ?? '', document.activeElement?.innerText ?? ''].join(' ')), true)
+    })()`)
+    const start = Date.now()
+    for (let missed = 0; ; missed += 1) {
+      key('DPAD_UP')
+      await sleep(300)
+      if (await page.run('window.heard.length')) return console.log(`  keys that were missed: ${missed}, heard after ${Date.now() - start} ms`)
+      assert(Date.now() - start < 10_000, 'the page does not hear the remote control')
+    }
+  }
   /** Goes to a button in the page with the arrows, and presses it. */
   const press = async (text: string) => {
     for (const way of ['DPAD_DOWN', 'DPAD_UP'])
@@ -72,6 +91,7 @@ export async function television(tools: Tools) {
   assert.equal(here.television, true)
   assert.notEqual(here.name, 'My device')
   await title(here.name)
+  await hears()
   shot('tv-first')
 
   const changing = page.invoke('change_settings', { change: { server } })
@@ -139,6 +159,7 @@ export async function television(tools: Tools) {
   await open()
   page = await attach()
   await title(here.name)
+  await hears()
   await press(device.name)
   await title(device.name)
   await press('Do not let it')
