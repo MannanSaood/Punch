@@ -17,6 +17,9 @@ done
 export PATH=$sdk/platform-tools:$PATH
 export ANDROID_AVD_HOME=${RUNNER_TEMP:-/tmp}/avd
 mkdir -p "$ANDROID_AVD_HOME" "$shots"
+# The emulator of a TV only listens to the key that is there when it starts.
+mkdir -p ~/.android
+[ -f ~/.android/adbkey ] || adb keygen ~/.android/adbkey
 echo no | "$tools/avdmanager" create avd --force --name tv --package "$image" --device tv_1080p
 "$sdk/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim -no-snapshot \
     -gpu swiftshader_indirect -memory 2048 > emulator-tv.txt 2>&1 &
@@ -25,8 +28,10 @@ PUNCH_PORT=18470 "$server" &
 signalling=$!
 # The next test starts both again, and the image needs a lot of room.
 end() {
-    adb logcat -d > "$shots/logcat-tv.txt" || true
-    adb emu kill || true
+    # Some of these wait forever for an emulator that did not start.
+    timeout 60 adb logcat -d > "$shots/logcat-tv.txt" || true
+    timeout 30 adb emu kill || true
+    timeout 60 tail --pid="$emulator" -f /dev/null || kill -9 "$emulator" || true
     wait "$emulator" || true
     kill "$signalling" || true
     "$tools/avdmanager" delete avd --name tv || true
@@ -35,6 +40,7 @@ end() {
 trap end EXIT
 if ! timeout 300 adb wait-for-device shell \
     'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'; then
+    adb devices -l
     tail -50 emulator-tv.txt
     exit 1
 fi
