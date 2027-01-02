@@ -203,3 +203,45 @@ async fn guessing_ends_a_code_for_a_group() {
     })
     .await;
 }
+
+/// Nobody is turned away for coming at the same moment as somebody else, and
+/// whoever says nothing only holds them up for a while.
+#[tokio::test(flavor = "multi_thread")]
+async fn everybody_can_enter_the_code_at_the_same_time() {
+    within(async {
+        let server = switchboard().await;
+        let mut host = host(&server, Way::HandOut).await;
+        let code = host.code().reveal().to_string();
+        let guests = (0..6).map(|number| {
+            let (server, code) = (server.clone(), code.clone());
+            tokio::spawn(async move {
+                let visit = guest(&server, &code).await.meet().await.unwrap();
+                let words = visit.words().to_vec();
+                let asked = visit.receive(&format!("Guest {number}")).await;
+                let refused = asked.err().as_ref().and_then(kind);
+                assert_eq!(refused, Some(FailureKind::Declined));
+                words
+            })
+        });
+        let guests: Vec<_> = guests.collect();
+        let mut people = tokio::task::JoinSet::new();
+        for _ in 0..6 {
+            let arrival = host.next().await.unwrap().expect("the code still works");
+            people.spawn(async move {
+                let person = arrival.meet(OperationContext::default()).await.unwrap();
+                let words = person.words().to_vec();
+                person.decline().await;
+                words
+            });
+        }
+        let mut seen: Vec<_> = people.join_all().await;
+        let mut shown = vec![];
+        for guest in guests {
+            shown.push(guest.await.unwrap());
+        }
+        seen.sort();
+        shown.sort();
+        assert_eq!(seen, shown);
+    })
+    .await;
+}

@@ -256,9 +256,12 @@ impl Watches {
         let context = context.clone();
         let mut track = Track::default();
         let link = Arc::new(Link::default());
-        if start.purpose != Purpose::Paired {
+        match start.purpose {
+            // Both decide once somebody said yes.
+            Purpose::Paired => {}
+            Purpose::Group if start.hosting || !start.direct_only => {}
             // A person has just exchanged a code for this.
-            link.decide_guessing(true);
+            _ => link.decide_guessing(true),
         }
         let watching = Arc::clone(&link);
         let close = connection.weak_handle();

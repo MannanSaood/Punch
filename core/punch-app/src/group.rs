@@ -82,10 +82,12 @@ impl App {
         };
         let (shown, its) = (group.shown.clone(), group.id.clone());
         let id = self.begin(kind, None, move |run| async move {
+            // Before anything happens: it decides what is kept about them.
+            run.update(|it| it.group = Some(group.id.clone()));
             run.state(State::Joining);
             let person = arrival.meet(run.context.clone()).await?;
             run.update(|it| {
-                it.guest = Some(person.name().into());
+                it.guest = Some(unquoted(person.name()));
                 it.words = words(person.words());
             });
             match &group.files {
@@ -119,26 +121,36 @@ impl App {
 
 impl Run {
     /// Wait until no other question of this group is open, and ask this one.
-    async fn ask_in_turn(&self, group: &Group, person: &Person, ask: Ask) -> crate::Answered {
+    async fn ask_in_turn(
+        &self,
+        group: &Group,
+        person: &Person,
+        ask: impl FnOnce() -> Ask,
+    ) -> crate::Answered {
         let cancelled = self.context.cancellation_token();
         let _turn = tokio::select! {
             turn = group.turn.lock() => turn,
             () = person.gone() => return crate::Answered::Gone,
             () = cancelled.cancelled() => return crate::Answered::No,
         };
-        self.ask(ask, crate::OWN_QUESTION, person.gone()).await
+        let answered = self.ask(ask(), crate::OWN_QUESTION, person.gone()).await;
+        // Nothing stays of somebody whom nobody here has answered.
+        if !matches!(answered, crate::Answered::Gone) {
+            self.met();
+        }
+        answered
     }
 
     async fn take_from(self, group: &Group, person: Person) -> anyhow::Result<()> {
         let files = person.files().to_vec();
         let shown: Vec<_> = files.iter().map(FileInfo::from).collect();
         self.update(|it| it.files = shown.clone());
-        self.met();
         let name = name_for(person.name());
-        let ask = Ask::Files {
+        let all = self.app.folder();
+        let ask = || Ask::Files {
             files: shown,
             folder: Path::new(&self.app.saved_in())
-                .join(&name)
+                .join(free_name(&all, &name))
                 .to_string_lossy()
                 .into_owned(),
             existing: vec![],
@@ -150,14 +162,17 @@ impl Run {
             crate::Answered::No => vec![],
             crate::Answered::Gone => return Err(left()),
         };
-        let all = self.app.folder();
-        log_choice(&files, &wanted, &person.id(), &all.join(&name)).await?;
         if wanted.is_empty() {
+            log_choice(&files, &wanted, &person.id(), &all.join(&name)).await?;
             person.decline().await;
             return Err(declined());
         }
         self.state(State::Running);
         let folder = new_folder(&all, &name).await?;
+        if let Err(error) = log_choice(&files, &wanted, &person.id(), &folder).await {
+            clear_rests(&folder).await;
+            return Err(error);
+        }
         let taken = person.take(&folder, &wanted).await;
         let still_there = clear_rests(&folder).await;
         if self.app.0.options.deliver.is_some() {
@@ -172,8 +187,7 @@ impl Run {
     }
 
     async fn give_to(self, group: &Group, person: Person, files: &Prepared) -> anyhow::Result<()> {
-        self.met();
-        let ask = Ask::LetIn {
+        let ask = || Ask::LetIn {
             guest: stranger(&person),
             files: group.shown.len() as u32,
             bytes: group.shown.iter().map(|it| it.size).sum(),
@@ -202,7 +216,7 @@ impl Run {
                 Way::Collect => Kind::Send,
                 Way::HandOut => Kind::Receive,
             };
-            it.guest = Some(host);
+            it.guest = Some(unquoted(&host));
             it.words = words(visit.words());
             it.state = State::Joining;
         });
@@ -247,19 +261,44 @@ impl Run {
 
 fn stranger(person: &Person) -> Stranger {
     Stranger {
-        name: person.name().into(),
+        name: unquoted(person.name()),
         words: words(person.words()),
     }
+}
+
+/// Names that people type are shown in quotation marks, and must not be able to
+/// end them.
+fn unquoted(name: &str) -> String {
+    let marks = |it: char| {
+        matches!(
+            it,
+            '"' | '\u{201c}'..='\u{201f}' | '\u{2033}' | '\u{2036}' | '\u{ab}' | '\u{bb}'
+        ) || matches!(
+            it,
+            '\u{275d}' | '\u{275e}' | '\u{301d}'..='\u{301f}' | '\u{ff02}'
+        )
+    };
+    name.replace(marks, "'")
+}
+
+fn numbered(name: &str) -> impl Iterator<Item = String> + '_ {
+    (1..1000).map(move |number| match number {
+        1 => name.to_string(),
+        _ => format!("{name} ({number})"),
+    })
+}
+
+/// What [`new_folder`] is most likely going to use.
+fn free_name(place: &Path, name: &str) -> String {
+    let free = numbered(name).find(|it| !place.join(it).exists());
+    free.unwrap_or_else(|| name.to_string())
 }
 
 /// Always a new one: two people can type the same name.
 async fn new_folder(place: &Path, name: &str) -> anyhow::Result<PathBuf> {
     tokio::fs::create_dir_all(place).await?;
-    for number in 1..1000 {
-        let folder = match number {
-            1 => place.join(name),
-            _ => place.join(format!("{name} ({number})")),
-        };
+    for name in numbered(name) {
+        let folder = place.join(name);
         match tokio::fs::create_dir(&folder).await {
             Ok(()) => return Ok(folder),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -267,4 +306,16 @@ async fn new_folder(place: &Path, name: &str) -> anyhow::Result<PathBuf> {
         }
     }
     anyhow::bail!("there are too many folders with this name")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_cannot_end_its_own_quotation_marks() {
+        let name = "Ann\u{201d} (paired phone \u{201c}Pixel";
+        assert_eq!(unquoted(name), "Ann' (paired phone 'Pixel");
+        assert_eq!(unquoted("Jo O\u{2019}Neil"), "Jo O\u{2019}Neil");
+    }
 }

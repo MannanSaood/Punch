@@ -569,6 +569,20 @@ async fn files_of_several_people_go_into_a_folder_each() {
         let folders = std::fs::read_dir(host.folder.join("downloads")).unwrap();
         assert_eq!(folders.count(), 2);
 
+        // Nothing is kept about somebody who was not answered.
+        let its = enter(&mut guests[0], &code).await;
+        let picked = [guests[0].pick("more.txt", b"more").await];
+        let name = "Gone \u{201d}soon";
+        guests[0].app.join_group(&its.id, name, &picked).unwrap();
+        let asked = host.question().await;
+        let title = asked.sheet().title;
+        assert!(title.starts_with("\u{201c}Gone 'soon\u{201d} "), "{title}");
+        guests[0].app.stop(&its.id).await.unwrap();
+        host.over(&asked.session.unwrap()).await;
+        let past = host.app.history().await.unwrap();
+        assert!(past.iter().any(|it| it.guest == "Bo"));
+        assert!(!past.iter().any(|it| it.guest.starts_with("Gone")));
+
         // The code ends, and who was there stays in the list.
         host.app.stop(&group).await.unwrap();
         assert_eq!(host.over(&group).await.state, State::Stopped);

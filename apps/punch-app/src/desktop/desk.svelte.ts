@@ -92,7 +92,9 @@ export class Desk {
   /** The page changed by itself. Nobody may be left without a focus. */
   async settle() {
     await tick()
-    if (document.activeElement === document.body) document.getElementById('title')?.focus({ preventScroll: true })
+    const on = document.activeElement
+    // A button that was just turned off loses it a moment later.
+    if (on === document.body || on?.matches(':disabled')) document.getElementById('title')?.focus({ preventScroll: true })
   }
 
   say(text: string) {

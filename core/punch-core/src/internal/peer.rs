@@ -12,6 +12,7 @@ use super::rendezvous::{self, Host, Paired};
 use crate::{ConnectionKind, Failure, FailureKind, OperationContext, SessionEvent};
 use anyhow::Context;
 use data_encoding::BASE64;
+use futures_util::future::BoxFuture;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use iroh::endpoint::{
     presets, AckFrequencyConfig, Builder, Connection, ConnectionError, Endpoint, PortmapperConfig,
@@ -348,7 +349,7 @@ pub(crate) fn endpoint_builder(purpose: Purpose, mode: RelayMode) -> Builder {
     let builder = Endpoint::builder(presets::Minimal)
         .relay_mode(mode)
         .portmapper_config(PortmapperConfig::Disabled) // See map_port.
-        .transport_config(transport())
+        .transport_config(transport(purpose))
         .alpns(vec![purpose.alpn().to_vec()]);
     #[cfg(feature = "nat-lab")]
     let builder = lab::adjust(builder);
@@ -374,10 +375,19 @@ pub(crate) fn make_room(connection: &Connection, streams: usize) {
     connection.set_receive_window(STREAM_WINDOW.saturating_mul(streams).into());
 }
 
+/// The same for somebody who came with the code of a group and was not let in
+/// yet. They only say who they are.
+const STRANGERS_WINDOW: u32 = 256 * 1024;
+
+/// For a connection that had only [`STRANGERS_WINDOW`] so far.
+pub(super) fn let_in(connection: &Connection) {
+    connection.set_receive_window(WINDOW.into());
+}
+
 /// The usual way, CUBIC, takes each lost packet as a sign of a full line and slows
 /// down a lot. Wi-Fi and mobile data lose some all the time. So `flow` goes by how
 /// fast packets arrive instead.
-fn transport() -> QuicTransportConfig {
+fn transport(purpose: Purpose) -> QuicTransportConfig {
     #[cfg(feature = "nat-lab")]
     if std::env::var_os("NAT_LAB_OLD").is_some() {
         return QuicTransportConfig::default();
@@ -390,9 +400,18 @@ fn transport() -> QuicTransportConfig {
         .ack_eliciting_threshold(10u32.into())
         .max_ack_delay(Some(Duration::from_millis(5)))
         .reordering_threshold(0u32.into());
-    QuicTransportConfig::builder()
+    let mut builder = QuicTransportConfig::builder();
+    // Only the device with the code is opened for this purpose.
+    let window = match purpose {
+        Purpose::Group => {
+            builder = builder.datagram_receive_buffer_size(None);
+            STRANGERS_WINDOW
+        }
+        _ => WINDOW,
+    };
+    builder
         .stream_receive_window(STREAM_WINDOW.into())
-        .receive_window(WINDOW.into())
+        .receive_window(window.into())
         .send_window(WINDOW.into())
         .packet_threshold(u32::MAX)
         .time_threshold(LOST_AFTER)
@@ -822,20 +841,25 @@ pub(super) async fn exchange(
 
 /// Accept the connection made by `expected`. Others cannot hold it up.
 async fn accept_from(endpoint: &Endpoint, expected: EndpointId) -> anyhow::Result<Connection> {
-    accept_any(endpoint, |id| *id == expected).await
+    accept_any(endpoint, &mut Handshakes::new(), |id| *id == expected).await
 }
 
-/// The same for several who are expected.
+/// Connections that are being made. Dropping this breaks them off.
+pub(super) type Handshakes = FuturesUnordered<BoxFuture<'static, HandshakeResult>>;
+type HandshakeResult = Result<Connection, iroh::endpoint::ConnectingError>;
+
+/// The same for several who are expected. Use the same `handshakes` for all of
+/// them, or the first one who is here breaks off those who are not yet.
 pub(super) async fn accept_any(
     endpoint: &Endpoint,
+    handshakes: &mut Handshakes,
     expected: impl Fn(&EndpointId) -> bool,
 ) -> anyhow::Result<Connection> {
-    let mut handshakes = FuturesUnordered::new();
     loop {
         tokio::select! {
             incoming = endpoint.accept(), if handshakes.len() < MAX_PENDING_HANDSHAKES => {
                 let incoming = incoming.context("the network endpoint was closed")?;
-                handshakes.push(async move { incoming.await });
+                handshakes.push(Box::pin(async move { incoming.await }));
             }
             Some(result) = handshakes.next() => match result {
                 Ok(connection) if expected(&connection.remote_id()) => return Ok(connection),

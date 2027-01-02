@@ -422,13 +422,16 @@ A paired computer sees the screen of an Android phone and uses it with its mouse
 
 Somebody collects files from several people, or gives the same files to several people, with one code. None of them has to be paired. It went ahead without the owner looking at this design.
 
-- **The code only brings people here. It lets nobody in.** Everybody gets a question of their own on the device with the code, one after the other. Without a yes, nothing is sent in either direction, and whoever waits for files does not even learn what there is: not the names, not how many, not the size.
-- **The code is made and checked like every other one**, so each person proves that they know it and the server never sees it. What is different: it works more than once. It ends after 10 minutes, after 5 wrong tries in total, or with "Close the code". At most 16 people are there at the same time. Who was there when it ended can finish.
-- **Names prove nothing.** People type them, and anyone with the code can type any name, also the one of a paired device. So the question puts the name in quotation marks and says that this is not a paired device.
-- **Words to compare.** Both sides show the same four words for each person, made like those of [pairing](#pairing): each side commits to a random number before it sees the other one, and the words belong to this one encrypted connection. Somebody in between, who knows the code, cannot make them match, apart from luck. **This only helps if people compare them**, and nobody has to. No permanent key is shown to the other side.
-- **Everybody has a connection of their own**, encrypted from end to end. Nobody learns who else is there, or sees the files of others. One that breaks off, declines or misbehaves does not disturb the rest.
-- **Each person gets a new folder** when files are collected, named after them: "Ann", then "Ann (2)". What a name could do to a path is taken out first, and a name that is not safe on every system becomes "Guest". Nothing is ever overwritten. Files that arrive only in part are taken away again.
+- **The code only brings people here. It lets nobody in.** Everybody gets a question of their own on the device with the code, one after the other. Without a yes, no file is sent in either direction. Whoever waits for files does not even learn what there is: not the names, not how many, not the size. Whoever wants to send some tells their names, sizes and checksums with the question. And before any question, both devices learn each other's addresses, as with every code.
+- **The code is made and checked like every other one**, so each person proves that they know it and the server never sees it. What is different: it works more than once. It ends after 10 minutes, after 5 wrong tries in total, or with "Close the code". At most 16 people are there at the same time. Who was there when it ended can finish. If the last one was just on the way, the screen can take up to half a minute to show that the code ended, but nobody new gets in.
+- **Names prove nothing.** People type them, and anyone with the code can type any name, also the one of a paired device. So the question puts the name in quotation marks, which a name cannot contain, and says that this is not a paired device.
+- **Words to compare.** Both sides show the same four words for each person, made like those of [pairing](#pairing): the device with the code commits to a random number before it sees that of the other one, and the words belong to this one encrypted connection. Somebody in between, who knows the code, cannot make them match, apart from luck. **This only helps if people compare them**, and nobody has to. No permanent key is shown to the other side.
+- **Everybody has a connection of their own**, encrypted from end to end. Nobody learns who else is there, or sees the files of others. One that breaks off or declines does not disturb the rest.
+- **Little can be done to this device before the yes.** Until then, it keeps at most 256 KB of what somebody sends, writes nothing about them into the history, and [guesses no ports](#finding-a-paired-device) for them, because that sends thousands of packets to an address that they name. After a yes, it does that for one person after the other. With "direct only", guessing has to come first, and happens at most three times for a code.
+- **People who come at the same moment wait for each other**, up to 16 of them on the server. Each has 8 seconds for every answer there, which takes no person. So somebody who says nothing holds up the others, but only for a while.
+- **Each person gets a new folder** when files are collected, named after them: "Ann", then "Ann (2)". What a name could do to a path is taken out first, and a name that is not safe on every system becomes "Guest". Nothing is ever overwritten. Files that arrive only in part are taken away again, unless Punch itself is ended meanwhile.
 - **The same checks as for any file**: names, risk, size and checksum. The question lists the files, risky ones first, with the same warnings, and each can be left out. Which ones were taken is in the log of transfers.
+- **Before it was merged, an AI reviewer who only read the code** found nine defects. It found no way to get files without a yes, or to write outside the folder of a person. The worst were that people who came at the same moment broke off each other, and that somebody who had not been let in could make this device send thousands of packets to any address. Eight are fixed. The ninth is the half minute above, which was shortened from two. Nobody from outside has reviewed it.
 
 ## The apps
 
@@ -464,9 +467,11 @@ Somebody collects files from several people, or gives the same files to several 
 | Messages for one call on the server | 64, 16 KB each (as today) |
 | Time for a caller to connect and prove itself | 15 seconds |
 | Failed or abandoned calls from one device | Growing pause, up to a minute |
-| Guessing ports, which sends thousands of packets | Only after a session was allowed, 3 times in 5 minutes for one device |
+| Guessing ports, which sends thousands of packets | Paired devices: only after a session was allowed, 3 times in 5 minutes for one device. One code for several people: see [there](#one-code-for-several-people) |
 | Sessions at once for one device | 8 |
 | One code for several people | 16 people at a time, 10 minutes, 5 wrong tries for all of them together |
+| People who wait for their turn with one code | 16. Everybody has 8 seconds for each answer |
+| What somebody can send who was not let in with such a code | 256 KB at a time |
 | Typing a name and choosing files with such a code | 10 minutes |
 | Questions at once | One for each device, 8 in total |
 
@@ -516,7 +521,8 @@ There is one version of the paired protocol. It is part of the name of the proto
 | Everybody who sees the TV sees what is on the screen, also codes, questions of Punch and messages that come in. The TV itself could keep it | The window says so. Show one window instead of the whole screen |
 | A device that may use the TVs near another one can show anything there at any time, and nobody is asked | Somebody near the TV may not have the helper in the hand. It is off at first, and ends with one switch |
 | Google Cast does not notice if somebody in the same network changes the pictures on the way | It is how Google Cast works. They cannot see them, but they could make them unreadable |
-| Whoever has a code for several people can take all places, or end it with wrong tries, and learns the name and the IP address of the device that made it | The code is meant to be passed around. Nothing is lost but the code, and a new one takes a moment |
+| Anybody can guess the four digits that the server knows, and then end a code with wrong tries, or keep others waiting by saying nothing, again and again. This is true for every code | Nothing is lost but the code, and a new one takes a moment. The server slows it down for each address |
+| Whoever has a code for several people can take all places, and learns the name and the IP address of the device that made it | The code is meant to be passed around |
 | Somebody with such a code types the name of somebody else | The question says that names prove nothing, and the words settle it if both sides compare them |
 | No limit to how much one person offers | The question shows the size before anything is sent |
 | A link that somebody opens can lead to a harmful page | The question shows all of it before anything happens |

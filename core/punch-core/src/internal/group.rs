@@ -10,8 +10,8 @@ use super::devices::{checked_name, wire};
 use super::direct::{Control, Link};
 use super::path::{Start, Watches};
 use super::peer::{
-    accept_any, exchange, knock, wait_for_direct, Hello, Hosting, Joined, Patience, Polite,
-    Purpose, ARRIVAL_TIMEOUT, CLOSE_DECLINED, CLOSE_DONE, CLOSE_FAILED, CONTROL_TIMEOUT,
+    accept_any, exchange, knock, let_in, wait_for_direct, Handshakes, Hello, Hosting, Joined,
+    Patience, Polite, Purpose, CLOSE_DECLINED, CLOSE_DONE, CLOSE_FAILED, CONTROL_TIMEOUT,
 };
 use super::rendezvous::Host;
 use super::transfer::{
@@ -26,6 +26,7 @@ use iroh::EndpointId;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::{mpsc, Notify, OwnedSemaphorePermit, Semaphore};
@@ -35,12 +36,14 @@ use tokio::task::JoinSet;
 pub const CODE_LIFETIME: Duration = Duration::from_secs(10 * 60);
 /// At the same time.
 pub const MOST_PEOPLE: usize = 16;
+/// From knowing where this device is to being connected.
+const ON_THE_WAY: Duration = Duration::from_secs(30);
 /// To type a name and choose files.
 const TIME_TO_CHOOSE: Duration = Duration::from_secs(10 * 60);
 /// For the messages that need no person.
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(20);
 /// For a guest to take what it was told through the server.
-const FAREWELL: Duration = Duration::from_secs(10);
+const FAREWELL: Duration = Duration::from_secs(5);
 const LABEL: &str = "punch group words 1";
 
 /// Which way the files go.
@@ -96,6 +99,52 @@ pub(crate) fn fuzz(data: &[u8]) {
         let _ = check_offer(request.files);
     }
     let _ = wire::parse::<Admission>(data);
+}
+
+// ─── Guessing ports ───
+
+/// Guessing a port sends thousands of packets to an address that the guest
+/// names. So it waits for a yes, and happens for one guest after the other.
+struct Guessing {
+    turn: Semaphore,
+    /// How often it may still happen for somebody who was not let in yet.
+    early: AtomicU32,
+}
+
+/// Only for direct connections alone, where nothing can be asked before.
+const EARLY_GUESSES: u32 = 3;
+/// Iroh nearly always needs less, and then there is nothing to guess.
+const WITHOUT_GUESSING: Duration = Duration::from_secs(2);
+const GUESSING: Duration = Duration::from_secs(15);
+
+impl Guessing {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            turn: Semaphore::new(1),
+            early: AtomicU32::new(EARLY_GUESSES),
+        })
+    }
+
+    fn allow(self: &Arc<Self>, link: &Arc<Link>, early: bool) {
+        let (guessing, link) = (Arc::clone(self), Arc::clone(link));
+        tokio::spawn(async move {
+            if early {
+                let less = |left: u32| left.checked_sub(1);
+                if link.direct(WITHOUT_GUESSING).await
+                    || (guessing.early)
+                        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, less)
+                        .is_err()
+                {
+                    return;
+                }
+            }
+            let Ok(_turn) = guessing.turn.acquire().await else {
+                return;
+            };
+            link.decide_guessing(true);
+            link.direct(GUESSING).await;
+        });
+    }
 }
 
 // ─── The device with the code ───────────────────────────────────────────────
@@ -173,11 +222,14 @@ impl GroupHost {
         gathering.spawn(async move {
             let (endpoint, port) = hosting;
             let guests = Arc::new(Guests::default());
+            let guessing = Guessing::new();
             let inviting = invite(host, &endpoint, about, direct_only, &guests);
             let inviting = tokio::time::timeout(lifetime, inviting);
             let accepting = async {
+                let mut handshakes = Handshakes::new();
                 loop {
-                    let connection = accept_any(&endpoint, |id| guests.knows(id)).await?;
+                    let knows = |id: &EndpointId| guests.knows(id);
+                    let connection = accept_any(&endpoint, &mut handshakes, knows).await?;
                     // Somebody else could not have this key, and it counts once.
                     let Some(guest) = guests.take(&connection.remote_id()) else {
                         continue;
@@ -187,6 +239,7 @@ impl GroupHost {
                         endpoint: Arc::clone(&endpoint),
                         direct_only: guest.direct_only,
                         way,
+                        guessing: Arc::clone(&guessing),
                         place: guest.place,
                         _port: Arc::clone(&port),
                     };
@@ -201,7 +254,7 @@ impl GroupHost {
                     // Those who were told where to go may still arrive.
                     tokio::select! {
                         () = guests.nobody() => {}
-                        () = tokio::time::sleep(ARRIVAL_TIMEOUT) => {}
+                        () = tokio::time::sleep(ON_THE_WAY) => {}
                         _ = &mut accepting => {}
                     }
                     ended.unwrap_or(Ok(()))
@@ -238,6 +291,7 @@ async fn invite(
     direct_only: bool,
     guests: &Arc<Guests>,
 ) -> anyhow::Result<()> {
+    host.hurry();
     let about = serde_json::to_value(about)?;
     let places = Arc::new(Semaphore::new(MOST_PEOPLE));
     loop {
@@ -265,7 +319,7 @@ async fn invite(
         let mut knocking = JoinSet::new();
         let (knocked, waiting) = (Arc::clone(endpoint), Arc::clone(guests));
         knocking.spawn(async move {
-            let _ = tokio::time::timeout(ARRIVAL_TIMEOUT, async {
+            let _ = tokio::time::timeout(ON_THE_WAY, async {
                 knock(&knocked, address).await;
                 std::future::pending::<()>().await;
             })
@@ -291,6 +345,7 @@ pub struct Arrival {
     endpoint: Arc<Polite>,
     direct_only: bool,
     way: Way,
+    guessing: Arc<Guessing>,
     place: OwnedSemaphorePermit,
     _port: Arc<JoinSet<()>>,
 }
@@ -329,6 +384,9 @@ impl Arrival {
         };
         let mut watches = Watches::default();
         let link = watches.add(&connection, &self.endpoint, &context, start);
+        if self.direct_only {
+            self.guessing.allow(&link, true);
+        }
         wait_for_direct(
             &connection,
             &link,
@@ -363,6 +421,7 @@ impl Arrival {
             words,
             way: self.way,
             direct_only: self.direct_only,
+            guessing: self.guessing,
             connection,
             send,
             watches,
@@ -382,6 +441,7 @@ pub struct Person {
     words: Vec<&'static str>,
     way: Way,
     direct_only: bool,
+    guessing: Arc<Guessing>,
     connection: Connection,
     send: SendStream,
     watches: Watches,
@@ -428,6 +488,8 @@ impl Person {
         anyhow::ensure!(self.way == Way::Collect, "nothing is collected");
         let taken = async {
             let wanted = Wanted::new(&self.files, chosen, folder, OnConflict::KeepBoth)?;
+            let_in(&self.connection);
+            self.guessing.allow(&self.link, false);
             let yes = Admission { files: vec![] };
             let context = &self.context;
             let admitting = wire::send(&mut self.send, &yes);
@@ -445,6 +507,7 @@ impl Person {
         anyhow::ensure!(self.way == Way::HandOut, "nothing is handed out");
         let files = &*files.0;
         let given = async {
+            self.guessing.allow(&self.link, false);
             let yes = Admission {
                 files: offer(&files.metas()),
             };
@@ -624,6 +687,7 @@ impl Visit {
             Some(_) => Failure::new(FailureKind::Lost, "the other device did not wait").into(),
             None => error,
         })?;
+        self.joined.allow_guessing();
         self.context.emit(SessionEvent::State {
             state: "accepted".into(),
         });

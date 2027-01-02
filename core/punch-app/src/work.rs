@@ -944,7 +944,10 @@ impl App {
     fn heard(&self, id: &str, event: SessionEvent) {
         match event {
             SessionEvent::ConnectionEstablished { connection } => {
-                self.with_entry(id, |it| it.met = true);
+                // Who came with the code of a group has not been answered yet.
+                self.with_entry(id, |it| {
+                    it.met |= it.session.group.is_none() || it.session.peer.is_some();
+                });
                 self.update(id, |it| {
                     it.connection = Some(connection);
                     let direct = connection == ConnectionKind::Direct;
@@ -1161,6 +1164,33 @@ fn ends_with(path: &Path, endings: &[&str]) -> bool {
 /// Take away what did not arrive completely in the folder of a person, and the
 /// folder if nothing else is there. Says whether it still exists.
 pub(crate) async fn clear_rests(folder: &Path) -> bool {
+    // A small file may still be on its way to the disk.
+    for _ in 0..5 {
+        if !clear_once(folder).await {
+            return false;
+        }
+        if !has_rests(folder).await {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    true
+}
+
+async fn has_rests(folder: &Path) -> bool {
+    let Ok(mut all) = tokio::fs::read_dir(folder).await else {
+        return false;
+    };
+    while let Ok(Some(it)) = all.next_entry().await {
+        if ends_with(&it.path(), &OWN) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Says whether the folder is still there.
+async fn clear_once(folder: &Path) -> bool {
     if let Ok(mut all) = tokio::fs::read_dir(folder).await {
         while let Ok(Some(it)) = all.next_entry().await {
             let path = it.path();

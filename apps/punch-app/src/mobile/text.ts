@@ -166,7 +166,7 @@ export const say = {
     wrong_code: ['That code is not correct', 'Check it and try again. Nothing was received. After a few wrong tries the code is cancelled.'],
     cancelled_code: ['That code is not correct', 'There were too many wrong tries, so the code was cancelled. Ask for a new one.'],
     nobody_waiting: ['Nobody is waiting on that code', 'It may be mistyped, already used or cancelled. Ask for a new one.'],
-    busy_code: ['Someone else is using that code', 'It works once. Ask for a new one.'],
+    busy_code: ['Someone else is using that code', 'Wait a moment and try again, or ask for a new one.'],
     offline: ['You are offline', 'The server of Punch cannot be reached. Check your network and try again.'],
     lost: ['The connection broke off', 'Check the network on both devices and try again.'],
     not_reachable: ['Not reachable', 'Open Punch on the other device and try again.'],

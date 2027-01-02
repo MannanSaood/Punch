@@ -854,12 +854,28 @@ impl App {
             arrived: vec![],
         };
         let mut list = self.list();
-        let over = list
-            .sessions
-            .iter()
-            .filter(|(_, it)| it.session.state.is_over());
-        let over: Vec<u64> = over.map(|(number, _)| *number).collect();
-        for old in over.iter().take((over.len() + 1).saturating_sub(MAX_OVER)) {
+        let open = |group: &String| {
+            let host = list.sessions.values().find(|it| it.session.id == *group);
+            host.is_some_and(|it| !it.session.state.is_over())
+        };
+        let over = list.sessions.iter().filter_map(|(number, it)| {
+            let group = it
+                .session
+                .group
+                .as_ref()
+                .filter(|_| it.session.peer.is_none());
+            match (it.session.state.is_over(), group) {
+                (false, _) => None,
+                // Whoever was answered stays as long as the code of their group,
+                (true, Some(group)) if it.met => (!open(group)).then_some((1, *number)),
+                // and whoever only came and went is the first to go.
+                (true, Some(_)) => Some((0, *number)),
+                (true, None) => Some((1, *number)),
+            }
+        });
+        let mut over: Vec<(u8, u64)> = over.collect();
+        over.sort_unstable();
+        for (_, old) in over.iter().take((over.len() + 1).saturating_sub(MAX_OVER)) {
             list.sessions.remove(old);
             self.tell(Event::SessionRemoved {
                 id: old.to_string(),

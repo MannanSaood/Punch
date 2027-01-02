@@ -130,12 +130,24 @@ where
         .lock()
         .await;
     let _file_lock = private_fs::lock(&path.with_extension("lock")).await?;
-    let mut logs: Vec<serde_json::Value> = read_json(&path).await?;
+    let logs: Vec<serde_json::Value> = read_json(&path).await?;
+    let mut logs: Vec<_> = logs.into_iter().map(redact_sensitive_fields).collect();
     while logs.len() >= MAX_LOG_ENTRIES {
         make_room(&mut logs);
     }
-    logs.push(serde_json::to_value(entry)?);
-    let json = serde_json::to_vec_pretty(&redact_sensitive_fields(logs.into()))?;
+    let mut entry = redact_sensitive_fields(serde_json::to_value(entry)?);
+    let json = loop {
+        logs.push(entry);
+        let json = serde_json::to_vec_pretty(&logs)?;
+        entry = logs.pop().unwrap_or_default();
+        if json.len() as u64 <= MAX_LOG_BYTES || logs.is_empty() {
+            break json;
+        }
+        // Long names can fill it long before there are so many entries.
+        for _ in 0..logs.len().div_ceil(10) {
+            make_room(&mut logs);
+        }
+    };
     anyhow::ensure!(
         json.len() as u64 <= MAX_LOG_BYTES,
         "log entry exceeds retention limit"
@@ -216,6 +228,23 @@ mod tests {
         for secret in ["old-command-secret", "new-command-secret", "4829", "5931"] {
             assert!(!stored.contains(secret));
         }
+        tokio::fs::remove_dir_all(folder).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn long_entries_make_room_too() {
+        let folder = private_folder();
+        let path = folder.join("log.json");
+        let long = "x".repeat(40_000);
+        let entry = |number| serde_json::json!({"device": "", "name": long, "number": number});
+        let initial: Vec<_> = (0..419).map(entry).collect();
+        let initial = serde_json::to_vec(&initial).unwrap();
+        assert!(initial.len() as u64 <= MAX_LOG_BYTES);
+        tokio::fs::write(&path, initial).await.unwrap();
+        append_json(path.clone(), entry(1000)).await.unwrap();
+        let records: Vec<serde_json::Value> = read_json(&path).await.unwrap();
+        assert_eq!(records.last().unwrap()["number"], 1000);
+        assert!((300..419).contains(&records.len()));
         tokio::fs::remove_dir_all(folder).await.unwrap();
     }
 
