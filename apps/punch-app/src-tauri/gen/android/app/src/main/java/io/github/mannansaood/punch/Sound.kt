@@ -71,7 +71,9 @@ class Sound(projection: MediaProjection) {
   private fun encode(codec: MediaCodec) {
     val piece = ByteArray(PIECE)
     val info = MediaCodec.BufferInfo()
-    var count = 0L
+    // The encoder only remembers the time of the first one.
+    val times = ArrayDeque<Long>()
+    var time = now()
     var quiet = 0
     while (!over) {
       var filled = 0
@@ -81,13 +83,22 @@ class Sound(projection: MediaProjection) {
         if (read <= 0) return
         filled += read
       }
+      // The pictures have the clock of the system, and this one runs a little
+      // faster or slower.
+      time += PIECE_TIME
+      val late = now() - time
+      if (late > APART) time += late
+      if (late < -APART) {
+        time -= PIECE_TIME
+        continue
+      }
       quiet = if (piece.all { it == 0.toByte() }) quiet + 1 else 0
       if (quiet <= ECHO) {
         val index = codec.dequeueInputBuffer(WAIT)
         if (index >= 0) {
           codec.getInputBuffer(index)?.put(piece)
-          codec.queueInputBuffer(index, 0, PIECE, count * 20_000, 0)
-          count += 1
+          codec.queueInputBuffer(index, 0, PIECE, time, 0)
+          times.addLast(time)
         }
       }
       while (true) {
@@ -101,7 +112,7 @@ class Sound(projection: MediaProjection) {
         }
         codec.releaseOutputBuffer(index, false)
         val isSound = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0
-        if (isSound && data.isNotEmpty() && !over) Phone.sounded(data)
+        if (isSound && data.isNotEmpty() && !over) Phone.sounded(data, times.removeFirstOrNull() ?: time)
       }
     }
   }
@@ -111,6 +122,13 @@ class Sound(projection: MediaProjection) {
 
     /** 20 ms, with two channels of 2 bytes each. */
     private const val PIECE = RATE / 50 * 2 * 2
+
+    private const val PIECE_TIME = 20_000L
+
+    /** More than what waits in `record`. */
+    private const val APART = 200_000L
+
+    private fun now() = System.nanoTime() / 1000
 
     /** Nothing is sent after so many quiet ones. */
     private const val ECHO = 25

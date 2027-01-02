@@ -168,6 +168,8 @@ const command = (home: string, ...rest: string[]) => program(home, punch, '--ser
 const clipboard = (home: string, ...rest: string[]) => program(home, join(dirname(punch), 'examples', 'clipboard'), server, ...rest)
 /** Sees the screen of a paired phone, like the desktop app. */
 const seeing = (home: string, ...rest: string[]) => program(home, join(dirname(punch), 'examples', 'phone'), server, 'see', ...rest)
+/** A TV with Google Cast that only counts what it gets. */
+const pretendedTv = (...rest: string[]) => program('tv', join(dirname(punch), 'examples', 'pretended_tv'), ...rest)
 /** Looks for TVs through paired devices, like the desktop app. */
 const farTv = (home: string) => program(home, join(dirname(punch), 'examples', 'far_tv'), server)
 const serve = (...rest: string[]) => void started.push(spawn('adb', ['shell', ...rest], { stdio: 'ignore' }))
@@ -348,7 +350,7 @@ const becomeFull = () => {
   assert(full, '--full is missing')
   adb('install', '-r', full)
 }
-const tools = { PACKAGE, work, adb, until, step, shot, keep, tap, answer, command, clipboard, seeing, becomeFull, open, attach, pages }
+const tools = { PACKAGE, work, adb, until, step, shot, keep, tap, answer, command, clipboard, seeing, pretendedTv, becomeFull, open, attach, pages }
 
 async function main() {
   if (args.scan) return scan(tools, args.scan)

@@ -52,7 +52,7 @@ export type ProblemCode =
 
 export type Kind =
   | 'open' | 'send' | 'receive' | 'share_port' | 'use_port' | 'chat' | 'send_clipboard' | 'receive_clipboard' | 'terminal'
-  | 'hosted_terminal' | 'media' | 'pointer' | 'hosted_pointer' | 'phone' | 'hosted_phone' | 'pair'
+  | 'hosted_terminal' | 'media' | 'pointer' | 'hosted_pointer' | 'phone' | 'hosted_phone' | 'tv' | 'pair'
   /** One code for several people, who send files here or get the same ones. Its `id` is the `group` of theirs. */
   | 'collect' | 'hand_out'
 export type SessionState =

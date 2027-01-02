@@ -9,6 +9,7 @@
 use crate::pages::{self, Feel, Listening, Page, Reach, Showing, Terminals, MAIN};
 use crate::phone;
 use base64::{engine::general_purpose::STANDARD, Engine};
+use punch_app::tv::{self, Film};
 use punch_app::*;
 use punch_core::devices::phone::{Screen as PhoneScreen, Wish};
 use punch_core::devices::reach::ReadBattery;
@@ -198,9 +199,15 @@ fn options() -> anyhow::Result<Options> {
         delivered_to: Some("Downloads/Punch".into()),
         // Nobody controls a phone that way.
         control: None,
-        screen: (!television).then(|| {
+        // Only to see it from a computer is of little use, so the basic version
+        // does not offer that.
+        screen: (!television && full).then(|| {
             let screen: Arc<dyn Display> = Arc::new(Own);
             screen
+        }),
+        film: (!television).then(|| {
+            let film: Arc<dyn Filming> = Arc::new(Own);
+            film
         }),
         // Nor does it show what others do.
         notify: None,
@@ -239,14 +246,43 @@ impl SecretStore for Vault {
 /// The screen of this phone, for `Screen.kt` and `Fingers.kt`.
 struct Own;
 
-impl Display for Own {
-    fn start(&self, _: &str, screen: PhoneScreen) -> anyhow::Result<()> {
-        *lock(&phone::SCREEN) = Some(screen);
-        let started = phone::call("screenStart", ());
+/// Enough to read small text, and a slow line can still carry it.
+const LONGEST: u32 = 1600;
+
+impl Own {
+    fn show(sees: phone::Sees, width: u32, height: u32) -> anyhow::Result<()> {
+        *lock(&phone::SCREEN) = Some(sees);
+        let size = json!({ "width": width, "height": height });
+        let started = phone::call("screenStart", size);
         if started.is_err() {
             lock(&phone::SCREEN).take();
         }
         started
+    }
+}
+
+impl Filming for Own {
+    fn start(&self, film: Film) -> anyhow::Result<bool> {
+        Self::show(phone::Sees::Tv(film), tv::WIDTH, tv::HEIGHT)?;
+        Ok(phone::call("screenHeard", ()).unwrap_or(false))
+    }
+
+    fn fit(&self, width: u32, height: u32) -> anyhow::Result<()> {
+        phone::call("screenRoom", json!({ "width": width, "height": height }))
+    }
+
+    fn wish(&self, wish: &Wish) -> anyhow::Result<()> {
+        Display::wish(self, wish)
+    }
+
+    fn stop(&self) {
+        Display::stop(self);
+    }
+}
+
+impl Display for Own {
+    fn start(&self, _: &str, screen: PhoneScreen) -> anyhow::Result<()> {
+        Self::show(phone::Sees::Computer(screen), LONGEST, LONGEST)
     }
 
     fn wish(&self, wish: &Wish) -> anyhow::Result<()> {

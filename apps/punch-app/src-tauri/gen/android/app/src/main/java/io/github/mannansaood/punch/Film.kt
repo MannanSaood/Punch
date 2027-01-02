@@ -17,8 +17,16 @@ import android.view.Surface
 import android.view.WindowManager
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Turns the screen into H.264 for `Screen`. Everything but the pictures happens on the main thread. */
-class Film(private val context: Context, projection: MediaProjection, private val broken: () -> Unit) {
+/**
+ * Turns the screen into H.264 for `Screen`, as large as it fits into `room`.
+ * Everything but the pictures happens on the main thread.
+ */
+class Film(
+  private val context: Context,
+  projection: MediaProjection,
+  private var room: Size,
+  private val broken: () -> Unit,
+) {
   private val main = Handler(context.mainLooper)
   private val thread = HandlerThread("punch-film").apply { start() }
   private val work = Handler(thread.looper)
@@ -52,8 +60,17 @@ class Film(private val context: Context, projection: MediaProjection, private va
   /** The phone was turned or unfolded. */
   fun fit() {
     val now = bounds()
-    if (now == screen) return
+    if (now != screen) change(now, room)
+  }
+
+  /** Whoever shows it takes no more than that. */
+  fun setRoom(wanted: Size) {
+    if (wanted != room) change(screen, wanted)
+  }
+
+  private fun change(now: Size, wanted: Size) {
     screen = now
+    room = wanted
     val old = reel
     try {
       reel = Reel(now)
@@ -93,7 +110,7 @@ class Film(private val context: Context, projection: MediaProjection, private va
     /** What a decoder needs to know before the first picture. */
     private var start = ByteArray(0)
 
-    val size: Size = orRelease { fitting(screen, checkNotNull(abilities().videoCapabilities)) }
+    val size: Size = orRelease { fitting(screen, room, checkNotNull(abilities().videoCapabilities)) }
 
     val surface: Surface = orRelease {
       codec.setCallback(Pictures(), work)
@@ -163,7 +180,7 @@ class Film(private val context: Context, projection: MediaProjection, private va
         if (data.isEmpty()) return
         val whole = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
         // This waits if the network is slow, and the encoder leaves pictures out.
-        Phone.pictured(if (whole) start + data else data, whole, size.width, size.height)
+        Phone.pictured(if (whole) start + data else data, whole, size.width, size.height, info.presentationTimeUs)
       }
     }
   }
@@ -171,12 +188,8 @@ class Film(private val context: Context, projection: MediaProjection, private va
   companion object {
     private const val RATE = 30
 
-    /** Enough to read small text, and a slow line can still carry it. */
-    private const val LONGEST = 1600
-
-    private fun fitting(screen: Size, can: VideoCapabilities): Size {
-      val long = maxOf(screen.width, screen.height)
-      var scale = minOf(1.0, LONGEST.toDouble() / long)
+    private fun fitting(screen: Size, room: Size, can: VideoCapabilities): Size {
+      var scale = minOf(1.0, room.width.toDouble() / screen.width, room.height.toDouble() / screen.height)
       while (true) {
         val size = Size(
           round(screen.width * scale, can.widthAlignment),

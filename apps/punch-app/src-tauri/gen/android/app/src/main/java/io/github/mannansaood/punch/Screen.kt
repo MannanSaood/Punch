@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.util.Size
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
@@ -27,7 +28,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 
 /**
- * Shows the screen of this phone to a computer, after the question of Punch and
+ * Shows the screen of this phone to a computer or on a TV, after the question of Punch and
  * then the one of Android, each time. Android wants a service for it, which has
  * the same notification as everything else that runs. Only used on the main thread.
  */
@@ -70,7 +71,7 @@ class Screen : Service() {
       // The person ended it in the status bar, or Android did.
       override fun onStop() = end()
     }, main)
-    film = Film(this, projection, ::end)
+    film = Film(this, projection, room, ::end)
     if (mayHear(this)) {
       try {
         sound = Sound(projection)
@@ -126,7 +127,7 @@ class Screen : Service() {
     light?.let { if (it.isHeld) it.release() }
     light = null
     // Rust ends everything, whatever the network still waits for.
-    Phone.pictured(null, false, 0, 0)
+    Phone.pictured(null, false, 0, 0, 0)
     stopForeground(STOP_FOREGROUND_REMOVE)
     stopSelf()
   }
@@ -142,6 +143,9 @@ class Screen : Service() {
 
     private var running: Screen? = null
 
+    /** What the pictures have to fit into. */
+    private var room = Size(0, 0)
+
     /** Somebody waits for it to begin. */
     private var wanted: CompletableFuture<Unit>? = null
 
@@ -149,9 +153,10 @@ class Screen : Service() {
       context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     /** Opens the questions of Android. The result waits for the person. */
-    fun ask(activity: MainActivity): CompletableFuture<Unit> {
+    fun ask(activity: MainActivity, size: Size): CompletableFuture<Unit> {
       val wish = CompletableFuture<Unit>()
       wanted = wish
+      room = size
       // Once. After a no, it is shown without sound.
       if (mayHear(activity) || activity.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
         show(activity, wish)
@@ -204,6 +209,11 @@ class Screen : Service() {
     fun setBits(bits: Int) = running?.film?.setBits(bits)
 
     fun whole() = running?.film?.whole()
+
+    /** Whether what apps play goes along. */
+    fun isHeard() = running?.sound != null
+
+    fun setRoom(size: Size) = running?.film?.setRoom(size)
 
     fun stop() {
       wanted?.completeExceptionally(IOException("it was stopped"))

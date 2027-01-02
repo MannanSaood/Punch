@@ -103,8 +103,13 @@ const scenes: Scene[] = [
   s('declined', `kind: 'send', state: { is: 'declined' }`),
   s('declined-here', `state: { is: 'declined' }`),
   { ...at('device-basic', { at: 'device', id: 'pc' }), make: BASIC },
-  { name: 'screen-basic', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'hosted_phone', files: [], progress: null, touches: false })], ${BASIC.slice(1)}` },
   s('screen-seen', `kind: 'hosted_phone', files: [], progress: null, touches: false`),
+  at('tv-look', { at: 'tv' }),
+  { ...at('tv-list', { at: 'tv' }), make: `{ answers: { find_tvs: [{ id: 'a', name: 'Living room', model: 'Chromecast', through: null }, { id: 'b', name: 'A very long name of a TV that does not fit into one line', model: 'Google TV', through: null }, { id: 'c', name: 'Bedroom', model: 'Chromecast', through: 'Work laptop' }] } }` },
+  s('tv-starting', `kind: 'tv', peer: null, files: [], progress: null, state: { is: 'calling' }`),
+  s('tv-shown', `kind: 'tv', peer: null, guest: 'Living room', files: [], progress: null`),
+  s('tv-over', `kind: 'tv', peer: null, guest: 'Living room', files: [], progress: null, state: { is: 'done' }`),
+  s('tv-failed', `kind: 'tv', peer: null, files: [], progress: null, state: { is: 'failed', error: { code: 'not_reachable', message: 'x' } }`),
   s('screen-used', `kind: 'hosted_phone', files: [], progress: null, touches: true, types: true`),
   s('failed', `kind: 'send', state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`),
   s('failed-partly', `kind: 'receive', unasked: true, saved: ['Beach.jpg', 'Sunset.jpg'], files: [file('Beach.jpg', 2400000), file('Sunset.jpg', 2400000), file('Long.mp4', 900000000)], state: { is: 'failed', error: { code: 'lost', message: 'x' } }`),
@@ -397,14 +402,27 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.title('Device')
     assert.deepEqual(await tab.calls('rename_device'), [{ device: 'pc', name: 'My computer' }])
   },
-  async 'the basic version offers neither touching nor notifications'(tab) {
+  async 'the basic version offers neither its screen nor notifications'(tab) {
     const offers = (text: string) => tab.run(`document.body.innerText.includes(${JSON.stringify(text)}) || !!document.querySelector('[aria-label^=${JSON.stringify(text)}]')`)
     for (const basic of [true, false]) {
       const make = basic ? BASIC : '{}'
       await tab.show({ name: `device-${basic}`, screen: { at: 'device', id: 'pc' }, make })
-      await tab.says('This screen')
-      assert.equal(await offers('Show my notifications'), !basic)
+      await tab.says('Files')
+      for (const it of ['Show my notifications', 'May show and use the screen']) assert.equal(await offers(it), !basic, it)
     }
+  },
+  async 'this phone goes to a TV'(tab) {
+    await tab.show({ name: 'tv', make: `{ sessions: [session({ id: 's', kind: 'tv', peer: null, files: [], progress: null, state: { is: 'calling' } })], answers: { find_tvs: [{ id: 'a', name: 'Living room', model: 'Chromecast', through: null }] } }` })
+    await tab.tap('Devices')
+    await tab.tap('Show on a TV')
+    await tab.title('Show on a TV')
+    await tab.tap('Living room')
+    await tab.title('Starting')
+    assert.deepEqual(await tab.calls('show_on_tv'), [{ id: 'a' }])
+    await tab.run(`fakeSession({ id: 's', kind: 'tv', peer: null, guest: 'Living room', files: [], progress: null, state: { is: 'running' } })`)
+    await tab.says('shows this phone')
+    await tab.tap('Stop')
+    await tab.until('the end of it', `fakeCalls.some(([name, it]) => name === 'stop' && it.id === 's')`)
   },
   async 'notifications need a yes, and then Android'(tab) {
     await tab.show({ name: 'notices', screen: { at: 'device', id: 'pc' } })

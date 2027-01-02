@@ -10,6 +10,7 @@
   import Chat from './Chat.svelte'
   import Device from './Device.svelte'
   import Devices from './Devices.svelte'
+  import Tvs from './Tvs.svelte'
   import { watchEdges } from './edges.svelte.ts'
   import Edit from './Edit.svelte'
   import Group from './Group.svelte'
@@ -119,6 +120,7 @@
       {:else if it.at === 'ports'}<Ports />
       {:else if it.at === 'remote'}<Remote id={it.id} />
       {:else if it.at === 'pair'}<Pair />
+      {:else if it.at === 'tv'}<Tvs />
       {:else if it.at === 'guide'}<Guide />
       {:else if it.at === 'network'}<Network />
       {:else if it.at === 'vibration'}<Vibration />

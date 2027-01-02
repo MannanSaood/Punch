@@ -38,6 +38,7 @@ pub use phone::Display;
 pub use remote::{Hands, TakeHands};
 pub use settings::{Change, HapticPart, Haptics, SavedPort, Settings, DEFAULT_SERVER};
 pub use sheet::{size, Choice, Reply, Sheet};
+pub use tv::Filming;
 pub use work::{Screen, SharePort};
 
 use punch_core::devices::reach::{Reachable, Shares};
@@ -96,6 +97,8 @@ pub struct Options {
     pub control: Option<TakeHands>,
     /// For phones. Without it, nobody can see or use this one.
     pub screen: Option<Arc<dyn Display>>,
+    /// For phones. Without it, this one cannot show its screen on a TV.
+    pub film: Option<Arc<dyn Filming>>,
     /// For computers. Without it, no phone can show its notifications here.
     pub notify: Option<Show>,
     /// For phones. Keeps a locked one from sleeping for that long, and nothing
@@ -109,8 +112,8 @@ pub struct Options {
     /// This runs on a TV. Then others can show their screen on it, and nothing
     /// else.
     pub television: bool,
-    /// The version for phones that can neither touch the screen nor read
-    /// notifications.
+    /// The version for phones that can neither read notifications nor let a
+    /// computer see and use the screen.
     pub basic: bool,
     /// What to call that place, for example "Downloads/Punch".
     pub delivered_to: Option<String>,
@@ -148,6 +151,7 @@ struct Inner {
     /// Text on its way because it was copied.
     copied: copied::Copied,
     rung: nearby::Rung,
+    tvs: Mutex<tv::Tvs>,
     notified: notified::Notified,
     /// Devices that use the keys for media here.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -276,6 +280,7 @@ impl App {
             unasked: Mutex::default(),
             copied: copied::Copied::default(),
             rung: nearby::Rung::default(),
+            tvs: Mutex::default(),
             notified: notified::Notified::default(),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             media: Mutex::default(),

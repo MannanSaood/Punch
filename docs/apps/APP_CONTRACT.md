@@ -65,6 +65,8 @@ All are in `src/shared/api.ts` with their types. Each throws a `Problem` with a 
 | `openTerminal(device)` | Opens the page of a terminal |
 | `openPointer(device)` | Android only: opens the page with the touchpad of a computer that gave the permission `control`. Only that page has `pointer.start()` and `pointer.act(action)`. `paused` of the session means that Punch asks something there and ignores everything until then |
 | `openTv()` | Computers only: opens the window `tv.html`, which shows this computer on a TV. Only that page has `tv.*`. A TV with `through` is in another network, and that paired device passes everything on. It captures the screen itself, and closing it ends everything. Offer it only if `canCast()` says so |
+| `findTvs()` | The TVs with Google Cast here and near paired devices. Takes some seconds, and only looks. Those devices stop looking 20 seconds after the last call |
+| `showOnTv(id)` | Phones only: a session of the kind `tv`, which shows this phone on one of these TVs. Punch asks (`Ask::Tv`), and then Android. `guest` has the name of the TV once it is connected. Fails with `busy` while a TV or a computer has the screen already |
 | `openPhone(device)` | Computers only: opens the window `phone.html` with the screen of a paired phone, which asks there. Only that page has `phone.*`. A message that starts with 0 or 1 is a picture, and the page has to call `phone.seen()` once each one is drawn, or the phone waits. With a 2 it is 20 ms of sound. Offer it only if `canSee()` says so and `look` has the permission `phone` |
 | `openFingers()` | Phones only: opens the settings of Android where a person can let Punch touch the screen. `touches` of a session says whether that is so, and `types` whether the phone can be typed on from a computer |
 | `openMedia(device)`, `pressMedia(session, key)` | The keys for music and video of a computer that gave the permission `media`. Use `Remote` in `remote.svelte.ts`, which connects with the first key. These sessions are in `Punch.media`, and not in `Punch.sessions` |
@@ -210,11 +212,11 @@ While a mocked page is enough, `npm run screens` looks at every desktop screen i
 
 ### Two versions for phones
 
-**The basic version is the normal one.** It can show the screen of the phone on a computer, but no computer can touch it, and it does not read notifications. **The full version** can do both.
+**The basic version is the normal one.** It can show the phone on a TV. But no computer can see or use its screen, and it does not read notifications. **The full version** can do both. Only to see the screen from a computer would work in the basic one as well, and the owner found that pointless, so it is not offered.
 
-- **Why:** both need something that Android calls accessibility and notification access. In some countries, Google Play Protect [blocks every app](https://developers.google.com/android/play-protect/warning-dev-guidance) that asks for one of them and comes from a browser, a chat or a file manager. On 2 January 2027 it blocked the full version on the phone of the owner, and let the basic one in. People should not have to turn off Play Protect for Punch.
+- **Why:** using the screen and reading notifications need something that Android calls accessibility and notification access. In some countries, Google Play Protect [blocks every app](https://developers.google.com/android/play-protect/warning-dev-guidance) that asks for one of them and comes from a browser, a chat or a file manager. On 2 January 2027 it blocked the full version on the phone of the owner, and let the basic one in. People should not have to turn off Play Protect for Punch.
 - **The code is not in the basic version**, and not only turned off. `src/full` has `Fingers.kt`, `Mirror.kt`, their texts and their part of the manifest. `src/basic` has two files in their place that do nothing. Build the full version with `PUNCH_FULL=1`.
-- Everything that depends on it asks `ThisDevice::basic`. A page then does not offer touching or notifications, questions do not speak of using the phone, and Rust refuses to turn notifications on.
+- Everything that depends on it asks `ThisDevice::basic`. A page then offers neither, and Rust refuses both, whoever asks.
 - **Same name, same key:** the full version goes over the basic one and keeps devices and settings, and the other way round. Both have to be signed with the same key for that.
 - CI looks into the manifest of every `.apk` for the two permissions, runs the whole test with the basic version, and puts the full one over it for what only that one can do.
 - **Still open:** how people in those countries can get the full version. A store would be one way, and needs the owner.

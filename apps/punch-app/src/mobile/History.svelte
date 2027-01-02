@@ -54,7 +54,7 @@
     if (it.kind === 'pair') return say.history.paired
     if (it.kind === 'send_clipboard' || it.kind === 'receive_clipboard') return say.clipboard
     if (it.kind === 'pointer') return say.device.touchpad
-    if (it.kind === 'hosted_phone') return say.screen.title
+    if (it.kind === 'hosted_phone' || it.kind === 'tv') return say.screen.title
     return it.kind === 'terminal' || it.kind === 'hosted_terminal' ? say.history.terminal : say.home.receive
   }
 
@@ -66,7 +66,7 @@
     if (it.kind === 'receive') return [say.history.received(from(say.history.fromName)), total, it.unattended ? say.history.unasked : ''].filter(Boolean).join(', ')
     if (it.kind === 'share_port') return `${say.history.portShared} ${from(say.history.toName)}, ${used(it)}`
     if (it.kind === 'use_port') return `${say.history.portUsed} ${from(say.history.fromName)}, ${used(it)}`
-    if (it.kind === 'terminal' || it.kind === 'pointer') return `${from(say.history.onName)}, ${lasted(it)}`
+    if (it.kind === 'terminal' || it.kind === 'pointer' || it.kind === 'tv') return `${from(say.history.onName)}, ${lasted(it)}`
     if (it.kind === 'send_clipboard') return say.history.sent(from(say.history.toName))
     if (it.kind === 'receive_clipboard') return say.history.received(from(say.history.fromName))
     if (it.kind === 'pair') return from(say.history.withName)

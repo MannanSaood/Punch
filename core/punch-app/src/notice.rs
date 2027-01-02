@@ -50,6 +50,10 @@ fn doing(session: &Session) -> (String, &'static str) {
         Kind::HostedPointer => (with("Pointer", "for"), "Pointer"),
         Kind::Phone => (with("Screen", "of"), "A phone"),
         Kind::HostedPhone => (with("This phone", "on"), "This phone is shown"),
+        Kind::Tv => {
+            let tv = session.guest.as_deref().map_or("a TV".into(), visible);
+            (format!("This phone on {tv}"), "This phone is shown")
+        }
         Kind::Pair => ("Pairing".into(), "Pairing"),
         Kind::SendClipboard => (with("Sending text", "to"), "Sending text"),
         Kind::ReceiveClipboard => (with("Text", "from"), "Receiving text"),

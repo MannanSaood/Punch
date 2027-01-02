@@ -110,6 +110,7 @@ export function subject(session: Session): string {
       return say.device.touchpad
     case 'phone':
     case 'hosted_phone':
+    case 'tv':
       return say.screen.title
     case 'pair':
       return say.pair.title

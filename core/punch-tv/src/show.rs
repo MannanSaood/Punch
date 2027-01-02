@@ -564,14 +564,16 @@ mod tests {
             }
         };
         let _ = timeout(Duration::from_millis(500), read).await;
-        let mut said = Vec::new();
+        let (mut said, mut pongs) = (Vec::new(), 0);
         while let Ok(it) = fake.said.try_recv() {
+            pongs += usize::from(it == "PONG");
             // Far away, packets change places.
-            if !is_far || it != "too early" {
+            if it != "PONG" && (!is_far || it != "too early") {
                 said.push(it);
             }
         }
-        let all = "CONNECT LAUNCH PONG CONNECT OFFER STOP CLOSE CLOSE";
+        assert_eq!(pongs, 2);
+        let all = "CONNECT LAUNCH CONNECT OFFER STOP CLOSE CLOSE";
         assert_eq!(said.join(" "), all);
         (sent, got)
     }
@@ -659,6 +661,16 @@ mod tests {
         let (sent, got) = show(10).await;
         assert!(sent.len() > 45, "only {} pictures", sent.len());
         check(&sent, &got);
+    }
+
+    /// Otherwise it hangs up while a person still decides.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_tv_hears_that_somebody_is_there_before_anything_is_shown() {
+        let mut fake = Fake::start(Mood::Good, 0).await;
+        let tv = to(&fake).await;
+        let said = timeout(Duration::from_secs(5), fake.said.recv()).await;
+        assert_eq!(said.unwrap().unwrap(), "PONG");
+        drop(tv);
     }
 
     #[tokio::test(flavor = "multi_thread")]

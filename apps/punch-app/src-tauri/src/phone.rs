@@ -5,8 +5,9 @@
 use crate::pages;
 use anyhow::Context;
 use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString};
-use jni::sys::{jboolean, jint};
+use jni::sys::{jboolean, jint, jlong};
 use jni::{JNIEnv, JavaVM};
+use punch_app::tv::{Film, Taken};
 use punch_core::devices::phone::{Picture, Screen};
 use serde::{de::DeserializeOwned, Serialize};
 use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
@@ -195,18 +196,38 @@ pub extern "system" fn Java_io_github_mannansaood_punch_Phone_notified<'a>(
 }
 
 /// Where this screen and what the phone plays goes, while somebody sees it.
-pub static SCREEN: Mutex<Option<Screen>> = Mutex::new(None);
+pub static SCREEN: Mutex<Option<Sees>> = Mutex::new(None);
+
+#[derive(Clone)]
+pub enum Sees {
+    Computer(Screen),
+    Tv(Film),
+}
 
 #[no_mangle]
 pub extern "system" fn Java_io_github_mannansaood_punch_Phone_sounded<'a>(
     env: JNIEnv<'a>,
     _: JClass<'a>,
     data: JByteArray<'a>,
+    time: jlong,
 ) {
     let screen = SCREEN.lock().unwrap_or_else(PoisonError::into_inner);
-    if let (Some(screen), Ok(data)) = (&*screen, env.convert_byte_array(data)) {
-        // Late sound is worse than none.
-        let _ = screen.sounds.try_send(data);
+    let Ok(data) = env.convert_byte_array(data) else {
+        return;
+    };
+    // Late sound is worse than none.
+    match &*screen {
+        Some(Sees::Computer(screen)) => drop(screen.sounds.try_send(data)),
+        Some(Sees::Tv(film)) => {
+            let is_whole = true;
+            let sound = Taken {
+                is_whole,
+                time,
+                data,
+            };
+            drop(film.sounds.try_send(sound));
+        }
+        None => {}
     }
 }
 
@@ -218,11 +239,14 @@ pub extern "system" fn Java_io_github_mannansaood_punch_Phone_pictured<'a>(
     whole: jboolean,
     width: jint,
     height: jint,
+    time: jlong,
 ) {
     let mut wanted = SCREEN.lock().unwrap_or_else(PoisonError::into_inner);
     if data.is_null() {
-        if let Some(screen) = wanted.take() {
-            screen.end();
+        match wanted.take() {
+            Some(Sees::Computer(screen)) => screen.end(),
+            Some(Sees::Tv(film)) => film.end(),
+            None => {}
         }
         return;
     }
@@ -230,16 +254,29 @@ pub extern "system" fn Java_io_github_mannansaood_punch_Phone_pictured<'a>(
         return;
     };
     drop(wanted);
+    let is_whole = whole != 0;
     let size = (u16::try_from(width), u16::try_from(height));
     let (Ok(data), (Ok(width), Ok(height))) = (env.convert_byte_array(data), size) else {
         return;
     };
-    let picture = Picture {
-        is_whole: whole != 0,
-        width,
-        height,
-        data,
-    };
     // Nobody sees it any more if this fails, and `stop` comes soon.
-    let _ = screen.pictures.blocking_send(picture);
+    match screen {
+        Sees::Computer(screen) => {
+            let picture = Picture {
+                is_whole,
+                width,
+                height,
+                data,
+            };
+            drop(screen.pictures.blocking_send(picture));
+        }
+        Sees::Tv(film) => {
+            let picture = Taken {
+                is_whole,
+                time,
+                data,
+            };
+            drop(film.pictures.blocking_send(picture));
+        }
+    }
 }

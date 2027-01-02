@@ -284,7 +284,7 @@ jobs:
       - name: Drive it in an emulator
         run: |
           (cd core && cargo build --locked -p punch-cli --target-dir ../apps/punch-app/src-tauri/target)
-          (cd core && cargo build --locked -p punch-app --example clipboard --example phone --target-dir ../apps/punch-app/src-tauri/target)
+          (cd core && cargo build --locked -p punch-app --example clipboard --example phone --example pretended_tv --target-dir ../apps/punch-app/src-tauri/target)
           (cd server && go build -o ../punch-server ./cmd)
           apk=$(echo basic/x86_64/debug/*.apk)
           # The fonts may only be passed on together with their licences.

@@ -81,9 +81,12 @@ Both on one computer with Windows. The person's part, such as every click on a q
 | The same with the receiver that Google publishes itself (Open Screen), built on a computer of GitHub | Passed. It proved who it is, took H.264 at 1920 × 1080 with sound, and never asked for a whole picture again in 12 seconds. It threw away the first packets, because Punch told it the time too late. That is changed |
 | The screen on a TV in another network, in simulated networks: three minutes on each of six lines, three times | Passed on five of them, with at most 0.2 seconds with the same picture. With 3 Mbit/s of upload, one stop of 0.7 seconds. See [the numbers](CONNECTIVITY.md) |
 | Punch on a TV: the page with a remote control, pairing, being found by a far computer, also after a restart of the TV, and not any more without the permission | Passed in an emulator of a TV (Android 16), in CI. One press of the remote control was often lost in the first two seconds after Punch had opened. Real TVs: **not tested** |
+| The screen of a phone on a TV, in `core`: the questions, a no to that of Android, pictures and sound, the size that the TV wants, ending it on the phone and at the TV | Passed on Windows, with a pretended TV and a list in place of the screen |
+| The same with the app: both questions, a warning that the TV cannot prove that it is one, going on while another app is in front, the notification, "Stop" | In CI, in an emulator (Android 15) with a pretended TV on the computer. Only the pictures: no app plays sound there. **Not tested:** turning the phone, a real phone, a real TV, and whether real TVs take pieces of sound that are 20 ms long. Chrome sends 10 ms |
 | The screen of a phone on a computer: the question of Punch and those of Android, a no to those of Android, seeing, hearing a tone, touching, typing, turning the phone, a question that comes meanwhile, ending it on the phone, locking the phone | Passed in an emulator (Android 15), in CI, with a program in place of the computer's window. A no to the question of Punch: **not tested** there |
-| The screen of a real phone on a computer: OnePlus with OxygenOS 16, basic version, and Windows | **The owner saw the picture**, sharp and with the right shape, on 2 January 2027. Nothing else of it was tried there: not the sound, the delay, turning the phone or longer use |
+| The screen of a real phone on a computer: OnePlus with OxygenOS 16, an earlier basic version, and Windows | **The owner saw the picture**, sharp and with the right shape, on 2 January 2027. Nothing else of it was tried there: not the sound, the delay, turning the phone or longer use |
 | The full version on a phone in a country where Play Protect blocks it | **It was blocked.** That is why there is a [basic version](APP_CONTRACT.md#two-versions-for-phones), which went in |
+| Using a real phone from a computer, a shared clipboard with it, and sharing links | The owner says that they did all of it on 2 January 2027, and named no problem. No details are known |
 | The window for it on Windows: pictures, mouse, keyboard, closing it | Passed with the real app and a program in place of the phone, which shows a drawn picture |
 | The same with a real phone: using it with mouse and keyboard, for longer, its delay, on a Mac and on Linux, and Android 11 to 14 | **Not tested** |
 | The screen on a real TV, also one in another network, a real screen for longer than some seconds, and the sound of the computer | **Not tested** |
@@ -92,8 +95,8 @@ Both on one computer with Windows. The person's part, such as every click on a q
 | Media keys between two apps on one computer: refused without the permission, no question with it, nothing else possible, and over when it is taken away | Passed on Windows, with a list in place of the real keys |
 | The pointer between two apps on one computer: asked each time, nothing is done while Punch asks something, and the shortcut's command ends it and lets go of the button | Passed on Windows, with a list in place of the real pointer. Skipped in CI on Windows, where tests run as Administrator |
 | The real pointer moves | Only in CI, on Windows and Linux with X11, by a test that moves it itself. **Not tested** on a Mac, and never from a phone |
-| "Share" in another Android app, with text or a link | **Not tested** |
-| A shared clipboard with a phone | **Not tested.** Neither the two minutes nor the mark of Android |
+| "Share" in another Android app, with text or a link | Only what the owner did, see above |
+| A shared clipboard with a phone | Only what the owner did, see above. Neither the two minutes nor the mark of Android |
 | Save a port with a name, and open it again with one click | Passed. The other device was asked nothing new, because it allowed ports |
 | A picture of a chosen device comes without a question, after a yes to that | Passed. Files that still need a question, the limits for a day, and files after a refusal: in `core` only |
 | Use the relay once, for a file and for a terminal | Tested in a browser with a pretended Rust, and in `core`. With two real devices and a relay: **not tested** |
@@ -209,6 +212,7 @@ This needs an Android phone and a second computer. **About an hour.** Write "yes
 10. Turn on "Stay reachable", close the app, and leave the phone alone for a night. Can the computer still send it a file in the morning? How much battery did Punch use?
 11. Send a folder from a cloud storage app, if you have one.
 12. On the computer, allow the phone to use "Play, pause and change the volume" and "the pointer and the keyboard". On the phone, open the computer and then "Remote". Play some music, press the keys and turn the ring of dots. Is the volume easy to set? Then open the touchpad: move, click, scroll with two fingers, drag a window, type a few words. Is it quick enough? Press Ctrl+Alt+K on the computer. Does it end at once?
+13. Devices, "Show on a TV", with a TV that has Google Cast. Is the TV in the list? Does Punch say that it could not prove to be one? Then leave Punch, play a video with sound, and turn the phone. Are picture and sound there, together, and how late? Stop it from the notification.
 
 More steps for the phone, if you have the time, are in the [contract](APP_CONTRACT.md#test-on-a-real-phone).
 

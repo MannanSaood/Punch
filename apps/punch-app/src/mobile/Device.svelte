@@ -25,7 +25,7 @@
   const near = $derived(looks.near(id))
   const computer = $derived(device && device.platform !== 'android' && device.platform !== 'ios')
   // A phone never lets anybody open a terminal on it, so that is not a choice.
-  const mine = $derived<[Permission, IconName][]>([['files', 'file'], ['clipboard', 'clipboard'], ['ports', 'port'], ['chat', 'chat'], ['find', 'ring'], ['tv', 'cast'], ...(computer ? ([['phone', 'phone']] as [Permission, IconName][]) : [])])
+  const mine = $derived<[Permission, IconName][]>([['files', 'file'], ['clipboard', 'clipboard'], ['ports', 'port'], ['chat', 'chat'], ['find', 'ring'], ['tv', 'cast'], ...(computer && !here.basic ? ([['phone', 'phone']] as [Permission, IconName][]) : [])])
 
   // What runs with it now, and what it offers besides.
   const open = $derived(active().filter((it) => it.peer?.id === id && (it.kind === 'use_port' || it.kind === 'share_port')))
@@ -121,7 +121,7 @@
           <h2 class="lab">{say.device.here}</h2>
           {#each mine as [permission, icon] (permission)}
             {const on = $derived(device.permissions.includes(permission))}
-            <Switch {icon} title={say.device.may[permission]} label={permission === 'phone' && here.basic ? say.device.maySee : say.device.mayLabel[permission]} note={!on ? say.off : permission === 'files' && device.unasked_files ? say.device.howUnasked : permission === 'clipboard' && device.unasked_text ? say.device.howShared : say.device.how[permission]} {on} {busy} change={(on) => change(permission, on)} />
+            <Switch {icon} title={say.device.may[permission]} label={say.device.mayLabel[permission]} note={!on ? say.off : permission === 'files' && device.unasked_files ? say.device.howUnasked : permission === 'clipboard' && device.unasked_text ? say.device.howShared : say.device.how[permission]} {on} {busy} change={(on) => change(permission, on)} />
             {#if permission === 'files' && on}
               <Switch icon="image" title={say.device.unasked} note={device.unasked_files ? say.device.unaskedNote : say.off} on={device.unasked_files} {busy} change={unasked} />
             {:else if permission === 'clipboard'}

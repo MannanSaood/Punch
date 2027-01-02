@@ -442,15 +442,8 @@ impl Question {
                 sheet.yes = "Allow this once".into();
                 sheet.careful = true;
             }
-            Ask::Phone {
-                touches,
-                types,
-                basic,
-            } => {
-                sheet.title = match basic {
-                    true => format!("{who} wants to see this phone"),
-                    false => format!("{who} wants to see and use this phone"),
-                };
+            Ask::Phone { touches, types } => {
+                sheet.title = format!("{who} wants to see and use this phone");
                 sheet.lines = vec![
                     "It sees everything on the screen, also messages, codes and what you type, and \
                      hears what apps play."
@@ -458,7 +451,6 @@ impl Question {
                     match (touches, types) {
                         (true, true) => "It can touch and type like you.",
                         (true, false) => "It can touch like you. Typing needs Android 13.",
-                        _ if *basic => "It can only look.",
                         (false, _) => {
                             "It can only look. Punch may not touch the screen before you allow \
                              that in the settings of Android."
@@ -476,6 +468,35 @@ impl Question {
                 });
                 sheet.yes = "Allow this once".into();
                 sheet.careful = true;
+            }
+            Ask::Tv {
+                name,
+                through,
+                is_real,
+            } => {
+                sheet.title = format!("Show this phone on {}?", visible(name));
+                sheet.lines = vec![
+                    "Everybody there sees all that is on the screen, also messages, codes and \
+                     what you type, and hears what apps play."
+                        .into(),
+                    "Android asks you once more after this, and maybe about recording audio. \
+                     Punch only takes the sound of apps for that, never the microphone."
+                        .into(),
+                    "It ends when you lock the phone, and you can stop it at any time.".into(),
+                ];
+                if let Some(through) = through {
+                    let text = format!("This TV is near {}.", visible(through));
+                    sheet.lines.insert(0, text);
+                }
+                if !is_real {
+                    let text = "It could not prove that it is a TV. Somebody in that network \
+                                could pretend to be one, and would see all of it. Only go on if \
+                                you know this TV.";
+                    sheet.warning = Some(text.into());
+                    sheet.careful = true;
+                }
+                sheet.yes = "Show it".into();
+                sheet.no = "Cancel".into();
             }
             Ask::Pair {
                 name,
@@ -536,7 +557,6 @@ impl Question {
                 shows,
                 notifies,
                 television: false,
-                basic,
             } => {
                 sheet.title = format!("What may {who} do?");
                 sheet.lines = vec!["You can change this at any time.".into()];
@@ -546,11 +566,7 @@ impl Question {
                     |it: &Permission| gives_account(*it) && all.contains(it) && !now.contains(it);
                 let is_new = wanted.iter().any(new);
                 for permission in all {
-                    let (mut text, mut detail) = sentence(permission);
-                    if permission == Permission::Phone && *basic {
-                        text = "Can ask to see this phone";
-                        detail = "You accept each time. It then sees everything on the screen.";
-                    }
+                    let (text, mut detail) = sentence(permission);
                     if permission == Permission::Files && *unasked_files {
                         detail = "You accept each time, except for pictures and the like.";
                     }
@@ -995,7 +1011,6 @@ mod tests {
             controls: false,
             shows: false,
             television: false,
-            basic: false,
         });
         let phone = asked.sheet_on(false);
         assert_eq!(phone.choices.len(), 4);
@@ -1013,7 +1028,6 @@ mod tests {
                 controls: false,
                 shows: false,
                 television: false,
-                basic: false,
             });
             (
                 asked.sheet_on(true).warning.is_some(),
@@ -1032,49 +1046,22 @@ mod tests {
     }
 
     #[test]
-    fn the_basic_version_never_speaks_of_using_the_phone() {
-        let all = |basic| {
-            let ask = question(Ask::Phone {
-                touches: false,
-                types: true,
-                basic,
+    fn a_tv_that_may_be_something_else() {
+        let all = |is_real: bool| {
+            let ask = question(Ask::Tv {
+                name: "Living\u{202e} room".into(),
+                through: (!is_real).then(|| "Mum's laptop".into()),
+                is_real,
             });
-            let may = question(Ask::Permissions {
-                now: vec![],
-                unasked_files: false,
-                unasked_text: false,
-                wanted: vec![Permission::Phone],
-                administrator: false,
-                clipboard: true,
-                rings: true,
-                notifies: false,
-                controls: false,
-                shows: true,
-                television: false,
-                basic,
-            });
-            (ask.sheet(), may.sheet_on(false))
+            ask.sheet()
         };
-        let (ask, may) = all(true);
-        assert!(ask.title.ends_with("wants to see this phone"));
-        assert!(ask.lines.contains(&"It can only look.".to_string()));
-        assert!(ask.careful && ask.warning.is_some() && may.warning.is_some());
-        let phone = |it: &Sheet| {
-            it.choices
-                .iter()
-                .find(|it| it.text.contains("see"))
-                .cloned()
-        };
-        let found = phone(&may).unwrap();
-        assert_eq!(found.text, "Can ask to see this phone");
-        assert!(found.careful && !found.detail.contains("do everything"));
-        let (ask, may) = all(false);
-        assert!(ask.title.ends_with("wants to see and use this phone"));
-        assert!(ask
-            .lines
-            .iter()
-            .any(|it| it.contains("settings of Android")));
-        assert!(phone(&may).unwrap().text.contains("see and use"));
+        let real = all(true);
+        assert!(real.title.starts_with("Show this phone on Living"));
+        assert!(!real.title.contains('\u{202e}'));
+        assert!(real.warning.is_none() && !real.careful && real.lines.len() == 3);
+        let other = all(false);
+        assert!(other.careful && other.warning.unwrap().contains("pretend"));
+        assert_eq!(other.lines[0], "This TV is near Mum's laptop.");
     }
 
     #[test]
@@ -1091,7 +1078,6 @@ mod tests {
             controls: true,
             shows: true,
             television: true,
-            basic: false,
         });
         let sheet = asked.sheet_on(true);
         assert!(sheet.choices.is_empty() && sheet.careful);

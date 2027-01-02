@@ -66,6 +66,7 @@
       case 'preparing':
         return session.kind === 'send' ? [session.files.some((it) => it.folder) ? say.wait.folder : say.wait.files, say.wait.filesNote] : [say.wait.starting, say.wait.startingNote]
       case 'calling':
+        if (session.kind === 'tv') return [say.tv.starting, say.tv.startingNote]
         return session.kind === 'open'
           ? [say.receive.checking, say.receive.checkingNote]
           : [say.wait.calling(name), say.wait.callingNote]
@@ -98,9 +99,12 @@
       : session.kind === 'pair' ? say.pair.failed
       : session.kind === 'share_port' || session.kind === 'use_port' ? say.ports.closed
       : subject(session)
+    if (phase.is === 'failed' && session.kind === 'tv' && phase.error.code === 'not_reachable') return { title, what: say.tv.notStarted }
+    if (phase.is === 'failed' && session.kind === 'tv' && phase.error.code === 'lost') return { title, what: say.tv.lost }
     if (phase.is === 'failed') return { title, what: words(phase.error) }
     if (phase.is === 'stopped') return { title, what: [say.transfer.stopped, files ? say.transfer.stoppedNote : ''] }
     if (session.kind === 'pair') return { title, what: [say.pair.declined, ''] }
+    if (session.kind === 'tv') return { title, what: [say.transfer.declinedHere, ''] }
     if (receives || session.kind === 'receive_clipboard') return { title, what: [say.transfer.declinedHere, say.transfer.declinedHereNote] }
     return { title, what: [say.transfer.declinedThere, files || text ? say.transfer.declinedNote : ''] }
   })
@@ -294,8 +298,19 @@
       <div class="stack">
         <Wall {...drawing(session)} />
         <p class="large">{say.screen.seen(name)}</p>
-        <p class="t2">{say.screen.note}{session.touches ? ` ${session.types ? say.screen.used : say.screen.touched}` : here.basic ? ` ${say.screen.looks}` : ''}</p>
-        {#if !session.touches && !here.basic}<Row icon="pointer" title={say.screen.touch} note={say.screen.touchNote} onclick={() => run(api.openFingers)} />{/if}
+        <p class="t2">{say.screen.note}{session.touches ? ` ${session.types ? say.screen.used : say.screen.touched}` : ''}</p>
+        {#if !session.touches}<Row icon="pointer" title={say.screen.touch} note={say.screen.touchNote} onclick={() => run(api.openFingers)} />{/if}
+      </div>
+    </div>
+    {#snippet foot()}<button class="btn p" onclick={() => stopAndLeave(session.id)}>{say.stop}</button>{/snippet}
+  </Step>
+{:else if phase.is === 'running' && session.kind === 'tv'}
+  <Step title={subject(session)}>
+    <div class="scroll">
+      <div class="stack">
+        <Wall {...drawing(session)} />
+        <p class="large">{say.tv.shown(name)}</p>
+        <p class="t2">{say.tv.note}</p>
       </div>
     </div>
     {#snippet foot()}<button class="btn p" onclick={() => stopAndLeave(session.id)}>{say.stop}</button>{/snippet}
@@ -333,11 +348,11 @@
     {/snippet}
   </Step>
 {:else}
-  <Step title={over?.title ?? (session.kind === 'chat' ? say.chat.title : say.ports.closed)} two={again || lost}>
+  <Step title={over?.title ?? (session.kind === 'chat' ? say.chat.title : session.kind === 'tv' ? say.tv.over : say.ports.closed)} two={again || lost}>
     <div class="scroll">
       <div class="stack">
         <Wall {...drawing(session)} />
-        {#if over}<Problem title={over.what[0]} text={over.what[1]} />{:else}<p>{session.kind === 'chat' ? say.chat.ended : say.ports.closedNote}</p>{/if}
+        {#if over}<Problem title={over.what[0]} text={over.what[1]} />{:else}<p>{session.kind === 'chat' ? say.chat.ended : session.kind === 'tv' ? say.tv.overNote : say.ports.closedNote}</p>{/if}
         {#if files || session.port}<p class="name">{subject(session)}</p>{/if}
         {#if receives && session.saved.length}
           <p style="overflow-wrap:anywhere">{say.transfer.partly(place, session.saved.map((it) => visible(it)).join(', '))}</p>

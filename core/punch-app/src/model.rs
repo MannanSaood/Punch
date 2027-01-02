@@ -223,6 +223,8 @@ pub enum Kind {
     Phone,
     /// Another device sees this phone, and can use it.
     HostedPhone,
+    /// A TV shows this phone. Its name is in [`Session::guest`].
+    Tv,
     Pair,
     /// Text of this clipboard for that of a paired device.
     SendClipboard,
@@ -412,8 +414,15 @@ pub enum Ask {
         /// The person allowed Punch in the settings to touch the screen.
         touches: bool,
         types: bool,
-        /// This version of Punch never can.
-        basic: bool,
+    },
+    /// Show the screen of this phone on this TV? The person here chose it.
+    Tv {
+        /// **Anybody in that network can say that they are a TV, with any name.**
+        name: String,
+        /// The paired device near it, if it is in another network.
+        through: Option<String>,
+        /// Google vouches for it.
+        is_real: bool,
     },
     /// Do both devices show these words?
     Pair {
@@ -443,8 +452,6 @@ pub enum Ask {
         notifies: bool,
         /// This is a TV, which only shows screens.
         television: bool,
-        /// This version of Punch cannot touch the screen of a phone.
-        basic: bool,
     },
     /// Let paired devices ask for a terminal at all?
     Hosting {

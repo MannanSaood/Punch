@@ -28,5 +28,8 @@
       </div>
     {/if}
   </div>
-  {#snippet foot()}<button class="btn p" onclick={() => nav.go({ at: 'pair' })}>{say.devices.pair}</button>{/snippet}
+  {#snippet foot()}
+    <button class="btn quiet" onclick={() => nav.go({ at: 'tv' })}><Icon name="cast" size={20} />{say.tv.title}</button>
+    <button class="btn p" onclick={() => nav.go({ at: 'pair' })}>{say.devices.pair}</button>
+  {/snippet}
 </Step>

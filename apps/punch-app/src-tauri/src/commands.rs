@@ -737,6 +737,22 @@ pub async fn sign_stop(webview: Webview, app: App<'_>) -> Result<()> {
     app.stop_terminals().await
 }
 
+// ─── The screen of this phone on a TV ────────────────────────────────────────
+
+/// Takes some seconds. Only looks.
+#[tauri::command]
+pub async fn find_tvs(webview: Webview, app: App<'_>) -> Result<Vec<punch_app::tv::Found>> {
+    only(Page::Main, &webview)?;
+    Ok(app.find_tvs().await)
+}
+
+/// Phones only. Asks here, and then Android does.
+#[tauri::command]
+pub async fn show_on_tv(webview: Webview, app: App<'_>, id: String) -> Result<String> {
+    only(Page::Main, &webview)?;
+    app.show_on_tv(&id)
+}
+
 // ─── The window that shows this computer on a TV ─────────────────────────────
 // What goes in and out is what `punch-tv` has, which phones do not.
 

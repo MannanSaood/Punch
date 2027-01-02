@@ -27,7 +27,7 @@
     check_network: { outlook: 'mixed', advice: ['Turn on UPnP in the settings of your router.'], found: { online: true, ipv4: true, ipv6: false, nat: 'hard', port_mapping: 'unavailable', vpn: true } },
     choose_files: [], choose_whole_folder: [{ id: 'f', file: { ...file('Summer in the mountains', 2_400_000_000), folder: { files: 312, folders: 14, risky: [], left_out: 2 } } }], messages: [], is_metered: false, edges: { top: 0, hole: null }, paste_code: '7421-K7M-Q2X', scan_code: '7421-K7M-Q2X', reach: { on: false, limited: true }, set_reach: true, open_code: 's', send: 's', send_to_all: 'g', collect: 'g', hand_out: 'g', pair: 's', chat: 's', share_port: 's', use_port: 's', send_clipboard: 's',
     ask_permissions: true, ask_notifications: true, may_read_notifications: false, change_settings: true, ask_remove: true, ask_clear_history: true,
-    terminal_start: { id: 'pc', name: 'Studio PC' }, pointer_start: { id: 'pc', name: 'Studio PC' }, open_media: 'm',
+    terminal_start: { id: 'pc', name: 'Studio PC' }, pointer_start: { id: 'pc', name: 'Studio PC' }, open_media: 'm', find_tvs: [], show_on_tv: 's',
   }
   const made = scene.make ? new Function('session', 'file', 'devices', 'past', `return ${scene.make}`)(session, file, devices, past) : {}
   Object.assign(answers, made.answers)

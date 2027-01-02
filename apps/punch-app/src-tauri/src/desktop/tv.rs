@@ -6,41 +6,23 @@
 //! open, those that allow it look for TVs as well.
 
 use super::*;
-use punch_core::devices::tv::{FarTv, TvHelper};
-use punch_tv::{Connected, Far, FarPackets, Kind as PieceKind, Offer, Piece, Show, Tv};
-use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use punch_app::tv::{problem, Held, Link};
+use punch_tv::{Kind as PieceKind, Offer, Piece, Show};
+use serde_json::Value;
 use std::sync::Arc;
-use tauri::async_runtime::JoinHandle;
 
 const LABEL: &str = "tv";
-const MOST: usize = 60;
-/// Between two times that somebody looks.
-const PAUSE: Duration = Duration::from_secs(4);
-/// How often to see whether another device came online.
-const AGAIN: Duration = Duration::from_secs(30);
-
-/// A paired device that looks for TVs near it.
-struct Helper {
-    name: String,
-    tvs: Vec<FarTv>,
-    way: Arc<tokio::sync::Mutex<TvHelper>>,
-}
 
 #[derive(Default)]
 enum Stage {
     #[default]
     Nothing,
-    Connected(Box<Connected>),
-    Shows(Arc<Show>),
+    Connected(Box<Link>),
+    Shows(Arc<Show>, #[allow(dead_code)] Held),
 }
 
 #[derive(Default)]
 struct Now {
-    found: Vec<Tv>,
-    helpers: HashMap<String, Helper>,
-    /// Looks for them.
-    asking: Option<JoinHandle<()>>,
     stage: Stage,
     /// Goes up when everything before it is not wanted any more.
     number: u64,
@@ -60,16 +42,6 @@ impl Tvs {
         now.number += 1;
         now.stage = Stage::Nothing;
         now.number
-    }
-
-    /// The window is gone, so nobody has to help any more.
-    fn close(&self) {
-        self.end();
-        let mut now = self.now();
-        now.helpers.clear();
-        if let Some(asking) = now.asking.take() {
-            asking.abort();
-        }
     }
 
     /// Unless it was ended meanwhile.
@@ -100,87 +72,16 @@ pub async fn open_tv(handle: &AppHandle) -> Result<()> {
 /// The window is gone.
 pub fn closed(handle: &AppHandle, label: &str) {
     if label == LABEL {
-        handle.state::<Tvs>().close();
-    }
-}
-
-/// Asks each paired device once whether it helps, for as long as the window is open.
-async fn ask_all(handle: AppHandle) {
-    let app = app(&handle);
-    let mut asked = HashSet::new();
-    let mut helping = tokio::task::JoinSet::new();
-    loop {
-        let online = app.online().await.unwrap_or_default();
-        let devices = app.list_devices().await.unwrap_or_default();
-        for device in devices {
-            if online.contains(&device.id) && asked.insert(device.id.clone()) {
-                helping.spawn(helped(handle.clone(), device.id, device.name));
-            }
-        }
-        while helping.try_join_next().is_some() {}
-        tokio::time::sleep(AGAIN).await;
-    }
-}
-
-/// Until the device is gone.
-async fn helped(handle: AppHandle, id: String, name: String) {
-    let way = match app(&handle).tv_helper(&id).await {
-        Ok(helper) => Arc::new(tokio::sync::Mutex::new(helper)),
-        // Most devices do not allow it, which is no problem.
-        Err(error) => return tracing::debug!("no help with TVs: {error}"),
-    };
-    let tvs = handle.state::<Tvs>();
-    loop {
-        // Not while something is shown, which has the way for itself.
-        if matches!(tvs.now().stage, Stage::Nothing) {
-            let found = way.lock().await.find().await;
-            let mut now = tvs.now();
-            let Ok(found) = found else {
-                now.helpers.remove(&id);
-                return;
-            };
-            let helper = Helper {
-                name: name.clone(),
-                tvs: found,
-                way: way.clone(),
-            };
-            now.helpers.insert(id.clone(), helper);
-        }
-        tokio::time::sleep(PAUSE).await;
+        handle.state::<Tvs>().end();
+        app(handle).leave_tvs();
     }
 }
 
 /// The TVs in this network, and those that others found. Takes some seconds.
 pub async fn tv_find(handle: &AppHandle) -> Result<Value> {
-    let tvs = handle.state::<Tvs>();
     // The page was loaded again, or went back.
-    tvs.end();
-    if tvs.now().asking.is_none() {
-        let asking = tauri::async_runtime::spawn(ask_all(handle.clone()));
-        tvs.now().asking = Some(asking);
-    }
-    let all = punch_app::tv::tvs_here().await;
-    let clean = punch_core::safety::visible;
-    let about = |id: &str, name: &str, model: &str, through: Option<&str>| json!({ "id": id, "name": clean(name), "model": clean(model), "through": through });
-    let mut known: HashSet<String> = all.iter().map(|it| it.id.clone()).collect();
-    let mut names: Vec<_> = all
-        .iter()
-        .map(|it| about(&it.id, &it.name, &it.model, None))
-        .collect();
-    let mut now = tvs.now();
-    for helper in now.helpers.values() {
-        for it in &helper.tvs {
-            if known.insert(it.id.clone()) {
-                names.push(about(&it.id, &it.name, &it.model, Some(&helper.name)));
-            }
-        }
-    }
-    let found = &mut now.found;
-    // The page still shows one whose answer was lost this time.
-    found.retain(|it| all.iter().all(|new| new.id != it.id));
-    found.splice(0..0, all);
-    found.truncate(MOST);
-    Ok(names.into())
+    handle.state::<Tvs>().end();
+    serde_json::to_value(app(handle).find_tvs().await).map_err(pages::other)
 }
 
 /// Whether it surely is a TV. If not, [`tv_start`] needs to hear that a person
@@ -188,55 +89,32 @@ pub async fn tv_find(handle: &AppHandle) -> Result<Value> {
 pub async fn tv_connect(handle: &AppHandle, id: &str) -> Result<bool> {
     let tvs = handle.state::<Tvs>();
     let number = tvs.end();
-    let (tv, way) = {
-        let now = tvs.now();
-        let tv = now.found.iter().find(|it| it.id == id).cloned();
-        let mut helpers = now.helpers.values();
-        let helper = helpers.find(|it| it.tvs.iter().any(|tv| tv.id == id));
-        (tv, helper.map(|it| it.way.clone()))
-    };
-    let connected = match (tv, way) {
-        (Some(tv), _) => Connected::to(&tv).await,
-        (None, Some(way)) => connect_far(&way, id).await,
-        _ => return Err(Error::new(Code::Unknown, "this TV is not there any more")),
-    };
-    let connected = connected.map_err(problem)?;
-    let is_real = connected.is_real;
-    tvs.put(number, Stage::Connected(Box::new(connected)))?;
+    let link = app(handle).connect_tv(id).await?;
+    let is_real = link.tv.is_real;
+    tvs.put(number, Stage::Connected(Box::new(link)))?;
     Ok(is_real)
-}
-
-async fn connect_far(way: &tokio::sync::Mutex<TvHelper>, id: &str) -> anyhow::Result<Connected> {
-    let through = way.lock().await.connect(id).await?;
-    let packets = FarPackets {
-        port: through.port,
-        send: through.send,
-        receive: through.receive,
-    };
-    let stream = Box::new(through.stream);
-    Connected::through(Far { stream, packets }).await
 }
 
 pub async fn tv_start(handle: &AppHandle, offer: Value, sure: bool) -> Result<Value> {
     let offer: Offer = serde_json::from_value(offer).map_err(pages::other)?;
     let tvs = handle.state::<Tvs>();
-    let (number, connected) = {
+    let (number, link) = {
         let mut now = tvs.now();
         match std::mem::take(&mut now.stage) {
-            Stage::Connected(it) if it.is_real || sure => (now.number, *it),
+            Stage::Connected(it) if it.tv.is_real || sure => (now.number, *it),
             _ => return Err(Error::new(Code::NotAllowed, "this is not connected")),
         }
     };
-    let show = Show::start(connected, &offer).await.map_err(problem)?;
+    let show = Show::start(link.tv, &offer).await.map_err(problem)?;
     let chosen = serde_json::to_value(&show.chosen).map_err(pages::other)?;
-    tvs.put(number, Stage::Shows(Arc::new(show)))?;
+    tvs.put(number, Stage::Shows(Arc::new(show), link.held))?;
     Ok(chosen)
 }
 
 /// Pictures and sound, and how to go on after them.
 pub async fn tv_add(handle: &AppHandle, pieces: &[u8]) -> Result<Value> {
     let show = match &handle.state::<Tvs>().now().stage {
-        Stage::Shows(it) => it.clone(),
+        Stage::Shows(it, _) => it.clone(),
         _ => return Err(Error::new(Code::Unknown, "nothing is shown")),
     };
     let mut now = show.now();
@@ -249,11 +127,6 @@ pub async fn tv_add(handle: &AppHandle, pieces: &[u8]) -> Result<Value> {
 pub fn tv_stop(handle: &AppHandle) -> Result<()> {
     handle.state::<Tvs>().end();
     Ok(())
-}
-
-fn problem(error: anyhow::Error) -> Error {
-    tracing::warn!("the TV: {error:#}");
-    Error::new(Code::NotReachable, error.to_string())
 }
 
 /// For each: how long it is, what it is (1 for sound, 2 for a whole picture), and
