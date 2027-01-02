@@ -6,6 +6,7 @@
 use super::chat::ChatGuest;
 use super::devices::pair::PairingGuest;
 use super::forward::ForwardGuest;
+use super::group::GroupGuest;
 use super::peer::{Joined, Purpose};
 use super::pipe::PipeReceiver;
 use super::transfer::FileReceiver;
@@ -21,6 +22,8 @@ pub enum Opened {
     Pipe(PipeReceiver),
     /// Somebody wants to pair the two devices.
     Pairing(PairingGuest),
+    /// Files from or for several people.
+    Group(GroupGuest),
 }
 
 impl std::fmt::Debug for Opened {
@@ -31,6 +34,7 @@ impl std::fmt::Debug for Opened {
             Self::Chat(_) => "Chat",
             Self::Pipe(_) => "Pipe",
             Self::Pairing(_) => "Pairing",
+            Self::Group(_) => "Group",
         })
     }
 }
@@ -44,6 +48,7 @@ pub async fn open(server: &str, code: &str, context: OperationContext) -> anyhow
         Purpose::Chat => Opened::Chat(ChatGuest::new(joined.typed()?, context)),
         Purpose::Pipe => Opened::Pipe(PipeReceiver::new(joined.typed()?, context)),
         Purpose::Pair => Opened::Pairing(PairingGuest::new(joined.typed()?, context)),
+        Purpose::Group => Opened::Group(GroupGuest::new(joined.typed()?, context)?),
         Purpose::Paired => anyhow::bail!("that is not a code for this"),
     })
 }

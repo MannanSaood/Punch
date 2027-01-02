@@ -8,6 +8,7 @@ pub mod doctor;
 pub(crate) mod flow;
 pub mod folder;
 pub mod forward;
+pub mod group;
 pub(crate) mod guess;
 pub(crate) mod hash;
 pub(crate) mod live;

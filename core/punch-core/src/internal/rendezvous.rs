@@ -328,6 +328,24 @@ impl Host {
         }
     }
 
+    /// Wait until the current guest has read everything and left. Safe to drop at
+    /// any time.
+    pub(crate) async fn until_left(&mut self) -> anyhow::Result<()> {
+        loop {
+            let message = self.room.recv().await?;
+            match message.kind.as_str() {
+                "error" => return Err(server_error(message.reason).into()),
+                "peer_left" if message.guest == self.room.guest => return Ok(()),
+                "guest" => {
+                    self.room.guest = message.guest;
+                    self.guest_waiting = true;
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+    }
+
     async fn dismiss(&mut self) -> anyhow::Result<()> {
         if self.room.guest == 0 {
             return Ok(());

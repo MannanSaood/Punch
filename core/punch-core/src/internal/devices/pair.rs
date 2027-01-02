@@ -173,12 +173,13 @@ struct Approval {
 
 fn words(
     connection: &Connection,
+    label: &str,
     host: &Reveal,
     guest: &Reveal,
 ) -> anyhow::Result<[&'static str; WORDS]> {
     let secret = export(connection, "punch words")?;
     let digest = digest(
-        "punch pairing words 1",
+        label,
         &[
             &*secret,
             &host.nonce,
@@ -457,6 +458,58 @@ fn own_card(devices: &Devices, unlock: Option<Vec<u8>>) -> anyhow::Result<Card> 
 
 /// Commit, then reveal: whoever sits in between has to choose their keys before
 /// they know what the words will be.
+async fn reveal(
+    role: Role,
+    own: &Reveal,
+    send: &mut SendStream,
+    recv: &mut RecvStream,
+) -> anyhow::Result<Reveal> {
+    match role {
+        Role::Host => {
+            let commitment = own.commitment();
+            wire::send(send, &Commitment { commitment }).await?;
+            let theirs = wire::recv(recv).await?;
+            wire::send(send, own).await?;
+            Ok(theirs)
+        }
+        Role::Guest => {
+            let promised: Commitment = wire::recv(recv).await?;
+            wire::send(send, own).await?;
+            let theirs: Reveal = wire::recv(recv).await?;
+            anyhow::ensure!(
+                theirs.commitment() == promised.commitment,
+                "the other device changed its mind; somebody may be in between"
+            );
+            Ok(theirs)
+        }
+    }
+}
+
+/// Words for two devices that do not get to know each other. They only belong to
+/// this connection. Each use has a `label` of its own.
+pub(crate) async fn compare(
+    connection: &Connection,
+    role: Role,
+    label: &str,
+    send: &mut SendStream,
+    recv: &mut RecvStream,
+) -> anyhow::Result<Vec<&'static str>> {
+    let own = Reveal {
+        nonce: rand::random(),
+        card: String::new(),
+    };
+    let theirs = reveal(role, &own, send, recv).await?;
+    anyhow::ensure!(
+        theirs.card.is_empty(),
+        "the other device sent something this version of Punch does not know"
+    );
+    let (host, guest) = match role {
+        Role::Host => (&own, &theirs),
+        Role::Guest => (&theirs, &own),
+    };
+    Ok(words(connection, label, host, guest)?.to_vec())
+}
+
 async fn meet(
     connection: &Connection,
     role: Role,
@@ -471,25 +524,7 @@ async fn meet(
         Role::Host => connection.open_bi().await?,
         Role::Guest => connection.accept_bi().await?,
     };
-    let theirs: Reveal = match role {
-        Role::Host => {
-            let commitment = own.commitment();
-            wire::send(&mut send, &Commitment { commitment }).await?;
-            let theirs = wire::recv(&mut recv).await?;
-            wire::send(&mut send, &own).await?;
-            theirs
-        }
-        Role::Guest => {
-            let promised: Commitment = wire::recv(&mut recv).await?;
-            wire::send(&mut send, &own).await?;
-            let theirs: Reveal = wire::recv(&mut recv).await?;
-            anyhow::ensure!(
-                theirs.commitment() == promised.commitment,
-                "the other device changed its mind; somebody may be in between"
-            );
-            theirs
-        }
-    };
+    let theirs = reveal(role, &own, &mut send, &mut recv).await?;
     let card = Card::parse(&theirs.card)?;
     let proof = prove(identity, connection, role, &card.key)?;
     wire::send(&mut send, &Proof { proof }).await?;
@@ -514,7 +549,7 @@ async fn meet(
     let secret = export(connection, "punch link")?;
     let link = Zeroizing::new(digest("punch link 1", &[&*secret, &host_key, &guest_key]));
     Ok(Met {
-        words: words(connection, host, guest)?,
+        words: words(connection, "punch pairing words 1", host, guest)?,
         send,
         recv,
         card,
