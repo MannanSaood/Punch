@@ -48,13 +48,16 @@ export async function television(tools: Tools) {
   /** The same for a question, which is no page. */
   const answer = async (text: string) => {
     await until(`the question with ${text}`, () => nodes().some((it) => it.includes(`text="${text}"`)))
-    for (let i = 0; i < 12; i += 1) {
-      const on = nodes().find((it) => it.includes('focused="true"'))
-      if (on?.includes(`text="${text}"`)) {
+    let last = ''
+    for (let i = 0; i < 16; i += 1) {
+      const on = nodes().find((it) => it.includes('focused="true"')) ?? ''
+      if (on.includes(`text="${text}"`)) {
         shot(`tv-question-${text.toLowerCase().replaceAll(' ', '-')}`)
         return key('DPAD_CENTER')
       }
-      key('DPAD_DOWN')
+      // The two answers can be next to each other. What is long scrolls first.
+      key(on && on === last ? 'DPAD_RIGHT' : 'DPAD_DOWN')
+      last = on
       await sleep(300)
     }
     throw new Error(`the remote control does not get to ${text}`)

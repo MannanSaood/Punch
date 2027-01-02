@@ -180,7 +180,9 @@ class Tab {
   still = true
   static async open() {
     const tab = new Tab()
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
+    // In a window of its own: a tab behind another one is hidden, and then the
+    // browser does not tell the page that something has another size.
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank', newWindow: true })
     tab.id = (await send('Target.attachToTarget', { targetId, flatten: true })).sessionId
     await tab.do('Page.enable')
     return tab
@@ -215,6 +217,7 @@ class Tab {
     this.#script = (await this.do('Page.addScriptToEvaluateOnNewDocument', { source })).identifier
     await this.do('Page.navigate', { url: `${origin}/${scene.page ?? 'index.html'}?${scene.name}` })
     await this.until(scene.name, `location.search === '?${scene.name}' && document.querySelector('main h1') && (${!!scene.page} || fakeCalls.length > 1)`)
+    assert.equal(await this.run('document.visibilityState'), 'visible')
     await this.run('document.fonts.ready.then(() => new Promise((done) => setTimeout(done, 80)))')
   }
   async tap(name: string) {
@@ -285,13 +288,7 @@ async function examineAll() {
     const name = `${it.scene.name}-${it.look.name}`
     try {
       await tab.show(it.scene, it.look)
-      let wrong = await tab.run(examine)
-      for (let more = 0; more < 3 && wrong.length; more += 1) {
-        // A browser that has just started still changes its size under the first page.
-        await sleep(500)
-        await tab.show(it.scene, it.look)
-        wrong = await tab.run(examine)
-      }
+      const wrong = await tab.run(examine)
       for (const it of wrong) report(`${name}: ${it}`)
       await tab.shot(name)
     } catch (error) {
