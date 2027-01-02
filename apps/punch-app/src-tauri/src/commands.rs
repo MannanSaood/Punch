@@ -223,7 +223,7 @@ pub async fn send_to_all(
 /// A code with which several people send files to this device. A question comes
 /// before the files of each of them.
 #[tauri::command]
-pub fn collect(webview: Webview, app: App<'_>) -> Result<String> {
+pub async fn collect(webview: Webview, app: App<'_>) -> Result<String> {
     only(Page::Main, &webview)?;
     Ok(app.collect())
 }
@@ -231,7 +231,7 @@ pub fn collect(webview: Webview, app: App<'_>) -> Result<String> {
 /// A code with which several people get these files. A question comes before each
 /// of them gets any.
 #[tauri::command]
-pub fn hand_out(webview: Webview, app: App<'_>, files: Vec<String>) -> Result<String> {
+pub async fn hand_out(webview: Webview, app: App<'_>, files: Vec<String>) -> Result<String> {
     only(Page::Main, &webview)?;
     app.hand_out(&files)
 }
@@ -239,7 +239,7 @@ pub fn hand_out(webview: Webview, app: App<'_>, files: Vec<String>) -> Result<St
 /// The name that somebody typed, and the files they chose, for the code of a
 /// group that they entered.
 #[tauri::command]
-pub fn join_group(
+pub async fn join_group(
     webview: Webview,
     app: App<'_>,
     id: String,
