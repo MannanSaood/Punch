@@ -162,6 +162,9 @@ struct List {
 }
 
 /// What a person chose to send.
+/// What a person picked. Several sessions can send the same.
+type Files = Arc<Vec<(FileInfo, Chosen)>>;
+
 enum Chosen {
     File(File),
     Folder(Folder),
@@ -205,7 +208,7 @@ struct Entry {
     /// For a terminal or a pointer: until when the next one to this device may use a relay.
     relay_next: Option<Instant>,
     /// What is being sent, to try again.
-    sources: Vec<(FileInfo, Chosen)>,
+    sources: Files,
     /// Files that are complete.
     arrived: Vec<PathBuf>,
 }
@@ -461,12 +464,13 @@ impl App {
         self.list().picked.remove(id);
     }
 
-    fn take_picked(&self, ids: &[String]) -> Result<Vec<(FileInfo, Chosen)>> {
+    fn take_picked(&self, ids: &[String]) -> Result<Files> {
         let mut list = self.list();
         if ids.is_empty() || !ids.iter().all(|id| list.picked.contains_key(id)) {
             return Err(Error::unknown());
         }
-        Ok(ids.iter().filter_map(|id| list.picked.remove(id)).collect())
+        let taken = ids.iter().filter_map(|id| list.picked.remove(id));
+        Ok(Arc::new(taken.collect()))
     }
 
     /// Where a received file is, to open or show it. **Not for pages.** Nothing
@@ -790,6 +794,11 @@ impl App {
         }
     }
 
+    /// Nothing else gets the same one while this runs.
+    fn new_number(&self) -> u64 {
+        self.0.numbers.fetch_add(1, Ordering::Relaxed)
+    }
+
     fn add(
         &self,
         kind: Kind,
@@ -797,9 +806,10 @@ impl App {
         context: OperationContext,
         again: Option<Again>,
     ) -> String {
-        let number = self.0.numbers.fetch_add(1, Ordering::Relaxed);
+        let number = self.new_number();
         let session = Session {
             id: number.to_string(),
+            group: None,
             kind,
             peer,
             state: State::Preparing,
@@ -835,7 +845,7 @@ impl App {
             uses: 1,
             again,
             relay_next: None,
-            sources: vec![],
+            sources: Files::default(),
             arrived: vec![],
         };
         let mut list = self.list();

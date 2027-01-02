@@ -1,6 +1,6 @@
 // What the desktop pages call things. Only words, so that it can be tested
 // without a window.
-import { connection, isOver, visible } from '../shared/format.ts'
+import { connection, isOver, level, visible } from '../shared/format.ts'
 import type { FolderInfo, Port, Problem, Protocol, Session, SharedPort } from '../shared/types.ts'
 
 /** Messages of Rust are sometimes parts of a sentence. */
@@ -70,6 +70,19 @@ export function status(session: Session): string {
     case 'declined': return 'Declined'
     case 'failed': return sentence(state.error.message)
   }
+}
+
+/** The same in two or three words, next to the name of the device. */
+export function shortly(session: Session): string {
+  const { state } = session
+  if (state.is === 'failed') {
+    const why: Partial<Record<Problem['code'], string>> = {
+      not_reachable: 'Not reachable', not_allowed: 'Not allowed there', needs_permission: 'Not allowed there', busy: 'Busy', removed: 'Not paired any more', lost: 'Connection lost', no_direct_path: 'No direct connection', offline: 'You are offline',
+    }
+    return why[state.error.code] ?? 'Not sent'
+  }
+  const words: Partial<Record<typeof state.is, string>> = { preparing: 'Checking the files', calling: 'Looking for it', asking: 'Waiting for a yes', trying: 'Connecting', done: 'Sent', declined: 'Declined', stopped: 'Stopped' }
+  return words[state.is] ?? `${level(session)}%`
 }
 
 /** What to say when something ended while another page was open. */

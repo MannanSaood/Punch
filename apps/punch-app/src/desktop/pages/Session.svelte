@@ -5,6 +5,7 @@
   import type { Session } from '../../shared/types.ts'
   import Shape from '../../shared/alive/Shape.svelte'
   import Qr from '../../shared/Qr.svelte'
+  import Back from '../Back.svelte'
   import CodeBox from '../CodeBox.svelte'
   import Conversation from '../Conversation.svelte'
   import { useDesk } from '../desk.svelte.ts'
@@ -77,6 +78,7 @@
 </script>
 
 {#snippet heading()}
+  {#if session.group}<Back to="several" id={session.group} label="all devices" />{/if}
   {#if kind === 'pair' && now.is !== 'done'}
     <ol class="steps">
       {#each ['Enter the code', 'Compare the words', 'Choose permissions'] as step, index (step)}

@@ -11,6 +11,8 @@ export type Screen =
   | { at: 'receive'; for?: 'chat' | 'ports' }
   | { at: 'chat' | 'terminal' | 'ports' | 'pair' | 'network' | 'vibration' | 'guide' | 'text' }
   | { at: 'session' | 'device' | 'remote'; id: string }
+  /** Several sessions that were started together. */
+  | { at: 'several'; group: string }
   | { at: 'edit'; what: 'name' | 'server' | 'relay' }
   | { at: 'edit'; what: 'device'; id: string }
 

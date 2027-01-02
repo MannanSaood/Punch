@@ -8,7 +8,7 @@
   const day = (ago, time) => new Date(Date.parse(`2026-06-15T${time}:00`) - ago * 86_400_000).toISOString()
   const file = (name, size, risk = 'low', about = '') => ({ name, size, risk, about, disguised: false, fingerprint: 'c3ab8ff13720e8ad9047dd39466b3c8974e592c2fa383d4a3960714caef0c4f2' })
   const session = (it) => ({
-    id: 's', kind: 'receive', peer: { id: 'pc', name: 'Studio PC' }, state: { is: 'running' }, connection: 'direct',
+    id: 's', group: null, kind: 'receive', peer: { id: 'pc', name: 'Studio PC' }, state: { is: 'running' }, connection: 'direct',
     files: [file('Holiday photos from the summer in the mountains.zip', 48_200_000)], progress: { done: 20_100_000, total: 48_200_000 },
     saved: [], port: null, streams: 0, traffic: 0, can_relay: false, unasked: false, paused: false, touches: false, types: false, end: null, since: day(0, '10:00'), ended: null, ...it,
   })
@@ -25,7 +25,7 @@
     this_device: { name: 'Pixel 6', hosting: false, can_host: false, can_paste: true, can_control: false, television: false, administrator: false, idle_minutes: 15, max_minutes: 120 },
     history: [past(), past({ kind: 'receive', device: '', connection: 'relay', files: [{ name: 'a.iso', size: 4e9 }, { name: 'b', size: 2 }] }), past({ kind: 'terminal', files: [], began: day(1, '08:00'), ended: day(1, '09:10') }), past({ kind: 'use_port', port: 3000, files: [], ended: day(5, '10:00'), outcome: 'failed' })],
     check_network: { outlook: 'mixed', advice: ['Turn on UPnP in the settings of your router.'], found: { online: true, ipv4: true, ipv6: false, nat: 'hard', port_mapping: 'unavailable', vpn: true } },
-    choose_files: [], choose_whole_folder: [{ id: 'f', file: { ...file('Summer in the mountains', 2_400_000_000), folder: { files: 312, folders: 14, risky: [], left_out: 2 } } }], messages: [], is_metered: false, edges: { top: 0, hole: null }, paste_code: '7421-K7M-Q2X', scan_code: '7421-K7M-Q2X', reach: { on: false, limited: true }, set_reach: true, open_code: 's', send: 's', pair: 's', chat: 's', share_port: 's', use_port: 's', send_clipboard: 's',
+    choose_files: [], choose_whole_folder: [{ id: 'f', file: { ...file('Summer in the mountains', 2_400_000_000), folder: { files: 312, folders: 14, risky: [], left_out: 2 } } }], messages: [], is_metered: false, edges: { top: 0, hole: null }, paste_code: '7421-K7M-Q2X', scan_code: '7421-K7M-Q2X', reach: { on: false, limited: true }, set_reach: true, open_code: 's', send: 's', send_to_all: 'g', pair: 's', chat: 's', share_port: 's', use_port: 's', send_clipboard: 's',
     ask_permissions: true, ask_notifications: true, may_read_notifications: false, change_settings: true, ask_remove: true, ask_clear_history: true,
     terminal_start: { id: 'pc', name: 'Studio PC' }, pointer_start: { id: 'pc', name: 'Studio PC' }, open_media: 'm',
   }

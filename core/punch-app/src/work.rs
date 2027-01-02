@@ -3,7 +3,7 @@
 
 use crate::history::Past;
 use crate::model::*;
-use crate::{lock, number, Again, App, Chosen, Code, Error, Inner, Result};
+use crate::{lock, number, Again, App, Chosen, Code, Error, Files, Inner, Result};
 use punch_core::chat::ChatHost;
 use punch_core::devices::clipboard::{ClipboardRequest, Text};
 use punch_core::devices::pair::{Introduction, PairingHost};
@@ -12,7 +12,7 @@ use punch_core::devices::terminal::{End, TerminalInput};
 use punch_core::devices::{reach, DeviceInfo, Permission};
 use punch_core::forward::{ForwardGuest, ForwardHost};
 use punch_core::opened::{self, Opened};
-use punch_core::transfer::{FileReceiver, FileSender, OnConflict, TransferMeta};
+use punch_core::transfer::{FileReceiver, FileSender, OnConflict, Prepared, Source, TransferMeta};
 use punch_core::{
     safety, ConnectionKind, ForwardProtocol, OperationContext, SessionEvent, TransferProgress,
 };
@@ -22,7 +22,7 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
-use tokio::sync::{broadcast, mpsc, watch, Semaphore};
+use tokio::sync::{broadcast, mpsc, watch, OnceCell, Semaphore};
 
 /// As long as the core lets a caller wait.
 pub(crate) const THEIR_QUESTION: Duration = Duration::from_secs(5 * 60);
@@ -34,6 +34,18 @@ const GOODBYE: Duration = Duration::from_secs(4);
 const MAX_WATCHED: usize = 256 * 1024;
 const LONGEST_MESSAGE: usize = 16 * 1024;
 const LONGEST_INPUT: usize = 1024 * 1024;
+
+/// Each of them connects to the server, which takes only so many at a time from
+/// one network.
+const MOST_AT_ONCE: usize = 16;
+
+/// What several sessions send, once one of them has read it.
+type Prepares = Arc<OnceCell<Prepared>>;
+
+fn sources(files: &[(FileInfo, Chosen)]) -> anyhow::Result<Vec<Source>> {
+    let sources = files.iter().map(|(info, chosen)| chosen.source(&info.name));
+    Ok(sources.collect::<std::io::Result<Vec<_>>>()?)
+}
 
 /// Gets one part of what a terminal shows, already filtered.
 pub type Screen = Box<dyn Fn(String) + Send + Sync>;
@@ -82,7 +94,35 @@ impl App {
             return Err(Error::new(Code::Other, message));
         }
         let files = self.take_picked(picked)?;
-        self.send_these(self.context(), files, peer, copies)
+        let Some(peer) = peer else {
+            return self.send_with_code(files, copies);
+        };
+        Ok(self.send_these(self.context(), files, peer, None, Prepares::default()))
+    }
+
+    /// Send the same files to several paired devices at once. Each of them
+    /// decides for itself, and has a session of its own in the same group.
+    pub async fn send_to_all(&self, picked: &[String], devices: &[String]) -> Result<String> {
+        let mut peers: Vec<Peer> = vec![];
+        for device in devices {
+            let peer = Peer::from(&self.device(device).await?);
+            if !peers.contains(&peer) {
+                peers.push(peer);
+            }
+        }
+        if peers.is_empty() || peers.len() > MOST_AT_ONCE {
+            let message = format!("choose 1 to {MOST_AT_ONCE} devices");
+            return Err(Error::new(Code::Other, message));
+        }
+        let files = self.take_picked(picked)?;
+        let group = self.new_number().to_string();
+        // They are read only once, however many devices get them.
+        let prepared = Prepares::default();
+        for peer in peers {
+            let (files, prepared) = (Arc::clone(&files), Arc::clone(&prepared));
+            self.send_these(self.context(), files, peer, Some(group.clone()), prepared);
+        }
+        Ok(group)
     }
 
     /// Send the same files to the same device again. Only for a session that
@@ -92,21 +132,28 @@ impl App {
     }
 
     fn send_again(&self, context: OperationContext, id: &str) -> Result<String> {
-        let (peer, files) = {
+        let (peer, files, group) = {
             let mut list = self.list();
             let entry = list
                 .sessions
                 .get_mut(&number(id)?)
                 .ok_or_else(Error::unknown)?;
+            let Some(peer) = entry.session.peer.clone() else {
+                return Err(Error::unknown());
+            };
             if !entry.session.state.is_over() || entry.sources.is_empty() {
                 return Err(Error::unknown());
             }
-            (
-                entry.session.peer.clone(),
-                std::mem::take(&mut entry.sources),
-            )
+            let files = std::mem::take(&mut entry.sources);
+            (peer, files, entry.session.group.clone())
         };
-        self.send_these(context, files, peer, 1)
+        let grouped = group.is_some();
+        let started = self.send_these(context, files, peer, group, Prepares::default());
+        if grouped {
+            // The new one takes its place.
+            self.dismiss(id)?;
+        }
+        Ok(started)
     }
 
     /// Ask whether a session that found no direct way may use a relay, and then
@@ -174,21 +221,34 @@ impl App {
     fn send_these(
         &self,
         context: OperationContext,
-        files: Vec<(FileInfo, Chosen)>,
-        peer: Option<Peer>,
-        copies: u32,
-    ) -> Result<String> {
-        let sources = files.iter().map(|(info, chosen)| chosen.source(&info.name));
-        let sources = sources.collect::<std::io::Result<Vec<_>>>();
-        let sources = sources.map_err(anyhow::Error::from)?;
+        files: Files,
+        peer: Peer,
+        group: Option<String>,
+        prepared: Prepares,
+    ) -> String {
         let shown = files.iter().map(|(info, _)| info.clone()).collect();
-        let again = peer.is_some().then_some(Again::Files);
-        let to = peer.clone();
+        let (again, to) = (Some(Again::Files), Some(peer.clone()));
+        let picked = Arc::clone(&files);
         let id = self.begin_with(context, Kind::Send, to, again, move |run| async move {
-            if let Some(peer) = peer {
-                let caller = run.caller().await?;
-                return caller.send_files(&peer.id, sources).await;
-            }
+            let caller = run.caller().await?;
+            let prepare = || async { Prepared::new(sources(&picked)?, &run.context).await };
+            // Whoever is first. If that one is stopped, the next one does it.
+            let preparing = prepared.get_or_try_init(prepare);
+            let files = run.context.cancellable(preparing).await?;
+            caller.send_prepared(&peer.id, files).await
+        });
+        self.update(&id, |it| (it.files, it.group) = (shown, group));
+        self.with_entry(&id, |entry| {
+            // One that failed at once does not need them any more.
+            entry.sources = files;
+        });
+        id
+    }
+
+    fn send_with_code(&self, files: Files, copies: u32) -> Result<String> {
+        let sources = sources(&files)?;
+        let shown = files.iter().map(|(info, _)| info.clone()).collect();
+        let id = self.begin(Kind::Send, None, move |run| async move {
             let server = run.app.settings().server;
             let sender = FileSender::open_all(&server, sources, run.context.clone()).await?;
             let checked = sender.files().iter().map(FileInfo::from);
@@ -207,10 +267,6 @@ impl App {
             sender.send(copies).await
         });
         self.update(&id, |it| it.files = shown);
-        self.with_entry(&id, |entry| {
-            // One that failed at once does not need them any more.
-            entry.sources = files;
-        });
         Ok(id)
     }
 
@@ -1000,7 +1056,7 @@ impl App {
             // They could be sent again, but only to a device.
             let failed = matches!(last.state, State::Failed { .. });
             if !failed || last.peer.is_none() {
-                entry.sources.clear();
+                entry.sources = Files::default();
             }
             last.streams = 0;
             last.can_relay = relays

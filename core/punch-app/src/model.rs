@@ -283,6 +283,9 @@ pub struct Progress {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Session {
     pub id: String,
+    /// What was started together with one tap has the same one: the same files
+    /// for several devices, for example.
+    pub group: Option<String>,
     pub kind: Kind,
     pub peer: Option<Peer>,
     pub state: State,

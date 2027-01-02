@@ -116,6 +116,9 @@ export function subject(session: Session): string {
 }
 
 export const active = () => punch.sessions.filter((it) => !isOver(it))
+/** The same files for several devices, always in the same order. */
+export const together = (group: string) =>
+  punch.sessions.filter((it) => it.group === group).toSorted((a, b) => who(a).localeCompare(who(b)))
 export const find = (id: string) => punch.sessions.find((it) => it.id === id)
 /** The code, while it can be used. */
 export const codeOf = (state: SessionState) => (state.is === 'code' ? state.code : '')
@@ -150,6 +153,26 @@ export function sendPicked(to: Target) {
   )
 }
 
+/** To one or more paired devices. Each gets a copy of its own. */
+export function sendPickedTo(devices: string[]) {
+  const [id] = devices
+  if (id && devices.length === 1) return sendPicked({ with: 'device', id })
+  const picked = $state.snapshot(punch.picked)
+  const size = picked.reduce((sum, it) => sum + it.file.size, 0)
+  return run(() =>
+    mind(size * devices.length, () =>
+      void run(async () => {
+        const group = await api.sendToAll(picked.map((it) => it.id), devices)
+        punch.picked = []
+        nav.replace({ at: 'several', group })
+      }),
+    ),
+  )
+}
+
+/** Back to where this one is among others, or home. */
+const leave = (id: string) => (find(id)?.group ? nav.back() : nav.home())
+
 /** What somebody stopped here. It still takes a moment to end, and longer over a
  * relay. */
 export const stopping = new SvelteSet<string>()
@@ -166,13 +189,14 @@ export const stop = (id: string) =>
 
 /** Leaves at once. What runs is stopped, and its row goes once it ended. */
 export const stopAndLeave = (id: string) => {
-  nav.home()
+  leave(id)
   return stop(id)
 }
 
 /** The person has seen how it ended. */
 export const finish = (id: string) =>
   run(async () => {
-    nav.home()
-    await api.dismiss(id)
+    leave(id)
+    // The screen of all of them still shows it.
+    if (!find(id)?.group) await api.dismiss(id)
   })

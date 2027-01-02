@@ -39,6 +39,8 @@ const s = (name: string, it: string): Scene => ({ name, screen: { at: 'session',
 const PICKED = `[{ id: '1', file: file('Holiday photos from the summer in the mountains.zip', 48200000) }, { id: '2', file: file('setup.exe', 1200000, 'high') }]`
 const SAVED = `[{ id: '3000-pc', device: 'pc', port: 3000, protocol: 'tcp', name: 'Jellyfin', local_port: 3000 }]`
 const USED = `kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 }, streams: 1, traffic: 1_400_000`
+const several = (...all: string[]) =>
+  `{ sessions: [${all.map((it, index) => `session({ id: 's${index}', group: 'g', kind: 'send', peer: [{ id: 'pc', name: 'Studio PC' }, { id: 'phone', name: devices[1].name }, { id: 'old', name: 'Kitchen' }][${index}], ${it} })`).join(', ')}] }`
 const scenes: Scene[] = [
   { name: 'first', make: '{ answers: { devices: [], history: [] } }' },
   { name: 'home', make: over('') },
@@ -66,6 +68,9 @@ const scenes: Scene[] = [
   at('device', { at: 'device', id: 'pc' }), { ...at('device-strict', { at: 'device', id: 'pc' }), make: `{ sessions: [session({ kind: 'use_port', files: [], progress: null, port: { port: 3000, protocol: 'tcp', name: 'Web server', local_port: 3000 } })], answers: { look: { permissions: [], ports: [{ port: 3000, protocol: 'tcp', name: 'Web server' }] } } }` }, at('device-away', { at: 'device', id: 'phone' }),
   { ...at('settings-reach', { at: 'settings' }), make: '{ answers: { reach: { on: true, limited: true } } }' },
   at('edit-name', { at: 'edit', what: 'name' }), at('edit-device', { at: 'edit', what: 'device', id: 'phone' }), at('edit-server', { at: 'edit', what: 'server' }),
+  { ...at('several', { at: 'several', group: 'g' }), make: several(`state: { is: 'done' }`, `progress: { done: 31, total: 48 }`, `state: { is: 'asking' }, progress: null`) },
+  { ...at('several-over', { at: 'several', group: 'g' }), make: several(`state: { is: 'done' }`, `state: { is: 'declined' }, progress: null`, `state: { is: 'failed', error: { code: 'not_reachable', message: 'x' } }, progress: null`) },
+  { name: 'home-several', make: several(`state: { is: 'done' }`, `progress: { done: 31, total: 48 }`, `state: { is: 'asking' }, progress: null`) },
   s('preparing', `kind: 'send', peer: null, state: { is: 'preparing' }`),
   s('code-send', `kind: 'send', peer: null, connection: null, state: ${CODE}`),
   s('code-pair', `kind: 'pair', files: [], peer: null, state: ${CODE}`),
@@ -458,15 +463,42 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.title('Receive')
     assert.equal(await tab.run(`document.querySelector('input').value`), '')
   },
+  async 'several devices are ticked, and get the files together'(tab) {
+    await tab.show({ name: 'ticks', screen: { at: 'send' }, make: `{ picked: ${PICKED}, answers: { is_metered: false } }` })
+    await tab.tap('Studio PC')
+    await tab.until('one tick', `document.querySelectorAll('[aria-checked=true]').length === 1`)
+    await tab.tap('A tablet')
+    await tab.tap('Studio PC')
+    await tab.tap('Studio PC')
+    await tab.tap('Send to 2 devices')
+    await tab.until('the files on their way', `fakeCalls.some(([name]) => name === 'send_to_all')`)
+    assert.deepEqual(await tab.calls('send_to_all'), [{ files: ['1', '2'], devices: ['phone', 'pc'] }])
+    assert.deepEqual(await tab.calls('send'), [])
+    // A look at one of them leads back to all of them, and it stays there.
+    await tab.show({ name: 'all', make: several(`state: { is: 'done' }`, `state: { is: 'asking' }, progress: null`) })
+    await tab.tap('Holiday photos')
+    await tab.title('Sending to 2 devices')
+    await tab.run(`fakeSession({ id: 's1', group: 'g', kind: 'send', peer: { id: 'phone', name: 'Tablet' }, state: { is: 'declined' } })`)
+    await tab.title('Sent to 1 of 2')
+    await tab.tap('Studio PC')
+    await tab.title('Sent')
+    await tab.tap('Finished')
+    await tab.title('Sent to 1 of 2')
+    assert.deepEqual(await tab.calls('dismiss'), [])
+    await tab.tap('Finished')
+    await tab.title('Punch')
+    assert.equal((await tab.calls('dismiss')).length, 2)
+  },
   async 'mobile data is asked about before sending'(tab) {
     await tab.show({ name: 'data', screen: { at: 'send' }, make: `{ picked: ${PICKED}, answers: { is_metered: true } }` })
     await tab.tap('Studio PC')
+    await tab.tap('Send to Studio PC')
     await tab.until('the question', `document.querySelector('[role=dialog]')`)
     assert.equal((await tab.calls('send')).length, 0)
     await tab.tap('Not now')
     await sleep(100)
     assert.equal((await tab.calls('send')).length, 0)
-    await tab.tap('Studio PC')
+    await tab.tap('Send to Studio PC')
     await tab.tap('Use ')
     await sleep(100)
     assert.deepEqual(await tab.calls('send'), [{ files: ['1', '2'], to: { with: 'device', id: 'pc' }, copies: 1 }])

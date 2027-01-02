@@ -104,6 +104,7 @@ pub fn run() {
             commands::say,
             commands::scan_code,
             commands::send,
+            commands::send_to_all,
             commands::services,
             commands::set_autostart,
             commands::rename_device,

@@ -3,9 +3,9 @@
   import * as api from '../shared/api.ts'
   import Shape from '../shared/alive/Shape.svelte'
   import { seen } from '../shared/alive/guide.svelte.ts'
-  import { connection } from '../shared/format.ts'
+  import { connection, isOver, level } from '../shared/format.ts'
   import type { Session } from '../shared/types.ts'
-  import { active, here, punch, run, stop, stopping, subject, who } from './app.svelte.ts'
+  import { active, here, punch, run, stop, stopping, subject, together, who } from './app.svelte.ts'
   import Icon, { type IconName } from './Icon.svelte'
   import { nav } from './nav.svelte.ts'
   import Problem from './Problem.svelte'
@@ -24,8 +24,18 @@
   }
   const percent = (it: Session) => (it.progress?.total ? Math.floor((it.progress.done / it.progress.total) * 100) : undefined)
 
+  /** Those that were started together are one row. */
+  const rows = $derived(active().filter((it, index, all) => !it.group || all.findIndex((one) => one.group === it.group) === index))
+  const percentOf = (it: Session) => {
+    if (!it.group) return percent(it)
+    const all = together(it.group).filter((one) => !isOver(one) || one.state.is === 'done')
+    return Math.floor(all.reduce((sum, one) => sum + level(one), 0) / all.length)
+  }
+  const stopRow = (it: Session) => (it.group ? together(it.group).forEach((one) => isOver(one) || stop(one.id)) : stop(it.id))
+
   function status(it: Session) {
     if (stopping.has(it.id)) return say.stopping
+    if (it.group) return `${say.several.to(together(it.group).length)}, ${percentOf(it)}%`
     if (it.state.is === 'code') return say.code.waiting
     if (it.state.is === 'lost') return say.lost.title
     if (it.state.is === 'question') return say.wait.question
@@ -50,15 +60,15 @@
       </button>
     {/if}
     <Start off={!online} busy={active().some((it) => it.state.is === 'running')} />
-    {#each active() as it (it.id)}
+    {#each rows as it (it.group ?? it.id)}
       <section class="now" aria-label={say.home.running}>
         <span class="ic" style="background:var(--raised-2)"><Icon name={icons[it.kind] ?? 'file'} size={20} /></span>
-        <button class="g" aria-label={say.home.open(`${subject(it)}, ${status(it)}`)} onclick={() => nav.go({ at: 'session', id: it.id })}>
+        <button class="g" aria-label={say.home.open(`${subject(it)}, ${status(it)}`)} onclick={() => nav.go(it.group ? { at: 'several', group: it.group } : { at: 'session', id: it.id })}>
           <span class="name" style="display:block">{subject(it)}</span>
           <span class="n t2" style="display:block">{status(it)}</span>
         </button>
-        <button class="btn s" style="background:var(--raised-2)" aria-label={say.home.stopThis(subject(it))} onclick={() => stop(it.id)}>{say.stop}</button>
-        {#if percent(it) !== undefined}<i class="how-far" style:width="{percent(it)}%"></i>{/if}
+        <button class="btn s" style="background:var(--raised-2)" aria-label={say.home.stopThis(subject(it))} onclick={() => stopRow(it)}>{say.stop}</button>
+        {#if percentOf(it) !== undefined}<i class="how-far" style:width="{percentOf(it)}%"></i>{/if}
       </section>
     {/each}
   </div>

@@ -28,6 +28,10 @@ export function size(bytes: number): string {
 const OVER = ['done', 'stopped', 'declined', 'failed']
 export const isOver = (session: Session) => OVER.includes(session.state.is)
 
+/** How much of it is there, from 0 to 100. */
+export const level = ({ state, progress }: Session) =>
+  state.is === 'done' ? 100 : progress?.total ? Math.floor((progress.done / progress.total) * 100) : 0
+
 /** The words of the design rules for a connection. */
 export const connection = (session: Session) =>
   session.state.is === 'trying'

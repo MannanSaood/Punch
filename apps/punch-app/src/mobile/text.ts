@@ -63,9 +63,20 @@ export const say = {
     remove: (name: string) => `Remove ${name}`,
     to: 'To',
     toDevice: (name: string) => `Send to ${name}`,
+    toSeveral: (count: number) => `Send to ${count} devices`,
     code: 'Get a code',
     someoneElse: 'Someone else, with a code',
     reading: 'Opening the files',
+  },
+
+  several: {
+    sending: (count: number) => `Sending to ${count} devices`,
+    sent: (count: number, of: number) => (count === of ? `Sent to ${of} devices` : `Sent to ${count} of ${of}`),
+    to: (count: number) => `To ${count} devices`,
+    stop: 'Stop all',
+    is: {
+      preparing: 'Checking the files', calling: 'Looking for it', asking: 'Waiting for a yes', trying: 'Connecting', done: 'Sent', declined: 'Declined', stopped: 'Stopped',
+    } as Partial<Record<string, string>>,
   },
 
   text: {

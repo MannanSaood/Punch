@@ -240,6 +240,7 @@ mod tests {
             streams: 0,
             traffic: 0,
             can_relay: false,
+            group: None,
             unasked: false,
             paused: false,
             touches: false,

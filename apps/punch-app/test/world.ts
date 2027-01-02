@@ -26,7 +26,7 @@ export const file = (name: string, size = 2_400_000, more: Partial<T.FileInfo> =
 })
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString()
 export const session = (change: Partial<T.Session>): T.Session => ({
-  id: 's1', kind: 'send', peer: null, state: { is: 'running' }, connection: null, files: [], progress: null, saved: [],
+  id: 's1', group: null, kind: 'send', peer: null, state: { is: 'running' }, connection: null, files: [], progress: null, saved: [],
   port: null, streams: 0, traffic: 0, can_relay: false, unasked: false, paused: false, touches: false, types: false, end: null, since: ago(3), ended: null, ...change,
 })
 export const pixel = { id: 'd1', name: 'Pixel' }

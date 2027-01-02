@@ -64,6 +64,8 @@ export type Connection = 'direct' | 'relay'
 export type End = 'exited' | 'left' | 'idle' | 'time_up' | 'stopped' | 'revoked' | 'failed'
 export type Session = {
   id: string
+  /** What was started with one tap has the same one, like the same files for several devices. */
+  group: string | null
   kind: Kind
   peer: Peer | null
   state: SessionState

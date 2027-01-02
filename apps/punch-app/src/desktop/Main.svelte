@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { visible } from '../shared/format.ts'
+  import { isOver, visible } from '../shared/format.ts'
   import type { Kind } from '../shared/types.ts'
   import { Desk, keys, KILL, provide, type Page } from './desk.svelte.ts'
   import './desktop.css'
@@ -19,6 +19,7 @@
   import Ports from './pages/Ports.svelte'
   import Send from './pages/Send.svelte'
   import SessionPage from './pages/Session.svelte'
+  import Several from './pages/Several.svelte'
   import Settings from './pages/Settings.svelte'
   import Terminal from './pages/Terminal.svelte'
   import Watch from './pages/Watch.svelte'
@@ -74,7 +75,7 @@
   const elsewhere = $derived.by(() => {
     const { page, id } = desk.place
     const other = page === 'chat' ? (desk.device() ?? punch.devices[0])?.id : undefined
-    return desk.active.filter((it) => it.id !== id && it.id !== hosted && !(other && it.kind === 'chat' && it.peer?.id === other))
+    return desk.active.filter((it, index, all) => it.id !== id && !(it.group && (it.group === id || all.findIndex((one) => one.group === it.group) < index)) && it.id !== hosted && !(other && it.kind === 'chat' && it.peer?.id === other))
   })
 
   // A session that ends takes its buttons with it, and maybe the focus.
@@ -143,7 +144,9 @@
   }
 
   function back() {
-    if (desk.above !== desk.place.page) desk.go(desk.above)
+    const group = desk.place.page === 'session' && desk.session()?.group
+    if (group) desk.go('several', group)
+    else if (desk.above !== desk.place.page) desk.go(desk.above)
   }
 
   function key(event: KeyboardEvent) {
@@ -225,7 +228,8 @@
           {#if desk.place.page === 'home'}<Home />
           {:else if desk.place.page === 'send'}<Send />
           {:else if desk.place.page === 'guide'}<Guide />
-          {:else if desk.place.page === 'session'}
+          {:else if desk.place.page === 'several' && desk.together().length}<Several all={desk.together()} />
+          {:else if desk.place.page === 'session' || desk.place.page === 'several'}
             {const session = $derived(desk.session())}
             {#if session}<SessionPage {session} />
             {:else}
@@ -263,11 +267,13 @@
             <div class="grow">
               {#if it.kind === 'terminal' || it.kind === 'hosted_pointer'}<span>{title(it)}</span>
               {:else}
-                <button class={['link', { warn: it.kind === 'hosted_terminal' }]} onclick={() => (it.kind === 'hosted_terminal' && it.id === hosted ? desk.go('watch') : desk.go('session', it.id))}>{title(it)}</button>
+                {const several = $derived(it.group ? desk.together(it.group) : [])}
+                {#if it.group}<button class="link" onclick={() => desk.go('several', it.group!)}>{title(it)} to {several.length} devices</button>
+                {:else}<button class={['link', { warn: it.kind === 'hosted_terminal' }]} onclick={() => (it.kind === 'hosted_terminal' && it.id === hosted ? desk.go('watch') : desk.go('session', it.id))}>{title(it)}</button>{/if}
               {/if}
             </div>
-            {#if it.progress && it.progress.total}<span class="note">{Math.floor((it.progress.done / it.progress.total) * 100)}%</span>{/if}
-            <button class="square" aria-label="Stop: {title(it)}" title="{status(it)}. Stop it" onclick={() => desk.stop(it)}><Icon name="close" /></button>
+            {#if !it.group && it.progress && it.progress.total}<span class="note">{Math.floor((it.progress.done / it.progress.total) * 100)}%</span>{/if}
+            <button class="square" aria-label="Stop: {title(it)}" title="{status(it)}. Stop it" onclick={() => (it.group ? desk.together(it.group).filter((one) => !isOver(one)) : [it]).forEach((one) => desk.stop(one))}><Icon name="close" /></button>
           </li>
         {/each}
       </ul>

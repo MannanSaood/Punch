@@ -437,6 +437,59 @@ async fn pictures_stop_when_the_network_starts_to_cost_money() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn several_devices_get_the_same_files_and_each_decides_for_itself() {
+    within(async {
+        let server = switchboard().await;
+        let mut phone = Side::new(&server, "phone").await;
+        let mut yes_side = Side::new(&server, "laptop").await;
+        let mut no_side = Side::new(&server, "office").await;
+        let mut later = Side::new(&server, "studio").await;
+        let files = [Permission::Files];
+        pair(&mut yes_side, &mut phone, &files).await;
+        pair(&mut no_side, &mut phone, &files).await;
+        let (known, _) = pair(&mut later, &mut phone, &[]).await;
+        let mut all = vec![];
+        for it in phone.app.list_devices().await.unwrap() {
+            all.push(it.id);
+        }
+        assert_eq!(all.len(), 3);
+
+        let picked = [phone.pick("plan.txt", b"the plan").await];
+        assert!(phone.app.send_to_all(&picked, &[]).await.is_err());
+        let group = phone.app.send_to_all(&picked, &all).await.unwrap();
+        // They cannot be sent twice by accident.
+        assert!(phone.app.send_to_all(&picked, &all).await.is_err());
+        let members = |side: &Side| {
+            let all = side.app.overview().sessions.into_iter();
+            all.filter(|it| it.group.as_ref() == Some(&group))
+                .map(|it| (it.peer.clone().unwrap().name, it.id))
+                .collect::<std::collections::HashMap<_, _>>()
+        };
+        let sessions = members(&phone);
+        assert_eq!(sessions.len(), 3);
+        let (accepted, declined) = tokio::join!(yes_side.yes(), no_side.answer(Answer::default()));
+        for it in [accepted, declined] {
+            assert!(matches!(it.ask, Ask::Files { .. }));
+        }
+        assert_eq!(phone.over(&sessions["laptop"]).await.state, State::Done);
+        assert_eq!(phone.over(&sessions["office"]).await.state, State::Declined);
+        assert_eq!(yes_side.downloaded("plan.txt"), b"the plan");
+        let failed = phone.over(&sessions["studio"]).await;
+        assert!(matches!(failed.state, State::Failed { .. }), "{failed:?}");
+
+        // Only that one again. It stays with the others.
+        allow_files(&mut later, &known).await;
+        let again = phone.app.retry(&sessions["studio"]).await.unwrap();
+        later.yes().await;
+        assert_eq!(phone.over(&again).await.state, State::Done);
+        assert_eq!(later.downloaded("plan.txt"), b"the plan");
+        let now = members(&phone);
+        assert_eq!((now.len(), &now["studio"]), (3, &again));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn pictures_come_without_a_question_only_after_a_yes() {
     within(async {
         let server = switchboard().await;

@@ -6,7 +6,7 @@
   import { feel, feelWith } from '../shared/alive/feel.ts'
   import * as api from '../shared/api.ts'
   import { isOver, size, visible } from '../shared/format.ts'
-  import { find, loadHere, punch, run, ui } from './app.svelte.ts'
+  import { find, loadHere, punch, run, together, ui } from './app.svelte.ts'
   import Chat from './Chat.svelte'
   import Device from './Device.svelte'
   import Devices from './Devices.svelte'
@@ -26,6 +26,7 @@
   import Send from './Send.svelte'
   import SendText from './SendText.svelte'
   import Session from './Session.svelte'
+  import Several from './Several.svelte'
   import Settings from './Settings.svelte'
   import { watchTextSize } from './size.ts'
   import Terminals from './Terminals.svelte'
@@ -123,6 +124,7 @@
       {:else if it.at === 'history'}<History />
       {:else if it.at === 'settings'}<Settings />
       {:else if it.at === 'device' && known(it.id)}<Device id={it.id} />
+      {:else if it.at === 'several' && together(it.group).length}<Several group={it.group} />
       {:else if it.at === 'session' && find(it.id)}<Session session={find(it.id)!} />
       {:else}<Home />{/if}
     {/key}

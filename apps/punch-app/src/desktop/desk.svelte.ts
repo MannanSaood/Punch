@@ -5,16 +5,16 @@ import * as api from '../shared/api.ts'
 import { isOver } from '../shared/format.ts'
 import { Punch } from '../shared/state.svelte.ts'
 import type { Desktop, Kind, Past, Problem, Session, ThisDevice, View } from '../shared/types.ts'
-import { ended, sentence } from './words.ts'
+import { ended, sentence, who } from './words.ts'
 
 export type Page =
-  | 'home' | 'send' | 'session' | 'devices' | 'device' | 'pair' | 'ports' | 'terminal' | 'watch' | 'chat'
+  | 'home' | 'send' | 'several' | 'session' | 'devices' | 'device' | 'pair' | 'ports' | 'terminal' | 'watch' | 'chat'
   | 'history' | 'settings' | 'network' | 'guide'
-/** `id` is a session or a device, depending on the page. */
+/** `id` is a session, a group of them or a device, depending on the page. */
 export type Place = { page: Page; id?: string }
 
 const PARENT: Partial<Record<Page, Page>> = {
-  send: 'home', guide: 'home', chat: 'home', terminal: 'home', ports: 'home', device: 'devices', pair: 'devices',
+  send: 'home', several: 'home', guide: 'home', chat: 'home', terminal: 'home', ports: 'home', device: 'devices', pair: 'devices',
   watch: 'terminal', network: 'settings',
 }
 const OF_KIND: Record<Kind, Page> = {
@@ -41,14 +41,17 @@ export class Desk {
   past = $state<Past[]>()
   /** Counts sessions that ended, so that the history is read again. */
   over = $state(0)
-  /** Who gets the files that are picked: a device, or nobody in particular. */
-  to = $state('')
+  /** Who gets the files that are picked: devices, or nobody in particular. */
+  to = $state<string[]>([])
   #seen = new Map<string, string>()
   /** Devices that are being asked now, and whether to ask them once more. */
   #looks = new Map<string, { again: boolean; done: Promise<void> }>()
   #timer: ReturnType<typeof setTimeout> | undefined
 
   session = (id = this.place.id) => this.punch.sessions.find((it) => it.id === id)
+  /** The same files for several devices, always in the same order. */
+  together = (group = this.place.id) =>
+    this.punch.sessions.filter((it) => it.group && it.group === group).toSorted((a, b) => who(a).localeCompare(who(b)))
   device = (id = this.place.id) => this.punch.devices.find((it) => it.id === id)
   /** Whoever controls this computer now: at most one with a terminal and one with the pointer. */
   controllers = $derived(this.punch.sessions.filter((it) => (it.kind === 'hosted_terminal' || it.kind === 'hosted_pointer') && it.state.is === 'running'))
@@ -117,7 +120,7 @@ export class Desk {
   }
 
   async pick(to?: string, choose = api.chooseFiles) {
-    if (to !== undefined) this.to = to
+    if (to !== undefined) this.to = to ? [to] : []
     const chosen = await this.run(choose)
     if (!chosen?.length) return
     this.punch.picked.push(...chosen)
@@ -130,6 +133,8 @@ export class Desk {
   }
 
   leave(session: Session) {
+    // The page of all of them still shows it.
+    if (session.group) return this.go('several', session.group)
     void api.dismiss(session.id).catch(() => {})
     this.go(OF_KIND[session.kind])
   }
@@ -205,7 +210,7 @@ export class Desk {
       if (before === now || !isOver(it)) continue
       untrack(() => {
         this.over += 1
-        if (before !== undefined && it.id !== this.place.id) this.tell(ended(it))
+        if (before !== undefined && ![it.id, it.group].includes(this.place.id ?? '')) this.tell(ended(it))
       })
     }
   }

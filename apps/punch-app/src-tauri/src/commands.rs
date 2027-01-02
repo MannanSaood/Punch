@@ -208,6 +208,18 @@ pub async fn send(
     app.send(&files, &to, copies).await
 }
 
+/// The same files for several paired devices. Returns the group of their sessions.
+#[tauri::command]
+pub async fn send_to_all(
+    webview: Webview,
+    app: App<'_>,
+    files: Vec<String>,
+    devices: Vec<String>,
+) -> Result<String> {
+    only(Page::Main, &webview)?;
+    app.send_to_all(&files, &devices).await
+}
+
 /// Keep the port that a session uses, with a name.
 #[tauri::command]
 pub async fn save_port(webview: Webview, app: App<'_>, id: String, name: String) -> Result<()> {

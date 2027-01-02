@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { chooseWholeFolder, send, unpick } from '../../shared/api.ts'
+  import { chooseWholeFolder, send, sendToAll, unpick } from '../../shared/api.ts'
   import { size } from '../../shared/format.ts'
   import Back from '../Back.svelte'
   import Cog from '../Cog.svelte'
@@ -10,7 +10,8 @@
 
   const desk = useDesk()
   const { punch } = desk
-  const device = $derived(desk.device(desk.to))
+  /** Those that are still paired. */
+  const devices = $derived(desk.to.filter((id) => desk.device(id)))
   const total = $derived(punch.picked.reduce((sum, it) => sum + it.file.size, 0))
   // More files make it larger, up to a point.
   const large = $derived(Math.min(15 + punch.picked.length, 19))
@@ -29,11 +30,14 @@
 
   function start() {
     const ids = punch.picked.map((it) => it.id)
-    void desk.begin(async () => {
-      const id = await send(ids, device ? { with: 'device', id: device.id } : { with: 'code' })
+    const [id] = devices
+    const sending = async (work: Promise<string>) => {
+      const started = await work
       punch.picked = punch.picked.filter((it) => !ids.includes(it.id))
-      return id
-    })
+      return started
+    }
+    if (devices.length < 2) return void desk.begin(() => sending(send(ids, id ? { with: 'device', id } : { with: 'code' })))
+    void desk.run(async () => desk.go('several', await sending(sendToAll(ids, $state.snapshot(devices)))))
   }
 </script>
 
@@ -54,9 +58,9 @@
     {/if}
   </div>
   <div class="stack">
-    <Recipients label="Who gets them?" bind:to={desk.to} />
+    <Recipients label="Who gets them?" bind:to={desk.to} several />
     <div class="buttons">
-      <button class="main large" disabled={!punch.picked.length} onclick={start}>{device ? 'Send' : 'Make a code'}</button>
+      <button class="main large" disabled={!punch.picked.length} onclick={start}>{devices.length > 1 ? `Send to ${devices.length}` : devices.length ? 'Send' : 'Make a code'}</button>
       <button class="large" onclick={cancel}>Cancel</button>
     </div>
   </div>

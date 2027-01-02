@@ -60,6 +60,7 @@
     "say",
     "scan_code",
     "send",
+    "send_to_all",
     "services",
     "set_autostart",
     "rename_device",
