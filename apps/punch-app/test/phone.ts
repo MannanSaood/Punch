@@ -116,7 +116,8 @@ export async function phone(tools: Tools, camera: boolean) {
     shell('input', 'text', it.replaceAll('-', '').toLowerCase())
     await until('the code', () => page.run(`document.querySelector('main input').value === ${JSON.stringify(it)}`))
   }
-  const isAway = () => !shell('dumpsys', 'window').match(/mCurrentFocus=.*/)?.[0].includes(PACKAGE)
+  /** While the screen is shown elsewhere, there is a second display, without any window. */
+  const isAway = () => !shell('dumpsys', 'window').match(/mCurrentFocus=.*/g)?.some((it) => it.includes(PACKAGE))
   const home = async () => {
     await page.run(`history.state.depth && history.go(-history.state.depth)`)
     await title('Punch')
@@ -1302,10 +1303,15 @@ export async function phone(tools: Tools, camera: boolean) {
       await usable()
     })
 
+    const films = () => shell('dumpsys', 'media_projection')
+    const filming = films()
     const shown = await session((it) => it.kind === 'hosted_phone' && it.state.is === 'running')
     await page.invoke('stop', { id: shown.id })
     await says(seen, 'over')
-    await until('that nothing is filmed', () => !/state=\w*STARTED|MediaProjection\{/i.test(shell('dumpsys', 'media_projection').split('Media Projection:')[1] ?? ''), 20_000)
+    await look('nothing is filmed after the end', async () => {
+      assert(filming.includes(PACKAGE), `Android did not say that it is filmed: ${filming}`)
+      await until('that nothing is filmed', () => !films().includes(PACKAGE), 20_000).catch((error) => { throw new Error(`${error.message}: ${films()}`) })
+    })
 
     // Locking the phone ends it too.
     const locked = await ask()

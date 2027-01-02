@@ -1318,16 +1318,41 @@ async fn fetch_folder(
     list: &FolderList,
     wanted: &Wanted,
     conn: &Connection,
-    mut total_bar: ProgressTracker,
+    total_bar: ProgressTracker,
     context: &OperationContext,
 ) -> anyhow::Result<PathBuf> {
     let work = work_file(&wanted.folder, meta, &wanted.sender);
     // Beside the folder, because Windows does not rename one with an open file.
     let lock_path = work.with_extension("lock.punch_partial");
     ensure_regular_or_absent(&lock_path).await?;
-    let lock = open_work_file(&lock_path).await?;
+    // Whoever writes into the folder holds this as well.
+    let lock = Arc::new(open_work_file(&lock_path).await?.into_std().await);
+    let filled = fill_folder(index, meta, list, wanted, conn, total_bar, (&lock, context)).await;
+    // What began to write goes on without the rest. Until that is over, nobody
+    // could tell what is there, to continue.
+    while Arc::strong_count(&lock) > 1 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let work = filled?;
+    let place = finalize_folder(&work, &wanted.folder, &meta.filename, wanted.conflict).await?;
+    // First the name, or somebody could lock a file that is about to go.
+    let _ = tokio::fs::remove_file(&lock_path).await;
+    drop(lock);
+    Ok(place)
+}
 
-    let preparing = prepare_folder(&work, list, &wanted.sender, context);
+/// Fetch what is still missing into the work folder, and return that.
+async fn fill_folder(
+    index: u32,
+    meta: &TransferMeta,
+    list: &FolderList,
+    wanted: &Wanted,
+    conn: &Connection,
+    mut total_bar: ProgressTracker,
+    (lock, context): (&Arc<std::fs::File>, &OperationContext),
+) -> anyhow::Result<PathBuf> {
+    let work = work_file(&wanted.folder, meta, &wanted.sender);
+    let preparing = prepare_folder(&work, list, &wanted.sender, lock, context);
     let rest = context.cancellable(preparing).await?;
     let missing: u64 = rest.iter().map(|it| list.files[*it].size).sum();
     let done = AtomicU64::new(meta.total_size - missing);
@@ -1342,7 +1367,7 @@ async fn fetch_folder(
             let (work, done, total_bar) = (&work, &done, &total_bar);
             async move {
                 let entry = &list.files[number];
-                fetch_small(index, number, entry, work, conn, context).await?;
+                fetch_small(index, number, entry, work, conn, (lock, context)).await?;
                 let now = done.fetch_add(entry.size, Ordering::Relaxed) + entry.size;
                 total_bar.set_position(now);
                 anyhow::Ok(())
@@ -1372,11 +1397,7 @@ async fn fetch_folder(
         tokio::task::spawn_blocking(counting).await??,
         "this system cannot keep all files of the folder apart"
     );
-    let place = finalize_folder(&work, &wanted.folder, &meta.filename, wanted.conflict).await?;
-    // First the name, or somebody could lock a file that is about to go.
-    let _ = tokio::fs::remove_file(&lock_path).await;
-    drop(lock.into_std().await);
-    Ok(place)
+    Ok(work)
 }
 
 /// Make all folders, and find out which files are still missing.
@@ -1384,11 +1405,13 @@ async fn prepare_folder(
     work: &Path,
     list: &FolderList,
     sender: &[u8],
+    lock: &Arc<std::fs::File>,
     context: &OperationContext,
 ) -> anyhow::Result<Vec<usize>> {
     let (root, wanted) = (work.to_path_buf(), list.clone());
-    let cancelled = context.cancellation_token();
+    let (cancelled, held) = (context.cancellation_token(), Arc::clone(lock));
     tokio::task::spawn_blocking(move || {
+        let _held = held;
         folder::make_folder(&root)?;
         let mut made = HashSet::new();
         let paths = wanted.files.iter().map(|it| it.path.as_str());
@@ -1426,8 +1449,12 @@ async fn prepare_folder(
         let partial = work_file(place.parent().unwrap_or(work), &entry.meta(), sender);
         [partial.with_extension("punch_state"), partial]
     });
-    let (keep, root) = (keep.collect(), work.to_path_buf());
-    tokio::task::spawn_blocking(move || folder::remove_leftovers(&root, &keep)).await??;
+    let (keep, root, held) = (keep.collect(), work.to_path_buf(), Arc::clone(lock));
+    tokio::task::spawn_blocking(move || {
+        let _held = held;
+        folder::remove_leftovers(&root, &keep)
+    })
+    .await??;
     Ok(missing)
 }
 
@@ -1438,7 +1465,7 @@ async fn fetch_small(
     entry: &FolderEntry,
     work: &Path,
     conn: &Connection,
-    context: &OperationContext,
+    (lock, context): (&Arc<std::fs::File>, &OperationContext),
 ) -> anyhow::Result<()> {
     let number = u32::try_from(number)?;
     let mut attempt = 1;
@@ -1472,7 +1499,9 @@ async fn fetch_small(
         tokio::time::sleep(RETRY_DELAY).await;
     };
     let (place, expected) = (entry.place(work), entry.sha512.clone());
+    let held = Arc::clone(lock);
     tokio::task::spawn_blocking(move || {
+        let _held = held;
         anyhow::ensure!(
             checksum_of_small(&content) == expected,
             "a file of the folder arrived damaged"
@@ -3025,6 +3054,43 @@ mod metadata_tests {
         );
         assert!(delivery.unwrap_err().to_string().contains("notes.txt"));
         assert!(saved.is_err() && !to.join("trip v1.2").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Otherwise a file could still turn up while the next run looks what is there.
+    #[tokio::test]
+    async fn nothing_is_written_any_more_after_a_folder_was_stopped() {
+        let root = std::env::temp_dir().join(format!("punch-still-{}", uuid::Uuid::new_v4()));
+        let source = root.join("many");
+        std::fs::create_dir_all(&source).unwrap();
+        for number in 0..PARALLEL_FILES {
+            std::fs::write(source.join(format!("{number}.bin")), payload(1_000_000)).unwrap();
+        }
+        let offered = outgoing(&source).await.unwrap();
+        let to = root.join("destination");
+        std::fs::create_dir_all(&to).unwrap();
+        let (_host, sending, _guest, receiving) = connected(Purpose::File).await;
+        let wanted = Wanted::new(&offered.metas(), &[0], &to, OnConflict::Refuse).unwrap();
+        let (sender, context) = (OperationContext::default(), OperationContext::default());
+        let fetching = async {
+            let saved = fetch_files(&wanted, &receiving, &context).await;
+            (saved, content(&to))
+        };
+        // Most files are being written when the first one is there.
+        let mut events = context.subscribe();
+        let stopping = async {
+            while let Ok(event) = events.recv().await {
+                if matches!(event, SessionEvent::TransferProgress(it) if it.transferred > 0) {
+                    break;
+                }
+            }
+            context.cancellation_token().cancel();
+        };
+        let (_, (saved, before), ()) =
+            tokio::join!(serve_files(&offered, &sending, &sender), fetching, stopping);
+        assert!(saved.is_err());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(content(&to) == before, "something was still written");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
