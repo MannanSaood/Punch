@@ -141,11 +141,17 @@ fn options() -> anyhow::Result<Options> {
     #[derive(Deserialize)]
     struct Kind {
         television: bool,
+        /// It can touch the screen and read notifications.
+        full: bool,
         /// What its owner or its maker calls it.
         name: String,
     }
     let Folders { home } = phone::call("folders", ())?;
-    let Kind { television, name } = phone::call("kind", ())?;
+    let Kind {
+        television,
+        full,
+        name,
+    } = phone::call("kind", ())?;
     // Parts of the core look there by themselves. Nothing else runs yet that
     // could read it at the same moment.
     std::env::set_var("PUNCH_HOME", home.join("punch"));
@@ -184,6 +190,7 @@ fn options() -> anyhow::Result<Options> {
             read
         }),
         television,
+        basic: !full,
         metered: Some(Arc::new(|| {
             // Rather one question too many.
             phone::call("isMetered", ()).unwrap_or(true)

@@ -82,8 +82,10 @@ Both on one computer with Windows. The person's part, such as every click on a q
 | The screen on a TV in another network, in simulated networks: three minutes on each of six lines, three times | Passed on five of them, with at most 0.2 seconds with the same picture. With 3 Mbit/s of upload, one stop of 0.7 seconds. See [the numbers](CONNECTIVITY.md) |
 | Punch on a TV: the page with a remote control, pairing, being found by a far computer, also after a restart of the TV, and not any more without the permission | Passed in an emulator of a TV (Android 16), in CI. One press of the remote control was often lost in the first two seconds after Punch had opened. Real TVs: **not tested** |
 | The screen of a phone on a computer: the question of Punch and those of Android, a no to those of Android, seeing, hearing a tone, touching, typing, turning the phone, a question that comes meanwhile, ending it on the phone, locking the phone | Passed in an emulator (Android 15), in CI, with a program in place of the computer's window. A no to the question of Punch: **not tested** there |
+| The screen of a real phone on a computer: OnePlus with OxygenOS 16, basic version, and Windows | **The owner saw the picture**, sharp and with the right shape, on 2 January 2027. Nothing else of it was tried there: not the sound, the delay, turning the phone or longer use |
+| The full version on a phone in a country where Play Protect blocks it | **It was blocked.** That is why there is a [basic version](APP_CONTRACT.md#two-versions-for-phones), which went in |
 | The window for it on Windows: pictures, mouse, keyboard, closing it | Passed with the real app and a program in place of the phone, which shows a drawn picture |
-| The same with a real phone, over Wi-Fi, for longer, its delay, on a Mac and on Linux, and Android 11 to 14 | **Not tested** |
+| The same with a real phone: using it with mouse and keyboard, for longer, its delay, on a Mac and on Linux, and Android 11 to 14 | **Not tested** |
 | The screen on a real TV, also one in another network, a real screen for longer than some seconds, and the sound of the computer | **Not tested** |
 | Vibration: which touch asks for which one, and each part can be turned off | Passed in a browser, with a list in place of the phone |
 | How that feels on a real phone | **Not tested** |
@@ -182,7 +184,7 @@ This needs an Android phone and a second computer. **About an hour.** Write "yes
 **Get ready**
 
 - Windows, macOS and Linux: open the newest green run of [Apps on `main`](https://github.com/MannanSaood/Punch/actions/workflows/apps.yml?query=branch%3Amain), and download the installer from "Artifacts" at the bottom. They are not signed, so Windows and macOS warn.
-- Android: `android-debug-apk` from the same place. Unpack it, copy the `.apk` to the phone and open it. It is signed with a test key: remove it before you install a real release.
+- Android: `android-debug-apk` from the same place. This is the [basic version](APP_CONTRACT.md#two-versions-for-phones). Unpack it, copy the `.apk` to the phone and open it. It is signed with a test key: remove it before you install a real release.
 - All devices need apps from **the same run**.
 - **Turn off Tailscale and every other VPN.**
 

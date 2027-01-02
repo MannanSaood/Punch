@@ -367,6 +367,7 @@ Text that somebody copies on one device can then be pasted on the other. **This 
 - At most 20 in a call and 10 calls a minute, also in `punch listen`. In the app, more than three at once become two and a number.
 - Punch neither keeps, lists nor logs them, on both sides. A computer that cannot be reached does not get them later, and none is sent that waited for more than 30 seconds. A computer that shows none at all only says so in its log. The system of the computer may keep them in its list.
 - It ends with one click on either side, at once, and when the device is removed.
+- Only the [full version](APP_CONTRACT.md#two-versions-for-phones) of the Android app can read notifications. The basic one does not have that code.
 
 ### The screen on a TV
 
@@ -409,6 +410,7 @@ A paired computer sees the screen of an Android phone and uses it with its mouse
 - **Two questions, each time.** The permission "This screen" is off at first and only lets a device ask. Then Punch asks who it is for and says what it means, and after that Android asks in its own dialog. Neither can be left out, also not while the phone stays reachable, and no answer means no.
 - **What apps play is heard as well**, if the person allows that: music, videos and games. Android calls this recording audio, and asks for that permission once. After a no, the phone is shown without sound. **Never the microphone, and never calls**: Punch takes the sound only from the recording that Android just allowed, and apps can forbid it. The permission itself would also cover the microphone, and it stays until somebody takes it away. So it has to be trusted that Punch does not use it, and no page can ask for it: every request of a page for the microphone is refused. The phone goes on playing the sound too.
 - **Seeing and touching are apart.** Android lets Punch touch the screen only after a person turned that on once under Accessibility. Without it, the computer can only look. Punch asks Android for gestures and for writing in a field, and **not** for the contents of the screen or the events of other apps. Android still warns that such a service could do more, and everybody who installs Punch has to trust it with that.
+- **Only the full version of the app can touch the screen at all.** The [basic one](APP_CONTRACT.md#two-versions-for-phones), which most people get, does not have that code, and neither does it have the one for notifications.
 - **That switch stays on** until somebody turns it off. Punch touches nothing without a session that a person allowed, and nothing once the screen is not shown any more, even if the other device goes on sending.
 - **Nobody far away can answer Punch.** While Punch asks anything, touches and keys are thrown away and a finger that is down is lifted. The same does not hold for other apps and for Android: a question of theirs can be answered from the computer, for example one for a permission or a payment without a fingerprint.
 - Apps can hide from it. Banks often do, and then that part is black, for Android as for Punch. Android 15 hides one-time codes in notifications while the screen is shown.

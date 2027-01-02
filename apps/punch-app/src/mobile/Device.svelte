@@ -2,7 +2,7 @@
   import * as api from '../shared/api.ts'
   import { visible } from '../shared/format.ts'
   import type { Permission } from '../shared/types.ts'
-  import { active, deviceName, punch, run, start, stopping, subject } from './app.svelte.ts'
+  import { active, deviceName, here, punch, run, start, stopping, subject } from './app.svelte.ts'
   import { formOf } from '../shared/alive/body.ts'
   import Shape from '../shared/alive/Shape.svelte'
   import Icon, { type IconName } from './Icon.svelte'
@@ -121,14 +121,14 @@
           <h2 class="lab">{say.device.here}</h2>
           {#each mine as [permission, icon] (permission)}
             {const on = $derived(device.permissions.includes(permission))}
-            <Switch {icon} title={say.device.may[permission]} label={say.device.mayLabel[permission]} note={!on ? say.off : permission === 'files' && device.unasked_files ? say.device.howUnasked : permission === 'clipboard' && device.unasked_text ? say.device.howShared : say.device.how[permission]} {on} {busy} change={(on) => change(permission, on)} />
+            <Switch {icon} title={say.device.may[permission]} label={permission === 'phone' && here.basic ? say.device.maySee : say.device.mayLabel[permission]} note={!on ? say.off : permission === 'files' && device.unasked_files ? say.device.howUnasked : permission === 'clipboard' && device.unasked_text ? say.device.howShared : say.device.how[permission]} {on} {busy} change={(on) => change(permission, on)} />
             {#if permission === 'files' && on}
               <Switch icon="image" title={say.device.unasked} note={device.unasked_files ? say.device.unaskedNote : say.off} on={device.unasked_files} {busy} change={unasked} />
             {:else if permission === 'clipboard'}
               <Switch icon="devices" title={say.device.shared} note={device.unasked_text ? say.device.sharedNote(device.platform === 'linux') : say.off} on={device.unasked_text} {busy} change={shared} />
             {/if}
           {/each}
-          {#if computer}
+          {#if computer && !here.basic}
             <Switch icon="notice" title={say.device.notices} note={device.notified ? say.device.noticesNote : say.off} on={device.notified} {busy} change={notices} />
             {#if device.notified && !readable}<Row icon="warn" title={say.device.noticesOff} note={say.device.noticesOffNote} onclick={() => run(api.openNotifications)} />{/if}
           {/if}

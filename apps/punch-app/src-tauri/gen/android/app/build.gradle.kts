@@ -14,6 +14,11 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// The full version can also let a computer touch the screen, and show it the
+// notifications. Google Play Protect blocks apps that can do that in some
+// countries, so most people get the one without.
+val full = providers.environmentVariable("PUNCH_FULL").orNull == "1"
+
 android {
     compileSdk = 37
     namespace = "io.github.mannansaood.punch"
@@ -27,6 +32,15 @@ android {
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        buildConfigField("boolean", "FULL", "$full")
+    }
+    sourceSets {
+        getByName("main") {
+            java.srcDir(if (full) "src/full/java" else "src/basic/java")
+            if (full) res.srcDir("src/full/res")
+        }
+        if (full) for (kind in listOf("debug", "release"))
+            getByName(kind).manifest.srcFile("src/full/AndroidManifest.xml")
     }
     buildTypes {
         getByName("debug") {

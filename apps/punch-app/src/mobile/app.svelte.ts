@@ -41,11 +41,13 @@ export function words(problem: Problem): [string, string] {
   return say.problems[problem.code] ?? [message.charAt(0).toUpperCase() + message.slice(1), '']
 }
 
-/** The shape of this phone. */
-export const here = $state<{ name: string; form: Form }>({ name: '', form: 'circle' })
+/** The shape of this phone, and whether this is the version without touching and notifications. */
+export const here = $state<{ name: string; form: Form; basic: boolean }>({ name: '', form: 'circle', basic: false })
 export const loadHere = () =>
   run(async () => {
-    here.name = visible((await api.thisDevice()).name)
+    const it = await api.thisDevice()
+    here.name = visible(it.name)
+    here.basic = it.basic
     here.form = formOf(here.name)
   })
 

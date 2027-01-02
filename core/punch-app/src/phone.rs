@@ -146,6 +146,7 @@ impl Run {
         let ask = Ask::Phone {
             touches: screen.touches(),
             types: screen.types(),
+            basic: self.app.0.options.basic,
         };
         match self.ask(ask, THEIR_QUESTION, request.gone()).await {
             Answered::Yes(_) => {}

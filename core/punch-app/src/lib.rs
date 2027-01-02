@@ -109,6 +109,9 @@ pub struct Options {
     /// This runs on a TV. Then others can show their screen on it, and nothing
     /// else.
     pub television: bool,
+    /// The version for phones that can neither touch the screen nor read
+    /// notifications.
+    pub basic: bool,
     /// What to call that place, for example "Downloads/Punch".
     pub delivered_to: Option<String>,
 }
@@ -576,6 +579,7 @@ impl App {
             can_paste: self.0.options.clipboard.is_some(),
             can_control: self.0.options.control.is_some(),
             television: self.0.options.television,
+            basic: self.0.options.basic,
             administrator,
             idle_minutes: settings.idle_minutes,
             max_minutes: settings.max_minutes,

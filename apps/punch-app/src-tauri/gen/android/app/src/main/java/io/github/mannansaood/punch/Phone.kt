@@ -154,6 +154,7 @@ object Phone {
   private fun answer(what: String, args: JSONObject): Any? = when (what) {
     "kind" -> JSONObject()
       .put("television", isTelevision(context))
+      .put("full", BuildConfig.FULL)
       .put("name", Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL)
     "folders" -> JSONObject().put("home", context.noBackupFilesDir.path)
     "deliver" -> files.deliver(args.getString("path"))

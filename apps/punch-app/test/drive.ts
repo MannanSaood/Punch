@@ -32,12 +32,15 @@ const { values: args } = parseArgs({
     scan: { type: 'string' },
     // The emulator is a TV.
     television: { type: 'boolean', default: false },
+    // The full version, for what the basic one cannot do.
+    full: { type: 'string' },
   },
 })
 assert(args.punch && args.server && (args.app || args.adb), 'see the start of this file')
 const server = args.server
 // It runs in another folder.
 const punch = resolve(args.punch)
+const full = args.full && resolve(args.full)
 
 const PORT = 9333
 const PACKAGE = 'io.github.mannansaood.punch'
@@ -341,7 +344,11 @@ const keep = (name: string, png: Buffer) => {
   mkdirSync(args.shots, { recursive: true })
   writeFileSync(join(args.shots, `${name}.png`), png)
 }
-const tools = { PACKAGE, work, adb, until, step, shot, keep, tap, answer, command, clipboard, seeing, open, attach, pages }
+const becomeFull = () => {
+  assert(full, '--full is missing')
+  adb('install', '-r', full)
+}
+const tools = { PACKAGE, work, adb, until, step, shot, keep, tap, answer, command, clipboard, seeing, becomeFull, open, attach, pages }
 
 async function main() {
   if (args.scan) return scan(tools, args.scan)

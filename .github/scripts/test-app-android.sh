@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Starts an Android emulator, installs the app and drives it, with `punch` on
 # this computer as the other device. For CI: needs KVM and the Android SDK.
-# Usage: test-app-android.sh <app.apk> <punch> <punch-server> <folder for screenshots>
+# Usage: test-app-android.sh <basic.apk> <full.apk> <punch> <punch-server> <folder for screenshots>
 set -euo pipefail
-apk=$(realpath "$1") punch=$(realpath "$2") server=$(realpath "$3") shots=$4
+apk=$(realpath "$1") full=$(realpath "$2") punch=$(realpath "$3") server=$(realpath "$4") shots=$5
 sdk=$ANDROID_HOME
 tools=$sdk/cmdline-tools/latest/bin
 image='system-images;android-35;google_apis;x86_64'
@@ -60,7 +60,7 @@ worked=true
 drive() {
     node test/drive.ts --adb --punch "$punch" --server ws://127.0.0.1:18470 --shots "$shots" "$@"
 }
-drive --camera || worked=false
+drive --camera --full "$full" || worked=false
 {
     # From before the test restarted the phone, if it came that far.
     adb shell cat /sdcard/Download/before.txt 2> /dev/null || true

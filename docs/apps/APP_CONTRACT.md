@@ -208,6 +208,17 @@ While a mocked page is enough, `npm run screens` looks at every desktop screen i
 - **Unlocking** uses a second key that signs once for each finger, face or screen lock. A phone without a screen lock can pair, and the computer then says that nobody proved to be there.
 - **No other app can cover a question** from Android 12 on. Before that, taps through another window are ignored.
 
+### Two versions for phones
+
+**The basic version is the normal one.** It can show the screen of the phone on a computer, but no computer can touch it, and it does not read notifications. **The full version** can do both.
+
+- **Why:** both need something that Android calls accessibility and notification access. In some countries, Google Play Protect [blocks every app](https://developers.google.com/android/play-protect/warning-dev-guidance) that asks for one of them and comes from a browser, a chat or a file manager. On 2 January 2027 it blocked the full version on the phone of the owner, and let the basic one in. People should not have to turn off Play Protect for Punch.
+- **The code is not in the basic version**, and not only turned off. `src/full` has `Fingers.kt`, `Mirror.kt`, their texts and their part of the manifest. `src/basic` has two files in their place that do nothing. Build the full version with `PUNCH_FULL=1`.
+- Everything that depends on it asks `ThisDevice::basic`. A page then does not offer touching or notifications, questions do not speak of using the phone, and Rust refuses to turn notifications on.
+- **Same name, same key:** the full version goes over the basic one and keeps devices and settings, and the other way round. Both have to be signed with the same key for that.
+- CI looks into the manifest of every `.apk` for the two permissions, runs the whole test with the basic version, and puts the full one over it for what only that one can do.
+- **Still open:** how people in those countries can get the full version. A store would be one way, and needs the owner.
+
 ## When the app is not visible
 
 - **What runs goes on**, as a foreground service of the type `connectedDevice`, with a notification that says what runs and can stop it. The words are in `core/punch-app/src/notice.rs`: never a code, and no names while the phone is locked.
@@ -250,7 +261,7 @@ Off at first. Paired devices then reach the phone while Punch is closed, and aft
 
 ## Test on a real phone
 
-**Not done yet: no phone was connected.** Take the app from the newest run of the workflow "Apps" on `main`: open the run, and download `android-debug-apk` at the bottom. Or build it, with USB debugging on:
+**Not done yet: no phone was connected.** Take the app from the newest run of the workflow "Apps" on `main`: open the run, and download `android-debug-apk` at the bottom, or `android-full-debug-apk` for the [full version](#two-versions-for-phones). Or build it, with USB debugging on:
 
 ```powershell
 cd apps/punch-app; npm ci; npm run tauri android build -- --debug --apk --target aarch64

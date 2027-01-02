@@ -31,6 +31,8 @@ const fake = readFileSync(new URL('fake.js', import.meta.url), 'utf8')
 
 // ─── What to look at ───
 
+/** The version for phones without touching and notifications. */
+const BASIC = `{ answers: { this_device: { name: 'Pixel 6', hosting: false, can_host: false, can_paste: true, can_control: false, television: false, basic: true, administrator: false, idle_minutes: 15, max_minutes: 120 } } }`
 type Scene = { name: string; page?: string; screen?: object; make?: string }
 const CODE = `{ is: 'code', code: '7421-K7M-Q2X' }`
 const over = (it: string) => `{ sessions: [session({ ${it} })] }`
@@ -100,6 +102,8 @@ const scenes: Scene[] = [
   s('sent', `kind: 'send', state: { is: 'done' }`),
   s('declined', `kind: 'send', state: { is: 'declined' }`),
   s('declined-here', `state: { is: 'declined' }`),
+  { ...at('device-basic', { at: 'device', id: 'pc' }), make: BASIC },
+  { name: 'screen-basic', screen: { at: 'session', id: 's' }, make: `{ sessions: [session({ kind: 'hosted_phone', files: [], progress: null, touches: false })], ${BASIC.slice(1)}` },
   s('screen-seen', `kind: 'hosted_phone', files: [], progress: null, touches: false`),
   s('screen-used', `kind: 'hosted_phone', files: [], progress: null, touches: true, types: true`),
   s('failed', `kind: 'send', state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } }`),
@@ -392,6 +396,15 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.tap('Save')
     await tab.title('Device')
     assert.deepEqual(await tab.calls('rename_device'), [{ device: 'pc', name: 'My computer' }])
+  },
+  async 'the basic version offers neither touching nor notifications'(tab) {
+    const offers = (text: string) => tab.run(`document.body.innerText.includes(${JSON.stringify(text)}) || !!document.querySelector('[aria-label^=${JSON.stringify(text)}]')`)
+    for (const basic of [true, false]) {
+      const make = basic ? BASIC : '{}'
+      await tab.show({ name: `device-${basic}`, screen: { at: 'device', id: 'pc' }, make })
+      await tab.says('This screen')
+      assert.equal(await offers('Show my notifications'), !basic)
+    }
   },
   async 'notifications need a yes, and then Android'(tab) {
     await tab.show({ name: 'notices', screen: { at: 'device', id: 'pc' } })

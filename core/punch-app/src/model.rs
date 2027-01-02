@@ -412,6 +412,8 @@ pub enum Ask {
         /// The person allowed Punch in the settings to touch the screen.
         touches: bool,
         types: bool,
+        /// This version of Punch never can.
+        basic: bool,
     },
     /// Do both devices show these words?
     Pair {
@@ -441,6 +443,8 @@ pub enum Ask {
         notifies: bool,
         /// This is a TV, which only shows screens.
         television: bool,
+        /// This version of Punch cannot touch the screen of a phone.
+        basic: bool,
     },
     /// Let paired devices ask for a terminal at all?
     Hosting {
@@ -590,6 +594,9 @@ pub struct ThisDevice {
     pub can_control: bool,
     /// It is a TV, which only shows the screens of others.
     pub television: bool,
+    /// The version for phones that can neither touch the screen nor read
+    /// notifications.
+    pub basic: bool,
     pub administrator: bool,
     pub idle_minutes: u32,
     pub max_minutes: u32,

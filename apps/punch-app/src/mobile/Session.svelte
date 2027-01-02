@@ -8,7 +8,7 @@
   import Wave from '../shared/alive/Wave.svelte'
   import { isOver, size, visible } from '../shared/format.ts'
   import type { Session } from '../shared/types.ts'
-  import { drawing, finish, mind, punch, relayed, run, start, stopAndLeave, stopping, subject, ui, who, words } from './app.svelte.ts'
+  import { drawing, finish, here, mind, punch, relayed, run, start, stopAndLeave, stopping, subject, ui, who, words } from './app.svelte.ts'
   import Connection from './Connection.svelte'
   import { edges } from './edges.svelte.ts'
   import Icon from './Icon.svelte'
@@ -294,8 +294,8 @@
       <div class="stack">
         <Wall {...drawing(session)} />
         <p class="large">{say.screen.seen(name)}</p>
-        <p class="t2">{say.screen.note}{session.touches ? ` ${session.types ? say.screen.used : say.screen.touched}` : ''}</p>
-        {#if !session.touches}<Row icon="pointer" title={say.screen.touch} note={say.screen.touchNote} onclick={() => run(api.openFingers)} />{/if}
+        <p class="t2">{say.screen.note}{session.touches ? ` ${session.types ? say.screen.used : say.screen.touched}` : here.basic ? ` ${say.screen.looks}` : ''}</p>
+        {#if !session.touches && !here.basic}<Row icon="pointer" title={say.screen.touch} note={say.screen.touchNote} onclick={() => run(api.openFingers)} />{/if}
       </div>
     </div>
     {#snippet foot()}<button class="btn p" onclick={() => stopAndLeave(session.id)}>{say.stop}</button>{/snippet}

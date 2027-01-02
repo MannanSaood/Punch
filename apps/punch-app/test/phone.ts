@@ -24,6 +24,8 @@ type Tools = {
   command: (home: string, ...rest: string[]) => Command
   clipboard: (home: string, ...rest: string[]) => Command
   seeing: (home: string, ...rest: string[]) => Command
+  /** Puts the full version over the one that is there. */
+  becomeFull: () => void
   open: (byIcon?: boolean) => Promise<void>
   attach: () => Promise<Page>
   /** How many pages there are. */
@@ -68,7 +70,7 @@ const WATCH = `(() => {
 })()`
 
 export async function phone(tools: Tools, camera: boolean) {
-  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, clipboard, seeing, open, attach, pages } = tools
+  const { PACKAGE, work, adb, until, step, shot, tap, answer, command, clipboard, seeing, becomeFull, open, attach, pages } = tools
   let page = await attach()
   const shell = (...rest: string[]) => adb('shell', ...rest)
   const key = (name: string) => shell('input', 'keyevent', name)
@@ -1052,6 +1054,51 @@ export async function phone(tools: Tools, camera: boolean) {
     await press('May send files')
     await tap('Save')
     await until('that it is on', async () => (await page.invoke('devices'))[0].permissions.includes('files'))
+  })
+
+  // Everything until here was the basic version, which most people get.
+  await part('the basic version only shows the screen, and reads no notifications', async () => {
+    assert.equal((await page.invoke('this_device')).basic, true)
+    const known = shell('dumpsys', 'package', PACKAGE)
+    for (const it of ['.Fingers', '.Mirror']) assert(!known.includes(PACKAGE + it) && !known.includes(`/${it}`), `it has ${it}`)
+    await assert.rejects(page.invoke('ask_notifications', { device: device!.id }))
+    await home()
+    await press('Devices')
+    await press(device!.name)
+    await title('Device')
+    assert(!(await page.run(`document.body.innerText.includes('Show my notifications')`)), 'it offers notifications')
+    await press('May show the screen')
+    await until('the question', () => screen().includes('Can ask to see this phone'))
+    await tap('Save')
+    await until('that it is on', async () => (await page.invoke('devices'))[0].permissions.includes('phone'))
+    await home()
+    const seen = seeing('pc', device!.phone, join(work, 'seen-basic'))
+    await until('the question', () => screen().includes('wants to see this phone'))
+    await answer('Allow this once')
+    await until('the question of Android', () => CASTING.test(screen()))
+    await tap('(Start|Start now|Share screen|Next)')
+    await says(seen, 'whole')
+    await until('the page of it', () => page.run(`document.body.innerText.includes('It can only look')`))
+    assert(!(await page.run(`document.body.innerText.includes('Let it touch')`)), 'it offers to touch')
+    await sleep(2000)
+    assert(!seen.said.includes('touches true'), seen.said)
+    shot('phone-basic-shown')
+    const shown = await session((it) => it.kind === 'hosted_phone' && it.state.is === 'running')
+    await page.invoke('stop', { id: shown.id })
+    await says(seen, 'over')
+    await page.invoke('deny', { device: device!.id, permission: 'phone' })
+    await home()
+  })
+
+  await part('the full version goes over the basic one, and keeps everything', async () => {
+    const before = await page.invoke('this_device')
+    page.close()
+    becomeFull()
+    await open()
+    page = await attach()
+    await title('Punch')
+    assert.deepEqual(await page.invoke('this_device'), { ...before, basic: false })
+    assert.deepEqual((await page.invoke('devices')).map((it: any) => it.id), [device!.id])
   })
 
   await part('a computer sees and uses the screen of this phone', async () => {

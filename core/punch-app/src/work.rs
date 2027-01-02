@@ -635,6 +635,7 @@ impl App {
             shows: self.0.options.screen.is_some(),
             notifies: self.0.options.notify.is_some(),
             television: self.0.options.television,
+            basic: self.0.options.basic,
         };
         let Some(answer) = self.ask_here(Some(&device), ask).await? else {
             return Ok(false);

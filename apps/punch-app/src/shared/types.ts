@@ -154,6 +154,8 @@ export type ThisDevice = {
   can_control: boolean
   /** It only shows the screens of others. */
   television: boolean
+  /** The version for phones that can neither touch the screen nor read notifications. */
+  basic: boolean
   administrator: boolean
   idle_minutes: number
   max_minutes: number

@@ -234,21 +234,42 @@ jobs:
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME" JAVA_HOME="$JAVA_HOME_21_X64"
           (cd src-tauri && rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android)
+          made=src-tauri/gen/android/app/build/outputs/apk
+          # Without touching the screen and reading notifications. Otherwise
+          # Google Play Protect blocks it in some countries.
           npx tauri android build --ci --debug --apk --split-per-abi --target aarch64 armv7 x86_64
+          mv "$made" ../../basic
+          export PUNCH_FULL=1
+          npx tauri android build --ci --debug --apk --split-per-abi --target aarch64 x86_64
+          mv "$made" ../../full
           (cd src-tauri/gen/android && ./gradlew --console=plain :app:lintX86_64Debug)
+
+      - name: Only the full version may ask for these two
+        run: |
+          aapt2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          count() { "$aapt2" dump xmltree --file AndroidManifest.xml "$1" | grep -cE 'permission.*BIND_(ACCESSIBILITY|NOTIFICATION_LISTENER)_SERVICE' || true; }
+          for apk in basic/*/debug/*.apk; do echo "$apk"; [ "$(count "$apk")" = 0 ]; done
+          for apk in full/*/debug/*.apk; do echo "$apk"; [ "$(count "$apk")" = 2 ]; done
 
       # Signed with a key for tests that everybody has. To try it on a phone.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-debug-apk
-          path: apps/punch-app/src-tauri/gen/android/app/build/outputs/apk/arm64/debug/*.apk
+          path: basic/arm64/debug/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-full-debug-apk
+          path: full/arm64/debug/*.apk
           if-no-files-found: error
           retention-days: 30
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-tv-debug-apk
-          path: apps/punch-app/src-tauri/gen/android/app/build/outputs/apk/arm/debug/*.apk
+          path: basic/arm/debug/*.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -257,7 +278,7 @@ jobs:
           (cd core && cargo build --locked -p punch-cli --target-dir ../apps/punch-app/src-tauri/target)
           (cd core && cargo build --locked -p punch-app --example far_tv --target-dir ../apps/punch-app/src-tauri/target)
           (cd server && go build -o ../punch-server ./cmd)
-          .github/scripts/test-app-tv.sh "$(find apps/punch-app/src-tauri/gen/android/app/build/outputs/apk -name '*x86_64*.apk')" \
+          .github/scripts/test-app-tv.sh basic/x86_64/debug/*.apk \
             apps/punch-app/src-tauri/target/debug/punch punch-server "$PWD/screenshots"
 
       - name: Drive it in an emulator
@@ -265,10 +286,10 @@ jobs:
           (cd core && cargo build --locked -p punch-cli --target-dir ../apps/punch-app/src-tauri/target)
           (cd core && cargo build --locked -p punch-app --example clipboard --example phone --target-dir ../apps/punch-app/src-tauri/target)
           (cd server && go build -o ../punch-server ./cmd)
-          apk=$(find apps/punch-app/src-tauri/gen/android/app/build/outputs/apk -name '*x86_64*.apk')
+          apk=$(echo basic/x86_64/debug/*.apk)
           # The fonts may only be passed on together with their licences.
           for font in PunchSans PunchCode; do unzip -p "$apk" "assets/licenses/$font-OFL.txt" | grep -q 'OPEN FONT LICENSE'; done
-          .github/scripts/test-app-android.sh "$apk" apps/punch-app/src-tauri/target/debug/punch \
+          .github/scripts/test-app-android.sh "$apk" full/x86_64/debug/*.apk apps/punch-app/src-tauri/target/debug/punch \
             punch-server "$PWD/screenshots"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
