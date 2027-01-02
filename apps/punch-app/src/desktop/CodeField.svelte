@@ -54,7 +54,7 @@
   .full .line button { background: var(--text); color: var(--bg); }
   .full .line button:focus-visible { outline-color: var(--bg); outline-offset: -4px; }
   p { max-width: 16em; font-size: max(0.8125rem, 0.85em); color: var(--text-2); }
-  .enter > :global(.link) { min-height: 2.25rem; color: var(--text-2); font-size: max(0.8125rem, 0.85em); text-align: center; }
+  .enter > :global(.link) { min-height: 2.5rem; color: var(--text-2); font-size: max(0.8125rem, 0.85em); text-align: center; }
   .wrong p { color: var(--text); font-weight: 600; }
   .wrong .line { animation: shake 0.45s var(--glide); }
 </style>
