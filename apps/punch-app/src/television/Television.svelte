@@ -45,20 +45,22 @@
   const allow = (id: string) => api.askPermissions(id, ['tv'])
   const setReach = (on: boolean) => ask(() => api.setReach(on))
 
-  // Once they know each other, the two questions that are still open.
+  // Once they know each other, Punch itself asks whether the other one may show
+  // its screen. After a yes, one more question is open.
   const met = new Set<string>()
+  let fresh = $state('')
   $effect(() => {
     for (const it of punch.sessions) {
       if (it.kind !== 'pair' || it.state.is !== 'done' || met.has(it.id)) continue
       met.add(it.id)
-      const { id, peer } = it
-      void untrack(() =>
-        ask(async () => {
-          await api.dismiss(id)
-          if (peer && (await allow(peer.id)) && !(await loadReach())) await api.setReach(true)
-        }),
-      )
+      fresh = it.peer?.id ?? ''
+      void run(() => api.dismiss(it.id))
     }
+  })
+  $effect(() => {
+    if (busy || !punch.devices.some((it) => it.id === fresh && it.permissions.includes('tv'))) return
+    fresh = ''
+    void untrack(() => ask(async () => (await loadReach()) || api.setReach(true)))
   })
 
   const pair = () => run(api.pair)

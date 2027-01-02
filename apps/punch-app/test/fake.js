@@ -43,6 +43,10 @@
     return (message) => callbacks.get(channel.id)({ index: index++, message })
   }
   window.fakeEvent = (event) => main({ event })
+  window.fakeDevices = (change) => {
+    answers.devices = answers.devices.map((it) => ({ ...it, ...change }))
+    main({ event: { type: 'devices' } })
+  }
   window.fakeSession = (it) => main({ event: { type: 'session', session: session(it) } })
   window.punchPage = 'fake'
   if (scene.screen && !history.state) history.replaceState({ screen: scene.screen, depth: 1 }, '')
