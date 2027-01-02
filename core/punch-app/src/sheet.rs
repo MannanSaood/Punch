@@ -432,6 +432,20 @@ impl Question {
                 sheet.careful = true;
             }
             Ask::Permissions {
+                television: true, ..
+            } => {
+                sheet.title = format!("May {who} show its screen here?");
+                sheet.lines = vec![
+                    "It can then do that at any time. Nobody is asked, and everybody in front of \
+                     this TV sees it."
+                        .into(),
+                    "You can change this at any time.".into(),
+                ];
+                sheet.yes = "Allow".into();
+                sheet.no = "Not now".into();
+                sheet.careful = true;
+            }
+            Ask::Permissions {
                 now,
                 unasked_files,
                 unasked_text,
@@ -441,6 +455,7 @@ impl Question {
                 rings,
                 controls,
                 notifies,
+                television: false,
             } => {
                 sheet.title = format!("What may {who} do?");
                 sheet.lines = vec!["You can change this at any time.".into()];
@@ -675,7 +690,20 @@ impl Question {
                 sheet.no = "Not now".into();
                 sheet.careful = true;
             }
-            Ask::StayReachable => {
+            Ask::StayReachable { television: true } => {
+                sheet.title = "Stay reachable while Punch is closed?".into();
+                sheet.lines = vec![
+                    "Paired devices can then reach this TV at any time, also after it was \
+                     restarted. They can only do what you allowed."
+                        .into(),
+                    "It stays connected to the server, which learns when this TV is online.".into(),
+                    "Some TVs end it anyway, or have no network in standby.".into(),
+                ];
+                sheet.yes = "Stay reachable".into();
+                sheet.no = "Only while open".into();
+                sheet.careful = true;
+            }
+            Ask::StayReachable { television: false } => {
                 sheet.title = "Stay reachable while Punch is closed?".into();
                 sheet.lines = vec![
                     "Paired devices can then call this phone at any time, also after it was \
@@ -721,6 +749,9 @@ impl Question {
                 answer.yes &= !reply.chosen.is_empty();
             }
             Ask::Clipboard { .. } => answer.open = !reply.chosen.is_empty(),
+            Ask::Permissions {
+                television: true, ..
+            } => answer.permissions = Some(vec![Permission::Tv]),
             Ask::Permissions {
                 clipboard,
                 rings,
@@ -838,6 +869,7 @@ mod tests {
             rings: false,
             notifies: false,
             controls: false,
+            television: false,
         });
         let phone = asked.sheet_on(false);
         assert_eq!(phone.choices.len(), 4);
@@ -853,6 +885,7 @@ mod tests {
                 rings: false,
                 notifies: false,
                 controls: false,
+                television: false,
             });
             (
                 asked.sheet_on(true).warning.is_some(),
@@ -871,8 +904,37 @@ mod tests {
     }
 
     #[test]
+    fn a_tv_can_only_be_asked_for_its_screen() {
+        let asked = question(Ask::Permissions {
+            now: vec![],
+            unasked_files: false,
+            unasked_text: false,
+            wanted: Permission::ALL.to_vec(),
+            administrator: false,
+            clipboard: true,
+            rings: true,
+            notifies: true,
+            controls: true,
+            television: true,
+        });
+        let sheet = asked.sheet_on(true);
+        assert!(sheet.choices.is_empty() && sheet.careful);
+        assert!(sheet.lines[0].contains("Nobody is asked"));
+        let yes = |yes| Reply {
+            yes,
+            chosen: vec![],
+        };
+        let answer = asked.answer_on(true, &yes(true)).unwrap();
+        assert!(answer.yes);
+        assert_eq!(answer.permissions, Some(vec![Permission::Tv]));
+        assert!(!asked.answer_on(true, &yes(false)).unwrap().yes);
+        let sheet = question(Ask::StayReachable { television: true }).sheet();
+        assert!(sheet.lines.iter().all(|it| !it.contains("phone")));
+    }
+
+    #[test]
     fn staying_reachable_says_what_it_costs() {
-        let sheet = question(Ask::StayReachable).sheet();
+        let sheet = question(Ask::StayReachable { television: false }).sheet();
         assert!(sheet.careful && sheet.details.len() < 2);
         let all = sheet.lines.join(" ");
         for cost in ["battery", "server learns", "Some phones end it"] {

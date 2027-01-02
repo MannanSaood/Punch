@@ -389,6 +389,8 @@ pub enum Ask {
         controls: bool,
         /// Notifications of other devices can be shown here.
         notifies: bool,
+        /// This is a TV, which only shows screens.
+        television: bool,
     },
     /// Let paired devices ask for a terminal at all?
     Hosting {
@@ -429,7 +431,9 @@ pub enum Ask {
     /// Delete the history of the app and of the `punch` command?
     ClearHistory,
     /// Let paired devices reach this phone while the app is not open?
-    StayReachable,
+    StayReachable {
+        television: bool,
+    },
     /// Replace this app by a newer one? `busy` if that would stop something.
     Update {
         version: String,
@@ -534,6 +538,8 @@ pub struct ThisDevice {
     /// Other devices can press keys and move the pointer here, if they are
     /// allowed.
     pub can_control: bool,
+    /// It is a TV, which only shows the screens of others.
+    pub television: bool,
     pub administrator: bool,
     pub idle_minutes: u32,
     pub max_minutes: u32,

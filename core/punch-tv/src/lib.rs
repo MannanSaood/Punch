@@ -18,6 +18,6 @@ mod stream;
 mod way;
 
 pub use channel::Connected;
-pub use find::{find, Tv};
+pub use find::{find, find_own, Tv};
 pub use show::{Chosen, Codec, End, Kind, Now, Offer, Piece, Show};
 pub use way::{Far, FarPackets};

@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -48,6 +49,8 @@ class Question(
   private var single = false
   private var dialog: Dialog? = null
   private var open = true
+  /** Answered with a remote control, from the other side of the room. */
+  private val far = Phone.isTelevision(activity)
   private val large = activity.resources.configuration.fontScale >= 1.3f
   // Android has the letters that these do not have.
   private val plain = activity.resources.getFont(R.font.punch)
@@ -64,8 +67,9 @@ class Question(
     dialog.setCanceledOnTouchOutside(false)
     dialog.window?.let {
       it.setTitle(sheet.getString("title"))
-      it.setGravity(Gravity.BOTTOM)
-      it.setLayout(MATCH_PARENT, WRAP_CONTENT)
+      it.setGravity(if (far) Gravity.CENTER else Gravity.BOTTOM)
+      it.setLayout(if (far) dp(600) else MATCH_PARENT, WRAP_CONTENT)
+      if (far) it.setBackgroundDrawable(round(activity.getColor(R.color.card)))
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) it.setHideOverlayWindows(true)
       else it.callback = Uncovered(it.callback)
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -140,10 +144,14 @@ class Question(
       list.addView(box(warning, R.color.careful))
     }
     val code = activity.resources.getFont(R.font.punch_code_bold)
+    // A TV is wide and not high. There, all of them are in one row.
+    val row = if (far) LinearLayout(activity).also { list.addView(it) } else null
     for (word in strings("words")) {
       // Large, but in one piece on every screen.
-      val size = if (large) 20f else 28f
-      list.addView(text(word, size, code).apply { gravity = Gravity.CENTER })
+      val size = if (large) 20f else if (far) 24f else 28f
+      val view = text(word, size, code).apply { gravity = Gravity.CENTER }
+      if (row == null) list.addView(view)
+      else row.addView(view, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
     }
     val choices = sheet.getJSONArray("choices")
     single = choices.length() == 1 && choices.getJSONObject(0).getBoolean("chosen")
@@ -207,15 +215,16 @@ class Question(
     // The one that stands out is the safe one, if there is a reason for care.
     yes.background = shape(activity.getColor(if (careful) R.color.careful else R.color.text))
     yes.setTextColor(activity.getColor(if (careful) R.color.warn else R.color.background))
-    // Long words and large text need the whole width.
+    // Long words and large text need the whole width, but not that of a TV.
     val long = maxOf(yes.text.length, no.text.length) > 14
+    val stacked = !far && (large || long)
     val row = LinearLayout(activity)
-    row.orientation = if (large || long) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+    row.orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
     row.setPadding(0, dp(8), 0, 0)
     for (button in listOf(no, yes)) {
-      val size = if (large || long) LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+      val size = if (stacked) LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
       else LinearLayout.LayoutParams(0, MATCH_PARENT, 1f)
-      if (button === yes) if (large || long) size.topMargin = dp(10) else size.marginStart = dp(10)
+      if (button === yes) if (stacked) size.topMargin = dp(10) else size.marginStart = dp(10)
       row.addView(button, size)
     }
     return row
@@ -235,13 +244,22 @@ class Question(
     setOnClickListener { tapped() }
   }
 
+  private fun round(color: Int) = GradientDrawable().apply {
+    setColor(color)
+    cornerRadius = dp(28).toFloat()
+  }
+
   private fun shape(color: Int): Drawable {
-    fun round(color: Int) = GradientDrawable().apply {
-      setColor(color)
-      cornerRadius = dp(28).toFloat()
-    }
     val touched = ColorStateList.valueOf(activity.getColor(R.color.off))
-    return RippleDrawable(touched, round(color), round(Color.WHITE))
+    val plain = round(color)
+    if (!far) return RippleDrawable(touched, plain, round(Color.WHITE))
+    // Everybody in the room has to see which one the remote control is on.
+    val chosen = round(color).apply { setStroke(dp(3), activity.getColor(R.color.warn)) }
+    val both = StateListDrawable().apply {
+      addState(intArrayOf(android.R.attr.state_focused), chosen)
+      addState(intArrayOf(), plain)
+    }
+    return RippleDrawable(touched, both, round(Color.WHITE))
   }
 
   /** What it is, and below it what that means. */

@@ -391,6 +391,16 @@ A paired device near that TV, the *helper*, looks for it and passes everything o
 - It ends as soon as the permission is turned off or the device is removed on either side, when the connection breaks, and a minute after nobody uses it. A device that helps one caller can be called by others at the same time, within the limits for all calls.
 - **The pictures do not slow down for others like a file does.** They have a limit of their own, at most 8 Mbit/s, which goes down when they arrive late or get lost. What the TV and the helper send back stays within a small limit, whatever it is.
 
+#### Punch on a TV
+
+The Android app is also the one for Android TV. On a TV it is such a helper for itself.
+
+- **It only offers itself.** Other TVs in the same network are not in its list, whatever answers there, so "may show its screen here" means this TV.
+- **The only permission there is for the screen.** Files, text, chat, ports and everything else cannot be turned on.
+- Pairing, that permission and staying reachable are questions of the system, as on a phone. The remote control starts at the title of a question, and comes to the safe answer before the other one.
+- **Whoever holds the remote control can answer them.** A TV has no lock. So everybody in that room can pair a device, and then show something there. They cannot reach anything on your computer that way.
+- On Android 11, another app on the TV can cover a part of a question, for example the warning. On a phone, a touch then does not count. There is no such protection for a remote control. From Android 12 on, no other app can cover it.
+
 ## The apps
 
 - **Desktop:** questions that give access appear in a separate window with its own small page. Only that window may answer them. Tauri lets every window call every command unless told otherwise, so all commands are declared in the build (`AppManifest::commands`), given to windows one by one, and Rust checks the name of the calling window again. The main page cannot open windows.

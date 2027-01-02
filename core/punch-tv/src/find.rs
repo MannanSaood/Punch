@@ -12,6 +12,8 @@ use tokio::time::{timeout_at, Instant};
 
 const SERVICE: &str = "_googlecast._tcp.local";
 const ALL: (Ipv4Addr, u16) = (Ipv4Addr::new(224, 0, 0, 251), 5353);
+/// Where a TV with Google Cast listens.
+const PORT: u16 = 8009;
 const MOST: usize = 30;
 /// A bit of what a device can do: it has a screen.
 const SCREEN: u32 = 1;
@@ -45,6 +47,36 @@ pub async fn find(time: Duration) -> Vec<Tv> {
         }
     }
     all.into_values().collect()
+}
+
+/// The TV that this runs on. No other one, whoever answers.
+pub async fn find_own(time: Duration, name: &str) -> Vec<Tv> {
+    let own = tokio::task::spawn_blocking(own_addresses).await;
+    let own = own.unwrap_or_default();
+    let is_own = |it: &Tv| own.iter().any(|own| it.address.ip() == *own);
+    let mut all = find(time).await;
+    all.retain(is_own);
+    if all.is_empty() {
+        // Some do not answer a question that comes from themselves.
+        all.extend(listening(&own, PORT, name).await);
+    }
+    all
+}
+
+async fn listening(own: &[Ipv4Addr], port: u16, name: &str) -> Option<Tv> {
+    for own in own {
+        let address = SocketAddr::from((*own, port));
+        let connecting = tokio::net::TcpStream::connect(address);
+        if let Ok(Ok(_)) = tokio::time::timeout(Duration::from_secs(1), connecting).await {
+            return Some(Tv {
+                id: "own".into(),
+                name: name.into(),
+                model: String::new(),
+                address,
+            });
+        }
+    }
+    None
 }
 
 fn own_addresses() -> Vec<Ipv4Addr> {
@@ -133,6 +165,19 @@ mod tests {
     use super::*;
     use simple_dns::rdata::{PTR, SRV, TXT};
     use simple_dns::ResourceRecord;
+
+    #[tokio::test]
+    async fn a_tv_that_does_not_answer_itself_is_found() {
+        let here = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = here.local_addr().unwrap();
+        let own = [Ipv4Addr::LOCALHOST];
+        let tv = listening(&own, address.port(), "Living room")
+            .await
+            .unwrap();
+        assert_eq!((tv.name.as_str(), tv.address), ("Living room", address));
+        drop(here);
+        assert!(listening(&own, address.port(), "x").await.is_none());
+    }
 
     fn answer(can: &str) -> Vec<u8> {
         let name = || Name::new("Chromecast-1234._googlecast._tcp.local").unwrap();

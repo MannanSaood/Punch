@@ -107,6 +107,17 @@ const scenes: Scene[] = [
   { name: 'pointer-over', page: 'pointer.html', make: `{ pointer: { state: { is: 'done' }, end: 'stopped' } }` },
   { name: 'terminal-relay', page: 'terminal.html', make: `{ terminal: { can_relay: true, state: { is: 'failed', error: { code: 'no_direct_path', message: 'x' } } } }` },
 ]
+// The same app on a TV, with a page for a remote control.
+const TV = `this_device: { name: 'Living room', television: true }`
+const tv = (name: string, it = '', more = ''): Scene => ({ name: `tv-${name}`, page: 'television.html', make: `{ ${more} answers: { ${TV}, ${it} } }` })
+const MAY = `devices: [{ ...devices[0], permissions: ['tv'] }, devices[1]]`
+scenes.push(
+  tv('first', 'devices: []'),
+  tv('home', `${MAY}, reach: { on: true, limited: false }`),
+  tv('code', 'devices: []', `sessions: [session({ kind: 'pair', files: [], peer: null, state: ${CODE} })],`),
+  tv('pairing', 'devices: []', `sessions: [session({ kind: 'pair', files: [], peer: null, state: { is: 'question', id: 'q' } })],`),
+  tv('failed', 'devices: []', `sessions: [session({ kind: 'pair', files: [], peer: null, state: { is: 'declined' } })],`),
+)
 const looks = [
   { name: 'small', width: 360, height: 640, text: 16 },
   { name: 'phone', width: 412, height: 892, text: 16 },
@@ -169,7 +180,9 @@ class Tab {
   still = true
   static async open() {
     const tab = new Tab()
-    const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
+    // In a window of its own: a tab behind another one is hidden, and then the
+    // browser does not tell the page that something has another size.
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank', newWindow: true })
     tab.id = (await send('Target.attachToTarget', { targetId, flatten: true })).sessionId
     await tab.do('Page.enable')
     return tab
@@ -196,12 +209,15 @@ class Tab {
     await this.do('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: this.still ? 'reduce' : 'no-preference' }] })
     if (this.#script) await this.do('Page.removeScriptToEvaluateOnNewDocument', { identifier: this.#script })
     const source = `if (location.protocol === 'http:') { window.fakeScene = ${JSON.stringify(scene)};
-      window.fakeErrors = []; addEventListener('error', (it) => fakeErrors.push(it.message));
+      window.fakeErrors = [];
+      // The browser says that it measures something again for the next picture, which is no error.
+      addEventListener('error', (it) => it.message.startsWith('ResizeObserver loop') || fakeErrors.push(it.message));
       addEventListener('unhandledrejection', (it) => fakeErrors.push(String(it.reason?.message ?? it.reason)));
       ${fake} }`
     this.#script = (await this.do('Page.addScriptToEvaluateOnNewDocument', { source })).identifier
     await this.do('Page.navigate', { url: `${origin}/${scene.page ?? 'index.html'}?${scene.name}` })
     await this.until(scene.name, `location.search === '?${scene.name}' && document.querySelector('main h1') && (${!!scene.page} || fakeCalls.length > 1)`)
+    assert.equal(await this.run('document.visibilityState'), 'visible')
     await this.run('document.fonts.ready.then(() => new Promise((done) => setTimeout(done, 80)))')
   }
   async tap(name: string) {
@@ -264,14 +280,16 @@ const report = (it: string) => {
   problems.push(it)
   console.log(`not ok: ${it}`)
 }
-const work = scenes.filter((it) => it.name.startsWith(args.only)).flatMap((scene) => looks.map((look) => ({ scene, look })))
+const screens = [{ name: '1080p', width: 960, height: 540, text: 16 }, { name: 'large-text', width: 960, height: 540, text: 24 }]
+const work = scenes.filter((it) => it.name.startsWith(args.only)).flatMap((scene) => (scene.page === 'television.html' ? screens : looks).map((look) => ({ scene, look })))
 async function examineAll() {
   const tab = await Tab.open()
   for (let it = work.shift(); it; it = work.shift()) {
     const name = `${it.scene.name}-${it.look.name}`
     try {
       await tab.show(it.scene, it.look)
-      for (const wrong of await tab.run(examine)) report(`${name}: ${wrong}`)
+      const wrong = await tab.run(examine)
+      for (const it of wrong) report(`${name}: ${it}`)
       await tab.shot(name)
     } catch (error) {
       report(`${name}: ${error}`)
@@ -290,6 +308,48 @@ const flows: Record<string, (tab: Tab) => Promise<void>> = {
     await tab.until('the terminal', `location.pathname === '/terminal.html' && document.querySelector('.xterm') && history.length > ${entries + 1}`)
     await tab.run('history.go(-2)')
     await tab.title('Punch')
+  },
+  async 'a remote control goes through the page of a TV'(tab) {
+    const key = async (name: string) => {
+      const event = { key: name, code: name, windowsVirtualKeyCode: { ArrowDown: 40, ArrowUp: 38, Enter: 13 }[name] }
+      await tab.do('Input.dispatchKeyEvent', { type: 'keyDown', ...event, ...(name === 'Enter' ? { text: '\r' } : {}) })
+      await tab.do('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
+    }
+    const on = (text: string) => tab.until(`the remote control on ${text}`, `document.activeElement.innerText.startsWith(${JSON.stringify(text)})`)
+    await tab.show(tv('remote', MAY), screens[0])
+    await on('Studio PC')
+    await key('ArrowUp')
+    await on('Studio PC')
+    await key('Enter')
+    await tab.title('Studio PC')
+    await on('Do not let it')
+    await key('Enter')
+    await tab.until('the end of it', `fakeCalls.some(([name]) => name === 'deny')`)
+    assert.deepEqual(await tab.calls('deny'), [{ device: 'pc', permission: 'tv' }])
+    await tab.run('history.back()')
+    await tab.title('Living room')
+    for (let i = 0; i < 2; i++) await key('ArrowDown')
+    await on('Pair a device')
+    await key('Enter')
+    await tab.run(`fakeSession({ kind: 'pair', files: [], peer: null, state: ${CODE} })`)
+    await tab.says('7421-K7M-Q2X')
+    await on('Cancel')
+    // Both said that the words are the same. Punch asks for the permission by
+    // itself. Only after a yes, this page asks for the rest, and only once.
+    await tab.run(`fakeDevices({ permissions: [] })`)
+    await tab.run(`fakeSession({ kind: 'pair', files: [], peer: { id: 'pc', name: 'Studio PC' }, state: { is: 'done' } })`)
+    await tab.title('Living room')
+    await tab.until('the end of the pairing', `fakeCalls.some(([name]) => name === 'dismiss')`)
+    await sleep(200)
+    assert.deepEqual(await tab.calls('set_reach'), [])
+    await tab.run(`fakeDevices({ permissions: ['tv'] })`)
+    await tab.until('the question', `fakeCalls.some(([name]) => name === 'set_reach')`)
+    await tab.run(`fakeDevices({ permissions: ['tv'] })`)
+    await sleep(200)
+    assert.deepEqual(await tab.calls('ask_permissions'), [])
+    assert.deepEqual(await tab.calls('set_reach'), [{ on: true }])
+    await key('ArrowDown')
+    assert.equal(await tab.run('document.querySelectorAll("main button:focus").length'), 1)
   },
   async 'back goes through the screens'(tab) {
     await tab.show({ name: 'back' })

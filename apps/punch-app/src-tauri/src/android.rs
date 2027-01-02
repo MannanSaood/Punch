@@ -10,6 +10,7 @@ use crate::pages::{self, Feel, Listening, Page, Reach, Showing, Terminals, MAIN}
 use crate::phone;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use punch_app::*;
+use punch_core::devices::reach::ReadBattery;
 use punch_core::devices::unlock::UnlockKey;
 use punch_core::devices::SecretStore;
 use punch_core::folder::{Folder, FolderFile};
@@ -19,7 +20,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tauri::plugin::PluginHandle;
@@ -67,6 +68,8 @@ pub fn plugins(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
 
 /// The bridge as long as there is a window.
 static WINDOW: LazyLock<watch::Sender<Option<Bridge>>> = LazyLock::new(|| watch::Sender::new(None));
+/// It has a page of its own, for a remote control.
+static TELEVISION: AtomicBool = AtomicBool::new(false);
 static VISIBLE: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(false));
 /// Whether to stay reachable without a window. `Phone.kt` keeps it.
 static REACH: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(false));
@@ -134,10 +137,23 @@ fn options() -> anyhow::Result<Options> {
         /// Private to this app, and in no backup.
         home: PathBuf,
     }
+    #[derive(Deserialize)]
+    struct Kind {
+        television: bool,
+        /// What its owner or its maker calls it.
+        name: String,
+    }
     let Folders { home } = phone::call("folders", ())?;
+    let Kind { television, name } = phone::call("kind", ())?;
     // Parts of the core look there by themselves. Nothing else runs yet that
     // could read it at the same moment.
     std::env::set_var("PUNCH_HOME", home.join("punch"));
+    if television {
+        // Nobody likes to type a name with a remote control. The core starts
+        // with this one.
+        std::env::set_var("HOSTNAME", name);
+    }
+    TELEVISION.store(television, Ordering::Relaxed);
     Ok(Options {
         downloads: home.join("arriving"),
         home: None,
@@ -146,19 +162,27 @@ fn options() -> anyhow::Result<Options> {
         deliver: Some(Arc::new(|path: &Path| {
             phone::call("deliver", json!({ "path": path }))
         })),
-        clipboard: Some(Arc::new(
-            |text: &str, is_wanted: &dyn Fn() -> bool| match is_wanted() {
-                true => phone::call("putText", BTreeMap::from([("text", text)])),
-                false => Ok(()),
-            },
-        )),
+        clipboard: (!television).then(|| {
+            let put: Clipboard = Arc::new(
+                |text: &str, is_wanted: &dyn Fn() -> bool| match is_wanted() {
+                    true => phone::call("putText", BTreeMap::from([("text", text)])),
+                    false => Ok(()),
+                },
+            );
+            put
+        }),
         open_link: Some(Arc::new(|link: &str| {
             phone::call("openLink", json!({ "link": link }))
         })),
-        ring: Some(Arc::new(|name: &str| {
-            phone::call("ring", json!({ "name": name }))
-        })),
-        battery: Some(Arc::new(|| phone::call("battery", ()).ok())),
+        ring: (!television).then(|| {
+            let ring: Ring = Arc::new(|name: &str| phone::call("ring", json!({ "name": name })));
+            ring
+        }),
+        battery: (!television).then(|| {
+            let read: ReadBattery = Arc::new(|| phone::call("battery", ()).ok());
+            read
+        }),
+        television,
         metered: Some(Arc::new(|| {
             // Rather one question too many.
             phone::call("isMetered", ()).unwrap_or(true)
@@ -266,7 +290,11 @@ pub fn heard(handle: &AppHandle, event: RunEvent) {
 }
 
 fn window(handle: &AppHandle, activity: Option<i32>) -> anyhow::Result<()> {
-    let mut new = WebviewWindowBuilder::new(handle, MAIN, WebviewUrl::App("index.html".into()));
+    let page = match TELEVISION.load(Ordering::Relaxed) {
+        true => "television.html",
+        false => "index.html",
+    };
+    let mut new = WebviewWindowBuilder::new(handle, MAIN, WebviewUrl::App(page.into()));
     if let Some(activity) = activity {
         new = new.activity_id(activity);
     }

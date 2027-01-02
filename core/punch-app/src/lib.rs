@@ -101,6 +101,9 @@ pub struct Options {
     /// Whether using the network costs money now. Then files are only taken after
     /// a question. May block.
     pub metered: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
+    /// This runs on a TV. Then others can show their screen on it, and nothing
+    /// else.
+    pub television: bool,
     /// What to call that place, for example "Downloads/Punch".
     pub delivered_to: Option<String>,
 }
@@ -561,6 +564,7 @@ impl App {
             can_host,
             can_paste: self.0.options.clipboard.is_some(),
             can_control: self.0.options.control.is_some(),
+            television: self.0.options.television,
             administrator,
             idle_minutes: settings.idle_minutes,
             max_minutes: settings.max_minutes,
